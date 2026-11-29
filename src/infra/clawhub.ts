@@ -11,7 +11,11 @@ import {
 import { normalizeStringEntries } from "@openclaw/normalization-core/string-normalization";
 import { sha256Base64, sha256Hex as digestSha256Hex } from "./crypto-digest.js";
 import { readResponseTextSnippet, readResponseWithLimit } from "./http-body.js";
-import { parseRegistryNpmSpec } from "./npm-registry-spec.js";
+import {
+  compareOpenClawReleaseVersions,
+  isOpenClawStableCorrectionVersion,
+  parseRegistryNpmSpec,
+} from "./npm-registry-spec.js";
 import {
   parseStrictNonNegativeInteger,
   parseStrictPositiveInteger,
@@ -590,6 +594,25 @@ function normalizePluginApiVersionForComparator(version: string, target: string)
     : normalizeOpenClawReleaseSuffixForPluginApi(version);
 }
 
+/**
+ * Ranks a correction-pinned target (`-boon.N` / `-N`) via fork release order,
+ * where a correction outranks its bare base; plain semver would otherwise let
+ * a stale correction (e.g. `-boon.2`) satisfy a newer `-boon.3` floor. Other
+ * targets fall back to the suffix-normalizing semver path.
+ */
+function comparePluginApiVersionToTarget(version: string, target: string): number | null {
+  if (isOpenClawStableCorrectionVersion(target)) {
+    const correctionRank = compareOpenClawReleaseVersions(version, target);
+    if (correctionRank != null) {
+      return correctionRank;
+    }
+  }
+  return compareSemver(
+    normalizePluginApiVersionForComparator(version, target),
+    normalizePartialComparableVersion(target).version,
+  );
+}
+
 function satisfiesComparator(version: string, token: string): boolean {
   const trimmed = token.trim();
   if (!trimmed) {
@@ -602,8 +625,12 @@ function satisfiesComparator(version: string, token: string): boolean {
   if (trimmed.startsWith("^")) {
     const base = trimmed.slice(1).trim();
     const upperBound = upperBoundForCaret(base);
+    const lowerCmp = comparePluginApiVersionToTarget(version, base);
+    // The upper bound is always a bare bumped version (never correction-pinned), so it
+    // stays on the original semver path, normalized against `base` like the lower bound,
+    // instead of independently against itself — otherwise a host suffix that `base`'s
+    // floor says to preserve could get stripped here solely because `upperBound` is bare.
     const comparableVersion = normalizePluginApiVersionForComparator(version, base);
-    const lowerCmp = compareSemver(comparableVersion, base);
     const upperCmp = upperBound ? compareSemver(comparableVersion, upperBound) : null;
     return lowerCmp != null && upperCmp != null && lowerCmp >= 0 && upperCmp < 0;
   }
@@ -617,9 +644,8 @@ function satisfiesComparator(version: string, token: string): boolean {
   if (!target) {
     return false;
   }
-  const comparableVersion = normalizePluginApiVersionForComparator(version, target);
   const normalizedTarget = normalizePartialComparableVersion(target);
-  const cmp = compareSemver(comparableVersion, normalizedTarget.version);
+  const cmp = comparePluginApiVersionToTarget(version, target);
   if (cmp == null) {
     return false;
   }

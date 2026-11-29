@@ -256,6 +256,33 @@ describe("clawhub helpers", () => {
     expect(satisfiesPluginApiRange("2026.6.11-beta.1", ">=2026.6.11-boon.1")).toBe(false);
   });
 
+  it("enforces -boon.N correction floors with fork release ordering (ENG-23072)", () => {
+    // A correction floor must rank hosts with OpenClaw's release ordering, where
+    // `-boon.N` outranks the bare base, instead of plain semver (which would
+    // rank a bare/older-correction host above a newer correction floor).
+    expect(satisfiesPluginApiRange("2026.7.35-boon.2", ">=2026.7.35-boon.3")).toBe(false);
+    expect(satisfiesPluginApiRange("2026.7.35-boon.3", ">=2026.7.35-boon.3")).toBe(true);
+    expect(satisfiesPluginApiRange("2026.7.35-boon.4", ">=2026.7.35-boon.3")).toBe(true);
+    // A newer base clears an older correction floor outright.
+    expect(satisfiesPluginApiRange("2026.8.1-boon.1", ">=2026.7.35-boon.3")).toBe(true);
+    // An older base does not, even with a high correction number.
+    expect(satisfiesPluginApiRange("2026.7.34-boon.9", ">=2026.7.35-boon.3")).toBe(false);
+    // A bare host carries no correction, so it does not satisfy a correction floor.
+    expect(satisfiesPluginApiRange("2026.7.35", ">=2026.7.35-boon.3")).toBe(false);
+    // A correction still clears its own bare base.
+    expect(satisfiesPluginApiRange("2026.7.35-boon.2", ">=2026.7.35")).toBe(true);
+    // Upstream numeric corrections get the same fork-ordering treatment.
+    expect(satisfiesPluginApiRange("2026.3.24-2", ">=2026.3.24-1")).toBe(true);
+    expect(satisfiesPluginApiRange("2026.3.24-1", ">=2026.3.24-2")).toBe(false);
+    // Caret ranges get the same correction-floor fix on their lower bound.
+    expect(satisfiesPluginApiRange("2026.7.35-boon.2", "^2026.7.35-boon.3")).toBe(false);
+    expect(satisfiesPluginApiRange("2026.7.35-boon.3", "^2026.7.35-boon.3")).toBe(true);
+    // The caret upper bound keeps normalizing against the base (not itself), so a
+    // host sitting exactly on the next-major boundary with the base's own preserved
+    // prerelease suffix still clears it, same as before this fix.
+    expect(satisfiesPluginApiRange("2027.0.0-beta.1", "^2026.7.35-beta.1")).toBe(true);
+  });
+
   it("preserves prerelease ordering for explicit plugin API prerelease floors", () => {
     expect(satisfiesPluginApiRange("2026.3.24-beta.1", ">=2026.3.24-beta.2")).toBe(false);
     expect(satisfiesPluginApiRange("2026.3.24-beta.2", ">=2026.3.24-beta.2")).toBe(true);
