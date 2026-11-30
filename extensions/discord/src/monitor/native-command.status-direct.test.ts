@@ -275,9 +275,7 @@ describe("discord native /status", () => {
 
     expect(runtimeModuleMocks.loadWebMedia).toHaveBeenCalledTimes(1);
     const [, mediaOptions] = firstMockCall(runtimeModuleMocks.loadWebMedia, "loadWebMedia");
-    // Roots alone are not enough to resolve a relative attachment path; the
-    // terminal loadWebMedia call must also receive workspaceDir (see
-    // ENG-21758 / resolveAgentScopedOutboundMediaAccess).
+    // Relative attachment paths resolve only when workspaceDir is passed to loadWebMedia.
     expect((mediaOptions as { workspaceDir?: string } | undefined)?.workspaceDir).toMatch(
       /eng-21758-fixture-workspace$/,
     );

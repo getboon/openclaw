@@ -1030,9 +1030,8 @@ describe("Discord native plugin command dispatch", () => {
       const { deliver } = (
         params as { dispatcherOptions: { deliver: (payload: unknown) => Promise<void> } }
       ).dispatcherOptions;
-      // Roots alone are not enough: exercise the terminal loadWebMedia call
-      // the real deliverDiscordInteractionReply makes, asserting workspaceDir
-      // (not just localRoots) reaches it end to end (see ENG-21758).
+      // Exercise the terminal loadWebMedia call so workspaceDir, not just
+      // localRoots, is asserted.
       await deliver({ text: "here", mediaUrl: "projects/report.pdf" });
       return { counts: { final: 1, block: 0, tool: 0 }, queuedFinal: false };
     });
