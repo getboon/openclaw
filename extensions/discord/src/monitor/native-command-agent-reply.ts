@@ -3,7 +3,7 @@ import { resolveHumanDelayConfig } from "openclaw/plugin-sdk/agent-runtime";
 import { createChannelMessageReplyPipeline } from "openclaw/plugin-sdk/channel-outbound";
 import { resolveChannelStreamingBlockEnabled } from "openclaw/plugin-sdk/channel-outbound";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
-import { getAgentScopedMediaLocalRoots } from "openclaw/plugin-sdk/media-runtime";
+import type { OutboundMediaAccess } from "openclaw/plugin-sdk/media-runtime";
 import { resolveChunkMode, resolveTextChunkLimit } from "openclaw/plugin-sdk/reply-chunking";
 import type { createSubsystemLogger } from "openclaw/plugin-sdk/runtime-env";
 import { logVerbose } from "openclaw/plugin-sdk/runtime-env";
@@ -37,7 +37,7 @@ export async function dispatchDiscordNativeAgentReply(params: {
   ctxPayload: ReturnType<typeof buildDiscordNativeCommandContext>;
   effectiveRoute: NativeCommandEffectiveRoute;
   channelConfig: DiscordChannelConfigResolved | null;
-  mediaLocalRoots: ReturnType<typeof getAgentScopedMediaLocalRoots>;
+  mediaAccess: OutboundMediaAccess;
   preferFollowUp: boolean;
   responseEphemeral?: boolean;
   suppressReplies?: boolean;
@@ -66,7 +66,7 @@ export async function dispatchDiscordNativeAgentReply(params: {
           await deliverDiscordInteractionReply({
             interaction: params.interaction,
             payload,
-            mediaLocalRoots: params.mediaLocalRoots,
+            mediaAccess: params.mediaAccess,
             textLimit: resolveTextChunkLimit(params.cfg, "discord", params.accountId, {
               fallbackLimit: 2000,
             }),
