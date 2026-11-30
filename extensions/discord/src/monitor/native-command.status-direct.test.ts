@@ -259,6 +259,28 @@ describe("discord native /status", () => {
     expect(interaction.reply).not.toHaveBeenCalled();
   });
 
+  it("threads the agent workspaceDir into /status media loads so relative paths resolve", async () => {
+    runtimeModuleMocks.resolveDirectStatusReplyForSession.mockResolvedValue({
+      text: "status image",
+      mediaUrls: ["https://example.com/status.png"],
+    });
+    const cfg = {
+      ...createConfig(),
+      agents: { defaults: { workspace: "/tmp/eng-21758-fixture-workspace" } },
+    };
+    const command = await createStatusCommand(cfg);
+    const interaction = createInteraction();
+
+    await (command as { run: (interaction: unknown) => Promise<void> }).run(interaction as unknown);
+
+    expect(runtimeModuleMocks.loadWebMedia).toHaveBeenCalledTimes(1);
+    const [, mediaOptions] = firstMockCall(runtimeModuleMocks.loadWebMedia, "loadWebMedia");
+    // Relative attachment paths resolve only when workspaceDir is passed to loadWebMedia.
+    expect((mediaOptions as { workspaceDir?: string } | undefined)?.workspaceDir).toMatch(
+      /eng-21758-fixture-workspace$/,
+    );
+  });
+
   it("passes through the effective guild activation when requireMention is disabled", async () => {
     const cfg = createConfig({ requireMention: false });
     const command = await createStatusCommand(cfg);

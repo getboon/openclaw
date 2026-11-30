@@ -1,6 +1,7 @@
 // Discord plugin module implements native command status behavior.
 import { resolveDirectStatusReplyForSession } from "openclaw/plugin-sdk/command-status-runtime";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
+import type { OutboundMediaAccess } from "openclaw/plugin-sdk/media-runtime";
 import { resolveChunkMode, resolveTextChunkLimit } from "openclaw/plugin-sdk/reply-chunking";
 import type { ResolvedAgentRoute } from "openclaw/plugin-sdk/routing";
 import { resolveDiscordMaxLinesPerMessage } from "../accounts.js";
@@ -34,7 +35,7 @@ export async function maybeDeliverDiscordDirectStatus(params: {
   isGroup: boolean;
   defaultGroupActivation: () => "always" | "mention";
   interaction: CommandInteraction | ButtonInteraction | StringSelectMenuInteraction;
-  mediaLocalRoots: readonly string[];
+  mediaAccess: OutboundMediaAccess;
   preferFollowUp: boolean;
   responseEphemeral?: boolean;
   effectiveRoute: ResolvedAgentRoute;
@@ -57,7 +58,7 @@ export async function maybeDeliverDiscordDirectStatus(params: {
     await deliverDiscordInteractionReply({
       interaction: params.interaction,
       payload: statusReply,
-      mediaLocalRoots: params.mediaLocalRoots,
+      mediaAccess: params.mediaAccess,
       textLimit: resolveTextChunkLimit(params.cfg, "discord", params.accountId, {
         fallbackLimit: 2000,
       }),
