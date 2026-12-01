@@ -1,5 +1,6 @@
 // Gateway service installer: writes config defaults, resolves credentials, and installs service definitions.
 import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
+import { SUPPORTED_NODE_VERSIONS } from "../../../node-version.mjs";
 import { resolveNodeStartupTlsEnvironment } from "../../bootstrap/node-startup-env.js";
 import { buildGatewayInstallPlan } from "../../commands/daemon-install-helpers.js";
 import {
@@ -12,21 +13,36 @@ import { resolveFutureConfigActionBlock } from "../../config/future-version-guar
 import { readConfigFileSnapshotForWrite } from "../../config/io.js";
 import { replaceConfigFile } from "../../config/mutate.js";
 import { resolveGatewayPort } from "../../config/paths.js";
+import type { GatewayBindMode } from "../../config/types.gateway.js";
 import type { OpenClawConfig } from "../../config/types.js";
 import { OPENCLAW_WRAPPER_ENV_KEY, resolveOpenClawWrapperPath } from "../../daemon/program-args.js";
 import { isNodeRuntime } from "../../daemon/runtime-binary.js";
 import { resolveNodeRuntimeInfo, resolvePreferredNodePath } from "../../daemon/runtime-paths.js";
 import { readEmbeddedGatewayToken } from "../../daemon/service-audit.js";
-import { resolveGatewayService } from "../../daemon/service.js";
-import type { GatewayServiceCommandConfig } from "../../daemon/service.js";
-import { isNonFatalSystemdInstallProbeError } from "../../daemon/systemd.js";
+import { mergeGatewayServiceEnv } from "../../daemon/service-env-merge.js";
+import {
+  assertServiceDefinitionWritable,
+  resolveManagedGatewayServiceCommand,
+} from "../../daemon/service-types.js";
+import { resolveGatewayService, type GatewayServiceCommandConfig } from "../../daemon/service.js";
+import {
+  hasSudoToRootSystemdUserManagerMismatch,
+  isNonFatalSystemdInstallProbeError,
+} from "../../daemon/systemd.js";
+import { resolveGatewayAuth } from "../../gateway/auth.js";
+import {
+  defaultGatewayBindMode,
+  isLoopbackHost,
+  resolveGatewayBindHost,
+} from "../../gateway/net.js";
+import { assertGatewayServiceMutationAllowed } from "../../infra/gateway-supervision.js";
 import {
   isDangerousHostEnvOverrideVarName,
   isDangerousHostEnvVarName,
   normalizeEnvVarKey,
 } from "../../infra/host-env-security.js";
-import { isSupportedNodeVersion } from "../../infra/runtime-guard.js";
 import { defaultRuntime } from "../../runtime.js";
+import { createLazyPromise } from "../../shared/lazy-promise.js";
 import { formatCliCommand } from "../command-format.js";
 import { formatInvalidConfigPort, formatInvalidPortOption } from "../error-format.js";
 import { buildDaemonServiceSnapshot, installDaemonServiceAndEmit } from "./response.js";
@@ -36,6 +52,46 @@ import {
   parsePort,
 } from "./shared.js";
 import type { DaemonInstallOptions } from "./types.js";
+
+function resolveGatewayInstallBindMode(cfg: OpenClawConfig): GatewayBindMode {
+  return cfg.gateway?.bind ?? defaultGatewayBindMode(cfg.gateway?.tailscale?.mode ?? "off");
+}
+
+function formatNoAuthNonLoopbackInstallBlock(params: {
+  bind: GatewayBindMode;
+  bindHost: string;
+  config: OpenClawConfig;
+  env: NodeJS.ProcessEnv;
+}): string | undefined {
+  const auth = resolveGatewayAuth({
+    authConfig: params.config.gateway?.auth,
+    env: params.env,
+    tailscaleMode: params.config.gateway?.tailscale?.mode ?? "off",
+  });
+  const bindCanExposeNetwork = params.bind === "tailnet" || !isLoopbackHost(params.bindHost);
+  if (auth.mode !== "none" || !bindCanExposeNetwork) {
+    return undefined;
+  }
+  const bindReason =
+    params.bind === "tailnet" && isLoopbackHost(params.bindHost)
+      ? `gateway.bind=tailnet currently resolves to ${params.bindHost} but can later resolve to a Tailnet interface`
+      : `gateway.bind=${params.bind} resolves to ${params.bindHost}`;
+  const hints: string[] = [`${bindReason}, but gateway.auth.mode=none disables Gateway auth.`];
+  if (normalizeOptionalString(auth.token)) {
+    hints.push(
+      `This config already has gateway.auth.token; run ${formatCliCommand("openclaw config set gateway.auth.mode token")} and then rerun ${formatCliCommand("openclaw gateway install --force")}.`,
+    );
+  } else if (normalizeOptionalString(auth.password)) {
+    hints.push(
+      `This config already has gateway.auth.password; run ${formatCliCommand("openclaw config set gateway.auth.mode password")} and then rerun ${formatCliCommand("openclaw gateway install --force")}.`,
+    );
+  } else {
+    hints.push(
+      `Configure token/password auth, use trusted-proxy auth, or set ${formatCliCommand("openclaw config set gateway.bind loopback")} before installing the managed service.`,
+    );
+  }
+  return hints.join(" ");
+}
 
 /** Merge safe existing service environment into the current install invocation environment. */
 export function mergeInstallInvocationEnv(params: {
@@ -78,9 +134,12 @@ export function mergeInstallInvocationEnv(params: {
     ) {
       continue;
     }
-    // Existing service env may contain host-specific secrets or loader overrides; keep only
-    // portable, non-dangerous values and let the current shell override them.
-    if (isDangerousHostEnvVarName(key) || isDangerousHostEnvOverrideVarName(key)) {
+    // An installed CA file is additive, operator-owned Node startup trust; retain it on reinstall.
+    // Never replay service-owned TLS-disable, proxy, or loader overrides from the old environment.
+    if (
+      isDangerousHostEnvVarName(key) ||
+      (isDangerousHostEnvOverrideVarName(key) && upper !== "NODE_EXTRA_CA_CERTS")
+    ) {
       continue;
     }
     const value = rawValue.trim();
@@ -98,7 +157,77 @@ export function mergeInstallInvocationEnv(params: {
 /** Install or refresh the managed Gateway service. */
 export async function runDaemonInstall(opts: DaemonInstallOptions) {
   const { json, stdout, warnings, emit, fail } = createDaemonInstallActionContext(opts.json);
+  const warn = (message: string) => {
+    if (json) {
+      warnings.push(message);
+    } else {
+      defaultRuntime.log(message);
+    }
+  };
   if (failIfNixDaemonInstallMode(fail)) {
+    return;
+  }
+  try {
+    assertGatewayServiceMutationAllowed("install or rewrite the gateway service");
+  } catch (error) {
+    fail(`Gateway install blocked: ${String(error)}`);
+    return;
+  }
+  if (process.platform === "linux" && hasSudoToRootSystemdUserManagerMismatch(process.env)) {
+    fail(
+      "Gateway install blocked: Refusing a sudo-to-root systemd user-service install because " +
+        "OpenClaw state and service files would belong to root while systemctl targets the " +
+        "invoking user's manager. Rerun the same command without sudo. If [unsafe-permissions] " +
+        "blocked the non-sudo command, repair the reported directory with `chmod go-w <path>` " +
+        "and retry; do not use sudo or --force to bypass it. " +
+        "See https://docs.openclaw.ai/cli/gateway#install-identity.",
+    );
+    return;
+  }
+
+  const service = resolveGatewayService();
+  let loaded;
+  try {
+    loaded = await service.isLoaded({ env: process.env });
+  } catch (error) {
+    if (!isNonFatalSystemdInstallProbeError(error)) {
+      fail(`Gateway service check failed: ${String(error)}`);
+      return;
+    }
+    loaded = false;
+  }
+  let existingServiceCommand: GatewayServiceCommandConfig | null;
+  try {
+    existingServiceCommand = await service.readCommand(process.env, { requireEffective: true });
+  } catch {
+    fail("SERVICE_DEFINITION_UNKNOWN: Service definition cannot be safely inspected.");
+    return;
+  }
+  const existingManagedCommand = resolveManagedGatewayServiceCommand(existingServiceCommand);
+  const existingServiceEnv = existingManagedCommand?.environment;
+  const installEnv = mergeInstallInvocationEnv({
+    env: process.env,
+    existingServiceEnv,
+  });
+  const effectiveServiceEnv = mergeGatewayServiceEnv(process.env, existingServiceCommand);
+  const assertWritable = async () => {
+    try {
+      // Drop-ins can redirect effective state away from the files this install will publish.
+      for (const environment of [effectiveServiceEnv, installEnv]) {
+        const capability = await service
+          .readDefinitionMutationCapability?.({ env: process.env, environment })
+          .catch(() => ({ kind: "unknown", reason: "inspection-failed" }) as const);
+        if (capability) {
+          assertServiceDefinitionWritable(capability);
+        }
+      }
+      return true;
+    } catch (error) {
+      fail(`Gateway install blocked: ${String(error)}`);
+      return false;
+    }
+  };
+  if ((opts.force || !loaded) && !(await assertWritable())) {
     return;
   }
 
@@ -141,16 +270,70 @@ export async function runDaemonInstall(opts: DaemonInstallOptions) {
       return;
     }
   }
+  if (!wrapperPath) {
+    try {
+      wrapperPath = await resolveOpenClawWrapperPath(installEnv[OPENCLAW_WRAPPER_ENV_KEY]);
+    } catch (err) {
+      fail(`Invalid ${OPENCLAW_WRAPPER_ENV_KEY}: ${String(err)}`);
+      return;
+    }
+  }
+  const installBind = resolveGatewayInstallBindMode(cfg);
+  const installBindHost = await resolveGatewayBindHost(installBind, cfg.gateway?.customBindHost);
+  const noAuthNonLoopbackBlock = formatNoAuthNonLoopbackInstallBlock({
+    bind: installBind,
+    bindHost: installBindHost,
+    config: cfg,
+    env: installEnv,
+  });
+  if (noAuthNonLoopbackBlock) {
+    fail(`Gateway install blocked: ${noAuthNonLoopbackBlock}`);
+    return;
+  }
+  let autoRefreshMessage: string | undefined;
+  let runtimePath: string | undefined;
+  const recordedNode = existingManagedCommand?.programArguments[0];
+  if (runtimeRaw === "node" && !wrapperPath && recordedNode && isNodeRuntime(recordedNode)) {
+    const recordedRuntime = await resolveNodeRuntimeInfo(recordedNode);
+    if (recordedRuntime.status === "unsupported") {
+      runtimePath = await resolvePreferredNodePath({ env: installEnv, runtime: "node" }).catch(
+        () => undefined,
+      );
+      if (!runtimePath) {
+        fail(
+          `No supported Node runtime is available. Install Node ${SUPPORTED_NODE_VERSIONS}, then rerun openclaw gateway install.`,
+        );
+        return;
+      }
+      autoRefreshMessage = `Replacing unsupported Gateway service Node ${recordedRuntime.version} (${recordedNode}) with ${runtimePath}; refreshing the install.`;
+    }
+  }
+  if (loaded && !opts.force) {
+    autoRefreshMessage ??= await getGatewayServiceAutoRefreshMessage({
+      currentCommand: existingServiceCommand,
+      env: process.env,
+      installEnv,
+      port,
+      runtime: runtimeRaw,
+      wrapperPath,
+      existingEnvironment: existingServiceEnv,
+      existingEnvironmentValueSources: existingManagedCommand?.environmentValueSources,
+      config: cfg,
+    });
+    if (autoRefreshMessage) {
+      if (!(await assertWritable())) {
+        return;
+      }
+    }
+  }
+  if (autoRefreshMessage) {
+    warn(autoRefreshMessage);
+  }
+
   if (configSnapshot.valid && cfg.gateway?.mode === undefined) {
     const baseConfig = configSnapshot.sourceConfig ?? configSnapshot.config;
     await replaceConfigFile({
-      nextConfig: {
-        ...baseConfig,
-        gateway: {
-          ...baseConfig.gateway,
-          mode: "local",
-        },
-      },
+      nextConfig: { ...baseConfig, gateway: { ...baseConfig.gateway, mode: "local" } },
       snapshot: configSnapshot,
       writeOptions: {
         baseSnapshot: configSnapshot,
@@ -163,92 +346,21 @@ export async function runDaemonInstall(opts: DaemonInstallOptions) {
     configSnapshot = refreshed.snapshot;
     configWriteOptions = refreshed.writeOptions;
     cfg = configSnapshot.valid ? configSnapshot.sourceConfig : configSnapshot.config;
-    const message = "No gateway.mode found. Set gateway.mode=local for managed gateway install.";
-    if (json) {
-      warnings.push(message);
-    } else {
-      defaultRuntime.log(message);
-    }
+    warn("No gateway.mode found. Set gateway.mode=local for managed gateway install.");
   }
 
-  const service = resolveGatewayService();
-  let loaded;
-  try {
-    loaded = await service.isLoaded({ env: process.env });
-  } catch (err) {
-    if (isNonFatalSystemdInstallProbeError(err)) {
-      loaded = false;
-    } else {
-      fail(`Gateway service check failed: ${String(err)}`);
-      return;
+  if (loaded && !opts.force && !autoRefreshMessage) {
+    emit({
+      ok: true,
+      result: "already-installed",
+      message: `Gateway service already ${service.loadedText}.`,
+      service: buildDaemonServiceSnapshot(service, loaded),
+    });
+    if (!json) {
+      defaultRuntime.log(`Gateway service already ${service.loadedText}.`);
+      defaultRuntime.log(`Reinstall with: ${formatCliCommand("openclaw gateway install --force")}`);
     }
-  }
-  const existingServiceCommand = await service.readCommand(process.env).catch(() => null);
-  const existingServiceEnv: Record<string, string> | undefined =
-    existingServiceCommand?.environment;
-  const installEnv = mergeInstallInvocationEnv({
-    env: process.env,
-    existingServiceEnv,
-  });
-  if (!wrapperPath) {
-    try {
-      wrapperPath = await resolveOpenClawWrapperPath(installEnv[OPENCLAW_WRAPPER_ENV_KEY]);
-    } catch (err) {
-      fail(`Invalid ${OPENCLAW_WRAPPER_ENV_KEY}: ${String(err)}`);
-      return;
-    }
-  }
-  let autoRefreshMessage: string | undefined;
-  let replacementNodePath: string | undefined;
-  const recordedNode = existingServiceCommand?.programArguments[0];
-  if (runtimeRaw === "node" && !wrapperPath && recordedNode && isNodeRuntime(recordedNode)) {
-    const recordedRuntime = await resolveNodeRuntimeInfo(recordedNode);
-    if (
-      recordedRuntime.nodeVersion !== null &&
-      !isSupportedNodeVersion(recordedRuntime.nodeVersion)
-    ) {
-      replacementNodePath = await resolvePreferredNodePath({
-        env: installEnv,
-        runtime: "node",
-      }).catch(() => undefined);
-      if (!replacementNodePath) {
-        fail(
-          "No supported Node runtime is available. Install Node 22.22.3+, 24.15.0+, or 25.9.0+, then rerun openclaw gateway install.",
-        );
-        return;
-      }
-      autoRefreshMessage = `Replacing unsupported Gateway service Node ${recordedRuntime.nodeVersion} (${recordedNode}) with ${replacementNodePath}; refreshing the install.`;
-    }
-  }
-  if (loaded) {
-    if (!opts.force) {
-      autoRefreshMessage ??= await getGatewayServiceAutoRefreshMessage({
-        currentCommand: existingServiceCommand,
-        env: process.env,
-        installEnv,
-        port,
-        runtime: runtimeRaw,
-        wrapperPath,
-        existingEnvironment: existingServiceEnv,
-        existingEnvironmentValueSources: existingServiceCommand?.environmentValueSources,
-        config: cfg,
-      });
-      if (!autoRefreshMessage) {
-        emit({
-          ok: true,
-          result: "already-installed",
-          message: `Gateway service already ${service.loadedText}.`,
-          service: buildDaemonServiceSnapshot(service, loaded),
-        });
-        if (!json) {
-          defaultRuntime.log(`Gateway service already ${service.loadedText}.`);
-          defaultRuntime.log(
-            `Reinstall with: ${formatCliCommand("openclaw gateway install --force")}`,
-          );
-        }
-        return;
-      }
-    }
+    return;
   }
   if (autoRefreshMessage) {
     if (json) {
@@ -266,17 +378,14 @@ export async function runDaemonInstall(opts: DaemonInstallOptions) {
     explicitToken: opts.token,
     autoGenerateWhenMissing: true,
     persistGeneratedToken: true,
+    persistence: { readConfigFileSnapshotForWrite, replaceConfigFile },
   });
   if (tokenResolution.unavailableReason) {
     fail(`Gateway install blocked: ${tokenResolution.unavailableReason}`);
     return;
   }
   for (const warning of tokenResolution.warnings) {
-    if (json) {
-      warnings.push(warning);
-    } else {
-      defaultRuntime.log(warning);
-    }
+    warn(warning);
   }
 
   const { programArguments, workingDirectory, environment, environmentValueSources } =
@@ -284,27 +393,14 @@ export async function runDaemonInstall(opts: DaemonInstallOptions) {
       env: installEnv,
       port,
       runtime: runtimeRaw,
-      nodePath: replacementNodePath,
+      runtimePath,
       wrapperPath,
+      existingCommand: existingServiceCommand,
       existingEnvironment: existingServiceEnv,
-      existingEnvironmentValueSources: existingServiceCommand?.environmentValueSources,
-      warn: (message) => {
-        if (json) {
-          warnings.push(message);
-        } else {
-          defaultRuntime.log(message);
-        }
-      },
+      existingEnvironmentValueSources: existingManagedCommand?.environmentValueSources,
+      warn,
       config: cfg,
     });
-  const warn = (message: string) => {
-    if (json) {
-      warnings.push(message);
-    } else {
-      defaultRuntime.log(message);
-    }
-  };
-
   await installDaemonServiceAndEmit({
     serviceNoun: "Gateway",
     service,
@@ -337,22 +433,26 @@ async function getGatewayServiceAutoRefreshMessage(params: {
   config: OpenClawConfig;
 }): Promise<string | undefined> {
   try {
-    const currentCommand = params.currentCommand;
+    const currentCommand = resolveManagedGatewayServiceCommand(params.currentCommand);
     if (!currentCommand) {
       return undefined;
     }
-    const currentEmbeddedToken = readEmbeddedGatewayToken(currentCommand);
-    if (currentEmbeddedToken) {
-      const plannedInstall = await buildGatewayInstallPlan({
+    const getPlannedInstall = createLazyPromise(() =>
+      buildGatewayInstallPlan({
         env: params.installEnv,
         port: params.port,
         runtime: params.runtime,
         wrapperPath: params.wrapperPath,
+        existingCommand: params.currentCommand,
         existingEnvironment: params.existingEnvironment,
         existingEnvironmentValueSources: params.existingEnvironmentValueSources,
         warn: () => undefined,
         config: params.config,
-      });
+      }),
+    );
+    const currentEmbeddedToken = readEmbeddedGatewayToken(currentCommand);
+    if (currentEmbeddedToken) {
+      const plannedInstall = await getPlannedInstall();
       const plannedEmbeddedToken = normalizeOptionalString(
         plannedInstall.environment.OPENCLAW_GATEWAY_TOKEN,
       );
@@ -364,16 +464,7 @@ async function getGatewayServiceAutoRefreshMessage(params: {
       params.wrapperPath || normalizeOptionalString(params.installEnv[OPENCLAW_WRAPPER_ENV_KEY]),
     );
     if (wrapperRequested) {
-      const plannedInstall = await buildGatewayInstallPlan({
-        env: params.installEnv,
-        port: params.port,
-        runtime: params.runtime,
-        wrapperPath: params.wrapperPath,
-        existingEnvironment: params.existingEnvironment,
-        existingEnvironmentValueSources: params.existingEnvironmentValueSources,
-        warn: () => undefined,
-        config: params.config,
-      });
+      const plannedInstall = await getPlannedInstall();
       if (
         plannedInstall.programArguments.join("\u0000") !==
         currentCommand.programArguments.join("\u0000")

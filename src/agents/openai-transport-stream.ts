@@ -1,9 +1,24 @@
+import "./ai-transport-runtime-host.js";
+import type { OpenAICompletionsOptions, OpenAIModeModel } from "@openclaw/ai/transports";
 /**
- * OpenAI-compatible streaming transport.
+ * Public OpenAI transport surface.
  *
- * Handles Chat Completions, Responses, Azure variants, tool-call replay, reasoning events, and
- * provider-specific payload policy before converting SDK streams into OpenClaw assistant events.
+ * Responses and Chat Completions own independent streaming implementations. This facade keeps the
+ * established imports stable while sharing only transport-neutral primitives between them.
  */
+// NEEDS REVIEW: upstream v2026.8.35 extracted this whole file's Responses and
+// Completions transport implementations into the `@openclaw/ai/transports`
+// package, leaving only `export { createOpenAIResponsesTransportStreamFn }
+// from "@openclaw/ai/transports"` and a one-line `buildOpenAICompletionsParams`
+// delegating to `buildOpenAICompletionsParamsImpl` from that package. This
+// merge kept boon's full local implementation below (including the GPT-5.x
+// Codex compat/sanitization helpers and `__testing` export) instead, since
+// adopting the package re-export would need an audit proving
+// `@openclaw/ai/transports` reproduces every boon-owned behavior here —
+// out of scope for a conflict-marker-only pass. Needs a dedicated porting
+// pass (likely alongside the embedded-agent-runner split work) to either
+// confirm the package is a safe drop-in or keep this file as the owner and
+// delete the now-dead package import path.
 import { randomUUID } from "node:crypto";
 import {
   clampOpenAIPromptCacheKey,
@@ -4307,6 +4322,8 @@ function sanitizeCompletionsReasoningReplayFields(
   }
 }
 
+// Keep this SDK-exported declaration anchored to the long-lived facade while the
+// completions implementation remains independently owned.
 export function buildOpenAICompletionsParams(
   model: OpenAIModeModel,
   context: Context,

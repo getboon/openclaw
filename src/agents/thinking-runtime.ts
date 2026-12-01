@@ -1,3 +1,5 @@
+import { normalizeProviderId } from "@openclaw/model-catalog-core/provider-id";
+import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
 import {
   isThinkingLevelSupported,
   resolveSupportedThinkingLevel,
@@ -10,6 +12,44 @@ import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { resolveAgentHarnessPolicy } from "./harness/policy.js";
 import { resolveAutoAgentHarnessId } from "./harness/support.js";
 import { resolveSessionRuntimeOverrideForProvider } from "./session-runtime-compat.js";
+
+export function hasResolvedThinkingCatalogEntry(params: {
+  catalog?: readonly ThinkingCatalogEntry[];
+  provider: string;
+  model: string;
+}): boolean {
+  const modelId = normalizeOptionalString(params.model);
+  if (!modelId) {
+    return false;
+  }
+  const normalizedProvider = normalizeProviderId(params.provider);
+  const entry = params.catalog?.find(
+    (candidate) =>
+      normalizeProviderId(candidate.provider) === normalizedProvider && candidate.id === modelId,
+  );
+  return entry?.reasoning !== undefined;
+}
+
+/** Reuses prepared capability facts for plugin runtimes even when the manifest is partial. */
+export function needsThinkHydration(
+  catalog: readonly ThinkingCatalogEntry[] | undefined,
+  provider: string,
+  model: string,
+  agentRuntime: string,
+): boolean {
+  return (
+    agentRuntime !== "openclaw" || !hasResolvedThinkingCatalogEntry({ catalog, provider, model })
+  );
+}
+
+export function normalizeThinkingCatalogProviders<T extends ThinkingCatalogEntry>(
+  catalog: readonly T[],
+): T[] {
+  return catalog.map((entry) => {
+    const provider = normalizeProviderId(entry.provider);
+    return provider === entry.provider ? entry : Object.assign({}, entry, { provider });
+  });
+}
 
 /** Convert residual auto policy into the built-in fallback when no registry selection is needed. */
 export function concretizeAgentRuntime(runtime: string): string {

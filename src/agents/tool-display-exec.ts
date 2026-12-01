@@ -11,10 +11,13 @@ import { summarizeBoonExecCommand } from "./tool-display-exec-boon.js";
 import {
   binaryName,
   firstPositional,
+  hasShellCompoundCommand,
   optionValue,
   positionalArgs,
   scanTopLevelChars,
-  splitShellWords,
+  parseShellWords,
+  parseShellOptions,
+  type ShellWords,
   splitTopLevelPipes,
   splitTopLevelStages,
   stripOuterQuotes,
@@ -23,7 +26,7 @@ import {
   unwrapShellWrapper,
 } from "./tool-display-exec-shell.js";
 
-function summarizeKnownExec(words: string[]): string {
+function summarizeKnownExec(words: string[], hereInput?: ShellWords["hereInput"]): string {
   if (words.length === 0) {
     return "run command";
   }
@@ -91,8 +94,9 @@ function summarizeKnownExec(words: string[]): string {
       stash: "stash git changes",
     };
 
-    if (sub && map[sub]) {
-      return map[sub];
+    const mappedSummary = sub ? map[sub] : undefined;
+    if (mappedSummary) {
+      return mappedSummary;
     }
     if (!sub || sub.startsWith("/") || sub.startsWith("~") || sub.includes("/")) {
       return gitCwd ? `run git command in ${gitCwd}` : "run git command";
@@ -101,7 +105,7 @@ function summarizeKnownExec(words: string[]): string {
   }
 
   if (bin === "grep" || bin === "rg" || bin === "ripgrep") {
-    const positional = positionalArgs(words, 1, [
+    const { positional, options } = parseShellOptions(words, 1, [
       "-e",
       "--regexp",
       "-f",
@@ -114,13 +118,73 @@ function summarizeKnownExec(words: string[]): string {
       "--before-context",
       "-C",
       "--context",
+      ...(bin === "grep"
+        ? [
+            "--include",
+            "--exclude",
+            "--exclude-from",
+            "--binary-files",
+            "-D",
+            "--devices",
+            "-d",
+            "--directories",
+            "--label",
+          ]
+        : [
+            "--pre",
+            "--pre-glob",
+            "--dfa-size-limit",
+            "-E",
+            "--encoding",
+            "--engine",
+            "--regex-size-limit",
+            "-j",
+            "--threads",
+            "-g",
+            "--glob",
+            "--iglob",
+            "--ignore-file",
+            "-d",
+            "--max-depth",
+            "--max-filesize",
+            "-t",
+            "--type",
+            "-T",
+            "--type-not",
+            "--type-add",
+            "--type-clear",
+            "--color",
+            "--colors",
+            "--context-separator",
+            "--field-context-separator",
+            "--field-match-separator",
+            "--hostname-bin",
+            "--hyperlink-format",
+            "-M",
+            "--max-columns",
+            "--path-separator",
+            "-r",
+            "--replace",
+            "--sort",
+            "--sortr",
+            "--generate",
+          ]),
     ]);
-    const pattern = optionValue(words, ["-e", "--regexp"]) ?? positional[0];
-    const target = positional.length > 1 ? positional.at(-1) : undefined;
+    if (bin !== "grep" && options.has("--files")) {
+      const target = positional.at(-1);
+      return target ? `list files in ${target}` : "list files";
+    }
+    const explicitPattern = ["-e", "--regexp", "-f", "--file"].some((name) => options.has(name));
+    const pattern =
+      options.get("-e") ?? options.get("--regexp") ?? (explicitPattern ? undefined : positional[0]);
+    const target = explicitPattern || positional.length > 1 ? positional.at(-1) : undefined;
     if (pattern) {
+      if (isUnsafeSearchSummaryPattern(pattern)) {
+        return target ? `search text in ${target}` : "search text";
+      }
       return target ? `search "${pattern}" in ${target}` : `search "${pattern}"`;
     }
-    return "search text";
+    return target ? `search text in ${target}` : "search text";
   }
 
   if (bin === "find") {
@@ -241,9 +305,8 @@ function summarizeKnownExec(words: string[]): string {
   }
 
   if (bin === "node" || bin === "python" || bin === "python3" || bin === "ruby" || bin === "php") {
-    const heredoc = words.slice(1).find((token) => token.startsWith("<<"));
-    if (heredoc) {
-      return `run ${bin} inline script (heredoc)`;
+    if (hereInput) {
+      return `run ${bin} inline script (${hereInput})`;
     }
 
     const inline =
@@ -290,28 +353,58 @@ function summarizeKnownExec(words: string[]): string {
   return /^[A-Za-z0-9._/-]+$/.test(arg) ? `run ${bin} ${arg}` : `run ${bin}`;
 }
 
-function summarizePipeline(stage: string): string {
-  const pipeline = splitTopLevelPipes(stage);
-  const summarizeStage = (fragment: string): { text: string; boon: boolean } => {
-    const words = trimLeadingEnv(splitShellWords(fragment));
+function isUnsafeSearchSummaryPattern(pattern: string): boolean {
+  const trimmed = pattern.trim();
+  return (
+    !trimmed ||
+    pattern.length > 120 ||
+    /[\r\n`]/u.test(pattern) ||
+    /^Bash failed:/iu.test(trimmed) ||
+    containsGeneratedSearchSummary(trimmed)
+  );
+}
+
+// Match the two labels this formatter emits, without hiding normal prose such as
+// "search engine" or "search textual data".
+const GENERATED_SEARCH_SUMMARY_FRAGMENT_RE = /^search\s+(?:["']|text(?:\s+in(?:\s|$)|$))/iu;
+
+function containsGeneratedSearchSummary(pattern: string): boolean {
+  return pattern
+    .split(/(?:\||->)/u)
+    .some((fragment) => GENERATED_SEARCH_SUMMARY_FRAGMENT_RE.test(fragment.trim()));
+}
+
+function summarizePipeline(stage: string): string | undefined {
+  const summarizeStage = (
+    command: string | undefined,
+  ): { text: string; boon: boolean } | undefined => {
+    const parsed = parseShellWords(command);
+    if (parsed.unsupported) {
+      return undefined;
+    }
+    const words = trimLeadingEnv(parsed.words);
     const boonSummary = summarizeBoonExecCommand(words);
     return boonSummary
       ? { text: boonSummary, boon: true }
-      : { text: summarizeKnownExec(words), boon: false };
+      : { text: summarizeKnownExec(words, parsed.hereInput), boon: false };
   };
+  const pipeline = splitTopLevelPipes(stage);
 
   if (pipeline.length > 1) {
     const stages = pipeline.map(summarizeStage);
-    const firstBoonStage = stages.find((candidate) => candidate.boon);
+    const firstBoonStage = stages.find((candidate) => candidate?.boon);
     if (firstBoonStage) {
       return firstBoonStage.text;
     }
     const first = stages[0];
-    const last = stages.at(-1)!;
+    const last = stages.at(-1);
+    if (!first || !last) {
+      return undefined;
+    }
     const extra = pipeline.length > 2 ? ` (+${pipeline.length - 2} steps)` : "";
     return `${first.text} -> ${last.text}${extra}`;
   }
-  return summarizeStage(stage).text;
+  return summarizeStage(stage)?.text;
 }
 
 type HeredocTerminator = {
@@ -322,7 +415,12 @@ type HeredocTerminator = {
 function collectHeredocTerminators(commandLine: string): HeredocTerminator[] {
   const terminators: HeredocTerminator[] = [];
   scanTopLevelChars(commandLine, (char, index) => {
-    if (char !== "<" || commandLine[index + 1] !== "<" || commandLine[index + 2] === "<") {
+    if (
+      char !== "<" ||
+      commandLine[index - 1] === "<" ||
+      commandLine[index + 1] !== "<" ||
+      commandLine[index + 2] === "<"
+    ) {
       return true;
     }
 
@@ -493,8 +591,16 @@ function summarizeExecCommand(command: string): ExecSummary | undefined {
   }
 
   const summaries = stages.map((stage) => summarizePipeline(stage));
-  const text = summaries.length === 1 ? summaries[0] : summaries.join(" → ");
-  const allGeneric = summaries.every((summary) => isGenericSummary(summary));
+  if (summaries.some((summary) => summary === undefined)) {
+    return undefined;
+  }
+  const text = summaries.length === 1 ? summaries.at(0) : summaries.join(" → ");
+  if (!text) {
+    return undefined;
+  }
+  const allGeneric = summaries.every(
+    (summary) => summary !== undefined && isGenericSummary(summary),
+  );
 
   return { text, chdirPath, allGeneric };
 }
@@ -594,20 +700,25 @@ export function resolveExecDetail(
       : undefined;
 
   const unwrapped = unwrapShellWrapper(raw);
-  const result = summarizeExecCommand(unwrapped) ?? summarizeExecCommand(raw);
-  const summary = result?.text || "run command";
-
+  const compact = compactRawCommand(unwrapped);
   const cwdRaw =
     typeof record.workdir === "string"
       ? record.workdir
       : typeof record.cwd === "string"
         ? record.cwd
         : undefined;
+  const nodeFragment = nodeName ? ` · node: ${nodeName}` : "";
+  if (hasShellCompoundCommand(unwrapped)) {
+    const cwdSuffix = cwdRaw?.trim() ? formatCwdSuffix(cwdRaw.trim()) : undefined;
+    return `${cwdSuffix ? `${compact} ${cwdSuffix}` : compact}${nodeFragment}`;
+  }
+
+  const result = summarizeExecCommand(unwrapped) ?? summarizeExecCommand(raw);
+  const summary = result?.text || "run command";
+
   const cwd = cwdRaw?.trim() || result?.chdirPath || undefined;
 
-  const compact = compactRawCommand(unwrapped);
   const cwdSuffix = cwd ? formatCwdSuffix(cwd) : undefined;
-  const nodeFragment = nodeName ? ` · node: ${nodeName}` : "";
 
   if (result?.allGeneric !== false && isGenericSummary(summary)) {
     if (options?.detailMode === "explain") {

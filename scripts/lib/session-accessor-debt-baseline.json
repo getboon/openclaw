@@ -16,6 +16,7 @@
     "src/agents/subagent-orphan-recovery.ts": 3,
     "src/agents/subagent-session-reconciliation.ts": 2,
     "src/agents/subagent-spawn.ts": 2,
+    "src/agents/subagents/announce/subagent-announce.test-support.ts": 2,
     "src/agents/tools/transcripts-tool.ts": 2,
     "src/auto-reply/reply.triggers.trigger-handling.filters-usage-summary-current-model-provider.cases.ts": 2,
     "src/auto-reply/reply/commands-export-common.ts": 2,
@@ -29,6 +30,7 @@
     "src/commands/doctor-state-integrity.ts": 2,
     "src/commands/doctor/shared/codex-route-warnings.ts": 3,
     "src/config/sessions/cleanup-service.ts": 4,
+    "src/config/sessions/session-accessor.entry.ts": 1,
     "src/config/sessions/session-accessor.ts": 25,
     "src/config/sessions/session-registry-maintenance.ts": 2,
     "src/config/sessions/store-load.ts": 5,
@@ -45,6 +47,7 @@
     "src/agents/session-suspension.ts": 2,
     "src/agents/subagent-orphan-recovery.ts": 4,
     "src/agents/subagent-spawn.ts": 2,
+    "src/agents/subagents/spawn/subagent-spawn.test-helpers.ts": 1,
     "src/auto-reply/reply/commands-name.ts": 2,
     "src/auto-reply/reply/dispatch-from-config.ts": 2,
     "src/commands/doctor-heartbeat-main-session-repair.ts": 2,
@@ -60,18 +63,22 @@
     "src/gateway/test-helpers.mocks.ts": 1,
     "src/infra/heartbeat-runner.ts": 5,
     "src/infra/state-migrations.ts": 2,
+    "src/plugins/registry-runtime.ts": 1,
     "src/plugins/runtime/runtime-agent.ts": 2
   },
   "sessionCompactManualTrim": {},
   "sessionLifecycleCleanup": {
+    "src/config/sessions/session-accessor.sqlite-projection.ts": 2,
     "src/config/sessions/store-maintenance-operations.ts": 2,
-    "src/config/sessions/store.ts": 5
+    "src/config/sessions/store.ts": 5,
+    "src/infra/state-migrations.legacy-session-store.ts": 2
   },
   "transcriptWriter": {
     "src/agents/embedded-agent-runner/compaction-hooks.ts": 2,
     "src/agents/embedded-agent-runner/thinking-replay-repair.ts": 2,
     "src/agents/embedded-agent-runner/tool-result-truncation.ts": 3,
     "src/agents/embedded-agent-runner/transcript-rewrite.ts": 2,
+    "src/config/sessions/session-accessor.sqlite-events.ts": 3,
     "src/config/sessions/session-accessor.ts": 7,
     "src/config/sessions/store.ts": 2
   }

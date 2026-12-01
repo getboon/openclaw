@@ -1,8 +1,19 @@
 // Defines user-facing config field help text for docs and UI surfaces.
-import { MEDIA_AUDIO_FIELD_HELP } from "./media-audio-field-metadata.js";
-import { describeTalkSilenceTimeoutDefaults } from "./talk-defaults.js";
+import { AGENT_FIELD_HELP } from "./schema.help.agents.js";
+import { AUTOMATION_FIELD_HELP } from "./schema.help.automation.js";
+import { CORE_FIELD_HELP } from "./schema.help.core.js";
+import { MODEL_FIELD_HELP } from "./schema.help.models.js";
+import { RUNTIME_FIELD_HELP } from "./schema.help.runtime.js";
 
 export const FIELD_HELP: Record<string, string> = {
+  ...CORE_FIELD_HELP,
+  ...RUNTIME_FIELD_HELP,
+  ...MODEL_FIELD_HELP,
+  ...AGENT_FIELD_HELP,
+  ...AUTOMATION_FIELD_HELP,
+  // boon-owned config surfaces (ACP runtime, memorySearch/qmd, marketplaces, etc.)
+  // not yet split into the shared schema.help.*.ts modules above; these keys
+  // intentionally override any shared entry of the same path.
   meta: "Metadata fields automatically maintained by OpenClaw to record write/version history for this config file. Keep these values system-managed and avoid manual edits unless debugging migration history.",
   "meta.lastTouchedVersion": "Auto-set when OpenClaw writes the config.",
   "meta.lastTouchedAt": "ISO timestamp of the last config write (auto-set).",

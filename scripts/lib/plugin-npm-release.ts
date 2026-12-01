@@ -1,70 +1,36 @@
 // Plugin Npm Release script supports OpenClaw repository automation.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { normalizeOptionalString } from "../../packages/normalization-core/src/string-coerce.js";
-import { validateExternalCodePluginPackageJson } from "../../packages/plugin-package-contract/src/index.ts";
-import { parseReleaseVersion } from "../openclaw-npm-release-check.ts";
-import { collectReleaseVersionFloorErrors, resolveNpmPublishPlan } from "./npm-publish-plan.mjs";
+import { expectDefined } from "../../packages/normalization-core/src/expect.js";
+import {
+  collectExtensionPackageJsonCandidates,
+  hasPluginNpmReleaseAuthorityChanges,
+  PLUGIN_NPM_RELEASE_AUTHORITY_PATHS,
+} from "./plugin-publication-candidates.ts";
+import {
+  assertUniquePublishablePluginPackageSources,
+  collectPublishablePluginPackagesFromCandidates,
+  type PluginPackageJson,
+  type PublishablePluginPackage,
+  type PublishablePluginPackageFilters,
+} from "./plugin-publication-collector.ts";
+import { collectReleaseVersionFloorErrors } from "./release-version.mjs";
 
-export type PluginPackageJson = {
-  name?: string;
-  version?: string;
-  type?: string;
-  private?: boolean;
-  dependencies?: Record<string, unknown>;
-  optionalDependencies?: Record<string, unknown>;
-  repository?:
-    | string
-    | {
-        type?: string;
-        url?: string;
-      };
-  openclaw?: {
-    extensions?: string[];
-    install?: {
-      defaultChoice?: string;
-      minHostVersion?: string;
-      npmSpec?: string;
-    };
-    compat?: {
-      pluginApi?: string;
-      minGatewayVersion?: string;
-    };
-    build?: {
-      openclawVersion?: string;
-      pluginSdkVersion?: string;
-    };
-    release?: {
-      publishToNpm?: boolean;
-      requireLatestDependencies?: unknown;
-    };
-  };
-};
+export {
+  collectPublishablePluginPackageErrors,
+  OPENCLAW_PLUGIN_NPM_REPOSITORY_URL,
+} from "./plugin-publication-collector.ts";
+export type { PublishablePluginPackage } from "./plugin-publication-collector.ts";
 
-export type RequiredLatestDependency = {
-  packageName: string;
-  version: string;
-};
-
-export type PublishablePluginPackage = {
-  extensionId: string;
-  packageDir: string;
-  packageName: string;
-  version: string;
-  channel: "stable" | "alpha" | "beta";
-  publishTag: "latest" | "alpha" | "beta" | "extended-stable";
-  installNpmSpec?: string;
-  requiredLatestDependencies?: RequiredLatestDependency[];
-};
-
-export type PluginReleasePlanItem = PublishablePluginPackage & {
+type PluginReleasePlanItem = PublishablePluginPackage & {
   alreadyPublished: boolean;
 };
 
-export type PluginReleasePlan = {
+type PluginReleasePlan = {
   all: PluginReleasePlanItem[];
+  warnings: string[];
   candidates: PluginReleasePlanItem[];
   skippedPublished: PluginReleasePlanItem[];
 };
@@ -74,6 +40,11 @@ export type PluginReleaseSelectionMode = "selected" | "all-publishable";
 export type GitRangeSelection = {
   baseRef: string;
   headRef: string;
+};
+
+type PluginNpmGitRangeSelection = {
+  authorityChanged: boolean;
+  changedExtensionIds: string[];
 };
 
 type ParsedPluginReleaseArgs = {
@@ -98,67 +69,7 @@ function parsePluginNpmDistTagOverride(value: string | undefined): "extended-sta
   throw new Error(`Unknown npm dist-tag override: ${value}. Expected "extended-stable".`);
 }
 
-type PublishablePluginPackageCandidate<TPackageJson extends PluginPackageJson = PluginPackageJson> =
-  {
-    extensionId: string;
-    packageDir: string;
-    packageJson: TPackageJson;
-    readmeText?: string;
-  };
-
-export const OPENCLAW_PLUGIN_NPM_REPOSITORY_URL = "https://github.com/openclaw/openclaw";
-
-export function collectRequiredLatestDependencies(packageJson: PluginPackageJson): {
-  dependencies: RequiredLatestDependency[];
-  errors: string[];
-} {
-  const configured = packageJson.openclaw?.release?.requireLatestDependencies;
-  if (configured === undefined) {
-    return { dependencies: [], errors: [] };
-  }
-  if (!Array.isArray(configured)) {
-    return {
-      dependencies: [],
-      errors: ["openclaw.release.requireLatestDependencies must be an array of package names."],
-    };
-  }
-
-  const runtimeDependencies = {
-    ...packageJson.dependencies,
-    ...packageJson.optionalDependencies,
-  };
-  const dependencies: RequiredLatestDependency[] = [];
-  const errors: string[] = [];
-  const seen = new Set<string>();
-
-  for (const value of configured) {
-    if (typeof value !== "string" || !value.trim()) {
-      errors.push(
-        "openclaw.release.requireLatestDependencies must contain only non-empty package names.",
-      );
-      continue;
-    }
-    const packageName = value.trim();
-    if (seen.has(packageName)) {
-      errors.push(
-        `openclaw.release.requireLatestDependencies must not contain duplicate package names; found "${packageName}".`,
-      );
-      continue;
-    }
-    seen.add(packageName);
-
-    const version = runtimeDependencies[packageName];
-    if (typeof version !== "string" || !version.trim()) {
-      errors.push(
-        `openclaw.release.requireLatestDependencies must reference package.json dependencies or optionalDependencies; "${packageName}" is not a runtime dependency.`,
-      );
-      continue;
-    }
-    dependencies.push({ packageName, version: version.trim() });
-  }
-
-  return { dependencies, errors };
-}
+const PLUGIN_NPM_VIEW_TIMEOUT_MS = 60_000;
 
 function readPluginPackageJson(path: string): unknown {
   return JSON.parse(readFileSync(path, "utf8"));
@@ -255,7 +166,7 @@ export function parsePluginReleaseArgs(argv: string[]): ParsedPluginReleaseArgs 
   let headRef: string | undefined;
 
   for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
+    const arg = expectDefined(argv[index], `plugin release argument at index ${index}`);
     if (arg === "--") {
       continue;
     }
@@ -308,7 +219,7 @@ export function parsePluginNpmReleaseArgs(argv: string[]): ParsedPluginNpmReleas
   const baseArgs: string[] = [];
   let npmDistTag: "extended-stable" | undefined;
   for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
+    const arg = expectDefined(argv[index], `plugin npm release argument at index ${index}`);
     if (arg !== "--npm-dist-tag") {
       baseArgs.push(arg);
       continue;
@@ -411,80 +322,24 @@ export function collectPublishablePluginPackages(
   rootDir = resolve("."),
   filters: PublishablePluginPackageFilters = {},
 ): PublishablePluginPackage[] {
-  const publishable: PublishablePluginPackage[] = [];
-  const validationErrors: string[] = [];
-  const selectedExtensionIds = new Set(filters.extensionIds ?? []);
-  const selectedPackageNames = new Set(filters.packageNames ?? []);
-  const hasSelectedExtensionIds = Array.isArray(filters.extensionIds);
-  const hasSelectedPackageNames = Array.isArray(filters.packageNames);
-
-  for (const candidate of collectExtensionPackageJsonCandidates(rootDir)) {
-    const { extensionId, packageDir, packageJson } = candidate;
-    if (hasSelectedExtensionIds && !selectedExtensionIds.has(extensionId)) {
-      continue;
-    }
-    const packageName = packageJson.name?.trim() ?? "";
-    if (hasSelectedPackageNames && !selectedPackageNames.has(packageName)) {
-      continue;
-    }
-    if (packageJson.openclaw?.release?.publishToNpm !== true) {
-      continue;
-    }
-
-    const errors = collectPublishablePluginPackageErrors(candidate);
-    if (errors.length > 0) {
-      validationErrors.push(...errors.map((error) => `${extensionId}: ${error}`));
-      continue;
-    }
-
-    const resolvedVersion = resolvePublishablePluginVersion({
-      extensionId,
-      packageJson,
-      validationErrors,
-    });
-    if (!resolvedVersion) {
-      continue;
-    }
-    const { version, parsedVersion } = resolvedVersion;
-    const requiredLatestDependencies = collectRequiredLatestDependencies(packageJson).dependencies;
-
-    publishable.push({
-      extensionId,
-      packageDir,
-      packageName,
-      version,
-      channel: parsedVersion.channel,
-      publishTag: resolveNpmPublishPlan(version, undefined, filters.npmDistTag).publishTag,
-      installNpmSpec: normalizeOptionalString(packageJson.openclaw?.install?.npmSpec),
-      ...(requiredLatestDependencies.length > 0 ? { requiredLatestDependencies } : {}),
-    });
-  }
-
-  if (filters.npmDistTag === "extended-stable") {
-    const rootPackage = readPluginPackageJson(join(rootDir, "package.json")) as PluginPackageJson;
-    const rootVersion = rootPackage.version?.trim() ?? "";
-    for (const plugin of publishable) {
-      if (plugin.version !== rootVersion) {
-        validationErrors.push(
-          `${plugin.extensionId}: package version ${plugin.version} must match root package version ${rootVersion || "<missing>"} for extended-stable publication.`,
-        );
-      }
-    }
-  }
-
-  if (validationErrors.length > 0) {
-    throw new Error(
-      `Publishable plugin metadata validation failed:\n${validationErrors.map((error) => `- ${error}`).join("\n")}`,
-    );
-  }
-
-  return publishable.toSorted((left, right) => left.packageName.localeCompare(right.packageName));
+  const rootVersion =
+    filters.npmDistTag === "extended-stable"
+      ? ((
+          readPluginPackageJson(join(rootDir, "package.json")) as PluginPackageJson
+        ).version?.trim() ?? "")
+      : undefined;
+  return collectPublishablePluginPackagesFromCandidates(
+    collectExtensionPackageJsonCandidates(rootDir),
+    "npm",
+    { ...filters, rootVersion },
+  );
 }
 
 export function resolveSelectedPublishablePluginPackages(params: {
   plugins: PublishablePluginPackage[];
   selection: string[];
 }): PublishablePluginPackage[] {
+  assertUniquePublishablePluginPackageSources(params.plugins, "Plugin selection");
   if (params.selection.length === 0) {
     return params.plugins;
   }
@@ -586,17 +441,19 @@ export function collectChangedPathsFromGitRange(params: {
     .map((path) => normalizeGitDiffPath(path));
 }
 
-export function collectChangedExtensionIdsFromGitRange(params: {
+export function collectPluginNpmGitRangeSelection(params: {
   rootDir?: string;
   gitRange: GitRangeSelection;
-}): string[] {
-  return collectChangedExtensionIdsFromPaths(
-    collectChangedPathsFromGitRange({
-      rootDir: params.rootDir,
-      gitRange: params.gitRange,
-      pathspecs: ["extensions"],
-    }),
-  );
+}): PluginNpmGitRangeSelection {
+  const changedPaths = collectChangedPathsFromGitRange({
+    rootDir: params.rootDir,
+    gitRange: params.gitRange,
+    pathspecs: ["extensions", ...PLUGIN_NPM_RELEASE_AUTHORITY_PATHS],
+  });
+  return {
+    authorityChanged: hasPluginNpmReleaseAuthorityChanges(changedPaths),
+    changedExtensionIds: collectChangedExtensionIdsFromPaths(changedPaths),
+  };
 }
 
 export function resolveChangedPublishablePluginPackages(params: {
@@ -638,16 +495,34 @@ export function assertPluginReleaseVersionFloors(
 
 export type NpmLatestVersionResolver = (packageName: string) => string;
 
+function isNpmViewTimeoutError(error: unknown): error is Error & { code: "ETIMEDOUT" } {
+  return error instanceof Error && "code" in error && error.code === "ETIMEDOUT";
+}
+
 function runNpmView(args: string[]): string {
   const tempDir = mkdtempSync(join(tmpdir(), "openclaw-plugin-npm-view-"));
   const userconfigPath = join(tempDir, "npmrc");
   writeFileSync(userconfigPath, "");
 
   try {
-    return execFileSync("npm", ["view", ...args, "--userconfig", userconfigPath], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    }).trim();
+    try {
+      return execFileSync("npm", ["view", ...args, "--userconfig", userconfigPath], {
+        encoding: "utf8",
+        killSignal: "SIGKILL",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: PLUGIN_NPM_VIEW_TIMEOUT_MS,
+      }).trim();
+    } catch (error) {
+      if (isNpmViewTimeoutError(error)) {
+        throw Object.assign(
+          new Error(`npm view timed out after ${PLUGIN_NPM_VIEW_TIMEOUT_MS}ms.`, {
+            cause: error,
+          }),
+          { code: "ETIMEDOUT" as const },
+        );
+      }
+      throw error;
+    }
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }
@@ -662,14 +537,13 @@ function resolveNpmLatestVersion(packageName: string): string {
   return parsed.trim();
 }
 
-export function collectPluginReleaseDependencyFreshnessErrors(
+function collectPluginReleaseDependencyFreshnessMessages(
   plugins: readonly PublishablePluginPackage[],
-  resolveLatestVersion: NpmLatestVersionResolver = resolveNpmLatestVersion,
+  resolveLatestVersion: NpmLatestVersionResolver,
+  policy: "advisory" | "strict",
 ): string[] {
-  // Only plugin-owned opt-ins use this strict gate. It prevents release branches
-  // from silently carrying old executable pins while leaving normal dependencies alone.
   const latestVersions = new Map<string, string>();
-  const errors: string[] = [];
+  const messages: string[] = [];
 
   for (const plugin of plugins) {
     for (const dependency of plugin.requiredLatestDependencies ?? []) {
@@ -679,21 +553,41 @@ export function collectPluginReleaseDependencyFreshnessErrors(
           latestVersion = resolveLatestVersion(dependency.packageName);
           latestVersions.set(dependency.packageName, latestVersion);
         } catch (error) {
-          errors.push(
-            `${plugin.packageName}@${plugin.version}: could not resolve npm latest for ${dependency.packageName}: ${error instanceof Error ? error.message : String(error)}`,
+          messages.push(
+            policy === "advisory"
+              ? `${plugin.packageName}@${plugin.version}: could not resolve npm latest for ${dependency.packageName} (pinned "${dependency.version}"); freshness is advisory: ${error instanceof Error ? error.message : String(error)}`
+              : `${plugin.packageName}@${plugin.version}: could not resolve npm latest for ${dependency.packageName}: ${error instanceof Error ? error.message : String(error)}`,
           );
           continue;
         }
       }
       if (dependency.version !== latestVersion) {
-        errors.push(
-          `${plugin.packageName}@${plugin.version}: ${dependency.packageName} must match npm latest for release; found "${dependency.version}", latest is "${latestVersion}".`,
+        messages.push(
+          policy === "advisory"
+            ? `${plugin.packageName}@${plugin.version}: ${dependency.packageName} pinned "${dependency.version}", npm latest is "${latestVersion}". Freshness is advisory; retain the release-validated pin.`
+            : `${plugin.packageName}@${plugin.version}: ${dependency.packageName} must match npm latest for release; found "${dependency.version}", latest is "${latestVersion}".`,
         );
       }
     }
   }
 
-  return errors;
+  return messages;
+}
+
+export function collectPluginReleaseDependencyFreshnessWarnings(
+  plugins: readonly PublishablePluginPackage[],
+  resolveLatestVersion: NpmLatestVersionResolver = resolveNpmLatestVersion,
+): string[] {
+  // Release validation owns pin compatibility. A moving npm dist-tag must not
+  // invalidate a frozen, tested candidate, including when the lookup is unavailable.
+  return collectPluginReleaseDependencyFreshnessMessages(plugins, resolveLatestVersion, "advisory");
+}
+
+function collectPluginReleaseDependencyFreshnessErrors(
+  plugins: readonly PublishablePluginPackage[],
+  resolveLatestVersion: NpmLatestVersionResolver = resolveNpmLatestVersion,
+): string[] {
+  return collectPluginReleaseDependencyFreshnessMessages(plugins, resolveLatestVersion, "strict");
 }
 
 export function assertPluginReleaseDependencyFreshness(
@@ -712,11 +606,26 @@ export function assertPluginReleaseDependencyFreshness(
   );
 }
 
+export function warnPluginReleaseDependencyFreshness(
+  plugins: readonly PublishablePluginPackage[],
+  label: string,
+  resolveLatestVersion: NpmLatestVersionResolver = resolveNpmLatestVersion,
+): string[] {
+  const warnings = collectPluginReleaseDependencyFreshnessWarnings(plugins, resolveLatestVersion);
+  for (const warning of warnings) {
+    console.warn(`${label}: warning: ${warning}`);
+  }
+  return warnings;
+}
+
 function isPluginVersionPublished(packageName: string, version: string): boolean {
   try {
     runNpmView([`${packageName}@${version}`, "version"]);
     return true;
-  } catch {
+  } catch (error) {
+    if (isNpmViewTimeoutError(error)) {
+      throw error;
+    }
     return false;
   }
 }
@@ -728,17 +637,19 @@ export function collectPluginReleasePlan(params?: {
   gitRange?: GitRangeSelection;
   npmDistTag?: "extended-stable";
 }): PluginReleasePlan {
-  const changedExtensionIds = params?.gitRange
-    ? collectChangedExtensionIdsFromGitRange({
+  const gitRangeSelection = params?.gitRange
+    ? collectPluginNpmGitRangeSelection({
         rootDir: params.rootDir,
         gitRange: params.gitRange,
       })
-    : [];
+    : undefined;
   const allPublishable = collectPublishablePluginPackages(params?.rootDir, {
     extensionIds:
-      params?.selectionMode === "all-publishable" || !params?.gitRange
+      params?.selectionMode === "all-publishable" ||
+      !gitRangeSelection ||
+      gitRangeSelection.authorityChanged
         ? undefined
-        : changedExtensionIds,
+        : gitRangeSelection.changedExtensionIds,
     packageNames: params?.selection && params.selection.length > 0 ? params.selection : undefined,
     npmDistTag: params?.npmDistTag,
   });
@@ -750,11 +661,13 @@ export function collectPluginReleasePlan(params?: {
             plugins: allPublishable,
             selection: params.selection,
           })
-        : params?.gitRange
-          ? resolveChangedPublishablePluginPackages({
-              plugins: allPublishable,
-              changedExtensionIds,
-            })
+        : gitRangeSelection
+          ? gitRangeSelection.authorityChanged
+            ? allPublishable
+            : resolveChangedPublishablePluginPackages({
+                plugins: allPublishable,
+                changedExtensionIds: gitRangeSelection.changedExtensionIds,
+              })
           : allPublishable;
 
   const explicitPublishSelection =
@@ -762,7 +675,10 @@ export function collectPluginReleasePlan(params?: {
   if (explicitPublishSelection) {
     assertPluginReleaseVersionFloors(selectedPublishable, "Plugin NPM release plan");
   }
-  assertPluginReleaseDependencyFreshness(selectedPublishable, "Plugin NPM release plan");
+  const warnings = warnPluginReleaseDependencyFreshness(
+    selectedPublishable,
+    "Plugin NPM release plan",
+  );
 
   const all = selectedPublishable.map((plugin) =>
     Object.assign({}, plugin, {
@@ -772,6 +688,7 @@ export function collectPluginReleasePlan(params?: {
 
   return {
     all,
+    warnings,
     candidates: all.filter((plugin) => !plugin.alreadyPublished),
     skippedPublished: all.filter((plugin) => plugin.alreadyPublished),
   };

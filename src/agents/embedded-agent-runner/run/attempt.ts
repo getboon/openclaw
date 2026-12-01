@@ -1,31 +1,4 @@
-/**
- * Orchestrates one embedded-agent attempt from prompt setup through stream result.
- */
-import fs from "node:fs/promises";
-import os from "node:os";
-import { ensureSystemPromptCacheBoundary } from "@openclaw/ai/internal/shared";
-import { MAX_IMAGE_BYTES } from "@openclaw/media-core/constants";
-import { normalizeProviderId } from "@openclaw/model-catalog-core/provider-id";
-import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
-import { isAcpRuntimeSpawnAvailable } from "../../../acp/runtime/availability.js";
-import { buildHierarchyReinforcementMessage } from "../../../auto-reply/handoff-summarizer.js";
-import { filterHeartbeatTranscriptArtifacts } from "../../../auto-reply/heartbeat-filter.js";
-import { isSilentReplyText, SILENT_REPLY_TOKEN } from "../../../auto-reply/tokens.js";
-import { getRuntimeConfig } from "../../../config/config.js";
-import { resolveStorePath } from "../../../config/sessions/paths.js";
-import {
-  listSessionEntries,
-  loadSessionEntry,
-  updateSessionEntry,
-} from "../../../config/sessions/session-accessor.js";
-import { resolveQuotaSuspensionEntryMaintenance } from "../../../config/sessions/store-maintenance.js";
-import {
-  bindOwnedSessionTranscriptWrites,
-  type OwnedSessionTranscriptCacheSnapshot,
-  type OwnedSessionTranscriptWriteOptions,
-  withOwnedSessionTranscriptWrites,
-} from "../../../config/sessions/transcript-write-context.js";
-import type { SessionEntry } from "../../../config/sessions/types.js";
+/** Orchestrates one embedded-agent attempt from prompt setup through stream result. */
 import {
   assertContextEngineHostSupport,
   OPENCLAW_EMBEDDED_CONTEXT_ENGINE_HOST,
@@ -56,18 +29,12 @@ import { resolveRuntimeOsLabel } from "../../../infra/os-summary.js";
 import { createCodexNativeWebSearchWrapper } from "../../../llm/providers/stream-wrappers/openai.js";
 import type { AssistantMessage } from "../../../llm/types.js";
 import { listRegisteredPluginAgentPromptGuidance } from "../../../plugins/command-registry-state.js";
-import { getCurrentPluginMetadataSnapshot } from "../../../plugins/current-plugin-metadata-snapshot.js";
 import {
   buildAgentHookContextChannelFields,
   buildAgentHookContextIdentityFields,
 } from "../../../plugins/hook-agent-context.js";
 import { resolveBlockMessage } from "../../../plugins/hook-decision-types.js";
 import { getGlobalHookRunner } from "../../../plugins/hook-runner-global.js";
-import type { PluginMetadataSnapshot } from "../../../plugins/plugin-metadata-snapshot.types.js";
-import {
-  resolveProviderRuntimePluginHandle,
-  type ProviderRuntimePluginHandle,
-} from "../../../plugins/provider-hook-runtime.js";
 import {
   extractModelCompat,
   resolveToolCallArgumentsEncoding,
@@ -101,16 +68,20 @@ import {
   createTrajectoryRuntimeRecorder,
   toTrajectoryToolDefinitions,
 } from "../../../trajectory/runtime.js";
-import { resolveUserPath } from "../../../utils.js";
 import { normalizeMessageChannel } from "../../../utils/message-channel.js";
 import { isReasoningTagProvider } from "../../../utils/provider-utils.js";
 import { createBundleLspToolRuntime } from "../../agent-bundle-lsp-runtime.js";
+import { materializeBundleMcpToolsForRun } from "../../agent-bundle-mcp-tools.js";
+import { AgentRunTerminalOutcomeError } from "../../agent-run-terminal-error.js";
 import {
-  getOrCreateSessionMcpRuntime,
-  materializeBundleMcpToolsForRun,
-} from "../../agent-bundle-mcp-tools.js";
-import { createPreparedEmbeddedAgentSettingsManager } from "../../agent-project-settings.js";
-import { resolveAgentDir, resolveSessionAgentIds } from "../../agent-scope.js";
+  buildAgentRunTerminalOutcomeFromAttempt,
+  mergeAgentRunAttemptTerminal,
+  projectAgentRunAttemptTerminal,
+  type AgentRunAttemptTerminal,
+} from "../../agent-run-terminal-outcome.js";
+import { resolveAgentDir } from "../../agent-scope.js";
+import type { guardSessionManager } from "../../session-tool-result-guard-wrapper.js";
+import type { AgentSession } from "../../sessions/index.js";
 import {
   applyAgentAutoCompactionGuard,
   applyAgentCompactionSettingsFromConfig,
@@ -176,7 +147,6 @@ import { resolveOpenClawReferencePaths } from "../../docs-path.js";
 import {
   isCloudCodeAssistFormatError,
   resolveBootstrapMaxChars,
-  resolveBootstrapPromptTruncationWarningMode,
   resolveBootstrapTotalMaxChars,
 } from "../../embedded-agent-helpers.js";
 import { countActiveToolExecutions } from "../../embedded-agent-subscribe.handlers.tools.js";
@@ -212,7 +182,6 @@ import {
   normalizeAgentRuntimeTools,
 } from "../../runtime-plan/tools.js";
 import type { AgentMessage } from "../../runtime/index.js";
-import { resolveSandboxContext } from "../../sandbox.js";
 import { resolveSandboxRuntimeStatus } from "../../sandbox/runtime-status.js";
 import {
   invalidateSessionFileRepairCache,
@@ -252,17 +221,8 @@ import {
   applyToolSearchCatalog,
   buildToolSchemaDirectoryPrompt,
   clearToolSearchCatalog,
-  createToolSearchCatalogRef,
-  estimateToolSchemaDirectoryToolNames,
-  projectToolSearchTargetTranscriptMessages,
-  resolveToolSearchCatalogTool,
-  resolveToolSearchConfig,
-  TOOL_CALL_RAW_TOOL_NAME,
-  TOOL_DESCRIBE_RAW_TOOL_NAME,
-  TOOL_SEARCH_RAW_TOOL_NAME,
   type ToolSearchCatalogRef,
   type ToolSearchCatalogToolExecutor,
-  type ToolSearchTargetTranscriptProjection,
 } from "../../tool-search.js";
 import {
   replaceWithEffectiveCronCreatorToolAllowlist,
@@ -301,15 +261,18 @@ import {
 import { prepareGooglePromptCacheStreamFn } from "../google-prompt-cache.js";
 import { getHistoryLimitFromSessionKey, limitHistoryTurns } from "../history.js";
 import { log } from "../logger.js";
-import { buildEmbeddedMessageActionDiscoveryInput } from "../message-action-discovery-input.js";
+import { prepareEmbeddedAttemptBootstrap } from "./attempt-bootstrap-prepare.js";
+import { prepareEmbeddedAttemptBundleTools } from "./attempt-bundle-tools.js";
+import { runEmbeddedAttemptExecutionPhase } from "./attempt-execution-phase.js";
+import type { EmbeddedAttemptExecutionState } from "./attempt-execution-types.js";
 import {
-  collectPromptCacheToolNames,
-  beginPromptCacheObservation,
-  completePromptCacheObservation,
-  type PromptCacheBreak,
-  type PromptCacheChange,
-} from "../prompt-cache-observability.js";
-import { resolveCacheRetention } from "../prompt-cache-retention.js";
+  createEmbeddedAttemptExternalAbortController,
+  type EmbeddedAttemptAbortStatePort,
+} from "./attempt-finalize.js";
+import { createEmbeddedAttemptPreparation } from "./attempt-preparation.js";
+import { createPromptBuildToolPolicy } from "./attempt-prompt-support.js";
+import { prepareEmbeddedAttemptSessionRuntime } from "./attempt-session-runtime-prepare.js";
+import { cleanupEmbeddedAttemptSessionPhase } from "./attempt-session-settle.js";
 import {
   normalizeAssistantReplayContent,
   sanitizeSessionHistory,
@@ -370,17 +333,11 @@ import {
   truncateOversizedToolResultsInSessionManager,
 } from "../tool-result-truncation.js";
 import { splitSdkTools } from "../tool-split.js";
-import { mapThinkingLevel, mapThinkingLevelForProvider } from "../utils.js";
 import { flushPendingToolResultsAfterIdle } from "../wait-for-idle-before-flush.js";
 import { abortable as abortableWithSignal } from "./abortable.js";
 import { releaseEmbeddedAttemptSessionLockForAbort } from "./attempt-abort.js";
-import { configureEmbeddedAttemptHttpRuntime } from "./attempt-http-runtime.js";
 import { createEmbeddedAgentSessionWithResourceLoader } from "./attempt-session.js";
-import {
-  createEmbeddedRunStageTracker,
-  formatEmbeddedRunStageSummary,
-  shouldWarnEmbeddedRunStageSummary,
-} from "./attempt-stage-timing.js";
+import { createEmbeddedRunStageTracker } from "./attempt-stage-timing.js";
 import { buildAttemptSystemPrompt } from "./attempt-system-prompt.js";
 import {
   applyEmbeddedAttemptToolsAllow,
@@ -400,7 +357,7 @@ import {
   waitForCompletionRequiredAsyncTasks,
   type AsyncStartedToolMeta,
   type CompletionRequiredAsyncTaskWaitResult,
-} from "./attempt.async-tasks.js";
+} from "./attempt-async-tasks.js";
 import { remapInjectedContextFilesToWorkspace } from "./attempt.bootstrap-context.js";
 import {
   assembleAttemptContextEngine,
@@ -411,35 +368,34 @@ import {
   resolvePromptCacheTouchTimestamp,
   resolveAttemptBootstrapContext,
   runAttemptContextEngineBootstrap,
-} from "./attempt.context-engine-helpers.js";
+} from "./attempt-context-engine-helpers.js";
 import {
   installModelPromptTransform,
   installRuntimeContextMessageForPrompt,
   normalizeCurrentPromptTextForLlmBoundary,
   normalizeMessagesForCurrentPromptBoundary,
   normalizeMessagesForLlmBoundary,
-} from "./attempt.llm-boundary.js";
+} from "./attempt-llm-boundary.js";
 import { wrapStreamFnWithDiagnosticModelCallEvents } from "./attempt.model-diagnostic-events.js";
 import {
   buildAfterTurnRuntimeContext,
   buildAfterTurnRuntimeContextFromUsage,
   prependSystemPromptAddition,
-  resolveAttemptFsWorkspaceOnly,
   resolveAttemptMediaTaskSystemPromptAddition,
   resolvePromptBuildHookResult,
   resolvePromptModeForSession,
   resolvePromptSubmissionSkipReason,
   shouldWarnOnOrphanedUserRepair,
   shouldInjectHeartbeatPrompt,
-} from "./attempt.prompt-helpers.js";
-import { steerActiveSessionWithOptionalDeliveryWait } from "./attempt.queue-message.js";
+} from "./attempt-prompt-helpers.js";
+import { steerActiveSessionWithOptionalDeliveryWait } from "./attempt-queue-message.js";
 import {
   resolveAttemptStreamAuthProfileId,
   resolveAttemptToolPolicyMessageProvider,
   resolveEmbeddedAttemptSessionWriteLockOptions,
   resolveUnknownToolGuardThreshold,
   shouldRunLlmOutputHooksForAttempt,
-} from "./attempt.run-decisions.js";
+} from "./attempt-run-decisions.js";
 import {
   acquireEmbeddedAttemptSessionFileOwner,
   EmbeddedAttemptSessionTakeoverError,
@@ -453,20 +409,18 @@ import {
   createYieldAbortedResponse,
   persistSessionsYieldContextMessage,
   queueSessionsYieldInterruptMessage,
-  stripSessionsYieldArtifacts,
-  waitForSessionsYieldAbortSettle,
-} from "./attempt.sessions-yield.js";
-import { wrapStreamFnHandleSensitiveStopReason } from "./attempt.stop-reason-recovery.js";
+  SESSIONS_YIELD_ABORT_REASON,
+} from "./attempt-sessions-yield.js";
 import {
   buildEmbeddedSubscriptionParams,
   cleanupEmbeddedAttemptResources,
-} from "./attempt.subscription-cleanup.js";
+} from "./attempt-subscription-cleanup.js";
 import {
   appendAttemptCacheTtlIfNeeded,
   composeSystemPromptWithHookContext,
   resolveAttemptSpawnWorkspaceDir,
   shouldPersistCompletedBootstrapTurn,
-} from "./attempt.thread-helpers.js";
+} from "./attempt-thread-helpers.js";
 import {
   shouldRepairMalformedToolCallArguments,
   wrapStreamFnDecodeXaiToolCallArguments,
@@ -484,7 +438,7 @@ import { buildEmbeddedAttemptToolRunContext } from "./attempt.tool-run-context.j
 import {
   buildToolSearchRunPlan,
   TOOL_SEARCH_CONTROL_ALLOWLIST_NAMES,
-} from "./attempt.tool-search-run-plan.js";
+} from "./attempt-tool-search-run-plan.js";
 import { resolveAttemptTranscriptPolicy } from "./attempt.transcript-policy.js";
 import {
   hasActiveCompactionRetryWork,
@@ -545,455 +499,35 @@ import {
 import { resolveEmbeddedHostOwnedToolMediaUrls } from "./tool-media-payloads.js";
 import type { EmbeddedRunAttemptParams, EmbeddedRunAttemptResult } from "./types.js";
 
-type PreflightRecoveryBudgetSnapshot = Pick<
-  MidTurnPrecheckRequest,
-  "estimatedPromptTokens" | "promptBudgetBeforeReserve" | "overflowTokens"
->;
-
-// Carries the measured prompt budget into the outer recovery loop. The synthetic
-// precheck error is only a routing signal, so compaction engines need these
-// fields to compact against the prompt OpenClaw actually rendered.
-function buildPreflightRecoveryBudgetSnapshot(snapshot: PreflightRecoveryBudgetSnapshot) {
-  return {
-    estimatedPromptTokens: snapshot.estimatedPromptTokens,
-    promptBudgetBeforeReserve: snapshot.promptBudgetBeforeReserve,
-    overflowTokens: snapshot.overflowTokens,
-  };
-}
-
-export {
-  appendAttemptCacheTtlIfNeeded,
-  composeSystemPromptWithHookContext,
-  resolveAttemptSpawnWorkspaceDir,
-} from "./attempt.thread-helpers.js";
-export {
-  buildAfterTurnRuntimeContext,
-  buildAfterTurnRuntimeContextFromUsage,
-  mergeOrphanedTrailingUserPrompt,
-  prependSystemPromptAddition,
-  resolveAttemptFsWorkspaceOnly,
-  resolveAttemptMediaTaskSystemPromptAddition,
-  resolvePromptBuildHookResult,
-  resolvePromptModeForSession,
-  shouldWarnOnOrphanedUserRepair,
-} from "./attempt.prompt-helpers.js";
-export {
-  resetEmbeddedAgentBaseStreamFnCacheForTest,
-  resolveEmbeddedAgentBaseStreamFn,
-  resolveEmbeddedAgentStreamFn,
-};
-
-const MAX_BTW_SNAPSHOT_MESSAGES = 100;
-const aggregateToolResultPressureWarnings = new Set<string>();
-
-function pluginMetadataSnapshotCoversProvider(
-  snapshot: PluginMetadataSnapshot | undefined,
-  provider: string,
-): snapshot is PluginMetadataSnapshot {
-  const normalizedProvider = normalizeProviderId(provider);
-  if (!snapshot || !normalizedProvider) {
-    return false;
-  }
-  return snapshot.manifestRegistry.plugins.some((plugin) => {
-    const ownsProvider = plugin.providers.some(
-      (providerId) => normalizeProviderId(providerId) === normalizedProvider,
-    );
-    if (ownsProvider) {
-      return true;
-    }
-    const modelCatalogProviderIds = [
-      ...Object.keys(plugin.modelCatalog?.providers ?? {}),
-      ...Object.keys(plugin.modelCatalog?.aliases ?? {}),
-    ];
-    return modelCatalogProviderIds.some(
-      (providerId) => normalizeProviderId(providerId) === normalizedProvider,
-    );
-  });
-}
-
-function summarizeMessagePayload(msg: AgentMessage): { textChars: number; imageBlocks: number } {
-  const content = (msg as { content?: unknown }).content;
-  if (typeof content === "string") {
-    return { textChars: content.length, imageBlocks: 0 };
-  }
-  if (!Array.isArray(content)) {
-    return { textChars: 0, imageBlocks: 0 };
-  }
-
-  let textChars = 0;
-  let imageBlocks = 0;
-  for (const block of content) {
-    if (!block || typeof block !== "object") {
-      continue;
-    }
-    const typedBlock = block as { type?: unknown; text?: unknown };
-    if (typedBlock.type === "image") {
-      imageBlocks++;
-      continue;
-    }
-    if (typeof typedBlock.text === "string") {
-      textChars += typedBlock.text.length;
-    }
-  }
-
-  return { textChars, imageBlocks };
-}
-
-function summarizeSessionContext(messages: AgentMessage[]): {
-  roleCounts: string;
-  totalTextChars: number;
-  totalImageBlocks: number;
-  maxMessageTextChars: number;
-} {
-  const roleCounts = new Map<string, number>();
-  let totalTextChars = 0;
-  let totalImageBlocks = 0;
-  let maxMessageTextChars = 0;
-
-  for (const msg of messages) {
-    const role = typeof msg.role === "string" ? msg.role : "unknown";
-    roleCounts.set(role, (roleCounts.get(role) ?? 0) + 1);
-
-    const payload = summarizeMessagePayload(msg);
-    totalTextChars += payload.textChars;
-    totalImageBlocks += payload.imageBlocks;
-    if (payload.textChars > maxMessageTextChars) {
-      maxMessageTextChars = payload.textChars;
-    }
-  }
-
-  return {
-    roleCounts:
-      [...roleCounts.entries()]
-        .toSorted((a, b) => a[0].localeCompare(b[0]))
-        .map(([role, count]) => `${role}:${count}`)
-        .join(",") || "none",
-    totalTextChars,
-    totalImageBlocks,
-    maxMessageTextChars,
-  };
-}
-
-function cloneHookMessages(messages: AgentMessage[]): AgentMessage[] {
-  return messages.map((message) => structuredClone(message));
-}
-
-function sessionMessagesContainIdempotencyKey(
-  messages: AgentMessage[],
-  idempotencyKey: string,
-): boolean {
-  return messages.some(
-    (message) =>
-      typeof (message as { idempotencyKey?: unknown }).idempotencyKey === "string" &&
-      (message as { idempotencyKey?: unknown }).idempotencyKey === idempotencyKey,
-  );
-}
-
-function flushSessionManagerFile(sessionManager: ReturnType<typeof guardSessionManager>): void {
-  (sessionManager as unknown as { rewriteFile?: () => void }).rewriteFile?.();
-}
-
-function repairAttemptToolUseResultPairing(
-  messages: AgentMessage[],
-  isOpenAIResponsesApi: boolean,
-): AgentMessage[] {
-  return sanitizeToolUseResultPairing(messages, {
-    erroredAssistantResultPolicy: "drop",
-    ...(isOpenAIResponsesApi ? { missingToolResultText: "aborted" } : {}),
-  });
-}
-
-function shouldPreservePromptErrorAfterCleanupError(params: {
-  promptError: unknown;
-  cleanupError: unknown;
-}): boolean {
-  return (
-    Boolean(params.promptError) &&
-    params.cleanupError instanceof EmbeddedAttemptSessionTakeoverError
-  );
-}
-
-class EmbeddedAttemptPromptErrorWithCleanupTakeoverError extends Error {
-  readonly promptError: unknown;
-  readonly cleanupError: EmbeddedAttemptSessionTakeoverError;
-
-  constructor(params: { promptError: unknown; cleanupError: EmbeddedAttemptSessionTakeoverError }) {
-    super(formatErrorMessage(params.promptError), { cause: params.cleanupError });
-    this.name = "EmbeddedAttemptSessionTakeoverError";
-    this.promptError = params.promptError;
-    this.cleanupError = params.cleanupError;
-  }
-}
-
-function hasVisiblePendingToolMediaReply(
-  reply: { mediaUrls?: string[]; audioAsVoice?: boolean } | null | undefined,
-): boolean {
-  return Boolean(
-    reply &&
-    ((reply.mediaUrls ?? []).some((url) => url.trim().length > 0) || reply.audioAsVoice === true),
-  );
-}
-
-function isMidTurnPrecheckAssistantError(message: AgentMessage | undefined): boolean {
-  if (!message || message.role !== "assistant") {
-    return false;
-  }
-  const record = message as unknown as { stopReason?: unknown; errorMessage?: unknown };
-  return record.stopReason === "error" && record.errorMessage === MID_TURN_PRECHECK_ERROR_MESSAGE;
-}
-
-function removeTrailingMidTurnPrecheckAssistantError(params: {
-  activeSession: { agent: { state: { messages: AgentMessage[] } } };
-  sessionManager: ReturnType<typeof guardSessionManager>;
-}): void {
-  const messages = params.activeSession.agent.state.messages;
-  const removedActiveError = isMidTurnPrecheckAssistantError(messages.at(-1));
-  if (removedActiveError) {
-    params.activeSession.agent.state.messages = messages.slice(0, -1);
-  }
-
-  const removedPersistedError =
-    params.sessionManager.removeTrailingEntries(
-      (entry) => entry.type === "message" && isMidTurnPrecheckAssistantError(entry.message),
-      {
-        preserveTrailing: (entry) =>
-          entry.type === "custom" ||
-          entry.type === "label" ||
-          entry.type === "session_info" ||
-          (entry.type === "message" && isTranscriptOnlyOpenClawAssistantMessage(entry.message)),
-      },
-    ) > 0;
-  if (removedActiveError && !removedPersistedError) {
-    log.warn(
-      "[context-overflow-midturn-precheck] removed synthetic assistant error from active session but could not locate matching persisted SessionManager entry",
-    );
-  }
-}
-
-function normalizeCompactionRecoveryTranscriptTail(params: {
-  activeSession: { agent: { state: { messages: AgentMessage[] } } };
-  sessionManager: ReturnType<typeof guardSessionManager>;
-}): number {
-  const messages = params.activeSession.agent.state.messages;
-  const continuableMessages = trimToContinuableTail(messages) ?? [];
-
-  // This is the single recovery owner for compaction exits that hand control
-  // back to a continuation. AgentCore rejects assistant tails before providers run.
-  const removedEntries = params.sessionManager.removeTrailingEntries(
-    (entry) => entry.type === "message" && !canContinueFromMessage(entry.message),
-    {
-      preserveTrailing: (entry) =>
-        entry.type === "custom" ||
-        entry.type === "label" ||
-        entry.type === "session_info" ||
-        (entry.type === "message" && isTranscriptOnlyOpenClawAssistantMessage(entry.message)),
-    },
-  );
-  params.activeSession.agent.state.messages =
-    removedEntries > 0
-      ? params.sessionManager.buildSessionContext().messages
-      : continuableMessages.length === messages.length
-        ? messages
-        : continuableMessages;
-  return removedEntries;
-}
-
-function collectAttemptExplicitToolAllowlistSources(params: {
-  // The attempt's single resolved profile: keeps these allowlist *sources*
-  // in lockstep with the policy that actually constructed and filtered the
-  // run's tools, instead of re-resolving with divergent session inputs.
-  capabilityProfile: ResolvedConversationCapabilityProfile;
-  toolsAllow?: string[];
-}) {
-  const {
-    agentId,
-    globalPolicy,
-    globalProviderPolicy,
-    agentPolicy,
-    agentProviderPolicy,
-    groupPolicy,
-    sandboxPolicy,
-    subagentPolicy,
-    inheritedToolPolicy,
-  } = params.capabilityProfile.policy;
-  return collectExplicitToolAllowlistSources([
-    { label: "tools.allow", allow: globalPolicy?.allow },
-    { label: "tools.byProvider.allow", allow: globalProviderPolicy?.allow },
-    {
-      label: agentId ? `agents.${agentId}.tools.allow` : "agent tools.allow",
-      allow: agentPolicy?.allow,
-    },
-    {
-      label: agentId ? `agents.${agentId}.tools.byProvider.allow` : "agent tools.byProvider.allow",
-      allow: agentProviderPolicy?.allow,
-    },
-    { label: "group tools.allow", allow: groupPolicy?.allow },
-    { label: "sandbox tools.allow", allow: sandboxPolicy?.allow },
-    { label: "subagent tools.allow", allow: subagentPolicy?.allow },
-    { label: "inherited tools.allow", allow: inheritedToolPolicy?.allow },
-    { label: "runtime toolsAllow", allow: params.toolsAllow, enforceWhenToolsDisabled: true },
-  ]);
-}
-
-// Applies quota-resume TTL maintenance to only the active attempt session.
-async function loadAttemptSessionEntryAfterQuotaMaintenance(params: {
-  storePath: string;
-  sessionKey: string;
-}): Promise<SessionEntry | undefined> {
-  const entry = loadSessionEntry({
-    storePath: params.storePath,
-    sessionKey: params.sessionKey,
-  });
-  if (!entry?.quotaSuspension) {
-    return entry;
-  }
-  const now = Date.now();
-  const maintenance = resolveQuotaSuspensionEntryMaintenance({ entry, now });
-  if (!maintenance.patch) {
-    return entry;
-  }
-  const updated = await updateSessionEntry(
-    {
-      storePath: params.storePath,
-      sessionKey: params.sessionKey,
-    },
-    (currentEntry) =>
-      resolveQuotaSuspensionEntryMaintenance({
-        entry: currentEntry,
-        now,
-      }).patch,
-    {
-      skipMaintenance: true,
-      takeCacheOwnership: true,
-    },
-  );
-  return updated ?? entry;
-}
-
 export async function runEmbeddedAttempt(
   params: EmbeddedRunAttemptParams,
 ): Promise<EmbeddedRunAttemptResult> {
-  const resolvedWorkspace = resolveUserPath(params.workspaceDir);
   const runAbortController = new AbortController();
-  // Ultra is a logical orchestration mode, not a provider effort. Preserve it for
-  // prompt/status surfaces, then lower only at agent-core and provider boundaries.
-  const agentCoreThinkingLevel = mapThinkingLevel(params.thinkLevel);
-  const providerThinkingLevel = mapThinkingLevelForProvider(params.thinkLevel);
-  const proactiveSubagentOrchestration = params.thinkLevel === "ultra";
-  configureEmbeddedAttemptHttpRuntime({ timeoutMs: params.timeoutMs });
-
-  log.debug(
-    `embedded run start: runId=${params.runId} sessionId=${params.sessionId} provider=${params.provider} model=${params.modelId} thinking=${params.thinkLevel} messageChannel=${params.messageChannel ?? params.messageProvider ?? "unknown"}`,
-  );
-  const prepStages = createEmbeddedRunStageTracker();
-  const emitPrepStageSummary = (phase: string) => {
-    const summary = prepStages.snapshot();
-    const shouldWarn = shouldWarnEmbeddedRunStageSummary(summary);
-    if (!shouldWarn && !log.isEnabled("trace")) {
-      return;
-    }
-    const message = formatEmbeddedRunStageSummary(
-      `[trace:embedded-run] prep stages: runId=${params.runId} sessionId=${params.sessionId} phase=${phase}`,
-      summary,
-    );
-    if (shouldWarn) {
-      log.warn(message);
-    } else {
-      log.trace(message);
-    }
-  };
-  const emitCorePluginToolStageSummary = (
-    phase: string,
-    summary: ReturnType<typeof prepStages.snapshot>,
-  ) => {
-    if (summary.stages.length === 0) {
-      return;
-    }
-    const shouldWarn = shouldWarnEmbeddedRunStageSummary(summary, {
-      totalThresholdMs: 5_000,
-      stageThresholdMs: 2_000,
-    });
-    if (!shouldWarn && !log.isEnabled("trace")) {
-      return;
-    }
-    const message = formatEmbeddedRunStageSummary(
-      `[trace:embedded-run] core-plugin-tool stages: runId=${params.runId} sessionId=${params.sessionId} phase=${phase}`,
-      summary,
-    );
-    if (shouldWarn) {
-      log.warn(message);
-    } else {
-      log.trace(message);
-    }
-  };
-
-  await fs.mkdir(resolvedWorkspace, { recursive: true });
-
-  const sandboxSessionKey =
-    params.sandboxSessionKey?.trim() || params.sessionKey?.trim() || params.sessionId;
-  const sandbox = await resolveSandboxContext({
-    config: params.config,
-    sessionKey: sandboxSessionKey,
-    workspaceDir: resolvedWorkspace,
-  });
-  const effectiveWorkspace = sandbox?.enabled
-    ? sandbox.workspaceAccess === "rw"
-      ? resolvedWorkspace
-      : sandbox.workspaceDir
-    : resolvedWorkspace;
-  const requestedCwd = params.cwd ? resolveUserPath(params.cwd) : undefined;
-  if (sandbox?.enabled && requestedCwd && requestedCwd !== resolvedWorkspace) {
-    throw new Error(
-      "cwd override is not supported for sandboxed embedded agent runs; omit cwd or use the agent workspace as cwd",
-    );
-  }
-  const effectiveCwd = sandbox?.enabled ? effectiveWorkspace : (requestedCwd ?? effectiveWorkspace);
-  await fs.mkdir(effectiveWorkspace, { recursive: true });
-  let currentPluginMetadataSnapshotResolved = false;
-  let currentPluginMetadataSnapshot: PluginMetadataSnapshot | undefined;
-  const getCurrentAttemptPluginMetadataSnapshot = () => {
-    if (!currentPluginMetadataSnapshotResolved) {
-      currentPluginMetadataSnapshot = getCurrentPluginMetadataSnapshot({
-        allowScopedSnapshot: true,
-        config: params.config,
-        env: process.env,
-        workspaceDir: effectiveWorkspace,
-      });
-      currentPluginMetadataSnapshotResolved = true;
-    }
-    return currentPluginMetadataSnapshot;
-  };
-  let providerRuntimeHandle: ProviderRuntimePluginHandle | undefined;
-  const getProviderRuntimeHandle = () => {
-    if (providerRuntimeHandle?.plugin) {
-      return providerRuntimeHandle;
-    }
-    const pluginMetadataSnapshot = getCurrentAttemptPluginMetadataSnapshot();
-    const resolvedHandle = resolveProviderRuntimePluginHandle({
-      provider: params.provider,
-      modelId: params.modelId,
-      config: params.config,
-      workspaceDir: effectiveWorkspace,
-      env: process.env,
-      ...(pluginMetadataSnapshotCoversProvider(pluginMetadataSnapshot, params.provider)
-        ? { pluginMetadataSnapshot }
-        : {}),
-    });
-    if (resolvedHandle.plugin) {
-      providerRuntimeHandle = resolvedHandle;
-    }
-    return resolvedHandle;
-  };
-  const { sessionAgentId } = resolveSessionAgentIds({
-    sessionKey: params.sessionKey,
-    config: params.config,
-    agentId: params.agentId,
-  });
-  const effectiveFsWorkspaceOnly = resolveAttemptFsWorkspaceOnly({
-    config: params.config,
+  const {
+    agentCoreThinkingLevel,
+    effectiveCwd,
+    effectiveFsWorkspaceOnly,
+    effectiveWorkspace,
+    emitCorePluginToolStageSummary,
+    emitPrepStageSummary,
+    getCurrentAttemptPluginMetadataSnapshot,
+    getProviderRuntimeHandle,
+    prepStages,
+    proactiveSubagentOrchestration,
+    providerThinkingLevel,
+    resolvedWorkspace,
+    sandbox,
+    sandboxSessionKey,
+    sessionPermissionRoot,
+    sessionPermissionPolicy,
     sessionAgentId,
-  });
-  prepStages.mark("workspace-sandbox");
+  } = await measureEmbeddedAgentPreparation(
+    "attempt.setup",
+    () => prepareEmbeddedAttemptSetup(params),
+    {
+      config: params.config,
+    },
+  );
 
   let restoreSkillEnv: (() => void) | undefined;
   let aborted = Boolean(params.abortSignal?.aborted);
@@ -1028,27 +562,7 @@ export async function runEmbeddedAttempt(
   let bundleLspRuntime: Awaited<ReturnType<typeof createBundleLspToolRuntime>> | undefined;
   let toolSearchCatalogRef: ToolSearchCatalogRef | undefined;
   let toolSearchCatalogApplied = false;
-  const sessionCleanupOwnsEmbeddedResources = false;
-  let abortActiveSessionForExternalSignal: (() => Promise<void>) | undefined;
-  let abortRunForExternalSignal: ((isTimeout?: boolean, reason?: unknown) => void) | undefined;
-  let isCompactionPendingForExternalSignal: (() => boolean) | undefined;
-  let isCompactionInFlightForExternalSignal: (() => boolean) | undefined;
-  let removeExternalAbortSignalListener: (() => void) | undefined;
-  const createAttemptAbortError = (signal: AbortSignal): Error => {
-    if (signal.reason instanceof Error) {
-      return signal.reason;
-    }
-    const err = new Error("request aborted", { cause: signal.reason });
-    err.name = "AbortError";
-    return err;
-  };
-  const getAbortReason = (signal: AbortSignal): unknown =>
-    "reason" in signal ? (signal as { reason?: unknown }).reason : undefined;
-  const makeTimeoutAbortReason = (): Error => {
-    const err = new Error("request timed out");
-    err.name = "TimeoutError";
-    return err;
-  };
+  let runCleanups: Array<(reason: string) => Promise<void>> = [];
   const cleanupEmbeddedPrepResourcesAfterEarlyExit = async () => {
     if (toolSearchCatalogApplied) {
       clearToolSearchCatalog({
@@ -1075,65 +589,36 @@ export async function runEmbeddedAttempt(
       bundleLspRuntime = undefined;
     }
   };
-  const onExternalAbortSignal = () => {
-    const signal = params.abortSignal;
-    if (!signal) {
-      return;
-    }
-    externalAbort = true;
-    const reason = getAbortReason(signal);
-    const timeout = reason ? isSignalTimeoutReason(reason) : false;
-    if (
-      shouldFlagCompactionTimeout({
-        isTimeout: timeout,
-        isCompactionPendingOrRetrying: isCompactionPendingForExternalSignal?.() ?? false,
-        isCompactionInFlight: isCompactionInFlightForExternalSignal?.() ?? false,
-      })
-    ) {
-      timedOutDuringCompaction = true;
-    }
-    if (abortRunForExternalSignal) {
-      abortRunForExternalSignal(timeout, reason);
-      return;
-    }
-    aborted = true;
-    if (timeout) {
-      timedOut = true;
-      if (!timedOutDuringCompaction && countActiveToolExecutions(params.runId) > 0) {
-        timedOutDuringToolExecution = true;
-      }
-    }
-    promptError = createAttemptAbortError(signal);
-    if (!runAbortController.signal.aborted) {
-      runAbortController.abort(timeout ? (reason ?? makeTimeoutAbortReason()) : reason);
-    }
-    void abortActiveSessionForExternalSignal?.();
+  const abortState: EmbeddedAttemptAbortStatePort = {
+    markAborted: () =>
+      mergeTerminal({
+        kind: "aborted",
+        source:
+          runAbortController.signal.reason === SESSIONS_YIELD_ABORT_REASON
+            ? "yield_cleanup"
+            : "runtime",
+      }),
+    markExternalAbort: () => mergeTerminal({ kind: "aborted", source: "external" }),
+    markTimedOut: () => mergeTerminal({ kind: "timeout", phase: "prompt", source: "runtime" }),
+    markTimedOutDuringCompaction: () =>
+      mergeTerminal({ kind: "timeout", phase: "compaction", source: "observation" }),
+    markTimedOutDuringToolExecution: () =>
+      mergeTerminal({ kind: "timeout", phase: "tool_execution", source: "observation" }),
+    readTimedOutDuringCompaction: () =>
+      projectAgentRunAttemptTerminal(executionState.terminal).timedOutDuringCompaction,
+    setPromptError: (error) => mergeTerminal({ kind: "failed", source: "prompt", error }),
   };
-  const armExternalAbortSignal = () => {
-    const signal = params.abortSignal;
-    if (!signal || removeExternalAbortSignalListener) {
-      return;
-    }
-    if (signal.aborted) {
-      onExternalAbortSignal();
-      return;
-    }
-    signal.addEventListener("abort", onExternalAbortSignal, { once: true });
-    removeExternalAbortSignalListener = () => {
-      signal.removeEventListener("abort", onExternalAbortSignal);
-      removeExternalAbortSignalListener = undefined;
-    };
-  };
-  const throwIfAttemptAbortSignalFiredAfterPrepCleanup = async () => {
-    if (params.abortSignal?.aborted === true) {
-      const abortError = createAttemptAbortError(params.abortSignal);
-      aborted = true;
-      externalAbort = true;
-      promptError = abortError;
-      await cleanupEmbeddedPrepResourcesAfterEarlyExit();
-      throw abortError;
-    }
-  };
+  const externalAbortController = createEmbeddedAttemptExternalAbortController({
+    abortSignal: params.abortSignal,
+    cleanupAfterEarlyAbort: cleanupEmbeddedPrepResourcesAfterEarlyExit,
+    runAbortController,
+    runId: params.runId,
+    state: abortState,
+  });
+  const prepare = createEmbeddedAttemptPreparation({
+    config: params.config,
+    assertCurrent: externalAbortController.throwIfFired,
+  });
   try {
     const {
       skillsEligibility,
@@ -1198,8 +683,6 @@ export async function runEmbeddedAttempt(
     });
     prepStages.mark("skills");
 
-    const sessionLabel = params.sessionKey ?? params.sessionId;
-    const contextInjectionMode = resolveContextInjectionMode(params.config, sessionAgentId);
     const isRawModelRun = params.modelRun === true || params.promptMode === "none";
     if (isRawModelRun && log.isEnabled("debug")) {
       log.debug(
@@ -1217,100 +700,9 @@ export async function runEmbeddedAttempt(
     const resolveActiveContextEnginePluginId = () =>
       resolveContextEngineOwnerPluginId(activeContextEngine);
     const agentDir = params.agentDir ?? resolveAgentDir(params.config ?? {}, sessionAgentId);
-    const diagnosticTrace = freezeDiagnosticTraceContext(
-      getActiveDiagnosticTraceContext() ?? createDiagnosticTraceContext(),
-    );
-    const runTrace = freezeDiagnosticTraceContext(
-      createChildDiagnosticTraceContext(diagnosticTrace),
-    );
-    const diagnosticRunBase = {
-      runId: params.runId,
-      ...(params.sessionKey && { sessionKey: params.sessionKey }),
-      ...(params.sessionId && { sessionId: params.sessionId }),
-      provider: params.provider,
-      model: params.modelId,
-      trigger: params.trigger,
-      ...((params.messageChannel ?? params.messageProvider)
-        ? { channel: params.messageChannel ?? params.messageProvider }
-        : {}),
-      trace: runTrace,
-    };
-    emitTrustedDiagnosticEvent({
-      type: "run.started",
-      ...diagnosticRunBase,
-    });
-    const diagnosticRunStartedAt = Date.now();
-    let diagnosticRunCompleted = false;
-    emitDiagnosticRunCompleted = (outcome, err, extra) => {
-      if (diagnosticRunCompleted) {
-        return;
-      }
-      diagnosticRunCompleted = true;
-      const failed = err != null && outcome !== "blocked";
-      const errorMessage = failed ? diagnosticErrorMessage(err) : undefined;
-      emitTrustedDiagnosticEventWithPrivateData(
-        {
-          type: "run.completed",
-          ...diagnosticRunBase,
-          durationMs: Date.now() - diagnosticRunStartedAt,
-          outcome,
-          ...(extra?.blockedBy ? { blockedBy: extra.blockedBy } : {}),
-          ...(failed ? { errorCategory: diagnosticErrorCategory(err) } : {}),
-        },
-        errorMessage ? { errorMessage } : undefined,
-      );
-    };
+    const { diagnosticTrace, runTrace, emitCompleted } = startEmbeddedAttemptDiagnostics(params);
+    emitDiagnosticRunCompleted = emitCompleted;
     const corePluginToolStages = createEmbeddedRunStageTracker();
-    const forceDirectMessageTool =
-      params.forceMessageTool === true || params.sourceReplyDeliveryMode === "message_tool_only";
-    const toolsAllowWithForcedRuntimeTools = mergeForcedEmbeddedAttemptToolsAllow(
-      params.toolsAllow,
-      {
-        forceMessageTool: forceDirectMessageTool,
-      },
-    );
-    const toolsEnabled = supportsModelTools(params.model);
-    const toolConstructionPlan = resolveEmbeddedAttemptToolConstructionPlan({
-      disableTools: params.disableTools,
-      isRawModelRun,
-      toolsEnabled,
-      toolsAllow: toolsAllowWithForcedRuntimeTools,
-    });
-    const codeModeConfig = resolveCodeModeConfig(params.config, sessionAgentId);
-    const toolSearchRuntimeConfig = forceDirectMessageTool
-      ? params.config
-      : applyLocalModelLeanToolSearchDefaults({
-          config: params.config,
-          agentId: sessionAgentId,
-          sessionKey: sandboxSessionKey,
-        });
-    const toolSearchConfig = resolveToolSearchConfig(toolSearchRuntimeConfig);
-    const codeModeControlsEnabledForRun =
-      toolsEnabled &&
-      params.disableTools !== true &&
-      !isRawModelRun &&
-      params.toolsAllow?.length !== 0 &&
-      codeModeConfig.enabled;
-    const toolSearchControlsEnabledForRun =
-      toolsEnabled &&
-      params.disableTools !== true &&
-      !isRawModelRun &&
-      params.toolsAllow?.length !== 0 &&
-      !codeModeControlsEnabledForRun &&
-      toolSearchConfig.enabled;
-    const effectiveToolsAllow =
-      toolSearchControlsEnabledForRun && toolsAllowWithForcedRuntimeTools
-        ? [
-            ...new Set([
-              ...toolsAllowWithForcedRuntimeTools,
-              ...TOOL_SEARCH_CONTROL_ALLOWLIST_NAMES,
-            ]),
-          ]
-        : toolsAllowWithForcedRuntimeTools;
-    const shouldConstructTools =
-      toolConstructionPlan.constructTools ||
-      toolSearchControlsEnabledForRun ||
-      codeModeControlsEnabledForRun;
     let toolSearchCatalogExecutor: ToolSearchCatalogToolExecutor | undefined;
     toolSearchCatalogRef =
       toolSearchControlsEnabledForRun || codeModeControlsEnabledForRun
@@ -1500,30 +892,19 @@ export async function runEmbeddedAttempt(
         })();
     prepStages.mark("core-plugin-tools");
     emitCorePluginToolStageSummary("core-plugin-tools", corePluginToolStages.snapshot());
-    const bootstrapHasFileAccess = toolsEnabled && toolsRaw.some((tool) => tool.name === "read");
-    const bootstrapWarn = makeBootstrapWarn({
-      sessionLabel,
-      workspaceDir: resolvedWorkspace,
-      warn: (message) => log.warn(message),
-    });
-    let completedBootstrapTurn: boolean | undefined;
-    const hasCompletedBootstrapTurnForAttempt = async (sessionFile: string) => {
-      completedBootstrapTurn ??= await hasCompletedBootstrapTurn(sessionFile);
-      return completedBootstrapTurn;
-    };
-    const resolveBootstrapRouting = (bootstrapFiles?: readonly WorkspaceBootstrapFile[]) =>
-      resolveWorkspaceBootstrapRouting({
-        isWorkspaceBootstrapPending,
-        bootstrapFiles,
-        bootstrapContextRunKind: params.bootstrapContextRunKind,
-        trigger: params.trigger,
-        sessionKey: params.sessionKey,
-        isPrimaryRun: isPrimaryBootstrapRun(params.sessionKey),
-        isCanonicalWorkspace: params.isCanonicalWorkspace,
+    const preparedBootstrap = await prepare("attempt.bootstrap", () =>
+      prepareEmbeddedAttemptBootstrap({
+        attempt: params,
+        bootstrapWorkspaceDir: params.bootstrapWorkspaceDir,
         effectiveWorkspace,
+        hasReadTool: toolsEnabled && toolsRaw.some((tool) => tool.name === "read"),
+        isRawModelRun,
+        markStage: (name) => prepStages.mark(name),
         resolvedWorkspace,
-        hasBootstrapFileAccess: bootstrapHasFileAccess,
-      });
+        sessionAgentId,
+        sessionLabel: params.sessionKey ?? params.sessionId,
+      }),
+    );
     const shouldProbeContinuationSkip =
       !isRawModelRun &&
       contextInjectionMode === "continuation-skip" &&
@@ -1610,38 +991,11 @@ export async function runEmbeddedAttempt(
         bootstrapFiles: bootstrapFilesForInjectionStats,
         injectedFiles: contextFiles,
       }),
-      bootstrapMaxChars,
-      bootstrapTotalMaxChars,
-    });
-    const bootstrapPromptWarningMode = resolveBootstrapPromptTruncationWarningMode(params.config);
-    const bootstrapPromptWarning = buildBootstrapPromptWarning({
-      analysis: bootstrapAnalysis,
-      mode: bootstrapPromptWarningMode,
-      seenSignatures: params.bootstrapPromptWarningSignaturesSeen,
-      previousSignature: params.bootstrapPromptWarningSignature,
-    });
-    const workspaceNotes: string[] = [];
-    if (
-      hookAdjustedBootstrapFiles.some(
-        (file) => file.name === DEFAULT_BOOTSTRAP_FILENAME && !file.missing,
-      )
-    ) {
-      workspaceNotes.push("Reminder: commit your changes in this workspace after edits.");
-    }
-    if (isEmbeddedMode()) {
-      workspaceNotes.push(
-        "Running in local embedded mode (no gateway). Most tools work locally. Gateway-dependent tools (canvas, nodes, cron, message, sessions_send, sessions_spawn, gateway) are unavailable. Subagent kill/steer require a gateway. Do not attempt to read gateway-specific files such as sessions.json, gateway.log, or gateway.pid.",
-      );
-    }
-
-    const { defaultAgentId } = resolveSessionAgentIds({
-      sessionKey: params.sessionKey,
-      config: params.config,
-      agentId: params.agentId,
-    });
+    );
     // Track sessions_yield tool invocation (callback pattern, like clientToolCallDetected)
     let yieldDetected = false;
     let yieldMessage: string | null = null;
+    let yieldAcknowledgment: string | undefined;
     // Late-binding reference so onYield can abort the session (declared after tool creation)
     let abortSessionForYield: (() => void) | null = null;
     let queueYieldInterruptForSession: (() => void) | null = null;
@@ -3072,246 +2426,229 @@ export async function runEmbeddedAttempt(
         providerThinkingLevel,
         sessionAgentId,
         effectiveWorkspace,
-        params.model,
-        agentDir,
-        resolvedTransport,
-        {
-          preparedExtraParams: effectiveExtraParams,
-          nativeWebSearchPolicyContext,
+        getCurrentAttemptPluginMetadataSnapshot,
+        getProviderRuntimeHandle,
+        isRawModelRun,
+        preparedToolBase,
+        sessionAgentId,
+      }),
+    );
+    bundleMcpRuntime = preparedBundleTools.bundleMcpRuntime;
+    bundleLspRuntime = preparedBundleTools.bundleLspRuntime;
+    const { clientTools, uncompactedEffectiveTools } = preparedBundleTools;
+    // Catalog preparation registers global run state before tool projection and
+    // diagnostics, so arm cleanup before either can fail and leak the catalog.
+    toolSearchCatalogApplied = toolSearchCatalogRef !== undefined;
+    const preparedToolCatalog = await prepare("attempt.tool-catalog", () =>
+      prepareEmbeddedAttemptToolCatalog({
+        attempt: params,
+        preparedToolBase,
+        bundleTools: { clientTools, uncompactedEffectiveTools },
+        effectiveCwd,
+        effectiveWorkspace,
+        sessionAgentId,
+        sandboxSessionKey,
+        runTrace,
+        abortSignal: runAbortController.signal,
+        executeCodeModeTool: (toolParams) => {
+          if (!toolSearchCatalogExecutor) {
+            throw new Error("Code Mode catalog executor is unavailable for this run.");
+          }
+          return toolSearchCatalogExecutor(toolParams);
         },
-      );
-      if (codeModeControlsEnabledForRun) {
-        activeSession.agent.streamFn = createCodexNativeWebSearchWrapper(
-          activeSession.agent.streamFn,
-          {
-            config: params.config,
-            agentDir,
-            agentId: sessionAgentId,
-            ...nativeWebSearchPolicyContext,
-            codeModeToolSurfaceEnabled: true,
+        getProviderRuntimeHandle,
+        markStage: (name) => prepStages.mark(name),
+      }),
+    );
+    const {
+      catalogToolHookContext,
+      deferredDirectoryToolsCallable,
+      effectiveTools,
+      toolSearch,
+      toolSearchRunPlan,
+    } = preparedToolCatalog;
+    toolSearchCatalogApplied = toolSearch.catalogRegistered;
+    const preparedSystemPrompt = await prepare("attempt.system-prompt", () =>
+      prepareEmbeddedAttemptSystemPrompt({
+        activeContextEngine,
+        attempt: params,
+        bootstrap: preparedBootstrap,
+        capabilityToolNames: toolSearchRunPlan.capabilityToolNames,
+        effectiveCwd,
+        effectiveTools,
+        effectiveWorkspace,
+        getProviderRuntimeHandle,
+        isRawModelRun,
+        markStage: (name) => prepStages.mark(name),
+        modelToolsEnabled: toolsEnabled,
+        proactiveSubagentOrchestration,
+        sandbox: sandbox ?? undefined,
+        sandboxSessionKey,
+        sessionAgentId,
+        skillsPrompt,
+        codeModeActive: codeModeControlsEnabledForRun,
+        toolSearchCatalogRef,
+        toolSearchDirectoryEnabled: toolSearchControlsEnabledForRun && toolSearch.catalogRegistered,
+        toolSearchRuntimeConfig,
+      }),
+    );
+    let sessionManager: ReturnType<typeof guardSessionManager> | undefined;
+    const {
+      compactionTimeoutMs,
+      ownedTranscriptWriteContext,
+      transcriptLifecycle,
+      withOwnedTranscriptWrite,
+    } = await prepare("attempt.transcript-lifecycle", () =>
+      prepareEmbeddedAttemptTranscriptLifecycle({
+        attempt: params,
+        externalAbortController,
+      }),
+    );
+
+    let session: AgentSession | undefined;
+    let removeToolResultContextGuard: (() => void) | undefined;
+    let trajectoryRecorder: Awaited<
+      ReturnType<typeof prepareEmbeddedAttemptSessionRuntime>
+    >["trajectoryRecorder"] = null;
+    let buildAbortSettlePromise: () => Promise<void> | null = () => null;
+    try {
+      const preparedSessionRuntime = await prepare("attempt.session-runtime", () =>
+        prepareEmbeddedAttemptSessionRuntime({
+          attempt: params,
+          ...(activeContextEngine ? { activeContextEngine } : {}),
+          agentDir,
+          effectiveCwd,
+          effectiveFsWorkspaceOnly,
+          effectiveWorkspace,
+          initialSystemPrompt: preparedSystemPrompt.systemPromptText,
+          isRawModelRun,
+          nestedToolActivities: preparedToolBase.nestedToolActivities,
+          sessionManager: {
+            replayAllowedToolNames: toolSearchRunPlan.replayAllowedToolNames,
+            resolveActiveContextEnginePluginId,
+            sessionAgentId,
+            transcriptLifecycle,
+            withOwnedTranscriptWrite,
           },
-        );
-      }
-      const effectivePromptCacheRetention = resolveCacheRetention(
-        effectiveExtraParams,
-        params.provider,
-        params.model.api,
-        params.modelId,
-      );
-      const agentTransportOverride = resolveAgentTransportOverride({
-        settingsManager,
-        effectiveExtraParams,
-      });
-      const effectiveAgentTransport = agentTransportOverride ?? activeSession.agent.transport;
-      if (agentTransportOverride && activeSession.agent.transport !== agentTransportOverride) {
-        const previousTransport = activeSession.agent.transport;
-        log.debug(
-          `embedded agent transport override: ${previousTransport} -> ${agentTransportOverride} ` +
-            `(${params.provider}/${params.modelId})`,
-        );
-      }
-      prepStages.mark("stream-setup");
-      emitPrepStageSummary("stream-ready");
-
-      const cacheObservabilityEnabled = Boolean(cacheTrace) || log.isEnabled("debug");
-      const promptCacheToolNames = collectPromptCacheToolNames(
-        allCustomTools as Array<{ name?: string }>,
-      );
-      let promptCacheChangesForTurn: PromptCacheChange[] | null = null;
-
-      if (cacheTrace) {
-        cacheTrace.recordStage("session:loaded", {
-          messages: activeSession.messages,
-          system: systemPromptText,
-          note: "after session create",
-        });
-        activeSession.agent.streamFn = cacheTrace.wrapStreamFn(activeSession.agent.streamFn);
-      }
-
-      // Anthropic Claude endpoints can reject replayed `thinking` blocks on
-      // any follow-up provider call, including tool continuations. Sanitize
-      // outbound messages where policy allows rewriting; otherwise preserve
-      // latest thinking and let the recovery wrapper retry once without it.
-      if (transcriptPolicy.dropThinkingBlocks || transcriptPolicy.dropReasoningFromHistory) {
-        activeSession.agent.streamFn = wrapStreamFnWithMessageTransform(
-          activeSession.agent.streamFn,
-          (messages) => {
-            const reasoningSanitized = transcriptPolicy.dropReasoningFromHistory
-              ? dropReasoningFromHistory(messages)
-              : messages;
-            return transcriptPolicy.dropThinkingBlocks
-              ? dropThinkingBlocks(reasoningSanitized)
-              : reasoningSanitized;
+          agentSession: {
+            agentCoreThinkingLevel,
+            clientToolPreparation: {
+              catalogToolHookContext,
+              clientTools,
+              codeModeControlsEnabledForRun,
+              deferredDirectoryToolsCallable,
+              effectiveTools,
+              replaySafetyOptions,
+              sandboxEnabled: Boolean(sandbox?.enabled),
+              sandboxSessionKey,
+              sessionAgentId,
+              toolSearchCatalogRef,
+              toolSearchRuntimeConfig,
+              uncompactedEffectiveTools,
+              getToolAbortSignal: () => preparedToolBase.toolAbortSignal,
+            },
+            getCurrentAttemptPluginMetadataSnapshot,
+            markStage: (stage) => prepStages.mark(stage),
+            runAbortSignal: runAbortController.signal,
           },
-        );
-      }
-      if (
-        transcriptPolicy.preserveSignatures ||
-        transcriptPolicy.dropThinkingBlocks ||
-        transcriptPolicy.dropReasoningFromHistory
-      ) {
-        activeSession.agent.streamFn = wrapAnthropicStreamWithRecovery(
-          activeSession.agent.streamFn,
-          {
-            id: activeSession.sessionId,
-            onRecoveredAnthropicThinking: () => {
-              if (!sessionManager) {
-                log.warn(
-                  `[session-recovery] unable to repair rejected thinking replay: session manager unavailable sessionId=${activeSession.sessionId}`,
-                );
-                return;
-              }
-              const repair = repairRejectedThinkingReplayInSessionManager({
-                sessionManager,
-                sessionFile: params.sessionFile,
-                sessionId: params.sessionId,
-                sessionKey: params.sessionKey,
-                agentId: sessionAgentId,
-              });
-              if (repair.repaired) {
-                repairedRejectedThinkingReplay = true;
-                sessionLockController.refreshAfterOwnedSessionWrite();
-                return;
-              }
-              log.warn(
-                `[session-recovery] rejected thinking replay retry succeeded but transcript repair made no changes: ` +
-                  `sessionId=${activeSession.sessionId} reason=${repair.reason ?? "unknown"}`,
-              );
+          contextGuards: { computerContextEpoch },
+          trajectory: {
+            effectiveToolCount: effectiveTools.length,
+            localModelLeanEnabled,
+            ...(preparedSystemPrompt.systemPromptReport
+              ? { systemPromptReport: preparedSystemPrompt.systemPromptReport }
+              : {}),
+          },
+          transport: {
+            abortSignal: runAbortController.signal,
+            codeModeControlsEnabled: codeModeControlsEnabledForRun,
+            getProviderRuntimeHandle,
+            providerThinkingLevel,
+            ...(sandbox !== undefined ? { sandbox } : {}),
+            sandboxSessionKey,
+          },
+          externalAbortController,
+          lifecycle: {
+            onContextGuardsInstalled: (remove) => {
+              removeToolResultContextGuard = remove;
+            },
+            onSessionCreated: (createdSession) => {
+              session = createdSession;
+            },
+            onSessionManagerCreated: (createdSessionManager) => {
+              sessionManager = createdSessionManager;
+            },
+            onSessionSettleTrackerReady: (build) => {
+              buildAbortSettlePromise = build;
+            },
+            onSessionYieldReady: ({ abortActiveSession, activeSession }) => {
+              abortSessionForYield = () => {
+                yieldAbortSettled = abortActiveSession(SESSIONS_YIELD_ABORT_REASON);
+              };
+              queueYieldInterruptForSession = () => {
+                queueSessionsYieldInterruptMessage(activeSession);
+              };
+            },
+            onTrajectoryRecorderCreated: (recorder) => {
+              trajectoryRecorder = recorder;
             },
           },
-        );
-      }
-
-      // Mistral (and other strict providers) reject tool call IDs that don't match their
-      // format requirements (e.g. [a-zA-Z0-9]{9}). sanitizeSessionHistory only processes
-      // historical messages at attempt start, but the agent loop's internal tool call →
-      // tool result cycles bypass that path. Wrap streamFn so every outbound request
-      // sees sanitized tool call IDs.
-      const replayToolCallIdSanitizerDecision = {
-        sanitizeToolCallIds: transcriptPolicy.sanitizeToolCallIds,
-        toolCallIdMode: transcriptPolicy.toolCallIdMode,
-        isOpenAIResponsesApi,
-      };
-      if (shouldApplyReplayToolCallIdSanitizer(replayToolCallIdSanitizerDecision)) {
-        const mode = replayToolCallIdSanitizerDecision.toolCallIdMode;
-        activeSession.agent.streamFn = wrapStreamFnWithMessageTransform(
-          activeSession.agent.streamFn,
-          (messages, model) =>
-            sanitizeReplayToolCallIdsForStream({
-              messages,
-              mode,
-              allowedToolNames: replayAllowedToolNames,
-              preserveNativeAnthropicToolUseIds: transcriptPolicy.preserveNativeAnthropicToolUseIds,
-              duplicateToolCallIdStyle: transcriptPolicy.duplicateToolCallIdStyle,
-              preserveReplaySafeThinkingToolCallIds: shouldAllowProviderOwnedThinkingReplay({
-                modelApi: (model as { api?: unknown })?.api as string | null | undefined,
-                provider: params.provider,
-                policy: transcriptPolicy,
-              }),
-              repairToolUseResultPairing: transcriptPolicy.repairToolUseResultPairing,
-            }),
-        );
-      }
-
-      if (isOpenAIResponsesApi) {
-        activeSession.agent.streamFn = wrapStreamFnWithMessageTransform(
-          activeSession.agent.streamFn,
-          (messages) => sanitizeOpenAIResponsesReplayForStream(messages),
-        );
-      }
-
-      const innerStreamFn = activeSession.agent.streamFn;
-      activeSession.agent.streamFn = (model, context, options) => {
-        const signal = runAbortController.signal as AbortSignal & { reason?: unknown };
-        if (yieldDetected && signal.aborted && signal.reason === "sessions_yield") {
-          return createYieldAbortedResponse(model) as unknown as Awaited<
-            ReturnType<typeof innerStreamFn>
-          >;
-        }
-        return innerStreamFn(model, context, options);
-      };
-
-      // Some models emit tool names with surrounding whitespace (e.g. " read ").
-      // agent runtime dispatches tool calls with exact string matching, so normalize
-      // names on the live response stream before tool execution.
-      activeSession.agent.streamFn = wrapStreamFnSanitizeMalformedToolCalls(
-        activeSession.agent.streamFn,
-        replayAllowedToolNames,
-        transcriptPolicy,
-        params.provider,
+        }),
       );
-      activeSession.agent.streamFn = wrapStreamFnPromoteStandaloneTextToolCalls(
-        activeSession.agent.streamFn,
-        liveAllowedToolNames,
-      );
-      activeSession.agent.streamFn = wrapStreamFnTrimToolCallNames(
-        activeSession.agent.streamFn,
-        liveAllowedToolNames,
-        {
-          unknownToolThreshold: resolveUnknownToolGuardThreshold(clientToolLoopDetection),
+      const promptToolPolicy = createPromptBuildToolPolicy({
+        session: preparedSessionRuntime.agentSession.activeSession,
+        effectiveTools,
+        uncompactedEffectiveTools,
+        tools: preparedBundleTools.tools,
+        catalogRef: preparedToolBase.toolSearchCatalogRef,
+        codeModeControlsEnabled: preparedToolBase.codeModeControlsEnabledForRun,
+        coreReadAuthorized: preparedSessionRuntime.agentSession.coreReadAuthorized,
+        onApplied: (surface) => {
+          const allowedNames = new Set([
+            ...surface.activeToolNames,
+            ...surface.uncompactedEffectiveTools.map((tool) => tool.name),
+          ]);
+          preparedToolCatalog.applyPromptToolPolicy(allowedNames);
+          preparedSessionRuntime.agentSession.setCodeModeReconciliationReadAuthorized(
+            surface.coreReadAuthorized,
+          );
         },
-      );
-
-      if (
-        shouldRepairMalformedToolCallArguments({
-          provider: params.provider,
-          modelApi: params.model.api,
-        })
-      ) {
-        activeSession.agent.streamFn = wrapStreamFnRepairMalformedToolCallArguments(
-          activeSession.agent.streamFn,
-        );
-      }
-
-      if (resolveToolCallArgumentsEncoding(params.model) === "html-entities") {
-        activeSession.agent.streamFn = wrapStreamFnDecodeXaiToolCallArguments(
-          activeSession.agent.streamFn,
-        );
-      }
-
-      // Tool-call repair can replace structured arguments from fragmented deltas.
-      // Restore provider-masked text afterward so executable args stay canonical.
-      if (providerTextTransforms?.output?.length) {
-        activeSession.agent.streamFn = wrapStreamFnTextTransforms({
-          streamFn: activeSession.agent.streamFn,
-          output: providerTextTransforms.output,
-        });
-      }
-
-      if (anthropicPayloadLogger) {
-        activeSession.agent.streamFn = anthropicPayloadLogger.wrapStreamFn(
-          activeSession.agent.streamFn,
-        );
-      }
-      // Anthropic-compatible providers can add new stop reasons before shared model runtime maps them.
-      // Recover the known "sensitive" stop reason here so a model refusal does not
-      // bubble out as an uncaught runner error and stall channel polling.
-      activeSession.agent.streamFn = wrapStreamFnHandleSensitiveStopReason(
-        activeSession.agent.streamFn,
-      );
-
-      // Wrap stream with idle timeout detection.
-      //
-      // Prefer the caller's explicit `runTimeoutOverrideMs` when provided —
-      // it carries the "this run was launched with a deliberate per-run
-      // timeout" signal without losing it when the value numerically equals
-      // `agents.defaults.timeoutSeconds`. Fall back to the value-equality
-      // heuristic for callers that haven't been migrated to plumb the flag.
-      const configuredRunTimeoutMs = resolveAgentTimeoutMs({
-        cfg: params.config,
+        forceToolNames: [
+          ...(preparedToolBase.forceDirectMessageTool ? ["message"] : []),
+          ...(params.swarmCollector && params.swarmOutputSchema ? ["structured_output"] : []),
+        ],
       });
-      const resolvedRunTimeoutMs =
-        params.runTimeoutOverrideMs ??
-        (params.timeoutMs !== configuredRunTimeoutMs ? params.timeoutMs : undefined);
-      const idleTimeoutMs = resolveLlmIdleTimeoutMs({
-        cfg: params.config,
-        trigger: params.trigger,
-        runTimeoutMs: resolvedRunTimeoutMs,
-        modelRequestTimeoutMs: (params.model as { requestTimeoutMs?: number }).requestTimeoutMs,
-        model: {
-          baseUrl: params.model.baseUrl,
-          id: params.modelId,
-          provider: params.provider,
+      const executionResult = await runEmbeddedAttemptExecutionPhase({
+        attempt: params,
+        ...(activeContextEngine ? { activeContextEngine } : {}),
+        agentDir,
+        isRawModelRun,
+        resolveActiveContextEnginePluginId,
+        runAbortController,
+        externalAbortController,
+        abortState,
+        prepared: {
+          bootstrap: preparedBootstrap,
+          bundleTools: preparedBundleTools,
+          sessionRuntime: preparedSessionRuntime,
+          systemPrompt: preparedSystemPrompt,
+          toolBase: preparedToolBase,
+          toolCatalog: preparedToolCatalog,
+          promptToolPolicy,
+        },
+        sessionLock: {
+          compactionTimeoutMs,
+          ownedTranscriptWriteContext,
+          withOwnedTranscriptWrite,
+        },
+        setup: {
+          effectiveFsWorkspaceOnly,
+          effectiveWorkspace,
+          emitPrepStageSummary,
+          prepStages,
+          sandbox,
+          sandboxSessionKey,
+          sessionAgentId,
         },
       });
       if (idleTimeoutMs > 0) {
@@ -5879,126 +5216,9 @@ export async function runEmbeddedAttempt(
           toolMetas: toolMetasNormalized,
         },
       });
-      const synthesizedPayloadCount =
-        visibleBlockReplyCount +
-        pendingToolMediaPayloadCount +
-        messagingToolSourceReplyPayloads.length +
-        (silentToolResultReplyPayload ? 1 : 0);
-      const emptyAssistantReplyIsSilent = shouldTreatEmptyAssistantReplyAsSilent({
-        allowEmptyAssistantReplyAsSilent: params.allowEmptyAssistantReplyAsSilent,
-        payloadCount: 0,
-        aborted,
-        timedOut,
-        attempt: {
-          assistantTexts,
-          clientToolCalls: completedClientToolCallsForAttempt,
-          currentAttemptAssistant,
-          yieldDetected,
-          didSendDeterministicApprovalPrompt: didSendDeterministicApprovalPromptNow,
-          didSendViaMessagingTool: didSendViaMessagingTool(),
-          messagingToolSentTexts: getMessagingToolSentTexts(),
-          messagingToolSentMediaUrls: getMessagingToolSentMediaUrls(),
-          messagingToolSentTargets: getMessagingToolSentTargets(),
-          acceptedSessionSpawns,
-          lastToolError,
-          lastAssistant,
-          itemLifecycle: getItemLifecycle(),
-          toolMetas: toolMetasNormalized,
-          replayMetadata,
-          promptErrorSource,
-          timedOutDuringCompaction,
-        },
-      });
-      const terminalAssistantTexts = resolveTerminalAssistantTexts({
-        assistantTexts,
-        lastAssistantStopReason: lastAssistant?.stopReason,
-        lastAssistantVisibleText: resolveFinalAssistantVisibleText(lastAssistant),
-      });
-      const attemptTrajectoryTerminal = resolveAttemptTrajectoryTerminal({
-        promptError,
-        aborted,
-        externalAbort,
-        timedOut,
-        assistantTexts: terminalAssistantTexts,
-        toolMetas: toolMetasNormalized,
-        didSendViaMessagingTool: didSendViaMessagingTool(),
-        didSendDeterministicApprovalPrompt: didSendDeterministicApprovalPromptNow,
-        messagingToolSentTexts: getMessagingToolSentTexts(),
-        messagingToolSentMediaUrls: getMessagingToolSentMediaUrls(),
-        messagingToolSentTargets: getMessagingToolSentTargets(),
-        successfulCronAdds: getSuccessfulCronAdds(),
-        synthesizedPayloadCount,
-        acceptedSessionSpawns,
-        heartbeatToolResponse,
-        clientToolCalls: completedClientToolCalls,
-        yieldDetected,
-        lastToolError,
-        silentExpected: params.silentExpected,
-        emptyAssistantReplyIsSilent,
-        lastAssistantStopReason: lastAssistant?.stopReason,
-        hasTerminalOutput,
-      });
-      trajectoryRecorder?.recordEvent("model.completed", {
-        aborted,
-        externalAbort,
-        timedOut,
-        idleTimedOut,
-        timedOutDuringCompaction,
-        timedOutDuringToolExecution,
-        timedOutByRunBudget,
-        promptError: promptError ? formatErrorMessage(promptError) : undefined,
-        promptErrorSource,
-        terminalError: attemptTrajectoryTerminal.terminalError,
-        usage: attemptUsage,
-        promptCache,
-        compactionCount: getCompactionCount(),
-        assistantTexts,
-        finalPromptText,
-        messagesSnapshot,
-      });
-      trajectoryRecorder?.recordEvent(
-        "trace.artifacts",
-        buildTrajectoryArtifacts({
-          status: attemptTrajectoryTerminal.status,
-          aborted,
-          externalAbort,
-          timedOut,
-          idleTimedOut,
-          timedOutDuringCompaction,
-          timedOutDuringToolExecution,
-          timedOutByRunBudget,
-          promptError: promptError ? formatErrorMessage(promptError) : undefined,
-          promptErrorSource,
-          terminalError: attemptTrajectoryTerminal.terminalError,
-          usage: attemptUsage,
-          promptCache,
-          compactionCount: getCompactionCount(),
-          assistantTexts,
-          finalPromptText,
-          itemLifecycle: getItemLifecycle(),
-          toolMetas: toolMetasNormalized,
-          didSendViaMessagingTool: didSendViaMessagingTool(),
-          successfulCronAdds: getSuccessfulCronAdds(),
-          messagingToolSentTexts: getMessagingToolSentTexts(),
-          messagingToolSentMediaUrls: getMessagingToolSentMediaUrls(),
-          messagingToolSentTargets: getMessagingToolSentTargets(),
-          lastToolError,
-        }),
-      );
-      trajectoryRecorder?.recordEvent("session.ended", {
-        status: attemptTrajectoryTerminal.status,
-        aborted,
-        externalAbort,
-        timedOut,
-        idleTimedOut,
-        timedOutDuringCompaction,
-        timedOutDuringToolExecution,
-        timedOutByRunBudget,
-        promptError: promptError ? formatErrorMessage(promptError) : undefined,
-        terminalError: attemptTrajectoryTerminal.terminalError,
-      });
-      trajectoryEndRecorded = true;
-
+      // Read catalog counters before the finally-phase cleanup clears the
+      // run-scoped catalog session; afterwards the counts are gone.
+      const catalogSession = toolSearchCatalogRef?.current;
       return {
         replayMetadata,
         itemLifecycle: getItemLifecycle(),
@@ -6061,134 +5281,66 @@ export async function runEmbeddedAttempt(
         yieldDetected: yieldDetected || undefined,
       };
     } finally {
-      if (trajectoryRecorder && !trajectoryEndRecorded) {
-        trajectoryRecorder.recordEvent("session.ended", {
-          status: promptError ? "error" : aborted || timedOut ? "interrupted" : "cleanup",
-          aborted,
-          externalAbort,
-          timedOut,
-          idleTimedOut,
-          timedOutDuringCompaction,
-          timedOutDuringToolExecution,
-          timedOutByRunBudget,
-          promptError: promptError ? formatErrorMessage(promptError) : undefined,
-        });
-      }
-      await flushEmbeddedAttemptTrajectoryRecorder({
-        runId: params.runId,
-        sessionId: params.sessionId,
-        log,
+      const terminal = projectAgentRunAttemptTerminal(executionState.terminal);
+      await cleanupEmbeddedAttemptSessionPhase({
+        attempt: params,
+        session,
+        sessionManager,
+        transcriptLifecycle,
+        bundleMcpRuntime,
+        bundleLspRuntime,
+        removeToolResultContextGuard,
+        toolSearchCatalogRef,
+        sandboxSessionKey,
+        sessionAgentId,
+        buildAbortSettlePromise,
         trajectoryRecorder,
+        trajectoryEndRecorded: executionState.trajectoryEndRecorded,
+        deferredLifecycleOwner: executionState.deferredLifecycleOwner,
+        cleanupYieldAborted: terminal.cleanupYieldAborted,
+        emitDiagnosticRunCompleted,
+        readState: () => ({
+          ...projectAgentRunAttemptTerminal(executionState.terminal),
+          beforeAgentRunBlockedBy: executionState.beforeAgentRunBlockedBy,
+        }),
       });
-      // Always tear down the session (and release the lock) before we leave this attempt.
-      //
-      // BUGFIX: Wait for the agent to be truly idle before flushing pending tool results.
-      // agent runtime's auto-retry resolves waitForRetry() on assistant message receipt,
-      // *before* tool execution completes in the retried agent loop. Without this wait,
-      // flushPendingToolResults() fires while tools are still executing, inserting
-      // synthetic "missing tool result" errors and causing silent agent failures.
-      // See: https://github.com/openclaw/openclaw/issues/8643
-      let cleanupError: unknown;
-      try {
-        clearToolSearchCatalog({
-          sessionId: params.sessionId,
-          sessionKey: sandboxSessionKey,
-          agentId: sessionAgentId,
-          runId: params.runId,
-          catalogRef: toolSearchCatalogRef,
-        });
-        const cleanupAborted =
-          Boolean(params.abortSignal?.aborted) ||
-          aborted ||
-          timedOut ||
-          idleTimedOut ||
-          timedOutDuringCompaction;
-        const cleanupAbortLike = cleanupAborted || cleanupYieldAborted;
-        const cleanupSessionLock = await sessionLockController.acquireForCleanup({ session });
-        await cleanupEmbeddedAttemptResources({
-          removeToolResultContextGuard,
-          flushPendingToolResultsAfterIdle,
-          session,
-          sessionManager,
-          bundleMcpRuntime,
-          bundleLspRuntime,
-          sessionLock: cleanupSessionLock,
-          // PERF: If the run was aborted (user stop, timeout, sessions_yield, etc.),
-          // skip the idle wait and flush pending results synchronously so we can
-          // release the session lock ASAP.
-          aborted: cleanupAbortLike,
-          abortSettlePromise: cleanupAborted ? buildAbortSettlePromise() : null,
-          skipSessionFlush: sessionLockController.hasSessionTakeover(),
-          runId: params.runId,
-          sessionId: params.sessionId,
-        });
-      } catch (err) {
-        cleanupError = err;
-      }
-      const synthesizedCleanupTakeoverError =
-        !cleanupError && promptError && sessionLockController.hasSessionTakeover()
-          ? new EmbeddedAttemptSessionTakeoverError(params.sessionFile)
-          : undefined;
-      const cleanupFailure = cleanupError ?? synthesizedCleanupTakeoverError;
-      const shouldPreservePromptError = shouldPreservePromptErrorAfterCleanupError({
-        promptError,
-        cleanupError: cleanupFailure,
-      });
-      emitDiagnosticRunCompleted?.(
-        cleanupFailure
-          ? "error"
-          : beforeAgentRunBlocked
-            ? "blocked"
-            : promptError
-              ? "error"
-              : aborted || timedOut || idleTimedOut || timedOutDuringCompaction
-                ? "aborted"
-                : "completed",
-        shouldPreservePromptError ? promptError : (cleanupFailure ?? promptError),
-        beforeAgentRunBlocked
-          ? { blockedBy: beforeAgentRunBlockedBy ?? "before_agent_run" }
-          : undefined,
-      );
-      if (cleanupFailure) {
-        if (shouldPreservePromptError) {
-          log.warn(
-            `embedded attempt cleanup detected session takeover after prompt failure; preserving prompt error: ` +
-              `runId=${params.runId} sessionId=${params.sessionId} ` +
-              `promptError=${formatErrorMessage(promptError)} cleanupError=${formatErrorMessage(cleanupFailure)}`,
-          );
-          await Promise.reject(
-            new EmbeddedAttemptPromptErrorWithCleanupTakeoverError({
-              promptError,
-              cleanupError: cleanupFailure as EmbeddedAttemptSessionTakeoverError,
-            }),
-          );
-        } else {
-          await Promise.reject(toErrorObject(cleanupFailure, "Non-Error rejection"));
-        }
-      }
     }
+  } catch (error) {
+    const terminalOutcome = buildAgentRunTerminalOutcomeFromAttempt({
+      terminal: executionState.terminal,
+      abortSignal: params.abortSignal,
+    });
+    if (terminalOutcome.status === "timeout") {
+      throw new AgentRunTerminalOutcomeError(error, terminalOutcome);
+    }
+    throw error;
   } finally {
-    removeExternalAbortSignalListener?.();
-    if (!sessionCleanupOwnsEmbeddedResources) {
-      try {
-        await cleanupEmbeddedPrepResourcesAfterEarlyExit();
-      } catch (cleanupErr) {
-        log.warn(
-          `failed to clean up embedded prep resources after early attempt exit: runId=${params.runId} ${String(cleanupErr)}`,
-        );
-      }
-    }
+    const cleanupTerminal = projectAgentRunAttemptTerminal(executionState.terminal);
+    const cleanupReason =
+      cleanupTerminal.timedOut ||
+      cleanupTerminal.timedOutDuringCompaction ||
+      cleanupTerminal.timedOutDuringToolExecution
+        ? "timeout"
+        : cleanupTerminal.aborted
+          ? "cancel"
+          : cleanupTerminal.failed
+            ? "error"
+            : "completion";
+    const cleanups = runCleanups.splice(0);
+    await Promise.allSettled(cleanups.map(async (cleanup) => await cleanup(cleanupReason)));
+    externalAbortController.dispose();
+    clearToolActivityRun(params.runId);
     try {
-      await releaseRetainedSessionLock?.();
-    } catch (releaseErr) {
-      log.error(
-        `failed to release retained session lock on attempt teardown: runId=${params.runId} ${String(releaseErr)}`,
+      await cleanupEmbeddedPrepResourcesAfterEarlyExit();
+    } catch (cleanupErr) {
+      log.warn(
+        `failed to clean up embedded prep resources after early attempt exit: runId=${params.runId} ${String(cleanupErr)}`,
       );
     }
-    retainedSessionFileOwner?.release();
+    const terminal = projectAgentRunAttemptTerminal(executionState.terminal);
     emitDiagnosticRunCompleted?.(
-      aborted ? "aborted" : "error",
-      promptError ?? new Error("run exited before diagnostic completion"),
+      terminal.aborted ? "aborted" : "error",
+      terminal.promptError ?? new Error("run exited before diagnostic completion"),
     );
     restoreSkillEnv?.();
   }

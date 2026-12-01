@@ -1,5 +1,5 @@
 /**
- * Top-level embedded-agent run orchestration entrypoint.
+ * Public embedded-agent run entrypoint.
  */
 import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";

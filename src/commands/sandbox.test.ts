@@ -106,6 +106,7 @@ describe("sandboxListCommand", () => {
       const container2 = createContainer({
         containerName: "container-2",
         imageMatch: false,
+        running: false,
       });
       mocks.listSandboxContainers.mockResolvedValue([container1, container2]);
 
@@ -114,6 +115,10 @@ describe("sandboxListCommand", () => {
       expectLogContains(runtime, "📦 Sandbox Runtimes");
       expectLogContains(runtime, container1.containerName);
       expectLogContains(runtime, container2.containerName);
+      expect(runtime.log).toHaveBeenCalledWith("    Status:  🟢 running");
+      expect(runtime.log).toHaveBeenCalledWith("    Image:   openclaw/sandbox:latest ✓");
+      expect(runtime.log).toHaveBeenCalledWith("    Status:  ⚫ stopped");
+      expect(runtime.log).toHaveBeenCalledWith("    Image:   openclaw/sandbox:latest ⚠️  mismatch");
       expectLogContains(runtime, "Total");
     });
 
@@ -164,12 +169,15 @@ describe("sandboxListCommand", () => {
   });
 
   describe("error handling", () => {
-    it("should handle errors gracefully", async () => {
+    it("propagates backend probe failures instead of rendering an empty list", async () => {
       mocks.listSandboxContainers.mockRejectedValue(new Error("Docker not available"));
 
-      await sandboxListCommand({ browser: false, json: false }, runtime as never);
-
-      expect(runtime.log).toHaveBeenCalledWith("No sandbox runtimes found.");
+      // A failing probe must reach the CLI error path (message + exit 1),
+      // not masquerade as "No sandbox runtimes found."
+      await expect(
+        sandboxListCommand({ browser: false, json: false }, runtime as never),
+      ).rejects.toThrow("Docker not available");
+      expect(runtime.log).not.toHaveBeenCalledWith("No sandbox runtimes found.");
     });
   });
 });
@@ -214,7 +222,9 @@ describe("sandboxRecreateCommand", () => {
     it("should filter by session", async () => {
       const match = createContainer({ sessionKey: "target-session" });
       const noMatch = createContainer({ sessionKey: "other-session" });
-      mocks.listSandboxContainers.mockResolvedValue([match, noMatch]);
+      mocks.listSandboxContainers.mockImplementation(async (matches) =>
+        [match, noMatch].filter(matches),
+      );
 
       await sandboxRecreateCommand(
         { session: "target-session", all: false, browser: false, force: true },
@@ -223,13 +233,16 @@ describe("sandboxRecreateCommand", () => {
 
       expect(mocks.removeSandboxContainer).toHaveBeenCalledTimes(1);
       expect(mocks.removeSandboxContainer).toHaveBeenCalledWith(match.containerName);
+      expect(mocks.listSandboxBrowsers).not.toHaveBeenCalled();
     });
 
     it("should filter by agent (exact + subkeys)", async () => {
       const agent = createContainer({ sessionKey: "agent:work" });
       const agentSub = createContainer({ sessionKey: "agent:work:subtask" });
       const other = createContainer({ sessionKey: "test-session" });
-      mocks.listSandboxContainers.mockResolvedValue([agent, agentSub, other]);
+      mocks.listSandboxContainers.mockImplementation(async (matches) =>
+        [agent, agentSub, other].filter(matches),
+      );
 
       await sandboxRecreateCommand(
         { agent: "work", all: false, browser: false, force: true },
@@ -242,11 +255,16 @@ describe("sandboxRecreateCommand", () => {
     });
 
     it("should remove all when --all flag set", async () => {
-      const containers = [createContainer(), createContainer()];
+      const containers = [
+        createContainer({ containerName: "running-container" }),
+        createContainer({ containerName: "stopped-container", running: false }),
+      ];
       mocks.listSandboxContainers.mockResolvedValue(containers);
 
       await sandboxRecreateCommand({ all: true, browser: false, force: true }, runtime as never);
 
+      expect(runtime.log).toHaveBeenCalledWith("  - running-container [docker] (running)");
+      expect(runtime.log).toHaveBeenCalledWith("  - stopped-container [docker] (stopped)");
       expect(mocks.removeSandboxContainer).toHaveBeenCalledTimes(2);
     });
 
@@ -258,6 +276,7 @@ describe("sandboxRecreateCommand", () => {
 
       expect(mocks.removeSandboxBrowserContainer).toHaveBeenCalledTimes(2);
       expect(mocks.removeSandboxContainer).not.toHaveBeenCalled();
+      expect(mocks.listSandboxContainers).not.toHaveBeenCalled();
     });
   });
 
@@ -287,7 +306,7 @@ describe("sandboxRecreateCommand", () => {
     });
 
     it("should cancel on clack cancel symbol", async () => {
-      await runCancelledConfirmation(Symbol.for("clack:cancel"));
+      await runCancelledConfirmation(Symbol("clack:cancel"));
 
       expect(runtime.log).toHaveBeenCalledWith("Cancelled.");
       expect(mocks.removeSandboxContainer).not.toHaveBeenCalled();

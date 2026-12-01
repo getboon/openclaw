@@ -1,5 +1,5 @@
-import type { ExecApprovalsFile } from "./exec-approvals.js";
-import { loadExecApprovals, saveExecApprovals } from "./exec-approvals.js";
+import type { ExecApprovalsFile } from "./exec-approvals-core.js";
+import { updateExecApprovalsSync } from "./exec-approvals-store.js";
 import type { ExecAllowlistEntry } from "./exec-approvals.types.js";
 // Detects and removes generated exec grants that predate cwd-bound authorization.
 import { isCwdBoundHashedArgPattern } from "./exec-command-resolution.js";
@@ -42,9 +42,13 @@ function removeObsoleteGeneratedExecApprovals(file: ExecApprovalsFile): {
 }
 
 export function repairObsoleteGeneratedExecApprovals(): number {
-  const result = removeObsoleteGeneratedExecApprovals(loadExecApprovals());
-  if (result.removed > 0) {
-    saveExecApprovals(result.file);
-  }
-  return result.removed;
+  let removed = 0;
+  updateExecApprovalsSync({
+    update: (file) => {
+      const result = removeObsoleteGeneratedExecApprovals(file);
+      removed = result.removed;
+      return result.removed > 0 ? result.file : null;
+    },
+  });
+  return removed;
 }

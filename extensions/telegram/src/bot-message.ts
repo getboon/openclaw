@@ -1,6 +1,9 @@
 // Telegram plugin module implements bot message behavior.
-import type { ReplyToMode } from "openclaw/plugin-sdk/config-contracts";
-import type { TelegramAccountConfig } from "openclaw/plugin-sdk/config-contracts";
+import type {
+  OpenClawConfig,
+  ReplyToMode,
+  TelegramAccountConfig,
+} from "openclaw/plugin-sdk/config-contracts";
 import {
   createSubsystemLogger,
   danger,
@@ -30,6 +33,7 @@ import {
 import type { TelegramBotOptions } from "./bot.types.js";
 import { buildTelegramThreadParams } from "./bot/helpers.js";
 import type { TelegramContext, TelegramStreamMode } from "./bot/types.js";
+import { resolveTelegramDmHistoryLimit } from "./dm-history.js";
 import type { TelegramReplyChainEntry } from "./message-cache.js";
 import { resolveSpooledUpdatePersistenceRetryDelayMs } from "./spooled-update-retry-policy.js";
 
@@ -48,7 +52,7 @@ export function formatTelegramInboundLogLine(params: {
 
 type TelegramMessageProcessorDeps = Omit<
   BuildTelegramMessageContextParams,
-  "primaryCtx" | "allMedia" | "storeAllowFrom" | "options"
+  "primaryCtx" | "allMedia" | "storeAllowFrom" | "options" | "ownerAgentId" | "dmHistoryLimit"
 > & {
   telegramCfg: TelegramAccountConfig;
   runtime: RuntimeEnv;
@@ -56,7 +60,13 @@ type TelegramMessageProcessorDeps = Omit<
   streamMode: TelegramStreamMode;
   textLimit: number;
   telegramDeps: TelegramBotDeps;
-  opts: Pick<TelegramBotOptions, "token" | "replyToMode">;
+  opts: Pick<TelegramBotOptions, "token" | "ownerAgentId" | "replyToMode">;
+  /**
+   * Accepted for bot-core.ts wiring compatibility; buildTelegramMessageContext
+   * no longer consumes a stale-config reload hook, so this is intentionally
+   * unused here.
+   */
+  loadFreshConfig?: () => OpenClawConfig;
 };
 
 export type TelegramMessageProcessorLifecycle = {
@@ -89,7 +99,6 @@ export const createTelegramMessageProcessor = (deps: TelegramMessageProcessorDep
     resolveGroupActivation,
     resolveGroupRequireMention,
     resolveTelegramGroupConfig,
-    loadFreshConfig,
     sendChatActionHandler,
     runtime,
     replyToMode,
@@ -151,6 +160,12 @@ export const createTelegramMessageProcessor = (deps: TelegramMessageProcessorDep
       }
       recordTelegramMessageProcessingResult(result);
     };
+    // Per-DM history-limit overrides are keyed by sender, so they can only be
+    // resolved once the inbound message is known, not at processor creation.
+    const dmHistoryLimit = resolveTelegramDmHistoryLimit({
+      config: telegramCfg,
+      senderId: primaryCtx.message.from?.id,
+    });
     const context = await buildTelegramMessageContext({
       primaryCtx,
       allMedia,
@@ -162,7 +177,9 @@ export const createTelegramMessageProcessor = (deps: TelegramMessageProcessorDep
       bot,
       cfg,
       account,
+      ownerAgentId: opts.ownerAgentId,
       historyLimit,
+      dmHistoryLimit,
       groupHistories,
       dmPolicy,
       allowFrom,
@@ -173,7 +190,6 @@ export const createTelegramMessageProcessor = (deps: TelegramMessageProcessorDep
       resolveGroupRequireMention,
       resolveTelegramGroupConfig,
       sendChatActionHandler,
-      loadFreshConfig,
       runtime: contextRuntime,
       sessionRuntime,
       upsertPairingRequest: telegramDeps.upsertChannelPairingRequest,
@@ -212,7 +228,7 @@ export const createTelegramMessageProcessor = (deps: TelegramMessageProcessorDep
           : context.ctxPayload.To,
         chatType: context.ctxPayload.ChatType,
         body: context.ctxPayload.RawBody,
-        mediaType: allMedia[0]?.contentType,
+        mediaType: allMedia[0]?.contentType ?? allMedia[0]?.kind,
       }),
     );
     const spooledReplay =
@@ -383,6 +399,22 @@ export const createTelegramMessageProcessor = (deps: TelegramMessageProcessorDep
         }
         if (settledResult) {
           return settledResult;
+        }
+        // Dispatch can resolve "completed" without ever invoking onTurnAdopted
+        // when the owner cancels first (e.g. a handler-timeout dead-letter).
+        // Without this check a cancelled-before-adoption turn would settle as
+        // completed instead of surfacing the cancellation as retryable.
+        if (turnAbortSignal.aborted) {
+          const abortResult: TelegramMessageProcessingResult =
+            turnAbortSignal.reason === "skipped"
+              ? { kind: "skipped" }
+              : {
+                  kind: "failed-retryable",
+                  error:
+                    turnAbortSignal.reason ??
+                    new Error("telegram spooled replay owner cancelled before adoption"),
+                };
+          return await settle(abortResult, "terminal");
         }
         if (adoptionAttempted && !deferred && result.kind === "completed") {
           runtime.error?.(

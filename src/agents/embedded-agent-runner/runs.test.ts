@@ -1,15 +1,11 @@
-// Embedded run registry tests cover active run handles, queueing, abort/drain,
-// abandonment tracking, diagnostics, and snapshots.
-import fs from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
-import { importFreshModule } from "openclaw/plugin-sdk/test-fixtures";
+// Embedded run registry tests cover active run handles, queueing, abort
+// ownership, and diagnostics.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  testing as replyRunTesting,
   createReplyOperation,
   isReplyRunActiveForSessionId,
 } from "../../auto-reply/reply/reply-run-registry.js";
+import { testing as replyRunTesting } from "../../auto-reply/reply/reply-run-registry.test-support.js";
 import { setDiagnosticsEnabledForProcess } from "../../infra/diagnostic-events.js";
 import {
   markDiagnosticToolStartedForTest,
@@ -20,68 +16,22 @@ import {
   resetDiagnosticSessionStateForTest,
 } from "../../logging/diagnostic-session-state.js";
 import { diagnosticLogger } from "../../logging/diagnostic.js";
-import { createUserTurnTranscriptRecorder } from "../../sessions/user-turn-transcript.js";
-import { MAX_TIMER_TIMEOUT_MS } from "../../shared/number-coercion.js";
+import { createDeferredCore } from "../../shared/deferred.js";
+import { prepareEmbeddedRunPermissionChange } from "./run-permissions.js";
+import { createEmbeddedRunPermissionChanges } from "./run/permission-change.js";
 import {
-  testing,
   abortAndDrainEmbeddedAgentRun,
   abortEmbeddedAgentRun,
   clearActiveEmbeddedRun,
   clearEmbeddedAgentRunAbortabilityForRunId,
-  clearEmbeddedRunAbandonment,
-  getActiveEmbeddedRunSnapshot,
   isEmbeddedAgentRunAbortableForRunId,
   isEmbeddedAgentRunAbortableForCompaction,
   isEmbeddedAgentRunHandleActive,
-  isEmbeddedRunAbandoned,
-  formatEmbeddedAgentQueueFailureSummary,
-  markActiveEmbeddedRunAbandoned,
-  markEmbeddedRunAbandoned,
-  queueEmbeddedAgentMessageWithOutcome,
-  queueEmbeddedAgentMessageWithOutcomeAsync,
   retainEmbeddedAgentRunAbortabilityForRunId,
-  resolveActiveEmbeddedRunHandleSessionId,
-  resolveActiveEmbeddedRunHandleSessionIdBySessionFile,
   setActiveEmbeddedRun,
-  updateActiveEmbeddedRunSnapshot,
-  updateActiveEmbeddedRunSessionFile,
-  waitForActiveEmbeddedRuns,
-  waitForEmbeddedAgentRunEnd,
+  supersedeEmbeddedAgentRunByRunId,
 } from "./runs.js";
-
-type RunHandle = Parameters<typeof setActiveEmbeddedRun>[1];
-
-function createRunHandle(
-  overrides: {
-    abort?: () => void;
-    isAbortable?: boolean;
-    isCompacting?: boolean;
-    isStreaming?: boolean;
-    isStopped?: () => boolean;
-    runId?: string;
-    queueMessage?: (
-      text: string,
-      options?: Parameters<RunHandle["queueMessage"]>[1],
-    ) => Promise<void>;
-    supportsTranscriptCommitWait?: boolean;
-  } = {},
-): RunHandle {
-  // Minimal handle fixture with overrideable lifecycle probes for registry
-  // behavior; individual tests supply queue/abort behavior when needed.
-  const abort = overrides.abort ?? (() => {});
-  return {
-    runId: overrides.runId,
-    queueMessage: overrides.queueMessage ?? (async () => {}),
-    isStreaming: () => overrides.isStreaming ?? true,
-    ...(overrides.isStopped ? { isStopped: overrides.isStopped } : {}),
-    ...(overrides.isAbortable !== undefined
-      ? { isAbortable: () => overrides.isAbortable !== false }
-      : {}),
-    isCompacting: () => overrides.isCompacting ?? false,
-    supportsTranscriptCommitWait: overrides.supportsTranscriptCommitWait,
-    abort,
-  };
-}
+import { createEmbeddedRunHandle, testing } from "./runs.test-support.js";
 
 describe("embedded-agent runner run registry", () => {
   afterEach(() => {
@@ -95,21 +45,86 @@ describe("embedded-agent runner run registry", () => {
     vi.restoreAllMocks();
   });
 
+  it.each([true, false])(
+    "accepts a replacement permission acknowledgement only from the same owner: %s",
+    async (sameOwner) => {
+      const sessionId = "permission-owner";
+      const completed = createDeferredCore<boolean>();
+      const coordinator = createEmbeddedRunPermissionChanges({});
+      const replacementCoordinator = createEmbeddedRunPermissionChanges({});
+      const original = {
+        ...createEmbeddedRunHandle({ runId: "same-run-id" }),
+        permissionChangeOwner: coordinator.forAttempt().owner,
+        applyPermissionMode: () => completed.promise,
+      };
+      const replacement = {
+        ...createEmbeddedRunHandle({ runId: "same-run-id" }),
+        permissionChangeOwner: sameOwner
+          ? coordinator.forAttempt().owner
+          : replacementCoordinator.forAttempt().owner,
+      };
+      setActiveEmbeddedRun(sessionId, original);
+      const change = prepareEmbeddedRunPermissionChange(sessionId);
+      if (change.kind !== "active") {
+        throw new Error("expected an active permission change");
+      }
+      const acknowledgement = change.apply("full", vi.fn());
+      setActiveEmbeddedRun(sessionId, replacement);
+      completed.resolve(true);
+      await expect(acknowledgement).resolves.toBe(sameOwner);
+      coordinator.close();
+      replacementCoordinator.close();
+    },
+  );
+
+  it("does not deliver a captured permission change to a replacement run", async () => {
+    const sessionId = "permission-stale-before-apply";
+    const applyPermissionMode = vi.fn(async () => true);
+    setActiveEmbeddedRun(sessionId, { ...createEmbeddedRunHandle(), applyPermissionMode });
+    const change = prepareEmbeddedRunPermissionChange(sessionId);
+    if (change.kind !== "active") {
+      throw new Error("expected an active permission change");
+    }
+    setActiveEmbeddedRun(sessionId, createEmbeddedRunHandle());
+    await expect(change.apply("full", vi.fn())).resolves.toBe(false);
+    expect(applyPermissionMode).not.toHaveBeenCalled();
+  });
+
   it("aborts only compacting runs in compacting mode", () => {
     const abortCompacting = vi.fn();
     const abortNormal = vi.fn();
 
     setActiveEmbeddedRun(
       "session-compacting",
-      createRunHandle({ isCompacting: true, abort: abortCompacting }),
+      createEmbeddedRunHandle({ isCompacting: true, abort: abortCompacting }),
     );
 
-    setActiveEmbeddedRun("session-normal", createRunHandle({ abort: abortNormal }));
+    setActiveEmbeddedRun("session-normal", createEmbeddedRunHandle({ abort: abortNormal }));
 
     const aborted = abortEmbeddedAgentRun(undefined, { mode: "compacting" });
     expect(aborted).toBe(true);
     expect(abortCompacting).toHaveBeenCalledTimes(1);
     expect(abortNormal).not.toHaveBeenCalled();
+  });
+
+  it("aborts remaining compacting-mode handles when one compacting probe throws", () => {
+    const abortFaulty = vi.fn();
+    const abortEligible = vi.fn();
+
+    setActiveEmbeddedRun("session-bad-compacting-probe", {
+      ...createEmbeddedRunHandle({ abort: abortFaulty }),
+      isCompacting: () => {
+        throw new Error("compaction probe unavailable");
+      },
+    });
+    setActiveEmbeddedRun(
+      "session-compacting-after-probe-failure",
+      createEmbeddedRunHandle({ isCompacting: true, abort: abortEligible }),
+    );
+
+    expect(() => abortEmbeddedAgentRun(undefined, { mode: "compacting" })).not.toThrow();
+    expect(abortFaulty).not.toHaveBeenCalled();
+    expect(abortEligible).toHaveBeenCalledTimes(1);
   });
 
   it("keeps queued reply operations out of compact abort checks", () => {
@@ -130,9 +145,12 @@ describe("embedded-agent runner run registry", () => {
     const abortA = vi.fn();
     const abortB = vi.fn();
 
-    setActiveEmbeddedRun("session-a", createRunHandle({ isCompacting: true, abort: abortA }));
+    setActiveEmbeddedRun(
+      "session-a",
+      createEmbeddedRunHandle({ isCompacting: true, abort: abortA }),
+    );
 
-    setActiveEmbeddedRun("session-b", createRunHandle({ abort: abortB }));
+    setActiveEmbeddedRun("session-b", createEmbeddedRunHandle({ abort: abortB }));
 
     const aborted = abortEmbeddedAgentRun(undefined, { mode: "all" });
     expect(aborted).toBe(true);
@@ -142,7 +160,7 @@ describe("embedded-agent runner run registry", () => {
 
   it("keeps finalizing runs active while rejecting abort requests", () => {
     const abort = vi.fn();
-    const handle = createRunHandle({ abort, isAbortable: false });
+    const handle = createEmbeddedRunHandle({ abort, isAbortable: false });
     const operation = createReplyOperation({
       sessionKey: "agent:main:finalizing",
       sessionId: "session-finalizing",
@@ -175,7 +193,7 @@ describe("embedded-agent runner run registry", () => {
 
   it("keeps frozen run ownership through forced in-process restart", () => {
     const abort = vi.fn();
-    const handle = createRunHandle({ abort, isAbortable: false });
+    const handle = createEmbeddedRunHandle({ abort, isAbortable: false });
     const operation = createReplyOperation({
       sessionKey: "agent:main:restart-finalizing",
       sessionId: "session-restart-finalizing",
@@ -205,7 +223,7 @@ describe("embedded-agent runner run registry", () => {
   });
 
   it("binds abortability to the owning run id", () => {
-    const finalizing = createRunHandle({
+    const finalizing = createEmbeddedRunHandle({
       abort: vi.fn(),
       isAbortable: false,
       runId: "run-finalizing",
@@ -223,7 +241,7 @@ describe("embedded-agent runner run registry", () => {
     clearActiveEmbeddedRun("session-shared", finalizing);
     expect(isEmbeddedAgentRunAbortableForRunId("run-finalizing")).toBe(false);
 
-    const queued = createRunHandle({ runId: "run-queued" });
+    const queued = createEmbeddedRunHandle({ runId: "run-queued" });
     setActiveEmbeddedRun("session-shared", queued);
 
     expect(isEmbeddedAgentRunAbortableForRunId("run-finalizing")).toBe(false);
@@ -233,17 +251,149 @@ describe("embedded-agent runner run registry", () => {
     expect(isEmbeddedAgentRunAbortableForRunId("run-finalizing")).toBe(true);
   });
 
+  it("supersedes an exact reply backend only after recording its terminal owner", () => {
+    const operation = createReplyOperation({
+      sessionKey: "agent:main:cli-writer",
+      sessionId: "session-cli-writer",
+      resetTriggered: false,
+    });
+    const order: string[] = [];
+    operation.attachBackend({
+      kind: "cli",
+      runId: "run-cli-writer",
+      cancel: (reason) => order.push(`cancel:${reason}`),
+    });
+
+    expect(supersedeEmbeddedAgentRunByRunId("run-cli-writer", () => order.push("record"))).toBe(
+      true,
+    );
+    expect(order).toEqual(["record", "cancel:superseded"]);
+    expect(supersedeEmbeddedAgentRunByRunId("missing-run", vi.fn())).toBe(false);
+  });
+
+  it.each([
+    {
+      name: "stopped",
+      configure: (handle: ReturnType<typeof createEmbeddedRunHandle>) => {
+        handle.isStopped = () => true;
+      },
+    },
+    {
+      name: "aborted",
+      configure: (handle: ReturnType<typeof createEmbeddedRunHandle>) => {
+        handle.isAborted = () => true;
+      },
+    },
+    {
+      name: "non-abortable",
+      configure: (handle: ReturnType<typeof createEmbeddedRunHandle>) => {
+        handle.isAbortable = () => false;
+      },
+    },
+  ])("does not supersede a $name exact embedded owner", ({ configure }) => {
+    const cancel = vi.fn();
+    const abort = vi.fn();
+    const beforeCancel = vi.fn();
+    const handle = createEmbeddedRunHandle({ abort, runId: "run-terminal" });
+    handle.cancel = cancel;
+    configure(handle);
+    setActiveEmbeddedRun("session-terminal", handle);
+
+    expect(supersedeEmbeddedAgentRunByRunId("run-terminal", beforeCancel)).toBe(false);
+    expect(beforeCancel).not.toHaveBeenCalled();
+    expect(cancel).not.toHaveBeenCalled();
+    expect(abort).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when an exact embedded lifecycle probe throws", () => {
+    const warn = vi.spyOn(diagnosticLogger, "warn").mockImplementation(() => undefined);
+    const cancel = vi.fn();
+    const beforeCancel = vi.fn();
+    const handle = createEmbeddedRunHandle({ runId: "run-throwing" });
+    handle.cancel = cancel;
+    handle.isStopped = () => {
+      throw new Error("probe failed");
+    };
+    setActiveEmbeddedRun("session-throwing", handle);
+
+    expect(supersedeEmbeddedAgentRunByRunId("run-throwing", beforeCancel)).toBe(false);
+    expect(beforeCancel).not.toHaveBeenCalled();
+    expect(cancel).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("lifecycle_check_failed"));
+  });
+
   it("passes restart ownership to every aborted run", () => {
     const abort = vi.fn();
-    setActiveEmbeddedRun("session-restart", createRunHandle({ abort }));
+    setActiveEmbeddedRun("session-restart", createEmbeddedRunHandle({ abort }));
 
     expect(abortEmbeddedAgentRun(undefined, { mode: "all", reason: "restart" })).toBe(true);
     expect(abort).toHaveBeenCalledWith("restart");
   });
 
+  it("expires reply-owned stuck recovery as run_stalled instead of user abort", async () => {
+    const cancel = vi.fn();
+    const operation = createReplyOperation({
+      sessionKey: "agent:main:reply-stuck",
+      sessionId: "session-reply-stuck",
+      resetTriggered: false,
+    });
+    cancel.mockImplementation(() => operation.complete());
+    operation.attachBackend({
+      kind: "embedded",
+      cancel,
+      isStreaming: () => true,
+    });
+    operation.setPhase("running");
+
+    const result = await abortAndDrainEmbeddedAgentRun({
+      sessionId: "session-reply-stuck",
+      sessionKey: "agent:main:reply-stuck",
+      reason: "stuck_recovery",
+      forceClear: true,
+    });
+
+    expect(result).toEqual({ aborted: true, drained: true, forceCleared: false });
+    expect(operation.result).toEqual({ kind: "failed", code: "run_stalled" });
+    expect(cancel).toHaveBeenCalledWith("superseded");
+  });
+
+  it("expires stuck recovery as run_stalled even with a live embedded handle", async () => {
+    // The live-handle path is the common field case: the wedged run still owns
+    // a registered handle, and its abort handler re-enters abortByUser. The
+    // expiry must win the attribution race (run_stalled, not aborted_by_user).
+    const operation = createReplyOperation({
+      sessionKey: "agent:main:reply-stuck-live",
+      sessionId: "session-reply-stuck-live",
+      resetTriggered: false,
+    });
+    const handle = createEmbeddedRunHandle({
+      abort: () => {
+        operation.abortByUser();
+      },
+    });
+    operation.attachBackend({
+      kind: "embedded",
+      cancel: handle.abort,
+      isStreaming: handle.isStreaming,
+    });
+    operation.setPhase("running");
+    setActiveEmbeddedRun("session-reply-stuck-live", handle);
+
+    const result = await abortAndDrainEmbeddedAgentRun({
+      sessionId: "session-reply-stuck-live",
+      sessionKey: "agent:main:reply-stuck-live",
+      reason: "stuck_recovery",
+      forceClear: true,
+      settleMs: 50,
+    });
+
+    expect(result.aborted).toBe(true);
+    expect(operation.result).toEqual({ kind: "failed", code: "run_stalled" });
+  });
+
   it("claims shared restart ownership before invoking an attached handle", () => {
     const abort = vi.fn();
-    const handle = createRunHandle({ abort });
+    const handle = createEmbeddedRunHandle({ abort });
     const operation = createReplyOperation({
       sessionKey: "agent:main:restart-owned",
       sessionId: "session-restart-owned",
@@ -268,7 +418,7 @@ describe("embedded-agent runner run registry", () => {
     "does not bypass frozen shared ownership through %s handle aborts",
     (mode) => {
       const abort = vi.fn();
-      const handle = createRunHandle({ abort, isCompacting: true });
+      const handle = createEmbeddedRunHandle({ abort, isCompacting: true });
       const sessionId = `session-restart-frozen-${mode}`;
       const operation = createReplyOperation({
         sessionKey: `agent:main:restart-frozen-${mode}`,
@@ -296,7 +446,7 @@ describe("embedded-agent runner run registry", () => {
     const abort = vi.fn(() => {
       throw new Error("cancel failed");
     });
-    const handle = createRunHandle({ abort });
+    const handle = createEmbeddedRunHandle({ abort });
     const operation = createReplyOperation({
       sessionKey: "agent:main:restart-throwing",
       sessionId: "session-restart-throwing",
@@ -318,7 +468,7 @@ describe("embedded-agent runner run registry", () => {
 
   it("does not bypass retained terminal ownership through compacting handle aborts", () => {
     const abort = vi.fn();
-    const handle = createRunHandle({ abort, isCompacting: true });
+    const handle = createEmbeddedRunHandle({ abort, isCompacting: true });
     const operation = createReplyOperation({
       sessionKey: "agent:main:restart-failed-compacting",
       sessionId: "session-restart-failed-compacting",
@@ -341,34 +491,10 @@ describe("embedded-agent runner run registry", () => {
     expect(abort).not.toHaveBeenCalled();
   });
 
-  it("resolves active embedded runs by canonical session file", async () => {
-    // Session-file lookup canonicalizes symlinks so heartbeat/diagnostic callers
-    // can find the active handle from the file path they observe.
-    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-run-registry-"));
-    try {
-      const sessionFile = path.join(tempDir, "session.jsonl");
-      const symlinkFile = path.join(tempDir, "session-link.jsonl");
-      await fs.writeFile(sessionFile, '{"type":"session"}\n', "utf8");
-      await fs.symlink(sessionFile, symlinkFile);
-      const handle = createRunHandle();
-
-      setActiveEmbeddedRun("session-file-run", handle, "agent:main:visible", sessionFile);
-
-      expect(resolveActiveEmbeddedRunHandleSessionIdBySessionFile(symlinkFile)).toBe(
-        "session-file-run",
-      );
-
-      clearActiveEmbeddedRun("session-file-run", handle, "agent:main:visible", sessionFile);
-      expect(resolveActiveEmbeddedRunHandleSessionIdBySessionFile(symlinkFile)).toBeUndefined();
-    } finally {
-      await fs.rm(tempDir, { recursive: true, force: true });
-    }
-  });
-
   it("records active run session files in diagnostic state for heartbeat recovery", () => {
     setDiagnosticsEnabledForProcess(true);
     const sessionFile = "/tmp/openclaw-run-registry-session.jsonl";
-    const handle = createRunHandle();
+    const handle = createEmbeddedRunHandle();
 
     setActiveEmbeddedRun("session-file-diagnostics", handle, "agent:main:visible", sessionFile);
 

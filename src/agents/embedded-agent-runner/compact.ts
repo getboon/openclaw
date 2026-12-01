@@ -1,116 +1,31 @@
 /**
- * Implements embedded-agent transcript compaction and runtime handoff.
+ * Public facade and fallback coordinator for embedded-agent compaction.
  */
-import fs from "node:fs/promises";
-import os from "node:os";
-import { isAcpRuntimeSpawnAvailable } from "../../acp/runtime/availability.js";
-import type { ThinkLevel } from "../../auto-reply/thinking.js";
 import { resolveAgentModelFallbackValues } from "../../config/model-input.js";
-import type { OpenClawConfig } from "../../config/types.openclaw.js";
-import {
-  createFileBackedCompactionCheckpointStore,
-  readSessionLeafStateFromTranscriptAsync,
-  resolveCompactionCheckpointTranscriptPosition,
-  resolveSessionCompactionCheckpointReason,
-  type CapturedCompactionCheckpointSnapshot,
-} from "../../gateway/session-compaction-checkpoints.js";
-import { resolveDiagnosticModelContentCapturePolicy } from "../../infra/diagnostic-llm-content.js";
-import {
-  createDiagnosticTraceContext,
-  freezeDiagnosticTraceContext,
-  getActiveDiagnosticTraceContext,
-} from "../../infra/diagnostic-trace-context.js";
 import { formatErrorMessage } from "../../infra/errors.js";
-import { getMachineDisplayName } from "../../infra/machine-name.js";
-import { resolveRuntimeOsLabel } from "../../infra/os-summary.js";
-import { generateSecureToken } from "../../infra/secure-random.js";
-import { listRegisteredPluginAgentPromptGuidance } from "../../plugins/command-registry-state.js";
 import { getCurrentPluginMetadataSnapshot } from "../../plugins/current-plugin-metadata-snapshot.js";
-import { getGlobalHookRunner } from "../../plugins/hook-runner-global.js";
-import { extractModelCompat } from "../../plugins/provider-model-compat.js";
-import type { ProviderRuntimeModel } from "../../plugins/provider-runtime-model.types.js";
-import {
-  prepareProviderRuntimeAuth,
-  resolveProviderTextTransforms,
-  transformProviderSystemPrompt,
-} from "../../plugins/provider-runtime.js";
-import {
-  isCronSessionKey,
-  isSubagentSessionKey,
-  parseAgentSessionKey,
-} from "../../routing/session-key.js";
-import { resolveSkillsPromptForRun } from "../../skills/loading/workspace.js";
-import { resolveEmbeddedRunSkillEntries } from "../../skills/runtime/embedded-run-entries.js";
-import {
-  applySkillEnvOverrides,
-  applySkillEnvOverridesFromSnapshot,
-} from "../../skills/runtime/env-overrides.js";
+import { withPluginRuntimeGenerationScope } from "../../plugins/runtime/generation-scope.js";
 import { resolveUserPath } from "../../utils.js";
-import { normalizeMessageChannel } from "../../utils/message-channel.js";
-import { isReasoningTagProvider } from "../../utils/provider-utils.js";
-import { createBundleLspToolRuntime } from "../agent-bundle-lsp-runtime.js";
-import { createBundleMcpToolRuntime } from "../agent-bundle-mcp-tools.js";
-import {
-  consumeCompactionSafeguardCancelReason,
-  setCompactionSafeguardCancelReason,
-} from "../agent-hooks/compaction-safeguard-runtime.js";
-import { createPreparedEmbeddedAgentSettingsManager } from "../agent-project-settings.js";
-import { isDefaultAgentRuntimeId } from "../agent-runtime-id.js";
+import { prepareSystemAgentRunAdmission } from "../admitted-run-context.js";
+import { normalizeOptionalAgentRuntimeId } from "../agent-runtime-id.js";
 import {
   resolveAgentDir,
+  resolveAgentWorkspaceDir,
   resolveRunModelFallbacksOverride,
   resolveSessionAgentIds,
 } from "../agent-scope.js";
-import {
-  applyAgentAutoCompactionGuard,
-  applyAgentCompactionSettingsFromConfig,
-  isSilentOverflowProneModel,
-} from "../agent-settings.js";
-import { createOpenClawCodingTools, resolveProcessToolScopeKey } from "../agent-tools.js";
-import { listActiveProcessSessionReferences } from "../bash-process-references.js";
-import {
-  makeBootstrapWarn,
-  resolveBootstrapContextForRun,
-  resolveContextInjectionMode,
-} from "../bootstrap-files.js";
-import {
-  listChannelSupportedActions,
-  resolveChannelMessageToolHints,
-  resolveChannelReactionGuidance,
-} from "../channel-tools.js";
-import {
-  hasMeaningfulConversationContent,
-  isRealConversationMessage,
-} from "../compaction-real-conversation.js";
-import { resolveContextWindowInfo } from "../context-window-guard.js";
-import { resolveConversationCapabilityProfile } from "../conversation-capability-profile.js";
-import { formatUserTime, resolveUserTimeFormat, resolveUserTimezone } from "../date-time.js";
-import { DEFAULT_CONTEXT_TOKENS, DEFAULT_MODEL, DEFAULT_PROVIDER } from "../defaults.js";
-import { resolveOpenClawReferencePaths } from "../docs-path.js";
-import { ensureSessionHeader } from "../embedded-agent-helpers.js";
-import { pickFallbackThinkingLevel } from "../embedded-agent-helpers.js";
-import { coerceToFailoverError, describeFailoverError } from "../failover-error.js";
-import { resolveAgentHarnessPolicy } from "../harness/policy.js";
+import { resolveCliBackendConfig } from "../cli-backends.js";
+import { hasMeaningfulConversationContent } from "../compaction-real-conversation.js";
+import { DEFAULT_MODEL, DEFAULT_PROVIDER } from "../defaults.js";
+import { ensureSessionHeader, pickFallbackThinkingLevel } from "../embedded-agent-helpers.js";
+import { coerceToFailoverError } from "../failover-error.js";
 import { ensureSelectedAgentHarnessPlugin } from "../harness/runtime-plugin.js";
-import { resolveHeartbeatPromptForSystemPrompt } from "../heartbeat-system-prompt.js";
-import {
-  applyAuthHeaderOverride,
-  applyLocalNoAuthHeaderOverride,
-  getApiKeyForModel,
-  MissingProviderAuthError,
-  resolveModelAuthMode,
-} from "../model-auth.js";
-import { isFallbackSummaryError, runWithModelFallback } from "../model-fallback.js";
-import { supportsModelTools } from "../model-tool-support.js";
-import { ensureOpenClawModelsJson } from "../models-config.js";
-import { wrapStreamFnTextTransforms } from "../plugin-text-transforms.js";
-import { resolveAgentPromptSurfaceForSessionKey } from "../prompt-surface.js";
-import { applyPreparedRuntimeAuthToModel } from "../provider-request-config.js";
-import {
-  protectPreparedProviderRuntimeAuth,
-  unwrapSecretSentinelsForProviderEgress,
-} from "../provider-secret-egress.js";
-import { registerProviderStreamForModel } from "../provider-stream.js";
+import { isFallbackSummaryError } from "../model-fallback-attempt.js";
+import { resolveModelCandidateChain } from "../model-fallback-candidates.js";
+import { runWithModelFallback } from "../model-fallback-runner.js";
+import { acquireAgentRunPreparedModelRuntime } from "../prepared-model-runtime.js";
+import { resolveProjectKey } from "../project-memory-scope.js";
+import { resolveProviderIdForAuth } from "../provider-auth-aliases.js";
 import {
   applyAgentRunSessionTargetIdentity,
   resolveAgentRunSessionTarget,
@@ -145,11 +60,13 @@ import {
 import type {
   CompactEmbeddedAgentSessionParams,
   CompactEmbeddedAgentSessionRuntimeParams,
-  CompactionMessageMetrics,
 } from "./compact.types.js";
-import { dedupeDuplicateUserMessagesForCompaction } from "./compaction-duplicate-user-messages.js";
 import {
-  asCompactionHookRunner,
+  containsRealConversationMessages,
+  hasRealConversationContent,
+  resolveCompactionProviderStream,
+} from "./compaction-diagnostics.js";
+import {
   buildBeforeCompactionHookMetrics,
   estimateTokensAfterCompaction,
   runAfterCompactionHooks,
@@ -157,47 +74,12 @@ import {
   runPostCompactionSideEffects,
 } from "./compaction-hooks.js";
 import { resolveEmbeddedCompactionTarget } from "./compaction-runtime-context.js";
-import {
-  compactWithSafetyTimeout,
-  resolveCompactionTimeoutMs,
-} from "./compaction-safety-timeout.js";
-import {
-  type CompactionTranscriptRotation,
-  rotateTranscriptAfterCompaction,
-  shouldRotateCompactionTranscript,
-} from "./compaction-successor-transcript.js";
-import { applyFinalEffectiveToolPolicy } from "./effective-tool-policy.js";
-import { buildEmbeddedExtensionFactories } from "./extensions.js";
-import { applyExtraParamsToAgent } from "./extra-params.js";
-import { getHistoryLimitFromSessionKey, limitHistoryTurns } from "./history.js";
-import { log } from "./logger.js";
-import { hardenManualCompactionBoundary } from "./manual-compaction-boundary.js";
-import { buildEmbeddedMessageActionDiscoveryInput } from "./message-action-discovery-input.js";
-import { readAgentModelContextTokens } from "./model-context-tokens.js";
-import { resolveModelAsync } from "./model.js";
-import { sanitizeSessionHistory, validateReplayTurns } from "./replay-history.js";
-import { createEmbeddedAgentResourceLoader } from "./resource-loader.js";
-import { wrapStreamFnWithDiagnosticModelCallEvents } from "./run/attempt.model-diagnostic-events.js";
-import { resolveAttemptSpawnWorkspaceDir } from "./run/attempt.thread-helpers.js";
-import { buildEmbeddedSandboxInfo, resolveEmbeddedSandboxInfoExecPolicy } from "./sandbox-info.js";
-import {
-  mapSandboxSkillEntriesForPrompt,
-  mapSandboxSkillUsagePaths,
-  resolveSandboxSkillRuntimeInputs,
-} from "./sandbox-skills.js";
-import { prewarmSessionFile, trackSessionManagerAccess } from "./session-manager-cache.js";
-import {
-  resolveEmbeddedAgentBaseStreamFn,
-  resolveEmbeddedAgentStreamFn,
-} from "./stream-resolution.js";
-import { applySystemPromptToSession, buildEmbeddedSystemPrompt } from "./system-prompt.js";
-import {
-  collectAllowedToolNames,
-  collectRegisteredToolNames,
-  toSessionToolAllowlist,
-} from "./tool-name-allowlist.js";
-import { splitSdkTools } from "./tool-split.js";
-import { readTranscriptFileState } from "./transcript-file-state.js";
+import { resolveCompactionRuntimeSelection } from "./compaction-runtime-preparation.js";
+import { resolveCompactionTimeoutMs } from "./compaction-safety-timeout.js";
+import { prepareCompactionSessionAgent } from "./compaction-session-agent.js";
+import type { PreparedCompactEmbeddedAgentSessionParams } from "./direct-compaction-preparation.js";
+import { compactEmbeddedAgentSessionDirectOnce } from "./direct-compaction.js";
+import { prepareEmbeddedSessionActiveProjectKeys } from "./session-prompt-state.js";
 import type { EmbeddedAgentCompactResult } from "./types.js";
 import {
   mapThinkingLevel,
@@ -207,7 +89,6 @@ import {
 import { flushPendingToolResultsAfterIdle } from "./wait-for-idle-before-flush.js";
 export type { CompactEmbeddedAgentSessionParams } from "./compact.types.js";
 
-const compactionCheckpointStore = createFileBackedCompactionCheckpointStore();
 type CompactEmbeddedAgentSessionParamsWithSessionFile = CompactEmbeddedAgentSessionRuntimeParams & {
   sessionFile: string;
 };
@@ -391,42 +272,111 @@ function summarizeCompactionMessages(messages: AgentMessage[]): CompactionMessag
   }
 
   return {
-    messages: messages.length,
-    historyTextChars,
-    toolResultChars,
-    estTokens: tokenEstimationFailed ? undefined : estTokens,
-    contributors: selectTopContributors(contributors),
+    ok: false,
+    compacted: false,
+    reason: runtime
+      ? `Model selection is locked to native agent harness "${runtime}"; generic compaction is unavailable.`
+      : "Model selection is locked but the persisted agent harness is unavailable.",
+    failure: { reason: "model_selection_locked" },
   };
 }
 
-function selectTopContributors(
-  contributors: CompactionMessageMetrics["contributors"],
-): CompactionMessageMetrics["contributors"] {
-  const selected: CompactionMessageMetrics["contributors"] = [];
-  for (const contributor of contributors) {
-    let insertAt = selected.length;
-    for (let index = 0; index < selected.length; index += 1) {
-      if (contributor.chars > selected[index].chars) {
-        insertAt = index;
-        break;
-      }
-    }
-    if (insertAt < 3) {
-      selected.splice(insertAt, 0, contributor);
-      if (selected.length > 3) {
-        selected.pop();
-      }
-    } else if (selected.length < 3) {
-      selected.push(contributor);
-    }
+export async function compactNativeCliSession(params: {
+  runtime: string | undefined;
+  compactParams: CompactEmbeddedAgentSessionParamsWithSessionFile;
+}): Promise<EmbeddedAgentCompactResult | undefined> {
+  const runtime = normalizeOptionalAgentRuntimeId(params.runtime);
+  if (!runtime || params.compactParams.trigger !== "manual") {
+    return undefined;
   }
-  return selected;
-}
-
-function containsRealConversationMessages(messages: AgentMessage[]): boolean {
-  return messages.some((message, index, allMessages) =>
-    hasRealConversationContent(message, allMessages, index),
+  const backend = resolveCliBackendConfig(runtime, params.compactParams.config, {
+    agentId: params.compactParams.agentId,
+  });
+  if (!backend?.ownsNativeCompaction) {
+    return undefined;
+  }
+  const manualCompaction = backend.manualCompaction;
+  if (!manualCompaction) {
+    return {
+      ok: false,
+      compacted: false,
+      reason: `CLI backend "${runtime}" owns compaction but does not support manual compaction.`,
+    };
+  }
+  const cliSessionBinding = params.compactParams.cliSessionBinding;
+  const cliSessionId = (cliSessionBinding?.sessionId ?? params.compactParams.cliSessionId)?.trim();
+  if (!cliSessionId) {
+    return {
+      ok: false,
+      compacted: false,
+      reason: `CLI backend "${runtime}" cannot manually compact without a resumable native session.`,
+    };
+  }
+  const { runCliAgent } = await import("../cli-runner.js");
+  const runId = `${params.compactParams.runId ?? params.compactParams.sessionId}:native-compact`;
+  const sessionAgentId = resolveSessionAgentIds({
+    sessionKey: params.compactParams.sessionKey,
+    config: params.compactParams.config,
+    agentId: params.compactParams.agentId,
+  }).sessionAgentId;
+  const preparedRunAdmission = prepareSystemAgentRunAdmission(
+    params.compactParams.config ?? {},
+    runId,
+    sessionAgentId,
+    "agents.native-compaction",
   );
+  try {
+    await runCliAgent({
+      preparedRunAdmission,
+      sessionId: params.compactParams.sessionId,
+      sessionKey: params.compactParams.sessionKey,
+      sessionFile: params.compactParams.sessionFile,
+      agentId: params.compactParams.agentId,
+      workspaceDir: params.compactParams.workspaceDir,
+      cwd: params.compactParams.cwd,
+      agentDir: params.compactParams.agentDir,
+      config: params.compactParams.config,
+      prompt: manualCompaction.buildPrompt(params.compactParams.customInstructions),
+      provider: runtime,
+      modelProvider: params.compactParams.provider,
+      model: params.compactParams.model,
+      thinkLevel: params.compactParams.thinkLevel,
+      timeoutMs: resolveCompactionTimeoutMs(params.compactParams.config),
+      runId,
+      cliSessionId,
+      ...(cliSessionBinding ? { cliSessionBinding } : {}),
+      ...(cliSessionBinding?.authProfileId
+        ? { authProfileId: cliSessionBinding.authProfileId }
+        : params.compactParams.authProfileId
+          ? { authProfileId: params.compactParams.authProfileId }
+          : {}),
+      ...(params.compactParams.sessionEntry
+        ? { sessionEntry: params.compactParams.sessionEntry }
+        : {}),
+      contextWindow: params.compactParams.sessionEntry?.contextWindow,
+      trigger: "manual",
+      controlOperation: "compact",
+      disableCliLiveSession: true,
+      // Compaction rewrites the persisted session behind any idle SDK query. Retire that query
+      // after the control turn so the next user turn reloads the compacted conversation.
+      cleanupCliLiveSessionOnRunEnd: true,
+      allowEmptyAssistantReplyAsSilent: true,
+      abortSignal: params.compactParams.abortSignal,
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      compacted: false,
+      reason: `CLI backend "${runtime}" failed to compact its native session: ${formatErrorMessage(err)}`,
+    };
+  } finally {
+    preparedRunAdmission.close();
+  }
+  return {
+    ok: true,
+    compacted: true,
+    reason: `CLI backend "${runtime}" compacted its native session.`,
+  };
 }
 
 function hasExplicitCompactionModel(params: CompactEmbeddedAgentSessionParams): boolean {
@@ -436,6 +386,9 @@ function hasExplicitCompactionModel(params: CompactEmbeddedAgentSessionParams): 
 function resolveCompactionFallbacksOverride(
   params: CompactEmbeddedAgentSessionParams,
 ): string[] | undefined {
+  if (params.modelSelectionLocked) {
+    return [];
+  }
   return (
     params.modelFallbacksOverride ??
     resolveRunModelFallbacksOverride({
@@ -488,35 +441,142 @@ export async function compactEmbeddedAgentSessionDirect(
   paramsInput: CompactEmbeddedAgentSessionRuntimeParams,
 ): Promise<EmbeddedAgentCompactResult> {
   const paramsBase = applyAgentRunSessionTargetIdentity(paramsInput);
-  const runSessionTarget = await resolveAgentRunSessionTarget(paramsBase);
-  const params: CompactEmbeddedAgentSessionParamsWithSessionFile = {
-    ...paramsBase,
-    agentId: paramsBase.agentId ?? runSessionTarget.agentId,
-    sessionId: runSessionTarget.sessionId,
-    sessionKey: paramsBase.sessionKey ?? runSessionTarget.sessionKey,
-    sessionFile: runSessionTarget.sessionFile,
-  };
-  if (hasExplicitCompactionModel(params) || !hasCompactionModelFallbackCandidates(params)) {
-    return await compactEmbeddedAgentSessionDirectOnce(params);
+  const lockedHarnessRuntime = normalizeOptionalAgentRuntimeId(paramsBase.agentHarnessId);
+  const lockedCliBackend =
+    paramsBase.trigger === "manual" && lockedHarnessRuntime
+      ? resolveCliBackendConfig(lockedHarnessRuntime, paramsBase.config, {
+          agentId: paramsBase.agentId,
+        })
+      : undefined;
+  // An owning CLI backend must report its capability or binding failure before
+  // the generic model-lock guard; otherwise the operator gets the wrong remedy.
+  const deferLockedHarnessFailure = lockedCliBackend?.ownsNativeCompaction === true;
+  if (
+    paramsBase.modelSelectionLocked === true &&
+    lockedHarnessRuntime !== "openclaw" &&
+    !deferLockedHarnessFailure
+  ) {
+    return lockedHarnessCompactionFailure(lockedHarnessRuntime);
   }
-  const resolvedCompactionTarget = resolveEmbeddedCompactionTarget({
-    config: params.config,
-    provider: params.provider,
-    modelId: params.model,
-    authProfileId: params.authProfileId,
+  const runSessionTarget = await resolveAgentRunSessionTarget({
+    ...paramsBase,
+    missingSessionKey: "resolve-existing",
+  });
+  const requestedParams: CompactEmbeddedAgentSessionParamsWithSessionFile = {
+    ...paramsBase,
+    agentId: runSessionTarget.agentId,
+    sessionId: runSessionTarget.sessionId,
+    sessionKey: runSessionTarget.sessionKey,
+    // SQLite resolves storage identity; the request still owns thread routing.
+    sessionTarget: {
+      agentId: runSessionTarget.agentId,
+      sessionId: runSessionTarget.sessionId,
+      sessionKey: runSessionTarget.sessionKey,
+      storePath: runSessionTarget.storePath,
+      ...(paramsBase.sessionTarget?.threadId !== undefined
+        ? { threadId: paramsBase.sessionTarget.threadId }
+        : {}),
+    },
+    sessionFile: runSessionTarget.sessionKey,
+  };
+  const requestedAgentIds = resolveSessionAgentIds({
+    sessionKey: requestedParams.sessionKey,
+    config: requestedParams.config,
+    agentId: requestedParams.agentId,
+  });
+  const requestedAgentDir =
+    requestedParams.agentDir ??
+    resolveAgentDir(requestedParams.config ?? {}, requestedAgentIds.sessionAgentId);
+  const requestedWorkspaceDir = resolveUserPath(requestedParams.workspaceDir);
+  const canonicalWorkspaceDir = resolveUserPath(
+    resolveAgentWorkspaceDir(requestedParams.config ?? {}, requestedAgentIds.sessionAgentId),
+  );
+  const runtimeSelection = resolveCompactionRuntimeSelection({
+    ...requestedParams,
+    modelId: requestedParams.model,
+    boundHarnessRuntime: requestedParams.agentHarnessId,
+    preparedRuntimePlan: requestedParams.runtimePlan,
+  });
+  // Native control operations reuse the backend's existing authenticated session.
+  // Run them before generic model preparation so subscription-only CLI sessions do
+  // not incorrectly require an OpenClaw model API credential.
+  const nativeCliResult = await compactNativeCliSession({
+    runtime: runtimeSelection.selectedHarnessRuntime,
+    compactParams: {
+      ...requestedParams,
+      agentDir: requestedAgentDir,
+      workspaceDir: requestedWorkspaceDir,
+    },
+  });
+  if (nativeCliResult) {
+    return nativeCliResult;
+  }
+  if (requestedParams.modelSelectionLocked === true && lockedHarnessRuntime !== "openclaw") {
+    return lockedHarnessCompactionFailure(lockedHarnessRuntime);
+  }
+  const pluginPlanCompactionTarget = resolveEmbeddedCompactionTarget({
+    config: requestedParams.config,
+    provider: requestedParams.provider,
+    modelId: requestedParams.model,
+    authProfileId: requestedParams.authProfileId,
+    modelSelectionLocked: requestedParams.modelSelectionLocked,
     defaultProvider: DEFAULT_PROVIDER,
     defaultModel: DEFAULT_MODEL,
   });
-  const primaryProvider = resolvedCompactionTarget.provider ?? DEFAULT_PROVIDER;
-  const primaryModel = resolvedCompactionTarget.model ?? DEFAULT_MODEL;
-  const requestedPrimaryProvider = params.provider?.trim() || DEFAULT_PROVIDER;
-  const fallbacksOverride = resolveCompactionFallbacksOverride(params);
-  const fallbackAgentId = resolveSessionAgentIds({
-    sessionKey: params.sandboxSessionKey ?? params.sessionKey,
-    config: params.config,
-    agentId: params.agentId,
-  }).sessionAgentId;
-  const fallbackSessionKey = params.sandboxSessionKey ?? params.sessionKey ?? params.sessionId;
+  const currentPluginMetadataSnapshot = getCurrentPluginMetadataSnapshot({
+    config: requestedParams.config ?? {},
+    workspaceDir: requestedWorkspaceDir,
+    env: process.env,
+    allowWorkspaceScopedSnapshot: true,
+  });
+  const pluginPlanCandidates = resolveModelCandidateChain({
+    cfg: requestedParams.config,
+    agentId: requestedAgentIds.sessionAgentId,
+    manifestPlugins: currentPluginMetadataSnapshot ?? [],
+    provider: pluginPlanCompactionTarget.provider ?? DEFAULT_PROVIDER,
+    model: pluginPlanCompactionTarget.model ?? DEFAULT_MODEL,
+    requestedRouteResolution: "resolved",
+    fallbacksOverride: resolveCompactionFallbacksOverride(requestedParams),
+  });
+  const runtimePluginSelections = [
+    {
+      provider: runtimeSelection.provider,
+      modelId: runtimeSelection.modelId,
+      ...(runtimeSelection.selectedHarnessRuntime
+        ? { runtime: runtimeSelection.selectedHarnessRuntime }
+        : {}),
+      agentId: requestedAgentIds.sessionAgentId,
+    },
+    ...pluginPlanCandidates
+      .filter(
+        (candidate) =>
+          candidate.provider !== runtimeSelection.provider ||
+          candidate.model !== runtimeSelection.modelId,
+      )
+      .map((candidate) =>
+        runtimeSelection.boundHarnessRuntime
+          ? {
+              provider: candidate.provider,
+              modelId: candidate.model,
+              runtime: runtimeSelection.boundHarnessRuntime,
+              agentId: requestedAgentIds.sessionAgentId,
+            }
+          : {
+              provider: candidate.provider,
+              modelId: candidate.model,
+              agentId: requestedAgentIds.sessionAgentId,
+            },
+      ),
+  ];
+  const preparedModelRuntimeLease = await acquireAgentRunPreparedModelRuntime({
+    config: requestedParams.config ?? {},
+    agentId: requestedAgentIds.sessionAgentId,
+    agentDir: requestedAgentDir,
+    workspaceDir: requestedWorkspaceDir,
+    preserveWorkspaceDirOnRefresh: requestedWorkspaceDir !== canonicalWorkspaceDir,
+    ...(requestedParams.allowGatewaySubagentBinding ? { allowGatewaySubagentBinding: true } : {}),
+    runtimePluginSelections,
+  });
   try {
     const fallbackResult = await runWithModelFallback<EmbeddedAgentCompactResult>({
       cfg: params.config,
@@ -564,7 +624,108 @@ export async function compactEmbeddedAgentSessionDirect(
         });
       },
     });
-    return fallbackResult.result;
+    // Fallback policy and every attempt consume the same generation as model/auth discovery.
+    // A reload may have committed while session targeting was resolved above.
+    const params: PreparedCompactEmbeddedAgentSessionParams = {
+      ...requestedParams,
+      config: preparedModelRuntime.config,
+      agentId: preparedModelRuntime.agentId ?? requestedAgentIds.sessionAgentId,
+      agentDir: preparedModelRuntime.agentDir,
+      workspaceDir: preparedWorkspaceDir,
+      preparedModelRuntime,
+    };
+    const compactPrepared = async () => {
+      if (hasExplicitCompactionModel(params) || !hasCompactionModelFallbackCandidates(params)) {
+        return await compactEmbeddedAgentSessionDirectOnce(params);
+      }
+      const resolvedCompactionTarget = resolveEmbeddedCompactionTarget({
+        config: params.config,
+        provider: params.provider,
+        modelId: params.model,
+        authProfileId: params.authProfileId,
+        modelSelectionLocked: params.modelSelectionLocked,
+        defaultProvider: DEFAULT_PROVIDER,
+        defaultModel: DEFAULT_MODEL,
+      });
+      const primaryProvider = resolvedCompactionTarget.provider ?? DEFAULT_PROVIDER;
+      const primaryModel = resolvedCompactionTarget.model ?? DEFAULT_MODEL;
+      const requestedPrimaryProvider = params.provider?.trim() || DEFAULT_PROVIDER;
+      const resolveAuthProvider = (provider: string) =>
+        resolveProviderIdForAuth(provider, {
+          config: params.config,
+          metadataSnapshot: preparedModelRuntime.metadataSnapshot,
+        });
+      const primaryAuthProviders = new Set(
+        [primaryProvider, requestedPrimaryProvider].map(resolveAuthProvider),
+      );
+      const fallbacksOverride = resolveCompactionFallbacksOverride(params);
+      const fallbackAgentId = resolveSessionAgentIds({
+        sessionKey: params.sandboxSessionKey ?? params.sessionKey,
+        config: params.config,
+        agentId: params.sandboxAgentId ?? params.agentId,
+      }).sessionAgentId;
+      const resolvedPrimaryCandidate = resolveModelCandidateChain({
+        cfg: params.config,
+        agentId: fallbackAgentId,
+        manifestPlugins: preparedModelRuntime.metadataSnapshot,
+        provider: primaryProvider,
+        model: primaryModel,
+        requestedRouteResolution: "resolved",
+        fallbacksOverride,
+      })[0];
+      const fallbackSessionKey = params.sandboxSessionKey ?? params.sessionKey ?? params.sessionId;
+      const fallbackResult = await runWithModelFallback<EmbeddedAgentCompactResult>({
+        cfg: params.config,
+        manifestPlugins: preparedModelRuntime.metadataSnapshot,
+        provider: primaryProvider,
+        model: primaryModel,
+        requestedRouteResolution: "resolved",
+        runId: params.runId ?? params.sessionId,
+        agentDir: params.agentDir,
+        agentId: fallbackAgentId,
+        sessionId: params.sessionId,
+        sessionKey: fallbackSessionKey,
+        userLockedAuthProfileId:
+          params.authProfileIdSource === "user" ? params.authProfileId : undefined,
+        abortSignal: params.abortSignal,
+        prepareAgentHarnessRuntime: async ({ provider, model, agentHarnessRuntimeOverride }) => {
+          await ensureSelectedAgentHarnessPlugin({
+            config: params.config,
+            provider,
+            modelId: model,
+            agentId: fallbackAgentId,
+            sessionKey: fallbackSessionKey,
+            agentHarnessRuntimeOverride,
+            workspaceDir: params.workspaceDir,
+            pluginRegistry: preparedModelRuntime.pluginRegistry!,
+          });
+        },
+        fallbacksOverride,
+        classifyResult: ({ result, provider, model }) =>
+          classifyCompactionFallbackResult(result, provider, model),
+        run: async (provider, model) => {
+          const isPrimaryCandidate =
+            provider === resolvedPrimaryCandidate?.provider &&
+            model === resolvedPrimaryCandidate.model;
+          const preservesPrimaryAuth =
+            isPrimaryCandidate || primaryAuthProviders.has(resolveAuthProvider(provider));
+          const authProfileId = preservesPrimaryAuth ? params.authProfileId : undefined;
+          return await compactEmbeddedAgentSessionDirectOnce({
+            ...params,
+            provider,
+            model,
+            authProfileId,
+            authProfileIdSource: preservesPrimaryAuth ? params.authProfileIdSource : undefined,
+            // The primary attempt retains its already prepared atomic plan. An
+            // actual fallback may change route/auth class and must rebuild it.
+            runtimeAuthPlan: isPrimaryCandidate ? params.runtimeAuthPlan : undefined,
+            runtimePlan: isPrimaryCandidate ? params.runtimePlan : undefined,
+          });
+        },
+      });
+      return fallbackResult.result;
+    };
+    return await withPluginRuntimeGenerationScope(preparedModelRuntime, compactPrepared);
   } catch (err) {
     return fallbackFailureToCompactionResult(err);
   }
@@ -1759,25 +1920,20 @@ async function compactEmbeddedAgentSessionDirectOnce(
     });
     return fail(reason, err);
   } finally {
-    if (!checkpointSnapshotRetained) {
-      await compactionCheckpointStore.cleanupSnapshot(checkpointSnapshot);
-    }
-    restoreSkillEnv?.();
+    preparedModelRuntimeLease.release();
   }
 }
 
 export const testing = {
+  compactNativeCliSession,
   hasRealConversationContent,
   hasMeaningfulConversationContent,
   containsRealConversationMessages,
   estimateTokensAfterCompaction,
   buildBeforeCompactionHookMetrics,
-  hardenManualCompactionBoundary,
   resolveCompactionProviderStream,
   prepareCompactionSessionAgent,
   runBeforeCompactionHooks,
   runAfterCompactionHooks,
   runPostCompactionSideEffects,
 } as const;
-
-export { testing as __testing };

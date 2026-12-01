@@ -6,21 +6,32 @@ import { parse } from "yaml";
 const fullValidationPath = ".github/workflows/full-release-validation.yml";
 const releaseChecksPath = ".github/workflows/openclaw-release-checks.yml";
 
-type Step = { name?: string; run?: string };
-type Job = { steps?: Step[] };
-type Workflow = { jobs?: Record<string, Job> };
+type Step = { env?: Record<string, string>; name?: string; run?: string };
+type Job = { steps?: Step[]; with?: Record<string, string> };
+type Workflow = {
+  jobs?: Record<string, Job>;
+  on?: { workflow_dispatch?: { inputs?: Record<string, unknown> } };
+};
 
 function workflow(path: string): Workflow {
   return parse(readFileSync(path, "utf8")) as Workflow;
 }
 
 function stepRun(path: string, jobName: string, stepName: string): string {
-  const job = workflow(path).jobs?.[jobName];
-  const step = job?.steps?.find((candidate) => candidate.name === stepName);
-  if (!step?.run) {
-    throw new Error(`Missing workflow step: ${jobName} / ${stepName}`);
+  const step = workflowStep(path, jobName, stepName);
+  if (!step.run) {
+    throw new Error(`Missing workflow step run: ${jobName} / ${stepName}`);
   }
   return step.run;
+}
+
+function workflowStep(path: string, jobName: string, stepName: string): Step {
+  const job = workflow(path).jobs?.[jobName];
+  const step = job?.steps?.find((candidate) => candidate.name === stepName);
+  if (!step) {
+    throw new Error(`Missing workflow step: ${jobName} / ${stepName}`);
+  }
+  return step;
 }
 
 function runReleaseChecksTrustedRefGuard(workflowRef: string): ReturnType<typeof spawnSync> {
@@ -40,30 +51,88 @@ function runReleaseChecksTrustedRefGuard(workflowRef: string): ReturnType<typeof
 }
 
 describe("extended-stable Full Release Validation workflow", () => {
+  it("pins and propagates the last compatible 2026.8 baseline", () => {
+    const baseline = "openclaw@2026.8.2";
+    const fullValidation = readFileSync(fullValidationPath, "utf8");
+    expect(fullValidation.match(/openclaw@latest/gu)).toBeNull();
+    expect(fullValidation.match(new RegExp(baseline.replaceAll(".", "\\."), "gu"))).toHaveLength(2);
+
+    for (const phase of ["release_checks_independent", "release_checks_candidate"]) {
+      const dispatch = workflow(fullValidationPath).jobs?.[phase]?.steps?.find((candidate) =>
+        candidate.name?.startsWith("Dispatch release checks"),
+      );
+      expect(dispatch?.env?.CANDIDATE_UPGRADE_SURVIVOR_BASELINE).toContain(
+        "candidate_request_json",
+      );
+      expect(dispatch?.run).toContain(
+        '-f published_upgrade_survivor_baseline="$CANDIDATE_UPGRADE_SURVIVOR_BASELINE"',
+      );
+      expect(dispatch?.run).toContain(
+        '-f published_upgrade_survivor_baselines="$CANDIDATE_UPGRADE_SURVIVOR_BASELINES"',
+      );
+    }
+
+    const releaseChecks = workflow(releaseChecksPath);
+    expect(releaseChecks.on?.workflow_dispatch?.inputs).toHaveProperty(
+      "published_upgrade_survivor_baseline",
+    );
+    expect(releaseChecks.jobs?.package_acceptance_release_checks?.with).toMatchObject({
+      published_upgrade_survivor_baseline: "${{ inputs.published_upgrade_survivor_baseline }}",
+      published_upgrade_survivor_baselines: "${{ inputs.published_upgrade_survivor_baselines }}",
+    });
+  });
+
+  it("passes frozen target context to both plugin prerelease phases", () => {
+    const phases = [
+      {
+        job: "plugin_prerelease_independent",
+        step: "Dispatch plugin prerelease independent phase",
+      },
+      { job: "plugin_prerelease_candidate", step: "Dispatch plugin prerelease candidate phase" },
+    ];
+    for (const phase of phases) {
+      const dispatch = workflowStep(fullValidationPath, phase.job, phase.step);
+      expect(dispatch.env?.TARGET_CONTEXT_REF).toBe("${{ inputs.target_context_ref }}");
+      expect(dispatch.run).toContain('args+=(-f target_context_ref="$TARGET_CONTEXT_REF")');
+    }
+  });
+
   it("lets the exact extended-stable branch reach every child at the target SHA", () => {
     const fullValidation = readFileSync(fullValidationPath, "utf8");
     const childDispatches = [
       {
         job: "normal_ci",
-        step: "Dispatch and monitor CI",
+        step: "Dispatch CI",
         workflow: "ci.yml",
         target: '-f target_ref="$TARGET_SHA"',
       },
       {
-        job: "plugin_prerelease",
-        step: "Dispatch and monitor plugin prerelease",
+        job: "plugin_prerelease_independent",
+        step: "Dispatch plugin prerelease independent phase",
         workflow: "plugin-prerelease.yml",
         target: '-f target_ref="$TARGET_SHA" -f expected_sha="$TARGET_SHA"',
       },
       {
-        job: "release_checks",
-        step: "Dispatch and monitor release checks",
+        job: "plugin_prerelease_candidate",
+        step: "Dispatch plugin prerelease candidate phase",
+        workflow: "plugin-prerelease.yml",
+        target: '-f target_ref="$TARGET_SHA" -f expected_sha="$TARGET_SHA"',
+      },
+      {
+        job: "release_checks_independent",
+        step: "Dispatch release checks independent phase",
+        workflow: "openclaw-release-checks.yml",
+        target: '-f expected_sha="$TARGET_SHA"',
+      },
+      {
+        job: "release_checks_candidate",
+        step: "Dispatch release checks candidate phase",
         workflow: "openclaw-release-checks.yml",
         target: '-f expected_sha="$TARGET_SHA"',
       },
       {
         job: "performance",
-        step: "Dispatch and monitor OpenClaw Performance",
+        step: "Dispatch OpenClaw Performance",
         workflow: "openclaw-performance.yml",
         target: '-f target_ref="$TARGET_SHA"',
       },
@@ -74,13 +143,15 @@ describe("extended-stable Full Release Validation workflow", () => {
       expect(run).toContain(child.workflow);
       expect(run).toContain('--ref "$CHILD_WORKFLOW_REF"');
       expect(run).toContain(child.target);
+      if (child.job.includes("plugin_prerelease") || child.job.includes("release_checks")) {
+        expect(run).toContain('-f phase="$PHASE"');
+      }
     }
 
+    expect(fullValidation).toContain("PARENT_WORKFLOW_SHA: ${{ github.sha }}");
+    expect(fullValidation).toContain('if [[ "$child_head_sha" != "$PARENT_WORKFLOW_SHA" ]]');
     expect(fullValidation).toContain(
-      '"$CHILD_WORKFLOW_REF" =~ ^extended-stable/[0-9]{4}\\.([1-9]|1[0-2])\\.33$',
-    );
-    expect(fullValidation).toContain(
-      "Dispatch Full Release Validation from a release-ci or extended-stable ref pinned to the target SHA",
+      "child run used workflow SHA ${child_head_sha}, expected parent workflow SHA ${PARENT_WORKFLOW_SHA}",
     );
   });
 
@@ -90,7 +161,7 @@ describe("extended-stable Full Release Validation workflow", () => {
       "refs/heads/extended-stable/2026.12.33",
     ]) {
       const result = runReleaseChecksTrustedRefGuard(valid);
-      expect(result.status, result.stderr).toBe(0);
+      expect(result.status, String(result.stderr)).toBe(0);
     }
 
     for (const invalid of [

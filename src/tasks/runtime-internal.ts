@@ -1,22 +1,44 @@
 // Internal task registry facade used by runtime modules without exposing public SDK surface.
+import {
+  ensureTaskFlowRegistryReady,
+  reloadTaskFlowRegistryFromStore,
+} from "./task-flow-runtime-internal.js";
+import {
+  ensureTaskRegistryReady as ensureTaskRegistryReadyInternal,
+  reloadTaskRegistryFromStore as reloadTaskRegistryFromStoreInternal,
+} from "./task-registry.js";
+
+export function ensureTaskRuntimeStateReady(): void {
+  ensureTaskFlowRegistryReady();
+  ensureTaskRegistryReadyInternal();
+}
+
+export function reloadTaskRuntimeStateFromStore(): void {
+  reloadTaskFlowRegistryFromStore();
+  reloadTaskRegistryFromStoreInternal();
+}
+
 export {
   createNextAcpTaskBackingDetail,
   createSubagentTaskBackingDetail,
-  setCanonicalTaskBackingDetail,
   hasAuthoritativeTaskBacking,
   resolveManagedTaskBackingDetail,
+} from "./task-backing-authority.js";
+export { setCanonicalTaskBackingDetail } from "./task-backing-authority-write.js";
+export {
+  assertTaskCancellationReadyById,
   cancelTaskById,
   createTaskRecord,
   deleteTaskRecordById,
   ensureTaskRegistryReady,
-  resetTaskRegistryControlRuntimeForTests,
-  findLatestTaskForFlowId,
   findTaskByRunId,
-  finalizeTaskRunByRunId,
+  finalizeTaskRecordByRunId,
   getTaskById,
   hasActiveTaskForChildSessionKey,
   listFreshTasksForOwnerKey,
+  listTaskRecordPage,
   listTaskRecords,
+  listTaskRecordsUnsorted,
   listTasksForFlowId,
   listTasksForOwnerKey,
   linkTaskToFlowById,
@@ -24,15 +46,11 @@ export {
   markTaskRunningByRunId,
   markTaskTerminalById,
   maybeDeliverTaskTerminalUpdate,
+  publishTaskRecordAfterAtomicStore,
   recordTaskProgressByRunId,
   rekeySubagentTaskRunId,
-  reloadTaskRegistryFromStore,
-  resetTaskRegistryDeliveryRuntimeForTests,
   resolveTaskForLookupToken,
-  resetTaskRegistryForTests,
   isParentFlowLinkError,
-  setTaskRegistryControlRuntimeForTests,
-  setTaskRegistryDeliveryRuntimeForTests,
   setTaskCleanupAfterById,
   setTaskRunDeliveryStatusByRunId,
   updateTaskNotifyPolicyById,

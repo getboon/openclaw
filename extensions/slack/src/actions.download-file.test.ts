@@ -4,16 +4,15 @@ import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const resolveSlackMedia = vi.fn<typeof import("./monitor/media.js").resolveSlackMedia>();
-const createSlackWebClientMock = vi.hoisted(() => vi.fn());
+const createSlackLookupClientMock = vi.hoisted(() => vi.fn());
 
 vi.mock("./monitor/media.js", () => ({
   resolveSlackMedia: (...args: Parameters<typeof resolveSlackMedia>) => resolveSlackMedia(...args),
 }));
 
 vi.mock("./client.js", () => ({
-  createSlackWebClient: createSlackWebClientMock,
-  createSlackWriteClient: createSlackWebClientMock,
-  getSlackWriteClient: createSlackWebClientMock,
+  createSlackLookupClient: createSlackLookupClientMock,
+  getSlackWriteClient: vi.fn(),
 }));
 
 let downloadSlackFile: typeof import("./actions.js").downloadSlackFile;
@@ -85,7 +84,7 @@ function mockSuccessfulMediaDownload(client: ReturnType<typeof createClient>) {
   client.files.info.mockResolvedValueOnce({
     file: makeSlackFileInfo(),
   });
-  resolveSlackMedia.mockResolvedValueOnce({ media: [makeResolvedSlackMedia()], failures: [] });
+  resolveSlackMedia.mockResolvedValueOnce([makeResolvedSlackMedia()]);
 }
 
 describe("downloadSlackFile", () => {
@@ -95,7 +94,7 @@ describe("downloadSlackFile", () => {
 
   beforeEach(() => {
     resolveSlackMedia.mockReset();
-    createSlackWebClientMock.mockReset();
+    createSlackLookupClientMock.mockReset();
   });
 
   it("returns null when files.info has no private download URL", async () => {
@@ -141,7 +140,7 @@ describe("downloadSlackFile", () => {
         url_private_download: "https://files.slack-gov.com/files-pri/T1-F123/image.png",
       }),
     });
-    resolveSlackMedia.mockResolvedValueOnce({ media: [makeResolvedSlackMedia()], failures: [] });
+    resolveSlackMedia.mockResolvedValueOnce([makeResolvedSlackMedia()]);
 
     await downloadSlackFile("F123", {
       client,
@@ -162,16 +161,13 @@ describe("downloadSlackFile", () => {
         url_private_download: "https://files.slack.com/files-pri/T1-F123/report.pdf",
       }),
     });
-    resolveSlackMedia.mockResolvedValueOnce({
-      media: [
-        makeResolvedSlackMedia({
-          path: "/tmp/report.pdf",
-          contentType: "application/pdf",
-          placeholder: "[Slack file: report.pdf (fileId: F123)]",
-        }),
-      ],
-      failures: [],
-    });
+    resolveSlackMedia.mockResolvedValueOnce([
+      makeResolvedSlackMedia({
+        path: "/tmp/report.pdf",
+        contentType: "application/pdf",
+        placeholder: "[Slack file: report.pdf (fileId: F123)]",
+      }),
+    ]);
 
     const result = await downloadSlackFile("F123", {
       client,
@@ -236,7 +232,7 @@ describe("downloadSlackFile", () => {
     client.files.info.mockResolvedValueOnce({
       file: makeSlackFileInfo(file),
     });
-    resolveSlackMedia.mockResolvedValueOnce({ media: [makeResolvedSlackMedia()], failures: [] });
+    resolveSlackMedia.mockResolvedValueOnce([makeResolvedSlackMedia()]);
 
     const result = await downloadSlackFile("F123", {
       client,
@@ -257,7 +253,7 @@ describe("downloadSlackFile", () => {
         skipped_shares: true,
       }),
     });
-    resolveSlackMedia.mockResolvedValueOnce({ media: [makeResolvedSlackMedia()], failures: [] });
+    resolveSlackMedia.mockResolvedValueOnce([makeResolvedSlackMedia()]);
 
     const result = await downloadSlackFile("F123", {
       client,
@@ -319,7 +315,7 @@ describe("downloadSlackFile", () => {
         shares: { private: { C123: [share] } },
       }),
     });
-    resolveSlackMedia.mockResolvedValueOnce({ media: [makeResolvedSlackMedia()], failures: [] });
+    resolveSlackMedia.mockResolvedValueOnce([makeResolvedSlackMedia()]);
 
     const result = await downloadSlackFile("F123", {
       client,
@@ -339,7 +335,7 @@ describe("downloadSlackFile", () => {
         shares: { private: { C123: [{ ts: "111.111" }] } },
       }),
     });
-    resolveSlackMedia.mockResolvedValueOnce({ media: [makeResolvedSlackMedia()], failures: [] });
+    resolveSlackMedia.mockResolvedValueOnce([makeResolvedSlackMedia()]);
 
     await downloadSlackFile("F123", {
       client,
@@ -413,7 +409,7 @@ describe("downloadSlackFile", () => {
     // from any caller (not only action-runtime.ts which always injects token).
     const client = createClient();
     mockSuccessfulMediaDownload(client);
-    createSlackWebClientMock.mockReturnValueOnce(client);
+    createSlackLookupClientMock.mockReturnValueOnce(client);
 
     const cfg = {
       channels: {
@@ -434,7 +430,9 @@ describe("downloadSlackFile", () => {
       channelId: "C123",
     });
 
-    expect(createSlackWebClientMock).toHaveBeenCalledWith("xoxb-from-cfg");
+    expect(createSlackLookupClientMock).toHaveBeenCalledWith("xoxb-from-cfg", {
+      teamId: undefined,
+    });
     expect(resolveSlackMedia).toHaveBeenCalledWith({
       files: [
         {

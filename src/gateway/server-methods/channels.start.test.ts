@@ -1,6 +1,8 @@
 /**
  * Gateway channels.start method tests.
  */
+
+import { expectDefined } from "@openclaw/normalization-core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChannelRuntimeSnapshot } from "../server-channel-runtime.types.js";
 import type { GatewayRequestHandlerOptions } from "./types.js";
@@ -70,10 +72,13 @@ function createOptions(
 }
 
 async function runChannelsStart(running: boolean) {
-  const startChannel = vi.fn();
+  const startChannel = vi.fn(async () => new Map([["default-account", { status: "handed-off" }]]));
   const respond = vi.fn();
 
-  await channelsHandlers["channels.start"](
+  await expectDefined(
+    channelsHandlers["channels.start"],
+    'channelsHandlers["channels.start"] test invariant',
+  )(
     createOptions(
       { channel: "whatsapp" },
       {
@@ -119,6 +124,7 @@ describe("channelsHandlers channels.start", () => {
         channel: "whatsapp",
         accountId: "default-account",
         started: true,
+        outcome: { status: "handed-off" },
       },
       undefined,
     );
@@ -134,6 +140,7 @@ describe("channelsHandlers channels.start", () => {
         channel: "whatsapp",
         accountId: "default-account",
         started: false,
+        outcome: { status: "handed-off" },
       },
       undefined,
     );
@@ -158,7 +165,10 @@ describe("channelsHandlers channels.stop", () => {
     const stopChannel = vi.fn(async () => undefined);
     const respond = vi.fn();
 
-    await channelsHandlers["channels.stop"](
+    await expectDefined(
+      channelsHandlers["channels.stop"],
+      'channelsHandlers["channels.stop"] test invariant',
+    )(
       createOptions(
         { channel: "whatsapp" },
         {
@@ -238,7 +248,10 @@ describe("channelsHandlers channels.logout", () => {
       },
     });
 
-    await channelsHandlers["channels.logout"](
+    await expectDefined(
+      channelsHandlers["channels.logout"],
+      'channelsHandlers["channels.logout"] test invariant',
+    )(
       createOptions(
         { channel: "whatsapp" },
         {
@@ -285,12 +298,10 @@ describe("channelsHandlers channels.logout", () => {
       },
     });
 
-    const logoutHandler = channelsHandlers["channels.logout"];
-    expect(logoutHandler).toBeDefined();
-    if (!logoutHandler) {
-      throw new Error('channelsHandlers["channels.logout"] test invariant');
-    }
-    await logoutHandler(
+    await expectDefined(
+      channelsHandlers["channels.logout"],
+      'channelsHandlers["channels.logout"] test invariant',
+    )(
       createOptions(
         { channel: "whatsapp" },
         {

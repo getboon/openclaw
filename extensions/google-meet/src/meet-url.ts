@@ -1,12 +1,5 @@
 // Google Meet plugin module implements shared Meet URL contracts.
-
-function normalizeOptionalString(value: unknown): string | undefined {
-  if (typeof value !== "string") {
-    return undefined;
-  }
-  const trimmed = value.trim();
-  return trimmed || undefined;
-}
+import { normalizeOptionalString } from "openclaw/plugin-sdk/string-coerce-runtime";
 
 export function normalizeMeetUrl(input: unknown): string {
   const raw = normalizeOptionalString(input);
@@ -28,6 +21,9 @@ export function normalizeMeetUrl(input: unknown): string {
   ) {
     throw new Error("url must be an explicit https://meet.google.com/... URL");
   }
+  // Exact meeting-code pathname match: normalizeMeetUrlForReuse (session-reuse
+  // key) uses the same strict pattern, so a lenient check here would accept
+  // URLs that reuse-matching then can't recognize for session reuse.
   if (!/^\/[a-z]{3}-[a-z]{4}-[a-z]{3}\/?$/i.test(url.pathname)) {
     throw new Error("url must include a Google Meet meeting code");
   }

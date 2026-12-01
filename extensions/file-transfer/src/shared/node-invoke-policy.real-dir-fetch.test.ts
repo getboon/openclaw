@@ -1,31 +1,19 @@
 import crypto from "node:crypto";
-import { mkdtempSync } from "node:fs";
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import type { OpenClawPluginNodeInvokePolicyContext } from "openclaw/plugin-sdk/plugin-entry";
+import { useAutoCleanupTempDirTracker } from "openclaw/plugin-sdk/test-env";
+import { createRequireRecord } from "openclaw/plugin-sdk/test-fixtures";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { handleDirFetch } from "../node-host/dir-fetch.js";
 import { createFileTransferNodeInvokePolicy } from "./node-invoke-policy.js";
-import { requireRecord } from "./test-helpers.js";
 
 vi.mock("./audit.js", () => ({
   appendFileTransferAudit: vi.fn(async () => undefined),
 }));
 
-const tempRoots: string[] = [];
-const tempDirs = {
-  make(prefix: string) {
-    const root = mkdtempSync(path.join(os.tmpdir(), prefix));
-    tempRoots.push(root);
-    return root;
-  },
-};
-afterEach(async () => {
-  await Promise.all(
-    tempRoots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true })),
-  );
-});
+const requireRecord = createRequireRecord("object", "label-not-object");
+const tempDirs = useAutoCleanupTempDirTracker(afterEach);
 
 async function createRealDirFetchContext(input: {
   approved: string;

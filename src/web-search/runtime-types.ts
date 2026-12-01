@@ -33,11 +33,4 @@ export type RunWebSearchResult = {
   provider: string;
   result: Record<string, unknown>;
 };
-
-/** List-provider query parameters. */
-export type ListWebSearchProvidersParams = {
-  config?: OpenClawConfig;
-};
-
-export type RuntimeWebSearchProviderEntry = PluginWebSearchProviderEntry;
 export type RuntimeWebSearchConfig = WebSearchConfig;

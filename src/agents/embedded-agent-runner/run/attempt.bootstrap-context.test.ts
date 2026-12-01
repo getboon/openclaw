@@ -1,6 +1,6 @@
 // Coverage for attempt bootstrap ownership and context path remapping.
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { remapInjectedContextFilesToWorkspace } from "./attempt.bootstrap-context.js";
+import { remapInjectedContextFilesToWorkspace } from "./attempt-setup.js";
 import {
   cleanupTempPaths,
   createContextEngineAttemptRunner,
@@ -8,7 +8,7 @@ import {
   getHoisted,
   preloadRunEmbeddedAttemptForTests,
   resetEmbeddedAttemptHarness,
-} from "./attempt.spawn-workspace.test-support.js";
+} from "./attempt-spawn-workspace.test-support.js";
 
 describe("remapInjectedContextFilesToWorkspace", () => {
   it("rewrites injected file paths onto the effective workspace when the tool root changes", () => {
@@ -22,8 +22,8 @@ describe("remapInjectedContextFilesToWorkspace", () => {
             content: "agents",
           },
           {
-            path: "/real/workspace/nested/TOOLS.md",
-            content: "tools",
+            path: "/real/workspace/nested/SOUL.md",
+            content: "soul",
           },
           {
             path: "/real/workspace/..context/USER.md",
@@ -43,8 +43,8 @@ describe("remapInjectedContextFilesToWorkspace", () => {
         content: "agents",
       },
       {
-        path: "/sandbox/workspace/nested/TOOLS.md",
-        content: "tools",
+        path: "/sandbox/workspace/nested/SOUL.md",
+        content: "soul",
       },
       {
         path: "/sandbox/workspace/..context/USER.md",

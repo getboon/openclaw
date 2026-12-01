@@ -1,12 +1,17 @@
 // File lock helpers serialize plugin writes that share a filesystem-backed state file.
 import "../infra/fs-safe-defaults.js";
+import fs from "node:fs/promises";
 import {
   acquireFileLock as acquireFsSafeFileLock,
   drainFileLockManagerForTest,
   resetFileLockManagerForTest,
 } from "@openclaw/fs-safe/file-lock";
-import { shouldRemoveDeadOwnerOrExpiredLock } from "../infra/stale-lock-file.js";
-import { getProcessStartTime } from "../shared/pid-alive.js";
+import { asNullableRecord } from "@openclaw/normalization-core/record-coerce";
+import {
+  isLockOwnerDefinitelyStale,
+  shouldRemoveDeadOwnerOrExpiredLock,
+} from "../infra/stale-lock-file.js";
+import { getFileLockProcessStartTime } from "../shared/pid-alive.js";
 
 /** Retry and stale-recovery policy for acquiring a filesystem lock. */
 export type FileLockOptions = {
@@ -18,26 +23,16 @@ export type FileLockOptions = {
     maxTimeout: number;
     randomize?: boolean;
   };
-  /** Milliseconds after which a dead-owner or expired sidecar lock may be reclaimed. */
+  /** Milliseconds used to classify contended sidecars as stale. */
   stale: number;
+  /** Fail closed for security-sensitive state; generic locks retain shipped stale recovery. */
+  staleRecovery?: "fail-closed" | "remove-if-unchanged";
   /**
-   * Logical owner for nested acquisition. Acquisitions with the same owner share one
-   * reference-counted lock; different owners contend normally.
-   *
-   * Omitted: the process-wide default owner, which keeps this helper's documented re-entrant
-   * contract (any nested or concurrent acquisition of the same file in this process reuses the
-   * held lock; other processes contend). Pass a per-operation key (for example
-   * `my-plugin:refresh:<uuid>`) to serialize independent in-process work on the same file.
+   * Logical operation identity for intentional nested acquisition.
+   * Reuse one key only within that call chain; omit it for ordinary contention.
    */
   reentrantOwner?: string;
 };
-
-/**
- * Owner used when a caller does not pass `reentrantOwner`. fs-safe 0.5+ replaced the
- * process-scoped `allowReentrant: true` with owner-scoped re-entry; one process-wide owner is the
- * exact equivalent of the re-entrant behavior this SDK helper has always documented.
- */
-const PROCESS_FILE_LOCK_OWNER = `openclaw.plugin-sdk.file-lock:process:${process.pid}`;
 
 /** Live file-lock handle returned after successful acquisition. */
 export type FileLockHandle = {
@@ -69,24 +64,63 @@ export type FileLockStaleError = Error & {
 };
 
 const FILE_LOCK_MANAGER_KEY = "openclaw.plugin-sdk.file-lock";
+const STALE_FILE_LOCK_RECLAIM_MANAGER_KEY = "openclaw.plugin-sdk.stale-file-lock-reclaim";
+let currentProcessStartTime: number | null | undefined;
 
-function asLockPayloadRecord(payload: unknown): Record<string, unknown> | null {
-  return payload !== null && typeof payload === "object" && !Array.isArray(payload)
-    ? (payload as Record<string, unknown>)
-    : null;
+function getCurrentProcessStartTime(): number | null {
+  if (currentProcessStartTime === undefined) {
+    currentProcessStartTime = getFileLockProcessStartTime(process.pid);
+  }
+  return currentProcessStartTime;
 }
 
-async function shouldReclaimPluginLock(params: {
-  lockPath: string;
-  payload: unknown;
-  staleMs: number;
-  nowMs: number;
-}): Promise<boolean> {
-  return shouldRemoveDeadOwnerOrExpiredLock({
-    payload: asLockPayloadRecord(params.payload),
-    staleMs: params.staleMs,
-    nowMs: params.nowMs,
-  });
+function createCurrentProcessLockPayload(): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    pid: process.pid,
+    createdAt: new Date().toISOString(),
+  };
+  const starttime = getCurrentProcessStartTime();
+  if (starttime !== null) {
+    payload.starttime = starttime;
+  }
+  return payload;
+}
+
+function asLockPayload(payload: unknown): Record<string, unknown> | null {
+  return asNullableRecord(payload);
+}
+
+function sameStatValue(left: number | bigint, right: number | bigint): boolean {
+  return typeof left === typeof right ? left === right : BigInt(left) === BigInt(right);
+}
+
+function sameFileIdentity(
+  left: { dev: number | bigint; ino: number | bigint },
+  right: { dev: number | bigint; ino: number | bigint },
+): boolean {
+  if (!sameStatValue(left.ino, right.ino)) {
+    return false;
+  }
+  if (sameStatValue(left.dev, right.dev)) {
+    return true;
+  }
+  // Windows path stats may report dev=0 while fd stats know the volume id.
+  return (
+    process.platform === "win32" &&
+    (left.dev === 0 || left.dev === 0n || right.dev === 0 || right.dev === 0n)
+  );
+}
+
+async function isSameRegularFile(
+  filePath: string,
+  observed: { dev: number | bigint; ino: number | bigint },
+): Promise<boolean> {
+  try {
+    const current = await fs.lstat(filePath, { bigint: true });
+    return current.isFile() && sameFileIdentity(current, observed);
+  } catch {
+    return false;
+  }
 }
 
 function normalizeLockError(err: unknown): never {
@@ -115,42 +149,89 @@ export async function drainFileLockStateForTest(): Promise<void> {
   await drainFileLockManagerForTest(FILE_LOCK_MANAGER_KEY, FILE_LOCK_MANAGER_KEY);
 }
 
-/**
- * Acquire a re-entrant process-local file lock backed by a `.lock` sidecar file.
- * Re-entry is owner-scoped: see `FileLockOptions.reentrantOwner`.
- */
+/** Acquire an owner-scoped process-local file lock backed by a `.lock` sidecar file. */
 export async function acquireFileLock(
   filePath: string,
   options: FileLockOptions,
 ): Promise<FileLockHandle> {
+  const staleRecovery = options.staleRecovery ?? "remove-if-unchanged";
   try {
     const lock = await acquireFsSafeFileLock(filePath, {
       managerKey: FILE_LOCK_MANAGER_KEY,
       staleMs: options.stale,
       retry: options.retries,
-      staleRecovery: "remove-if-unchanged",
-      reentrantOwner: options.reentrantOwner ?? PROCESS_FILE_LOCK_OWNER,
-      payload: () => {
-        const payload: Record<string, unknown> = {
-          pid: process.pid,
-          createdAt: new Date().toISOString(),
-        };
-        const starttime = getProcessStartTime(process.pid);
-        if (starttime !== null) {
-          payload.starttime = starttime;
-        }
-        return payload;
-      },
-      shouldReclaim: shouldReclaimPluginLock,
-      shouldRemoveStaleLock: (snapshot) =>
-        shouldRemoveDeadOwnerOrExpiredLock({
-          payload: asLockPayloadRecord(snapshot.payload),
-          staleMs: options.stale,
-        }),
+      staleRecovery,
+      reentrantOwner: options.reentrantOwner,
+      payload: createCurrentProcessLockPayload,
+      shouldReclaim: (params) =>
+        staleRecovery === "fail-closed"
+          ? isLockOwnerDefinitelyStale({ payload: asLockPayload(params.payload) })
+          : shouldRemoveDeadOwnerOrExpiredLock({
+              payload: asLockPayload(params.payload),
+              staleMs: params.staleMs,
+              nowMs: params.nowMs,
+            }),
+      ...(staleRecovery === "remove-if-unchanged"
+        ? {
+            shouldRemoveStaleLock: (snapshot: { payload: unknown }) =>
+              shouldRemoveDeadOwnerOrExpiredLock({
+                payload: asLockPayload(snapshot.payload),
+                staleMs: options.stale,
+              }),
+          }
+        : {}),
     });
     return { lockPath: lock.lockPath, release: lock.release };
   } catch (err) {
     return normalizeLockError(err);
+  }
+}
+
+/** Result of a doctor-owned attempt to remove one retired file-lock sidecar. */
+export type StaleFileLockReclaimResult = "missing" | "removed" | "retained";
+
+/** Remove one definitely stale, unchanged regular lock sidecar; retain every ambiguous owner. */
+export async function reclaimDefinitelyStaleFileLock(
+  lockPath: string,
+): Promise<StaleFileLockReclaimResult> {
+  let observed: { dev: number | bigint; ino: number | bigint; isFile: () => boolean };
+  try {
+    observed = await fs.lstat(lockPath, { bigint: true });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      return "missing";
+    }
+    throw err;
+  }
+  if (!observed.isFile()) {
+    return "retained";
+  }
+
+  // Pin approval to the regular-file identity first observed. fs-safe then
+  // rechecks that identity and raw payload immediately before path removal.
+  const ownerIsDefinitelyStale = async (payload: unknown) =>
+    (await isSameRegularFile(lockPath, observed)) &&
+    isLockOwnerDefinitelyStale({ payload: asLockPayload(payload) });
+  const targetPath = lockPath.endsWith(".lock") ? lockPath.slice(0, -".lock".length) : lockPath;
+  try {
+    const reclaimed = await acquireFsSafeFileLock(targetPath, {
+      managerKey: STALE_FILE_LOCK_RECLAIM_MANAGER_KEY,
+      lockPath,
+      staleMs: 0,
+      retry: { retries: 0 },
+      staleRecovery: "remove-if-unchanged",
+      payload: createCurrentProcessLockPayload,
+      shouldReclaim: ({ payload }) => ownerIsDefinitelyStale(payload),
+      shouldRemoveStaleLock: ({ payload }) => ownerIsDefinitelyStale(payload),
+    });
+    await reclaimed.release();
+    return "removed";
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === FILE_LOCK_TIMEOUT_ERROR_CODE || code === FILE_LOCK_STALE_ERROR_CODE) {
+      return "retained";
+    }
+    throw err;
   }
 }
 

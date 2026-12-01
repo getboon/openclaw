@@ -1,7 +1,7 @@
 // Resolves command executables and wrapper policy paths for exec approvals.
 import crypto from "node:crypto";
-import fs from "node:fs";
 import path from "node:path";
+import { safeRealpathSync } from "@openclaw/fs-safe/path";
 import { normalizeLowercaseStringOrEmpty } from "@openclaw/normalization-core/string-coerce";
 import { matchesExecAllowlistPattern } from "./exec-allowlist-pattern.js";
 import type { ExecAllowlistEntry } from "./exec-approvals.types.js";
@@ -12,6 +12,7 @@ import {
 } from "./executable-path.js";
 
 export type ExecutableResolution = {
+  kind: "executable";
   rawExecutable: string;
   resolvedPath?: string;
   resolvedRealPath?: string;
@@ -19,6 +20,7 @@ export type ExecutableResolution = {
 };
 
 export type CommandResolution = {
+  kind: "command";
   execution: ExecutableResolution;
   policy: ExecutableResolution;
   effectiveArgv?: string[];
@@ -26,12 +28,6 @@ export type CommandResolution = {
   policyBlocked?: boolean;
   blockedWrapper?: string;
 };
-
-function isCommandResolution(
-  resolution: CommandResolution | ExecutableResolution | null,
-): resolution is CommandResolution {
-  return Boolean(resolution && "execution" in resolution && "policy" in resolution);
-}
 
 function parseFirstToken(command: string): string | null {
   const trimmed = command.trim();
@@ -51,14 +47,7 @@ function parseFirstToken(command: string): string | null {
 }
 
 function tryResolveRealpath(filePath: string | undefined): string | undefined {
-  if (!filePath) {
-    return undefined;
-  }
-  try {
-    return fs.realpathSync(filePath);
-  } catch {
-    return undefined;
-  }
+  return filePath ? (safeRealpathSync(filePath) ?? undefined) : undefined;
 }
 
 function buildExecutableResolution(
@@ -75,6 +64,7 @@ function buildExecutableResolution(
   const resolvedRealPath = tryResolveRealpath(resolvedPath);
   const executableName = resolvedPath ? path.basename(resolvedPath) : rawExecutable;
   return {
+    kind: "executable",
     rawExecutable,
     resolvedPath,
     resolvedRealPath,
@@ -97,6 +87,7 @@ function buildCommandResolution(params: {
     ? buildExecutableResolution(params.policyRawExecutable, params)
     : execution;
   const resolution: CommandResolution = {
+    kind: "command",
     execution,
     policy,
     effectiveArgv: params.effectiveArgv,
@@ -104,24 +95,7 @@ function buildCommandResolution(params: {
     policyBlocked: params.policyBlocked,
     blockedWrapper: params.blockedWrapper,
   };
-  // Compatibility getters for JS/tests while TS callers migrate to explicit targets.
-  return Object.defineProperties(resolution, {
-    rawExecutable: {
-      get: () => execution.rawExecutable,
-    },
-    resolvedPath: {
-      get: () => execution.resolvedPath,
-    },
-    resolvedRealPath: {
-      get: () => execution.resolvedRealPath,
-    },
-    executableName: {
-      get: () => execution.executableName,
-    },
-    policyResolution: {
-      get: () => (policy === execution ? undefined : policy),
-    },
-  });
+  return resolution;
 }
 
 export function resolveCommandResolution(
@@ -205,7 +179,7 @@ export function resolveExecutionTargetResolution(
   if (!resolution) {
     return null;
   }
-  return isCommandResolution(resolution) ? resolution.execution : resolution;
+  return resolution.kind === "command" ? resolution.execution : resolution;
 }
 
 export function resolvePolicyTargetResolution(
@@ -214,7 +188,7 @@ export function resolvePolicyTargetResolution(
   if (!resolution) {
     return null;
   }
-  return isCommandResolution(resolution) ? resolution.policy : resolution;
+  return resolution.kind === "command" ? resolution.policy : resolution;
 }
 
 export function resolveExecutionTargetCandidatePath(
@@ -222,7 +196,7 @@ export function resolveExecutionTargetCandidatePath(
   cwd?: string,
 ): string | undefined {
   return resolveExecutableCandidatePathFromResolution(
-    isCommandResolution(resolution) ? resolution.execution : resolution,
+    resolution?.kind === "command" ? resolution.execution : resolution,
     cwd,
   );
 }
@@ -232,7 +206,7 @@ export function resolveExecutionTargetTrustPath(
   cwd?: string,
 ): string | undefined {
   return resolveExecutableTrustPath(
-    isCommandResolution(resolution) ? resolution.execution : resolution,
+    resolution?.kind === "command" ? resolution.execution : resolution,
     cwd,
   );
 }
@@ -242,7 +216,7 @@ export function resolvePolicyTargetCandidatePath(
   cwd?: string,
 ): string | undefined {
   return resolveExecutableCandidatePathFromResolution(
-    isCommandResolution(resolution) ? resolution.policy : resolution,
+    resolution?.kind === "command" ? resolution.policy : resolution,
     cwd,
   );
 }
@@ -252,7 +226,7 @@ export function resolvePolicyTargetTrustPath(
   cwd?: string,
 ): string | undefined {
   return resolveExecutableTrustPath(
-    isCommandResolution(resolution) ? resolution.policy : resolution,
+    resolution?.kind === "command" ? resolution.policy : resolution,
     cwd,
   );
 }
@@ -286,27 +260,24 @@ export function resolvePolicyAllowlistCandidatePath(
   return resolvePolicyTargetCandidatePath(resolution, cwd);
 }
 
-// Strip trailing shell redirections (e.g. `2>&1`, `2>/dev/null`) so that
-// allow-always argPatterns built without them still match commands that include
-// them.  LLMs commonly add or omit these between runs of the same cron job.
-const TRAILING_SHELL_REDIRECTIONS_RE = /\s+(?:[12]>&[12]|[12]>\/dev\/null)\s*$/;
-
-function stripTrailingRedirections(value: string): string {
-  let prev = value;
-  while (true) {
-    const next = prev.replace(TRAILING_SHELL_REDIRECTIONS_RE, "");
-    if (next === prev) {
-      return next;
-    }
-    prev = next;
-  }
-}
-
 const LEGACY_HASHED_ARG_PATTERN_PREFIX = "sha256:argv:";
 const CWD_BOUND_HASHED_ARG_PATTERN_PREFIX = "sha256:cwd-argv:v1:";
 
+export function isGeneratedHashedArgPattern(value: string | null | undefined): boolean {
+  return (
+    typeof value === "string" &&
+    (value.startsWith(CWD_BOUND_HASHED_ARG_PATTERN_PREFIX) ||
+      value.startsWith(LEGACY_HASHED_ARG_PATTERN_PREFIX))
+  );
+}
+
 export function isCwdBoundHashedArgPattern(value: string | null | undefined): boolean {
   return typeof value === "string" && value.startsWith(CWD_BOUND_HASHED_ARG_PATTERN_PREFIX);
+}
+
+function renderGeneratedArgPatternSubject(argv: string[]): string {
+  const argsSlice = argv.slice(1);
+  return argsSlice.length === 0 ? "\x00\x00" : argsSlice.join("\x00") + "\x00";
 }
 
 function renderGeneratedHashedArgPatternSubject(argv: string[]): string {
@@ -345,7 +316,6 @@ function matchArgPattern(
   if (argPattern.startsWith(LEGACY_HASHED_ARG_PATTERN_PREFIX)) {
     return false;
   }
-
   // Patterns built by buildArgPatternFromArgv use \x00 as the argument separator and
   // always include a trailing \x00 sentinel so that every auto-generated pattern
   // (including zero-arg "^\x00\x00$" and single-arg "^hello world\x00$") contains at
@@ -354,17 +324,14 @@ function matchArgPattern(
   // Legacy hand-authored patterns use a plain space and contain no \x00.
   // When \x00 style is active, a trailing \x00 is appended to the joined args string
   // to match the sentinel embedded in the pattern.
+  // Every argv token remains authorization-significant: this boundary cannot prove
+  // whether a redirect-shaped token was shell syntax or literal process data.
   //
   // Zero args use a double sentinel "\x00\x00" to distinguish [] from [""] — both
   // join to "" but must match different patterns ("^\x00\x00$" vs "^\x00$").
   const sep = argPattern.includes("\x00") ? "\x00" : " ";
-  const argsSlice = argv.slice(1);
   const argsString =
-    sep === "\x00"
-      ? argsSlice.length === 0
-        ? "\x00\x00" // zero args: double sentinel matches "^\x00\x00$" pattern
-        : argsSlice.join(sep) + sep // trailing sentinel to match pattern format
-      : argsSlice.join(sep);
+    sep === "\x00" ? renderGeneratedArgPatternSubject(argv) : argv.slice(1).join(sep);
   try {
     const regex = new RegExp(argPattern);
     if (regex.test(argsString)) {
@@ -379,18 +346,6 @@ function matchArgPattern(
     if (effectivePlatform.startsWith("win")) {
       const normalized = argsString.replace(/\//g, "\\");
       if (normalized !== argsString && regex.test(normalized)) {
-        return true;
-      }
-    }
-    // Retry after stripping trailing shell redirections (2>&1, etc.) so that
-    // patterns saved without them still match commands that include them.
-    // Only applies for space-joined (legacy hand-authored) patterns.  For
-    // \x00-joined auto-generated patterns, redirections are already blocked
-    // upstream by findWindowsUnsupportedToken, so any surviving 2>&1 token
-    // is a literal data argument and must not be stripped.
-    if (sep === " ") {
-      const stripped = stripTrailingRedirections(argsString);
-      if (stripped !== argsString && regex.test(stripped)) {
         return true;
       }
     }
@@ -466,6 +421,11 @@ export function matchAllowlist(
       continue;
     }
     if (!entry.argPattern) {
+      // Old generated allow-always entries were path-only and could authorize
+      // changed argv after upgrade. Manual path-only entries have no source.
+      if (entry.source === "allow-always") {
+        continue;
+      }
       if (!pathOnlyMatch) {
         pathOnlyMatch = entry;
       }

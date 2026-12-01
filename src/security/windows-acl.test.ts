@@ -1,11 +1,21 @@
-// Covers Windows ACL audit and permission detection behavior.
+// Covers Windows ACL audit, remediation, and permission detection behavior.
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_WINDOWS_SYSTEM_ROOT,
   resetWindowsInstallRootsForTests,
 } from "../infra/windows-install-roots.js";
 import { withEnvAsync } from "../test-utils/env.js";
-import type { WindowsAclEntry, WindowsAclSummary } from "./windows-acl.js";
+import {
+  createIcaclsResetCommand,
+  formatIcaclsResetCommand,
+  formatWindowsAclSummary,
+  inspectWindowsAcl,
+  parseIcaclsOutput,
+  resolveWindowsUserPrincipal,
+  summarizeWindowsAcl,
+  type WindowsAclEntry,
+  type WindowsAclSummary,
+} from "./windows-acl.js";
 
 const MOCK_USERNAME = "MockUser";
 const mockUserInfo = () => ({ username: MOCK_USERNAME });
@@ -22,98 +32,59 @@ const principalSidTranslation = {
   stderr: "",
 };
 
-let createIcaclsResetCommand: typeof import("./windows-acl.js").createIcaclsResetCommand;
-let formatIcaclsResetCommand: typeof import("./windows-acl.js").formatIcaclsResetCommand;
-let formatWindowsAclSummary: typeof import("./windows-acl.js").formatWindowsAclSummary;
-let inspectWindowsAcl: typeof import("./windows-acl.js").inspectWindowsAcl;
-let parseIcaclsOutput: typeof import("./windows-acl.js").parseIcaclsOutput;
-let resolveWindowsUserPrincipal: typeof import("./windows-acl.js").resolveWindowsUserPrincipal;
-let summarizeWindowsAcl: typeof import("./windows-acl.js").summarizeWindowsAcl;
+describe("windows ACL remediation", () => {
+  it("builds a file reset command for the current principal and SYSTEM", () => {
+    const command = createIcaclsResetCommand("C:\\test\\file.txt", {
+      isDir: false,
+      env: {
+        SystemRoot: "C:\\Windows",
+        USERNAME: "TestUser",
+        USERDOMAIN: "WORKGROUP",
+      },
+    });
 
-beforeAll(async () => {
-  ({
-    createIcaclsResetCommand,
-    formatIcaclsResetCommand,
-    formatWindowsAclSummary,
-    inspectWindowsAcl,
-    parseIcaclsOutput,
-    resolveWindowsUserPrincipal,
-    summarizeWindowsAcl,
-  } = await import("./windows-acl.js"));
+    expect(command).toMatchObject({
+      command: DEFAULT_ICACLS,
+      args: [
+        "C:\\test\\file.txt",
+        "/inheritance:r",
+        "/grant:r",
+        "WORKGROUP\\TestUser:F",
+        "/grant:r",
+        "*S-1-5-18:F",
+      ],
+    });
+  });
+
+  it("adds inheritance flags for directory remediation", () => {
+    const display = formatIcaclsResetCommand("C:\\test\\dir", {
+      isDir: true,
+      env: { SystemRoot: "C:\\Windows", USERNAME: "TestUser" },
+    });
+
+    expect(display).toContain("(OI)(CI)F");
+    expect(display).toContain("*S-1-5-18:(OI)(CI)F");
+  });
+
+  it("uses a validated SystemRoot for the executable", () => {
+    const command = createIcaclsResetCommand("C:\\test\\file.txt", {
+      isDir: false,
+      env: { SystemRoot: "D:\\Windows", USERNAME: "TestUser" },
+    });
+
+    expect(command?.command).toBe("D:\\Windows\\System32\\icacls.exe");
+  });
+
+  it("returns null when no user principal can be resolved", () => {
+    const command = createIcaclsResetCommand("C:\\test\\file.txt", {
+      isDir: false,
+      env: { USERNAME: "", USERDOMAIN: "" },
+      userInfo: () => ({ username: "" }),
+    });
+
+    expect(command).toBeNull();
+  });
 });
-
-beforeEach(() => {
-  resetWindowsInstallRootsForTests();
-});
-
-function aclEntry(params: {
-  principal: string;
-  rights?: string[];
-  rawRights?: string;
-  canRead?: boolean;
-  canWrite?: boolean;
-}): WindowsAclEntry {
-  return {
-    principal: params.principal,
-    rights: params.rights ?? ["F"],
-    rawRights: params.rawRights ?? "(F)",
-    canRead: params.canRead ?? true,
-    canWrite: params.canWrite ?? true,
-  };
-}
-
-function expectSinglePrincipal(entries: WindowsAclEntry[], principal: string): void {
-  expect(entries).toHaveLength(1);
-  expect(entries[0].principal).toBe(principal);
-}
-
-function expectAccessRights(
-  rights: string,
-  expected: { canWrite: boolean; canRead: boolean },
-): void {
-  const output = `C:\\test\\file.txt BUILTIN\\Users:${rights}`;
-  const entries = parseIcaclsOutput(output, "C:\\test\\file.txt");
-  expect(entries[0].canWrite, rights).toBe(expected.canWrite);
-  expect(entries[0].canRead, rights).toBe(expected.canRead);
-}
-
-function expectTrustedOnly(
-  entries: WindowsAclEntry[],
-  options?: { env?: NodeJS.ProcessEnv; expectedTrusted?: number },
-): void {
-  const summary = summarizeWindowsAcl(entries, options?.env);
-  expect(summary.trusted).toHaveLength(options?.expectedTrusted ?? 1);
-  expect(summary.untrustedWorld).toHaveLength(0);
-  expect(summary.untrustedGroup).toHaveLength(0);
-}
-
-function expectInspectSuccess(
-  result: Awaited<ReturnType<typeof inspectWindowsAcl>>,
-  expectedEntries: number,
-): void {
-  expect(result.ok).toBe(true);
-  expect(result.entries).toHaveLength(expectedEntries);
-}
-
-function expectIcaclsResetCommand(
-  result: ReturnType<typeof createIcaclsResetCommand>,
-): NonNullable<ReturnType<typeof createIcaclsResetCommand>> {
-  if (!result) {
-    throw new Error("Expected icacls reset command");
-  }
-  return result;
-}
-
-function expectSummaryCounts(
-  entries: readonly WindowsAclEntry[],
-  expected: { trusted?: number; untrustedWorld?: number; untrustedGroup?: number },
-  env?: NodeJS.ProcessEnv,
-): void {
-  const summary = summarizeWindowsAcl([...entries], env);
-  expect(summary.trusted).toHaveLength(expected.trusted ?? 0);
-  expect(summary.untrustedWorld).toHaveLength(expected.untrustedWorld ?? 0);
-  expect(summary.untrustedGroup).toHaveLength(expected.untrustedGroup ?? 0);
-}
 
 describe("windows-acl", () => {
   describe("resolveWindowsUserPrincipal", () => {

@@ -1,7 +1,7 @@
 // Loads state-directory dotenv entries used by config and runtime startup.
 import fs from "node:fs";
 import path from "node:path";
-import dotenv from "dotenv";
+import { parse as parseDotEnv } from "dotenv";
 import {
   isDangerousHostEnvOverrideVarName,
   isDangerousHostEnvVarName,
@@ -69,7 +69,7 @@ function parseStateDirDotEnvContent(content: string | Buffer): ParsedStateDirDot
   const parsed = dotenv.parse(content);
   const entries: Record<string, string> = {};
   const skippedShellReferenceKeys: string[] = [];
-  for (const [rawKey, value] of Object.entries(parsed)) {
+  for (const [rawKey, value] of Object.entries(parseDotEnv(content))) {
     if (!value?.trim()) {
       continue;
     }
@@ -129,15 +129,13 @@ export function readStateDirDotEnvFromStateDir(stateDir: string): ParsedStateDir
  * a filtered record of key-value pairs suitable for a managed service
  * environment source.
  */
-export function readStateDirDotEnvVars(
-  env: Record<string, string | undefined>,
-): Record<string, string> {
+function readStateDirDotEnvVars(env: Record<string, string | undefined>): Record<string, string> {
   const stateDir = resolveStateDir(env as NodeJS.ProcessEnv);
   return readStateDirDotEnvFromStateDir(stateDir).entries;
 }
 
 /** Split view of durable gateway service env sources before precedence is applied. */
-export type DurableServiceEnvVarSources = {
+type DurableServiceEnvVarSources = {
   stateDirDotEnvEnvironment: Record<string, string>;
   configEnvironment: Record<string, string>;
   durableEnvironment: Record<string, string>;

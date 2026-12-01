@@ -2,14 +2,29 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { configureAiTransportHost, getAiTransportHost } from "@openclaw/ai";
+import { isRecord } from "@openclaw/normalization-core/record-coerce";
 import type { AssistantMessage, Message, Tool } from "openclaw/plugin-sdk/llm";
 import { Type } from "typebox";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { OpenClawConfig } from "../config/config.js";
+import {
+  loadTranscriptEvents,
+  replaceTranscriptEvents,
+} from "../config/sessions/session-accessor.js";
+import { disposeOpenClawAgentDatabaseByPath } from "../state/openclaw-agent-db.js";
 import { deleteTestEnvValue, setTestEnvValue } from "../test-utils/env.js";
+import { prepareSystemAgentRunAdmission } from "./admitted-run-context.js";
 import { runEmbeddedAgent } from "./embedded-agent-runner.js";
-import { compactEmbeddedAgentSessionDirect } from "./embedded-agent-runner/compact.runtime.js";
-import { extractAssistantText } from "./embedded-agent-utils.js";
+import { compactEmbeddedAgentSessionOnDemand } from "./embedded-agent-runner/compact.runtime.js";
+import type { beginPromptCacheObservation } from "./embedded-agent-runner/prompt-cache-observability.js";
+import { extractEmbeddedAssistantText } from "./embedded-agent-utils.js";
+import {
+  INTERNAL_RUNTIME_CONTEXT_BEGIN,
+  INTERNAL_RUNTIME_CONTEXT_END,
+  OPENCLAW_RUNTIME_CONTEXT_CUSTOM_TYPE,
+  OPENCLAW_RUNTIME_CONTEXT_NOTICE,
+} from "./internal-runtime-context.js";
 import {
   buildAssistantHistoryTurn as buildTypedAssistantHistoryTurn,
   buildStableCachePrefix,
@@ -20,7 +35,7 @@ import {
   resolveLiveDirectModel,
   withLiveCacheHeartbeat,
 } from "./live-cache-test-support.js";
-import { buildZeroUsage } from "./stream-message-shared.js";
+import { buildUsageWithNoCost } from "./stream-message-shared.js";
 
 const describeCacheLive = LIVE_CACHE_TEST_ENABLED ? describe : describe.skip;
 
@@ -48,11 +63,17 @@ type CacheRun = {
   text: string;
   usage: AssistantMessage["usage"];
 };
+type AnthropicWireCapture = {
+  inputTransformations: unknown[][];
+  requestMessages: unknown[][];
+};
 type CacheTraceEvent = {
+  runId?: string;
   sessionId?: string;
   stage?: string;
   note?: string;
   options?: {
+    snapshot?: ReturnType<typeof beginPromptCacheObservation>["snapshot"];
     previousCacheRead?: number;
     cacheRead?: number;
     changes?: Array<{ code?: string; detail?: string }>;
@@ -66,7 +87,7 @@ const NOOP_TOOL: Tool = {
   parameters: Type.Object({}, { additionalProperties: false }),
 };
 let liveTestPngBase64 = "";
-let liveRunnerRootDir: string | undefined;
+let liveRunnerPaths: { rootDir: string; agentDir: string; storePath: string } | undefined;
 let liveCacheTraceFile: string | undefined;
 let previousCacheTraceEnv: {
   enabled?: string;
@@ -106,13 +127,18 @@ function makeImageUserTurn(text: string): Message {
 }
 
 function buildRunnerSessionPaths(sessionId: string) {
-  if (!liveRunnerRootDir) {
+  if (!liveRunnerPaths) {
     throw new Error("live runner temp root not initialized");
   }
   return {
-    agentDir: liveRunnerRootDir,
-    sessionFile: path.join(liveRunnerRootDir, `${sessionId}.jsonl`),
-    workspaceDir: path.join(liveRunnerRootDir, `${sessionId}-workspace`),
+    agentDir: liveRunnerPaths.agentDir,
+    sessionTarget: {
+      agentId: "main",
+      sessionId,
+      sessionKey: `agent:main:live-cache:${sessionId}`,
+      storePath: liveRunnerPaths.storePath,
+    },
+    workspaceDir: path.join(liveRunnerPaths.rootDir, `${sessionId}-workspace`),
   };
 }
 
@@ -150,6 +176,130 @@ async function expectCacheTraceStages(
   for (const stage of requiredStages) {
     expect(stages.has(stage)).toBe(true);
   }
+}
+
+async function readEmbeddedSessionMessages(sessionId: string): Promise<Record<string, unknown>[]> {
+  const sessionTarget = buildRunnerSessionPaths(sessionId).sessionTarget;
+  return (await loadTranscriptEvents(sessionTarget))
+    .map((event) =>
+      event && typeof event === "object" && "message" in event ? event.message : undefined,
+    )
+    .filter(
+      (message): message is Record<string, unknown> =>
+        message !== null && typeof message === "object" && !Array.isArray(message),
+    );
+}
+
+async function rewriteFirstRuntimeCarrierAsPreBackport(sessionId: string): Promise<void> {
+  const sessionTarget = buildRunnerSessionPaths(sessionId).sessionTarget;
+  const events = await loadTranscriptEvents(sessionTarget);
+  const carrierIndex = events.findIndex((event) => {
+    const message = isRecord(event) && isRecord(event.message) ? event.message : undefined;
+    return message?.customType === OPENCLAW_RUNTIME_CONTEXT_CUSTOM_TYPE;
+  });
+  expect(carrierIndex).toBeGreaterThanOrEqual(0);
+  const carrierEvent = events[carrierIndex];
+  if (
+    !isRecord(carrierEvent) ||
+    !isRecord(carrierEvent.message) ||
+    typeof carrierEvent.message.content !== "string"
+  ) {
+    throw new Error("persisted runtime-context carrier missing string content");
+  }
+  const carrierMessage = carrierEvent.message;
+  const legacyContent = [
+    "OpenClaw runtime context for the active user request in this turn. Do not reply to or describe this context. Use it to continue answering the active user request now. Do not wait for another message.",
+    OPENCLAW_RUNTIME_CONTEXT_NOTICE,
+    "",
+    carrierMessage.content,
+  ].join("\n");
+  const rewrittenEvents = events.with(carrierIndex, {
+    ...carrierEvent,
+    message: { ...carrierMessage, content: legacyContent },
+  });
+  await replaceTranscriptEvents(sessionTarget, rewrittenEvents);
+  // Force the replay turn through a fresh database/session open, as an upgrade would.
+  disposeOpenClawAgentDatabaseByPath(sessionTarget.storePath);
+}
+
+function countSignedThinking(messages: Record<string, unknown>[]): number {
+  return messages.reduce(
+    (count, message) =>
+      count +
+      (Array.isArray(message.content)
+        ? message.content.filter(
+            (block) =>
+              isRecord(block) &&
+              block.type === "thinking" &&
+              typeof block.thinkingSignature === "string" &&
+              block.thinkingSignature.trim().length > 0,
+          ).length
+        : 0),
+    0,
+  );
+}
+
+function captureAnthropicResponseEvents(body: string, capture: AnthropicWireCapture): void {
+  for (const line of body.split("\n")) {
+    if (!line.startsWith("data:")) {
+      continue;
+    }
+    const data = line.slice("data:".length).trim();
+    if (!data || data === "[DONE]") {
+      continue;
+    }
+    try {
+      const event: unknown = JSON.parse(data);
+      if (!isRecord(event)) {
+        continue;
+      }
+      const message = isRecord(event.message) ? event.message : undefined;
+      const transformations = message?.input_transformations ?? event.input_transformations;
+      if (Array.isArray(transformations)) {
+        capture.inputTransformations.push(transformations);
+      }
+    } catch {
+      // Ignore non-JSON keepalive events; provider events remain independently parsed below.
+    }
+  }
+}
+
+async function withAnthropicWireCapture<T>(run: () => Promise<T>): Promise<{
+  capture: AnthropicWireCapture;
+  result: T;
+}> {
+  const host = getAiTransportHost();
+  const capture: AnthropicWireCapture = { inputTransformations: [], requestMessages: [] };
+  configureAiTransportHost({
+    ...host,
+    buildModelFetch: (model, timeoutMs, options) => {
+      const modelFetch = host.buildModelFetch(model, timeoutMs, options) ?? fetch;
+      return async (input, init) => {
+        const request = new Request(input, init);
+        try {
+          const payload: unknown = JSON.parse(await request.clone().text());
+          if (isRecord(payload) && Array.isArray(payload.messages)) {
+            capture.requestMessages.push(payload.messages);
+          }
+        } catch {
+          // The live assertion below requires a captured Anthropic JSON request.
+        }
+        const response = await modelFetch(input, init);
+        captureAnthropicResponseEvents(await response.clone().text(), capture);
+        return response;
+      };
+    },
+  });
+  try {
+    return { capture, result: await run() };
+  } finally {
+    configureAiTransportHost(host);
+  }
+}
+
+function expectRuntimeContextOnWire(capture: AnthropicWireCapture, runtimeContext: string): void {
+  expect(capture.requestMessages.length).toBeGreaterThan(0);
+  expect(JSON.stringify(capture.requestMessages.at(-1))).toContain(runtimeContext);
 }
 
 function resolveDefaultProviderBaseUrl(model: LiveResolvedModel["model"]): string {
@@ -213,7 +363,7 @@ function normalizeLiveUsage(
     | undefined,
 ): AssistantMessage["usage"] {
   if (!usage) {
-    return buildZeroUsage();
+    return buildUsageWithNoCost({});
   }
   const input = usage.input ?? 0;
   const output = usage.output ?? 0;
@@ -241,6 +391,7 @@ function normalizeLiveUsage(
 
 function buildEmbeddedRunnerConfig(
   params: LiveResolvedModel & {
+    agentDir: string;
     cacheRetention: "none" | "short" | "long";
     compactionModel?: string;
     modelAlias?: string;
@@ -264,6 +415,7 @@ function buildEmbeddedRunnerConfig(
       },
     },
     agents: {
+      entries: { main: { agentDir: params.agentDir } },
       defaults: {
         models: {
           [modelKey]: {
@@ -317,44 +469,65 @@ async function runEmbeddedCacheProbe(params: {
   providerTag: "anthropic" | "openai";
   sessionId: string;
   suffix: string;
+  runtimeContext?: string;
+  thinkLevel?: "low";
   transport?: "sse" | "websocket";
   promptSections?: number;
 }): Promise<CacheRun> {
   const sessionPaths = buildRunnerSessionPaths(params.sessionId);
+  const runId = `${params.sessionId}-${params.suffix}-${params.transport ?? "default"}`;
   await fs.mkdir(sessionPaths.workspaceDir, { recursive: true });
-  const result = await withLiveCacheHeartbeat(
-    runEmbeddedAgent({
-      sessionId: params.sessionId,
-      sessionKey: `live-cache:${params.providerTag}:${params.sessionId}`,
-      sessionFile: sessionPaths.sessionFile,
-      workspaceDir: sessionPaths.workspaceDir,
-      agentDir: sessionPaths.agentDir,
-      config: buildEmbeddedRunnerConfig({
-        apiKey: params.apiKey,
-        cacheRetention: params.cacheRetention,
-        model: params.model,
-        transport: params.transport,
+  const config = buildEmbeddedRunnerConfig({
+    agentDir: sessionPaths.agentDir,
+    apiKey: params.apiKey,
+    cacheRetention: params.cacheRetention,
+    model: params.model,
+    transport: params.transport,
+  });
+  // Full-runner probes own a real admission through settlement, just like production callers.
+  const preparedRunAdmission = prepareSystemAgentRunAdmission(config, runId, "main", "live-cache");
+  try {
+    const transcriptPrompt = buildEmbeddedCachePrompt(params.suffix, params.promptSections);
+    const result = await withLiveCacheHeartbeat(
+      runEmbeddedAgent({
+        preparedRunAdmission,
+        sessionId: params.sessionId,
+        sessionTarget: sessionPaths.sessionTarget,
+        workspaceDir: sessionPaths.workspaceDir,
+        agentDir: sessionPaths.agentDir,
+        config,
+        prompt: [
+          transcriptPrompt,
+          params.runtimeContext
+            ? `${INTERNAL_RUNTIME_CONTEXT_BEGIN}\n${params.runtimeContext}\n${INTERNAL_RUNTIME_CONTEXT_END}`
+            : undefined,
+        ]
+          .filter((value): value is string => value !== undefined)
+          .join("\n\n"),
+        ...(params.runtimeContext ? { transcriptPrompt } : {}),
+        provider: params.model.provider,
+        model: params.model.id,
+        timeoutMs: params.providerTag === "openai" ? OPENAI_TIMEOUT_MS : ANTHROPIC_TIMEOUT_MS,
+        runId,
+        ...(params.thinkLevel ? { thinkLevel: params.thinkLevel } : {}),
+        extraSystemPrompt: params.prefix,
+        disableTools: true,
+        cleanupBundleMcpOnRunEnd: true,
       }),
-      prompt: buildEmbeddedCachePrompt(params.suffix, params.promptSections),
-      provider: params.model.provider,
-      model: params.model.id,
-      timeoutMs: params.providerTag === "openai" ? OPENAI_TIMEOUT_MS : ANTHROPIC_TIMEOUT_MS,
-      runId: `${params.sessionId}-${params.suffix}-${params.transport ?? "default"}`,
-      extraSystemPrompt: params.prefix,
-      disableTools: true,
-      cleanupBundleMcpOnRunEnd: true,
-    }),
-    `${params.providerTag} embedded cache probe ${params.suffix}${params.transport ? ` (${params.transport})` : ""}`,
-  );
-  const text = extractRunPayloadText(result.payloads);
-  expect(text.toLowerCase()).toContain(params.suffix.toLowerCase());
-  const usage = normalizeLiveUsage(result.meta.agentMeta?.usage);
-  return {
-    suffix: params.suffix,
-    text,
-    usage,
-    hitRate: computeCacheHitRate(usage),
-  };
+      `${params.providerTag} embedded cache probe ${params.suffix}${params.transport ? ` (${params.transport})` : ""}`,
+    );
+    const text = extractRunPayloadText(result.payloads);
+    expect(text.toLowerCase()).toContain(params.suffix.toLowerCase());
+    const usage = normalizeLiveUsage(result.meta.agentMeta?.usage);
+    return {
+      suffix: params.suffix,
+      text,
+      usage,
+      hitRate: computeCacheHitRate(usage),
+    };
+  } finally {
+    preparedRunAdmission.close();
+  }
 }
 
 async function compactLiveCacheSession(params: {
@@ -367,13 +540,13 @@ async function compactLiveCacheSession(params: {
   const sessionPaths = buildRunnerSessionPaths(params.sessionId);
   await fs.mkdir(sessionPaths.workspaceDir, { recursive: true });
   return await withLiveCacheHeartbeat(
-    compactEmbeddedAgentSessionDirect({
+    compactEmbeddedAgentSessionOnDemand({
       sessionId: params.sessionId,
-      sessionKey: `live-cache:${params.providerTag}:${params.sessionId}`,
-      sessionFile: sessionPaths.sessionFile,
+      sessionTarget: sessionPaths.sessionTarget,
       workspaceDir: sessionPaths.workspaceDir,
       agentDir: sessionPaths.agentDir,
       config: buildEmbeddedRunnerConfig({
+        agentDir: sessionPaths.agentDir,
         apiKey: params.apiKey,
         cacheRetention: params.cacheRetention,
         compactionModel: "live-compaction",
@@ -446,7 +619,7 @@ async function runToolOnlyTurn(params: {
   );
 
   let toolCall = extractFirstToolCall(response);
-  let text = extractAssistantText(response);
+  let text = extractEmbeddedAssistantText(response);
   for (let attempt = 0; attempt < 2 && (!toolCall || text.length > 0); attempt += 1) {
     prompt = `Return only a tool call for \`${params.tool.name}\` with {}. No text.`;
     response = await completeSimpleWithLiveTimeout(
@@ -474,7 +647,7 @@ async function runToolOnlyTurn(params: {
       params.providerTag === "openai" ? OPENAI_TIMEOUT_MS : ANTHROPIC_TIMEOUT_MS,
     );
     toolCall = extractFirstToolCall(response);
-    text = extractAssistantText(response);
+    text = extractEmbeddedAssistantText(response);
   }
 
   expect(text.length).toBe(0);
@@ -539,7 +712,7 @@ async function runOpenAiToolCacheProbe(params: {
     `openai cache probe ${params.suffix}`,
     OPENAI_TIMEOUT_MS,
   );
-  const text = extractAssistantText(response);
+  const text = extractEmbeddedAssistantText(response);
   expect(text.toLowerCase()).toContain(params.suffix.toLowerCase());
   return {
     suffix: params.suffix,
@@ -577,7 +750,7 @@ async function runOpenAiCacheProbe(params: {
     `openai cache probe ${params.suffix}`,
     OPENAI_TIMEOUT_MS,
   );
-  const text = extractAssistantText(response);
+  const text = extractEmbeddedAssistantText(response);
   expect(text.toLowerCase()).toContain(params.suffix.toLowerCase());
   return {
     suffix: params.suffix,
@@ -618,7 +791,7 @@ async function runOpenAiImageCacheProbe(params: {
     `openai image cache probe ${params.suffix}`,
     OPENAI_TIMEOUT_MS,
   );
-  const text = extractAssistantText(response);
+  const text = extractEmbeddedAssistantText(response);
   expect(text.toLowerCase()).toContain(params.suffix.toLowerCase());
   return {
     suffix: params.suffix,
@@ -657,7 +830,7 @@ async function runAnthropicCacheProbe(params: {
     `anthropic cache probe ${params.suffix} (${params.cacheRetention})`,
     ANTHROPIC_TIMEOUT_MS,
   );
-  const text = extractAssistantText(response);
+  const text = extractEmbeddedAssistantText(response);
   expect(text.toLowerCase()).toContain(params.suffix.toLowerCase());
   return {
     suffix: params.suffix,
@@ -716,7 +889,7 @@ async function runAnthropicToolCacheProbe(params: {
     `anthropic cache probe ${params.suffix} (${params.cacheRetention})`,
     ANTHROPIC_TIMEOUT_MS,
   );
-  const text = extractAssistantText(response);
+  const text = extractEmbeddedAssistantText(response);
   expect(text.toLowerCase()).toContain(params.suffix.toLowerCase());
   return {
     suffix: params.suffix,
@@ -757,7 +930,7 @@ async function runAnthropicImageCacheProbe(params: {
     `anthropic image cache probe ${params.suffix} (${params.cacheRetention})`,
     ANTHROPIC_TIMEOUT_MS,
   );
-  const text = extractAssistantText(response);
+  const text = extractEmbeddedAssistantText(response);
   expect(text.toLowerCase()).toContain(params.suffix.toLowerCase());
   return {
     suffix: params.suffix,
@@ -769,8 +942,18 @@ async function runAnthropicImageCacheProbe(params: {
 
 describeCacheLive("embedded agent runner prompt caching (live)", () => {
   beforeAll(async () => {
-    liveRunnerRootDir = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-live-cache-"));
-    liveCacheTraceFile = path.join(liveRunnerRootDir, "cache-trace.jsonl");
+    // Database disposal must use the registered path even when the temporary root is a symlink.
+    const rootDir = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-live-cache-")),
+    );
+    // Auth/catalog and transcript state share this database and must agree on its agent owner.
+    const agentDir = path.join(rootDir, "agents", "main", "agent");
+    liveRunnerPaths = {
+      rootDir,
+      agentDir,
+      storePath: path.join(agentDir, "openclaw-agent.sqlite"),
+    };
+    liveCacheTraceFile = path.join(rootDir, "cache-trace.jsonl");
     liveTestPngBase64 = (await fs.readFile(LIVE_TEST_PNG_URL)).toString("base64");
     previousCacheTraceEnv = {
       enabled: process.env.OPENCLAW_CACHE_TRACE,
@@ -811,10 +994,11 @@ describeCacheLive("embedded agent runner prompt caching (live)", () => {
     }
     previousCacheTraceEnv = null;
     liveCacheTraceFile = undefined;
-    if (liveRunnerRootDir) {
-      await fs.rm(liveRunnerRootDir, { recursive: true, force: true });
+    if (liveRunnerPaths) {
+      disposeOpenClawAgentDatabaseByPath(liveRunnerPaths.storePath);
+      await fs.rm(liveRunnerPaths.rootDir, { recursive: true, force: true });
     }
-    liveRunnerRootDir = undefined;
+    liveRunnerPaths = undefined;
   });
 
   describe("openai", () => {
@@ -825,7 +1009,7 @@ describeCacheLive("embedded agent runner prompt caching (live)", () => {
         provider: "openai",
         api: "openai-responses",
         envVar: "OPENCLAW_LIVE_OPENAI_CACHE_MODEL",
-        preferredModelIds: ["gpt-5.5", "gpt-5.4-mini", "gpt-5.4"],
+        preferredModelIds: ["gpt-5.6-luna", "gpt-5.5", "gpt-5.4-mini", "gpt-5.4"],
       });
       logLiveCache(`openai model=${fixture.model.provider}/${fixture.model.id}`);
     }, 120_000);
@@ -1109,15 +1293,25 @@ describeCacheLive("embedded agent runner prompt caching (live)", () => {
 
   describe("anthropic", () => {
     let fixture: Awaited<ReturnType<typeof resolveLiveDirectModel>>;
+    let retainedThinkingFixture: Awaited<ReturnType<typeof resolveLiveDirectModel>>;
 
     beforeAll(async () => {
       fixture = await resolveLiveDirectModel({
         provider: "anthropic",
         api: "anthropic-messages",
         envVar: "OPENCLAW_LIVE_ANTHROPIC_CACHE_MODEL",
-        preferredModelIds: ["claude-sonnet-4-6", "claude-sonnet-4-6", "claude-haiku-3-5"],
+        preferredModelIds: ["claude-sonnet-5", "claude-haiku-4-5"],
+      });
+      retainedThinkingFixture = await resolveLiveDirectModel({
+        provider: "anthropic",
+        api: "anthropic-messages",
+        envVar: "OPENCLAW_LIVE_ANTHROPIC_RETAINED_CONTEXT_MODEL",
+        preferredModelIds: ["claude-fable-5-1"],
       });
       logLiveCache(`anthropic model=${fixture.model.provider}/${fixture.model.id}`);
+      logLiveCache(
+        `anthropic retained-context model=${retainedThinkingFixture.model.provider}/${retainedThinkingFixture.model.id}`,
+      );
     }, 120_000);
 
     it(
@@ -1300,6 +1494,106 @@ describeCacheLive("embedded agent runner prompt caching (live)", () => {
     );
 
     it(
+      "keeps cache reuse ahead of changing transient runtime context",
+      async () => {
+        const sessionId = `${ANTHROPIC_SESSION_ID}-transient-context`;
+        const warmupContext = "Transient live context for the warmup turn.";
+        const { capture: warmupCapture, result: warmup } = await withAnthropicWireCapture(() =>
+          runEmbeddedCacheProbe({
+            ...fixture,
+            cacheRetention: "short",
+            prefix: ANTHROPIC_PREFIX,
+            providerTag: "anthropic",
+            runtimeContext: warmupContext,
+            sessionId,
+            suffix: "transient-context-warmup",
+          }),
+        );
+        expectRuntimeContextOnWire(warmupCapture, warmupContext);
+        expect(warmup.usage.cacheWrite ?? 0).toBeGreaterThan(0);
+
+        const hitA = await runEmbeddedCacheProbe({
+          ...fixture,
+          cacheRetention: "short",
+          prefix: ANTHROPIC_PREFIX,
+          providerTag: "anthropic",
+          runtimeContext: "Different transient live context for hit A.",
+          sessionId,
+          suffix: "transient-context-hit-a",
+        });
+        const hitB = await runEmbeddedCacheProbe({
+          ...fixture,
+          cacheRetention: "short",
+          prefix: ANTHROPIC_PREFIX,
+          providerTag: "anthropic",
+          runtimeContext: "Different transient live context for hit B.",
+          sessionId,
+          suffix: "transient-context-hit-b",
+        });
+        const bestHit = (hitA.usage.cacheRead ?? 0) >= (hitB.usage.cacheRead ?? 0) ? hitA : hitB;
+        logLiveCache(
+          `anthropic transient-context best-hit cacheWrite=${bestHit.usage.cacheWrite} cacheRead=${bestHit.usage.cacheRead} input=${bestHit.usage.input} rate=${bestHit.hitRate.toFixed(3)}`,
+        );
+
+        expect(bestHit.usage.cacheRead ?? 0).toBeGreaterThan(1_024);
+        expect(bestHit.hitRate).toBeGreaterThanOrEqual(0.35);
+      },
+      8 * 60_000,
+    );
+
+    it(
+      "replays retained runtime context with signed thinking",
+      async () => {
+        const sessionId = `${ANTHROPIC_SESSION_ID}-retained-context`;
+        const firstContext = "Retained live context for the first turn.";
+        const { capture: firstCapture } = await withAnthropicWireCapture(() =>
+          runEmbeddedCacheProbe({
+            ...retainedThinkingFixture,
+            cacheRetention: "short",
+            prefix: ANTHROPIC_PREFIX,
+            providerTag: "anthropic",
+            runtimeContext: firstContext,
+            sessionId,
+            suffix: "retained-context-first",
+            thinkLevel: "low",
+          }),
+        );
+        expectRuntimeContextOnWire(firstCapture, firstContext);
+        const firstSignedThinkingCount = countSignedThinking(
+          await readEmbeddedSessionMessages(sessionId),
+        );
+        expect(firstSignedThinkingCount).toBeGreaterThan(0);
+
+        await rewriteFirstRuntimeCarrierAsPreBackport(sessionId);
+
+        const replayContext = "Retained live context for the replay turn.";
+        const { capture: replayCapture, result: replay } = await withAnthropicWireCapture(() =>
+          runEmbeddedCacheProbe({
+            ...retainedThinkingFixture,
+            cacheRetention: "short",
+            prefix: ANTHROPIC_PREFIX,
+            providerTag: "anthropic",
+            runtimeContext: replayContext,
+            sessionId,
+            suffix: "retained-context-replay",
+            thinkLevel: "low",
+          }),
+        );
+        expectRuntimeContextOnWire(replayCapture, replayContext);
+        logLiveCache(
+          `anthropic retained-context replay cacheWrite=${replay.usage.cacheWrite} cacheRead=${replay.usage.cacheRead} input=${replay.usage.input} rate=${replay.hitRate.toFixed(3)}`,
+        );
+
+        expect(replayCapture.inputTransformations).toContainEqual([]);
+        expect(countSignedThinking(await readEmbeddedSessionMessages(sessionId))).toBeGreaterThan(
+          firstSignedThinkingCount,
+        );
+        expect(replay.usage.cacheRead ?? 0).toBeGreaterThan(0);
+      },
+      8 * 60_000,
+    );
+
+    it(
       "preserves cache-safe shaping across compaction followup turns",
       async () => {
         const sessionId = `${ANTHROPIC_SESSION_ID}-compaction`;
@@ -1347,7 +1641,31 @@ describeCacheLive("embedded agent runner prompt caching (live)", () => {
         );
 
         expect(followup.usage.cacheRead ?? 0).toBeGreaterThan(1_024);
-        expect(followup.hitRate).toBeGreaterThanOrEqual(0.3);
+        // Only previously written prefixes can hit; compacted history must be written again.
+        // Compare the marked stable prefix and policy, not the whole prompt's cache-hit fraction.
+        const cacheEvents = await readCacheTraceEvents(sessionId);
+        const cacheRunIds = ["compact-prime-a", "compact-prime-b", "compact-hit"].map(
+          (suffix) => `${sessionId}-${suffix}-default`,
+        );
+        const cacheSnapshots = cacheRunIds.map(
+          (runId) =>
+            cacheEvents.find((event) => event.stage === "cache:state" && event.runId === runId)
+              ?.options?.snapshot,
+        );
+        const primedCachePolicy = cacheSnapshots[0];
+        expect(primedCachePolicy).toMatchObject({
+          provider: fixture.model.provider,
+          modelId: fixture.model.id,
+          modelApi: "anthropic-messages",
+          cacheRetention: "short",
+          systemPromptDigest: expect.stringMatching(/\S/),
+          toolDigest: expect.stringMatching(/\S/),
+          toolCount: 0,
+          toolNames: [],
+        });
+        for (const [index, snapshot] of cacheSnapshots.entries()) {
+          expect(snapshot, `cache:state for ${cacheRunIds[index]}`).toEqual(primedCachePolicy);
+        }
         await expectCacheTraceStages(sessionId, ["cache:state", "cache:result"]);
       },
       10 * 60_000,
@@ -1434,3 +1752,4 @@ describeCacheLive("embedded agent runner prompt caching (live)", () => {
     );
   });
 });
+/* oxlint-disable max-lines -- TODO: split this grandfathered oversized file. */

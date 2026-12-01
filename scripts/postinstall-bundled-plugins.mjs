@@ -20,11 +20,10 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve as pathResolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { expandPackageDistImportClosure } from "./lib/package-dist-imports.mjs";
-
+import { PACKAGE_LIFECYCLE_PENDING_RELATIVE_PATH } from "./lib/package-lifecycle-marker.mjs";
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_PACKAGE_ROOT = join(scriptDir, "..");
 const DISABLE_POSTINSTALL_ENV = "OPENCLAW_DISABLE_BUNDLED_PLUGIN_POSTINSTALL";
@@ -116,8 +115,6 @@ const BAILEYS_MEDIA_NATIVE_DISPATCHER_GUARD_RE =
 const BAILEYS_MEDIA_ONCE_IMPORT_RE = /import\s+\{\s*once\s*\}\s+from\s+['"]events['"]/u;
 const BAILEYS_MEDIA_ASYNC_CONTEXT_RE =
   /async\s+function\s+encryptedStream|encryptedStream\s*=\s*async/u;
-const NODE_COMPILE_CACHE_VERSION_DIR_RE = /^v\d+\.\d+\.\d+-/u;
-
 class InstalledDistScanLimitError extends Error {}
 
 function hasEnvFlag(env, key) {
@@ -599,23 +596,6 @@ export function pruneInstalledPackageDist(params = {}) {
     }
   }
   const installedFiles = listInstalledDistFiles(distScanParams);
-  const readFile = params.readFileSync ?? readFileSync;
-  expectedFiles = new Set(
-    expandPackageDistImportClosure({
-      files: installedFiles,
-      seedFiles: [...expectedFiles],
-      readText(relativePath) {
-        try {
-          return readFile(join(packageRoot, relativePath), "utf8");
-        } catch (error) {
-          if (error?.code === "ENOENT") {
-            return "";
-          }
-          throw error;
-        }
-      },
-    }),
-  );
   const removed = [];
 
   for (const relativePath of installedFiles) {
@@ -884,113 +864,18 @@ export function isSourceCheckoutRoot(params) {
   );
 }
 
-export function pruneBundledPluginSourceNodeModules(params = {}) {
-  const extensionsDir = params.extensionsDir ?? join(DEFAULT_PACKAGE_ROOT, "extensions");
-  const pathExists = params.existsSync ?? existsSync;
-  const readDir = params.readdirSync ?? readdirSync;
-  const removePath = params.rmSync ?? rmSync;
-
-  if (!pathExists(extensionsDir)) {
-    return;
-  }
-
-  for (const entry of readDir(extensionsDir, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.isSymbolicLink()) {
-      continue;
-    }
-
-    const pluginDir = join(extensionsDir, entry.name);
-    if (!pathExists(join(pluginDir, "package.json"))) {
-      continue;
-    }
-
-    removePath(join(pluginDir, "node_modules"), { recursive: true, force: true });
-  }
-}
-
-function shouldRunBundledPluginPostinstall(params) {
-  if (params.env?.[DISABLE_POSTINSTALL_ENV]?.trim()) {
-    return false;
-  }
-  if (!params.existsSync(params.extensionsDir)) {
-    return false;
-  }
-  return true;
-}
-
-function isCompileCachePrunePermissionDenied(error) {
-  return error?.code === "EACCES" || error?.code === "EPERM";
-}
-
-export function pruneOpenClawCompileCache(params = {}) {
-  const env = params.env ?? process.env;
-  const pathExists = params.existsSync ?? existsSync;
-  const readDir = params.readdirSync ?? readdirSync;
-  const remove = params.rmSync ?? rmSync;
-  const log = params.log ?? console;
-  const baseDirs = [
-    env.NODE_DISABLE_COMPILE_CACHE ? "" : env.NODE_COMPILE_CACHE,
-    join(tmpdir(), "node-compile-cache"),
-  ].filter((value, index, values) => value && values.indexOf(value) === index);
-
-  for (const baseDir of baseDirs) {
-    if (!pathExists(baseDir)) {
-      continue;
-    }
-    try {
-      for (const entry of readDir(baseDir, { withFileTypes: true })) {
-        if (!entry.isDirectory() || !NODE_COMPILE_CACHE_VERSION_DIR_RE.test(entry.name)) {
-          continue;
-        }
-        try {
-          remove(join(baseDir, entry.name), {
-            recursive: true,
-            force: true,
-            maxRetries: 2,
-            retryDelay: 100,
-          });
-        } catch (error) {
-          if (isCompileCachePrunePermissionDenied(error)) {
-            continue;
-          }
-          log.warn?.(`[postinstall] could not prune OpenClaw compile cache: ${String(error)}`);
-        }
-      }
-    } catch (error) {
-      if (isCompileCachePrunePermissionDenied(error)) {
-        continue;
-      }
-      log.warn?.(`[postinstall] could not prune OpenClaw compile cache: ${String(error)}`);
-    }
-  }
-}
-
 export function runBundledPluginPostinstall(params = {}) {
   const env = params.env ?? process.env;
   const packageRoot = params.packageRoot ?? DEFAULT_PACKAGE_ROOT;
-  const extensionsDir = params.extensionsDir ?? join(packageRoot, "dist", "extensions");
   const pathExists = params.existsSync ?? existsSync;
   const log = params.log ?? console;
   if (env?.[DISABLE_POSTINSTALL_ENV]?.trim()) {
     return;
   }
-  pruneOpenClawCompileCache({
-    env,
-    existsSync: pathExists,
-    rmSync: params.rmSync,
-    log,
-  });
   if (isSourceCheckoutRoot({ packageRoot, existsSync: pathExists })) {
-    try {
-      pruneBundledPluginSourceNodeModules({
-        extensionsDir: join(packageRoot, "extensions"),
-        existsSync: pathExists,
-        readdirSync: params.readdirSync,
-        rmSync: params.rmSync,
-      });
-    } catch (e) {
-      log.warn(`[postinstall] could not prune bundled plugin source node_modules: ${String(e)}`);
-    }
+    // pnpm owns source dependency versions and workspace links. Packaged cleanup
+    // must not alter that install or the operator state from a development checkout.
+    // A source checkout's own node_modules still needs the baileys hotfix.
     applyBundledPluginRuntimeHotfixes({
       packageRoot,
       existsSync: pathExists,
@@ -1019,16 +904,6 @@ export function runBundledPluginPostinstall(params = {}) {
     rmSync: params.rmSync,
     log,
   });
-  if (
-    !shouldRunBundledPluginPostinstall({
-      env,
-      extensionsDir,
-      packageRoot,
-      existsSync: pathExists,
-    })
-  ) {
-    return;
-  }
   applyBundledPluginRuntimeHotfixes({
     packageRoot,
     existsSync: pathExists,
@@ -1052,7 +927,23 @@ export function isDirectPostinstallInvocation(params = {}) {
   }
 }
 
+export function completePackageLifecycle(params = {}, reportError = console.error) {
+  const packageRoot = params.packageRoot ?? DEFAULT_PACKAGE_ROOT;
+  const removePath = params.rmSync ?? rmSync;
+  const markerPath = join(packageRoot, PACKAGE_LIFECYCLE_PENDING_RELATIVE_PATH);
+  try {
+    removePath(markerPath, { force: true });
+    return true;
+  } catch (error) {
+    reportError(`[postinstall] could not complete package lifecycle: ${String(error)}`);
+    return false;
+  }
+}
+
 if (isDirectPostinstallInvocation()) {
   runBundledPluginPostinstall();
   await runPluginRegistryPostinstallMigration();
+  if (!completePackageLifecycle()) {
+    process.exitCode = 1;
+  }
 }

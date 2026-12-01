@@ -49,6 +49,7 @@ describe("AcpSessionManager cancelSession", () => {
       const manager = new AcpSessionManager();
       const events: AcpRuntimeEvent[] = [];
       const runPromise = manager.runTurn({
+        provenance: "system",
         cfg: baseCfg,
         sessionKey: "agent:codex:acp:child-1",
         text: "long task",
@@ -89,6 +90,7 @@ describe("AcpSessionManager cancelSession", () => {
       });
       expect(events.at(-1)).toEqual({
         type: "done",
+        status: "cancelled",
         stopReason: "cancel",
       });
       const states = extractStatesFromUpserts();
@@ -139,6 +141,7 @@ describe("AcpSessionManager cancelSession", () => {
 
       const manager = new AcpSessionManager();
       const firstRun = manager.runTurn({
+        provenance: "system",
         cfg: baseCfg,
         sessionKey: "agent:codex:acp:child-1",
         text: "first task",
@@ -151,6 +154,7 @@ describe("AcpSessionManager cancelSession", () => {
       expect(instanceId).not.toBe("");
 
       const successorRun = manager.runTurn({
+        provenance: "system",
         cfg: baseCfg,
         sessionKey: "agent:codex:acp:child-1",
         text: "queued successor",
@@ -201,6 +205,7 @@ describe("AcpSessionManager cancelSession", () => {
       });
       const manager = new AcpSessionManager();
       const runPromise = manager.runTurn({
+        provenance: "system",
         cfg: baseCfg,
         sessionKey: "agent:codex:acp:child-1",
         text: "replacement task",

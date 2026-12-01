@@ -7,10 +7,10 @@ import type {
   OpenClawPluginNodeInvokePolicyContext,
   OpenClawPluginNodeInvokePolicyResult,
 } from "openclaw/plugin-sdk/plugin-entry";
+import { runCommandWithTimeout } from "openclaw/plugin-sdk/process-runtime";
 import { asOptionalRecord } from "openclaw/plugin-sdk/string-coerce-runtime";
 import { projectBoundedTextTail } from "./append-bounded-text-tail.js";
 import { appendFileTransferAudit, type FileTransferAuditOp } from "./audit.js";
-import { runCommandBuffered } from "./buffered-command.js";
 import { commandKind, requestApproval } from "./node-invoke-policy-approval.js";
 import {
   FILE_TRANSFER_NODE_INVOKE_COMMANDS,
@@ -110,7 +110,7 @@ async function listDirFetchArchiveEntries(
     entriesTooMany = entries.length > DIR_FETCH_MAX_ENTRIES;
     return !entriesTooMany;
   };
-  const result = await runCommandBuffered([tarBin, "-tzf", "-"], {
+  const result = await runCommandWithTimeout([tarBin, "-tzf", "-"], {
     input: tarBuffer,
     maxOutputBytes: { stderr: DIR_FETCH_ARCHIVE_LIST_STDERR_TAIL_CHARS },
     onOutputChunk: (chunk, stream) => {
@@ -126,7 +126,8 @@ async function listDirFetchArchiveEntries(
       pending = lines.pop() ?? "";
       return lines.every(appendLine);
     },
-    discardOutput: { stdout: true },
+    outputCapture: { stdout: "discard", stderr: "tail" },
+    tolerateOutputError: { stderr: true },
     timeoutMs: DIR_FETCH_ARCHIVE_LIST_TIMEOUT_MS,
   }).catch((error: unknown) => ({ error }));
   if (!("termination" in result)) {
@@ -164,7 +165,7 @@ async function listDirFetchArchiveEntries(
     return {
       ok: false,
       code: "ARCHIVE_ENTRIES_UNREADABLE",
-      reason: `tar -tzf exited ${result.code}: ${projectBoundedTextTail(result.stderr.toString("utf8"), DIR_FETCH_ARCHIVE_LIST_ERROR_STDERR_CHARS)}`,
+      reason: `tar -tzf exited ${result.code}: ${projectBoundedTextTail(result.stderr, DIR_FETCH_ARCHIVE_LIST_ERROR_STDERR_CHARS)}`,
     };
   }
   appendLine(pending + decoder.end());

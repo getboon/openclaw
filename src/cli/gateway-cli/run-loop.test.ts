@@ -1,7 +1,21 @@
 // Gateway run loop tests cover foreground gateway lifecycle and restart behavior.
-import { describe, expect, it, vi } from "vitest";
-import type { GatewayServer } from "../../gateway/server.impl.js";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createDeferred } from "../../../test/helpers/promise.js";
+import { createTempDirTracker } from "../../../test/helpers/temp-dir.js";
+import type { GatewayServer } from "../../gateway/server-public.js";
 import type { GatewayBonjourBeacon } from "../../infra/bonjour-discovery.js";
+import type { GatewayActiveWorkSnapshot } from "../../infra/gateway-active-work.js";
+import type { GatewayBootLifecycleCompletion } from "../../infra/gateway-boot-lifecycle.js";
+import type { GatewayRestartIntent } from "../../infra/restart-intent.js";
+import { SUPERVISOR_HINT_ENV_VARS } from "../../infra/supervisor-markers.js";
+import { resolveGlobalMap } from "../../shared/global-singleton.js";
+import {
+  GATEWAY_AGENT_MEDIA_MIGRATION_REQUIRED_REASON,
+  OpenClawAgentDatabaseMediaMigrationRequiredError,
+} from "../../state/openclaw-agent-db-migration-required.js";
+import { captureEnv, deleteTestEnvValue } from "../../test-utils/env.js";
 import { pickBeaconHost, pickGatewayPort } from "./discover.js";
 
 const acquireGatewayLock = vi.fn(async (_opts?: { port?: number }) => ({
@@ -10,26 +24,55 @@ const acquireGatewayLock = vi.fn(async (_opts?: { port?: number }) => ({
 const consumeGatewayRestartIntentPayloadSync = vi.fn<
   () => { reason?: string; force?: boolean; waitMs?: number } | null
 >(() => null);
-const consumeGatewaySigusr1RestartIntent = vi.fn<
-  () => { reason?: string; force?: boolean; waitMs?: number } | null
->(() => null);
+const consumeGatewaySigusr1RestartIntent = vi.fn<() => GatewayRestartIntent | null>(() => null);
+const managedUpdateSuccessorOwner = {
+  kind: "managed-update-handoff",
+  handoffId: "handoff-under-test",
+  installRoot: "/openclaw/install",
+} as const;
+type ManagedUpdateOwner = NonNullable<GatewayRestartIntent["successorOwner"]>;
+const cancelManagedServiceUpdateHandoff = vi.fn<
+  (_identity: ManagedUpdateOwner) => Promise<false | "restored-in-process" | "restart-after-exit">
+>(async () => "restored-in-process");
+const claimManagedServiceUpdateHandoff = vi.fn((_identity: ManagedUpdateOwner) => true);
+const requestManagedServiceUpdateHandoffPark = vi.fn(async (_identity: ManagedUpdateOwner) => true);
+const commitManagedServiceUpdateHandoff = vi.fn(
+  async (_identity: ManagedUpdateOwner, _outcome?: "update" | "restore") => true,
+);
 const consumeGatewaySigusr1RestartAuthorization = vi.fn(() => true);
 const consumeGatewayRestartIntentSync = vi.fn(() => false);
 const isGatewaySigusr1RestartExternallyAllowed = vi.fn(() => false);
 const markGatewaySigusr1RestartHandled = vi.fn();
 const peekGatewaySigusr1RestartReason = vi.fn<() => string | undefined>(() => undefined);
 const resetGatewayRestartStateForInProcessRestart = vi.fn();
-const writeGatewayRestartHandoffSync = vi.fn((_opts: unknown) => ({
-  kind: "gateway-supervisor-restart-handoff" as const,
-  version: 1 as const,
-  intentId: "test-intent",
-  pid: process.pid,
-  createdAt: Date.now(),
-  expiresAt: Date.now() + 60_000,
-  source: "unknown" as const,
-  restartKind: "full-process" as const,
-  supervisorMode: "external" as const,
-}));
+const resetGatewaySuspendCoordinatorForLifecycleRestart = vi.fn();
+const rollbackGatewayRestartSignalAdmission = vi.fn();
+const requestGatewayRestartWithSignalAdmission = vi.fn(() => ({ status: "emitted" as const }));
+const writeGatewayRestartHandoffSync = vi.fn(
+  (
+    _opts: unknown,
+  ): {
+    kind: "gateway-supervisor-restart-handoff";
+    version: 1;
+    intentId: string;
+    pid: number;
+    createdAt: number;
+    expiresAt: number;
+    source: "unknown";
+    restartKind: "full-process";
+    supervisorMode: "external";
+  } | null => ({
+    kind: "gateway-supervisor-restart-handoff",
+    version: 1,
+    intentId: "test-intent",
+    pid: process.pid,
+    createdAt: Date.now(),
+    expiresAt: Date.now() + 60_000,
+    source: "unknown",
+    restartKind: "full-process",
+    supervisorMode: "external",
+  }),
+);
 const scheduleGatewaySigusr1Restart = vi.fn((_opts?: { delayMs?: number; reason?: string }) => ({
   ok: true,
   pid: process.pid,
@@ -39,21 +82,47 @@ const scheduleGatewaySigusr1Restart = vi.fn((_opts?: { delayMs?: number; reason?
   coalesced: false,
   cooldownMsApplied: 0,
 }));
-const getActiveTaskCount = vi.fn(() => 0);
-const getInspectableActiveTaskRestartBlockers = vi.fn(
-  () =>
-    [] as Array<{
-      taskId: string;
-      status: "queued" | "running";
-      runtime: "subagent" | "acp" | "cli" | "cron";
-      runId?: string;
-      label?: string;
-      title?: string;
-    }>,
+const createActiveWorkSnapshot = (
+  counts: Partial<GatewayActiveWorkSnapshot["counts"]> = {},
+  blockers: GatewayActiveWorkSnapshot["blockers"] = [],
+): GatewayActiveWorkSnapshot => {
+  const resolvedCounts = {
+    queueSize: 0,
+    pendingReplies: 0,
+    embeddedRuns: 0,
+    backgroundExecSessions: 0,
+    cronRuns: 0,
+    activeTasks: 0,
+    rootRequests: 0,
+    sessionAdmissions: 0,
+    sessionMutations: 0,
+    chatRuns: 0,
+    queuedTurns: 0,
+    terminalPersistence: 0,
+    terminalSessions: 0,
+    totalActive: 0,
+    ...counts,
+  };
+  resolvedCounts.totalActive = Object.entries(resolvedCounts).reduce(
+    (total, [key, count]) => total + (key === "totalActive" ? 0 : count),
+    0,
+  );
+  return { idle: resolvedCounts.totalActive === 0, counts: resolvedCounts, blockers };
+};
+const idleActiveWorkSnapshot = createActiveWorkSnapshot();
+const createGatewayActiveWorkSnapshot = vi.fn(() => idleActiveWorkSnapshot);
+const waitForGatewayActiveWork = vi.fn(
+  async (
+    _timeoutMs?: number,
+    options?: { onSnapshot?: (snapshot: GatewayActiveWorkSnapshot) => void },
+  ) => {
+    const snapshot = createGatewayActiveWorkSnapshot();
+    options?.onSnapshot?.(snapshot);
+    return { drained: snapshot.idle, snapshot };
+  },
 );
 const markGatewayDraining = vi.fn();
 const markGatewayClosing = vi.fn();
-const waitForActiveTasks = vi.fn(async (_timeoutMs?: number) => ({ drained: true }));
 const resetAllLanes = vi.fn();
 const advanceCronActiveJobGeneration = vi.fn();
 const resetCronActiveJobs = vi.fn();
@@ -67,19 +136,18 @@ const waitForActiveCronJobs = vi.fn(async (_timeoutMs?: number) => ({
   drained: true,
   active: 0,
 }));
-const reloadTaskRegistryFromStore = vi.fn();
-const rotateAgentEventLifecycleGeneration = vi.fn();
+const reloadTaskRuntimeStateFromStore = vi.fn();
 const clearRuntimeConfigSnapshot = vi.fn();
 const restartGatewayProcessWithFreshPid = vi.fn<
   (_opts?: { env?: NodeJS.ProcessEnv }) => {
-    mode: "spawned" | "supervised" | "disabled" | "failed";
-    pid?: number;
+    mode: "supervised" | "disabled" | "failed";
     detail?: string;
+    handoffSpawned?: Promise<boolean>;
   }
 >(() => ({ mode: "disabled" }));
 const respawnGatewayProcessForUpdate = vi.fn<
   (_opts?: { env?: NodeJS.ProcessEnv }) => {
-    mode: "spawned" | "supervised" | "disabled" | "failed";
+    mode: "spawned" | "disabled" | "failed";
     pid?: number;
     detail?: string;
     child?: { kill: () => void };
@@ -92,55 +160,64 @@ const abortPendingChannelReloads = vi.fn();
 const abortEmbeddedAgentRun = vi.fn(
   (_sessionId?: string, _opts?: { mode?: "all" | "compacting"; reason?: "restart" }) => false,
 );
-const getActiveEmbeddedRunCount = vi.fn(() => 0);
-const listActiveEmbeddedRunSessionIds = vi.fn(() => [] as string[]);
-const listActiveEmbeddedRunSessionKeys = vi.fn(() => [] as string[]);
-const markRestartAbortedMainSessions = vi.fn(async (_params: unknown) => ({
-  marked: 1,
-  skipped: 0,
-}));
-const waitForActiveEmbeddedRuns = vi.fn(async (_timeoutMs?: number) => ({ drained: true }));
-const DRAIN_TIMEOUT_LOG = "drain timeout reached; proceeding with restart";
-const ACTIVE_RUN_DRAIN_TIMEOUT_LOG =
-  "active embedded run drain timeout reached; aborting active run(s) before restart";
 const DEFAULT_RESTART_DEFERRAL_TIMEOUT_MS = 300_000;
-const loadConfig = vi.fn<() => { gateway: { reload: { deferralTimeoutMs?: number } } }>(() => ({
-  gateway: {
-    reload: {
-      deferralTimeoutMs: 90_000,
-    },
-  },
-}));
 const gatewayLog = {
+  debug: vi.fn(),
   info: vi.fn(),
   warn: vi.fn(),
   error: vi.fn(),
 };
+const flushLogger = vi.fn(async () => {});
+const cancelShutdownHardExitWatchdog = vi.fn();
+const armShutdownHardExitWatchdog = vi.fn(
+  (_params: { delayMs: number; onError: (error: unknown) => void }) => ({
+    cancel: cancelShutdownHardExitWatchdog,
+  }),
+);
 
 vi.mock("../../infra/gateway-lock.js", () => ({
   acquireGatewayLock: (opts?: { port?: number }) => acquireGatewayLock(opts),
 }));
 
-vi.mock("../../infra/restart.js", () => ({
+vi.mock("../../infra/restart.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../infra/restart.js")>();
+  return {
+    ...actual,
+    consumeGatewaySigusr1RestartIntent: () => consumeGatewaySigusr1RestartIntent(),
+    consumeGatewaySigusr1RestartAuthorization: () => consumeGatewaySigusr1RestartAuthorization(),
+    isGatewaySigusr1RestartExternallyAllowed: () => isGatewaySigusr1RestartExternallyAllowed(),
+    markGatewaySigusr1RestartHandled: () => markGatewaySigusr1RestartHandled(),
+    peekGatewaySigusr1RestartReason: () => peekGatewaySigusr1RestartReason(),
+    resetGatewayRestartStateForInProcessRestart: () =>
+      resetGatewayRestartStateForInProcessRestart(),
+    rollbackGatewayRestartSignalAdmission: () => rollbackGatewayRestartSignalAdmission(),
+    requestGatewayRestartWithSignalAdmission,
+    scheduleGatewaySigusr1Restart: (opts?: { delayMs?: number; reason?: string }) =>
+      scheduleGatewaySigusr1Restart(opts),
+  };
+});
+
+vi.mock("../../infra/restart-intent.js", () => ({
   consumeGatewayRestartIntentPayloadSync: () => consumeGatewayRestartIntentPayloadSync(),
-  consumeGatewaySigusr1RestartIntent: () => consumeGatewaySigusr1RestartIntent(),
-  consumeGatewaySigusr1RestartAuthorization: () => consumeGatewaySigusr1RestartAuthorization(),
   consumeGatewayRestartIntentSync: () => consumeGatewayRestartIntentSync(),
-  isGatewaySigusr1RestartExternallyAllowed: () => isGatewaySigusr1RestartExternallyAllowed(),
-  markGatewaySigusr1RestartHandled: () => markGatewaySigusr1RestartHandled(),
-  peekGatewaySigusr1RestartReason: () => peekGatewaySigusr1RestartReason(),
-  resetGatewayRestartStateForInProcessRestart: () => resetGatewayRestartStateForInProcessRestart(),
-  resolveGatewayRestartDeferralTimeoutMs: (timeoutMs: unknown) => {
-    if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs)) {
-      return DEFAULT_RESTART_DEFERRAL_TIMEOUT_MS;
-    }
-    if (timeoutMs <= 0) {
-      return undefined;
-    }
-    return Math.floor(timeoutMs);
-  },
-  scheduleGatewaySigusr1Restart: (opts?: { delayMs?: number; reason?: string }) =>
-    scheduleGatewaySigusr1Restart(opts),
+}));
+
+vi.mock("../../infra/update-managed-service-handoff.js", () => ({
+  cancelManagedServiceUpdateHandoff: (identity: ManagedUpdateOwner) =>
+    cancelManagedServiceUpdateHandoff(identity),
+  claimManagedServiceUpdateHandoff: (identity: ManagedUpdateOwner) =>
+    claimManagedServiceUpdateHandoff(identity),
+  requestManagedServiceUpdateHandoffPark: (identity: ManagedUpdateOwner) =>
+    requestManagedServiceUpdateHandoffPark(identity),
+  commitManagedServiceUpdateHandoff: (
+    identity: ManagedUpdateOwner,
+    outcome?: "update" | "restore",
+  ) => commitManagedServiceUpdateHandoff(identity, outcome),
+}));
+
+vi.mock("../../infra/gateway-suspend-coordinator.js", () => ({
+  resetGatewaySuspendCoordinatorForLifecycleRestart: () =>
+    resetGatewaySuspendCoordinatorForLifecycleRestart(),
 }));
 
 vi.mock("../../infra/process-respawn.js", () => ({
@@ -159,11 +236,17 @@ vi.mock("../../infra/restart-handoff.js", () => ({
 }));
 
 vi.mock("../../process/command-queue.js", () => ({
-  getActiveTaskCount: () => getActiveTaskCount(),
   markGatewayDraining: () => markGatewayDraining(),
   markGatewayClosing: () => markGatewayClosing(),
-  waitForActiveTasks: (timeoutMs?: number) => waitForActiveTasks(timeoutMs),
   resetAllLanes: () => resetAllLanes(),
+}));
+
+vi.mock("../../infra/gateway-active-work.js", () => ({
+  createGatewayActiveWorkSnapshot: () => createGatewayActiveWorkSnapshot(),
+  waitForGatewayActiveWork: (
+    timeoutMs?: number,
+    options?: { onSnapshot?: (snapshot: GatewayActiveWorkSnapshot) => void },
+  ) => waitForGatewayActiveWork(timeoutMs, options),
 }));
 
 vi.mock("../../cron/active-jobs.js", () => ({
@@ -172,26 +255,20 @@ vi.mock("../../cron/active-jobs.js", () => ({
   waitForActiveCronJobs: (timeoutMs: number) => waitForActiveCronJobs(timeoutMs),
 }));
 
-vi.mock("../../tasks/cron-task-cancel.js", () => ({
+vi.mock("../../cron/service/active-run-cancellation.js", () => ({
   abortActiveCronTaskRuns: (reason?: string) => abortActiveCronTaskRuns(reason),
   retireActiveCronTaskRunTracking: () => retireActiveCronTaskRunTracking(),
   waitForActiveCronTaskRuns: (timeoutMs: number) => waitForActiveCronTaskRuns(timeoutMs),
 }));
 
 vi.mock("../../tasks/runtime-internal.js", () => ({
-  reloadTaskRegistryFromStore: () => reloadTaskRegistryFromStore(),
-}));
-
-vi.mock("../../infra/agent-events.js", () => ({
-  rotateAgentEventLifecycleGeneration: () => rotateAgentEventLifecycleGeneration(),
+  reloadTaskRuntimeStateFromStore: () => reloadTaskRuntimeStateFromStore(),
 }));
 
 vi.mock("../../config/runtime-snapshot.js", () => ({
   clearRuntimeConfigSnapshot: () => clearRuntimeConfigSnapshot(),
-}));
-
-vi.mock("../../tasks/task-registry.maintenance.js", () => ({
-  getInspectableActiveTaskRestartBlockers: () => getInspectableActiveTaskRestartBlockers(),
+  getRuntimeConfigSourceSnapshot: () => null,
+  registerRuntimeConfigSnapshotPreparer: vi.fn(),
 }));
 
 vi.mock("../../agents/embedded-agent-runner/runs.js", () => ({
@@ -199,27 +276,23 @@ vi.mock("../../agents/embedded-agent-runner/runs.js", () => ({
     sessionId?: string,
     opts?: { mode?: "all" | "compacting"; reason?: "restart" },
   ) => abortEmbeddedAgentRun(sessionId, opts),
-  getActiveEmbeddedRunCount: () => getActiveEmbeddedRunCount(),
-  listActiveEmbeddedRunSessionIds: () => listActiveEmbeddedRunSessionIds(),
-  listActiveEmbeddedRunSessionKeys: () => listActiveEmbeddedRunSessionKeys(),
-  waitForActiveEmbeddedRuns: (timeoutMs?: number) => waitForActiveEmbeddedRuns(timeoutMs),
-}));
-
-vi.mock("../../agents/main-session-restart-recovery.js", () => ({
-  markRestartAbortedMainSessions: (params: unknown) => markRestartAbortedMainSessions(params),
-}));
-
-vi.mock("../../config/config.js", () => ({
-  getRuntimeConfig: () => loadConfig(),
-  loadConfig: () => loadConfig(),
 }));
 
 vi.mock("../../logging/subsystem.js", () => ({
   createSubsystemLogger: () => gatewayLog,
 }));
 
-vi.mock("../../gateway/server-reload-handlers.js", () => ({
+vi.mock("../../logging/logger.js", () => ({
+  flushLogger: () => flushLogger(),
+}));
+
+vi.mock("../../gateway/server-reload-contracts.js", () => ({
   abortPendingChannelReloads: () => abortPendingChannelReloads(),
+}));
+
+vi.mock("./shutdown-hard-exit.js", () => ({
+  armShutdownHardExitWatchdog: (params: { delayMs: number; onError: (error: unknown) => void }) =>
+    armShutdownHardExitWatchdog(params),
 }));
 
 const LOOP_SIGNALS = ["SIGTERM", "SIGINT", "SIGUSR1"] as const;
@@ -311,6 +384,14 @@ function createCloseMock() {
   return vi.fn<GatewayCloseFn>(async (_opts) => {});
 }
 
+function createGatewayServer(close: GatewayCloseFn, startupSettled = Promise.resolve()) {
+  return {
+    getTailscaleIngressEndpoint: () => undefined,
+    close,
+    startupSettled,
+  } satisfies GatewayServer;
+}
+
 function expectRestartCloseCall(
   close: ReturnType<typeof createCloseMock>,
   maxDrainTimeoutMs: number,
@@ -327,14 +408,14 @@ function expectRestartCloseCall(
   expect(closeArgs?.drainTimeoutMs).toBeGreaterThanOrEqual(0);
 }
 
-function createSignaledStart(close: GatewayCloseFn) {
+function createSignaledStart(close: GatewayCloseFn, startupSettled = Promise.resolve()) {
   let resolveStarted: (() => void) | null = null;
   const started = new Promise<void>((resolve) => {
     resolveStarted = resolve;
   });
   const start = vi.fn(async () => {
     resolveStarted?.();
-    return { close };
+    return createGatewayServer(close, startupSettled);
   });
   return { start, started };
 }
@@ -342,18 +423,22 @@ function createSignaledStart(close: GatewayCloseFn) {
 async function runLoopWithStart(params: {
   start: ReturnType<typeof vi.fn>;
   runtime: LoopRuntime;
+  ownsProcessLifecycle?: boolean;
   lockPort?: number;
   healthHost?: string;
   waitForHealthyChild?: (port: number, pid?: number, host?: string) => Promise<boolean>;
+  completeBoot?: (completion: GatewayBootLifecycleCompletion) => void;
 }) {
   vi.resetModules();
   const { runGatewayLoop } = await import("./run-loop.js");
   const loopPromise = runGatewayLoop({
     start: params.start as unknown as Parameters<typeof runGatewayLoop>[0]["start"],
     runtime: params.runtime,
+    ownsProcessLifecycle: params.ownsProcessLifecycle,
     lockPort: params.lockPort,
     healthHost: params.healthHost,
     waitForHealthyChild: params.waitForHealthyChild,
+    completeBoot: params.completeBoot,
   });
   return { loopPromise };
 }
@@ -411,17 +496,394 @@ function expectRestartHandoffCall(expected: {
   });
 }
 
+let gatewayWorkAdmissionActual: typeof import("../../process/gateway-work-admission.js");
+let supervisorEnvSnapshot: ReturnType<typeof captureEnv> | undefined;
+
+beforeEach(async () => {
+  vi.useRealTimers();
+  supervisorEnvSnapshot = captureEnv([...SUPERVISOR_HINT_ENV_VARS]);
+  for (const key of SUPERVISOR_HINT_ENV_VARS) {
+    deleteTestEnvValue(key);
+  }
+
+  // clearAllMocks preserves queued one-shot results. A skipped lifecycle branch
+  // must not shift a stale supervisor or respawn decision into the next case.
+  consumeGatewaySigusr1RestartIntent.mockReset();
+  consumeGatewaySigusr1RestartIntent.mockReturnValue(null);
+  peekGatewaySigusr1RestartReason.mockReset();
+  peekGatewaySigusr1RestartReason.mockReturnValue(undefined);
+  restartGatewayProcessWithFreshPid.mockReset();
+  restartGatewayProcessWithFreshPid.mockReturnValue({ mode: "disabled" });
+  respawnGatewayProcessForUpdate.mockReset();
+  respawnGatewayProcessForUpdate.mockReturnValue({
+    mode: "disabled",
+    detail: "OPENCLAW_NO_RESPAWN",
+  });
+
+  gatewayWorkAdmissionActual = await vi.importActual("../../process/gateway-work-admission.js");
+  gatewayWorkAdmissionActual.resetGatewayWorkAdmission();
+  createGatewayActiveWorkSnapshot.mockReset();
+  createGatewayActiveWorkSnapshot.mockReturnValue(idleActiveWorkSnapshot);
+  waitForGatewayActiveWork.mockReset();
+  waitForGatewayActiveWork.mockImplementation(async (_timeoutMs, options) => {
+    const snapshot = createGatewayActiveWorkSnapshot();
+    options?.onSnapshot?.(snapshot);
+    return { drained: snapshot.idle, snapshot };
+  });
+  cancelManagedServiceUpdateHandoff.mockReset();
+  cancelManagedServiceUpdateHandoff.mockResolvedValue("restored-in-process");
+  claimManagedServiceUpdateHandoff.mockReset();
+  claimManagedServiceUpdateHandoff.mockReturnValue(true);
+  requestManagedServiceUpdateHandoffPark.mockReset();
+  requestManagedServiceUpdateHandoffPark.mockResolvedValue(true);
+  commitManagedServiceUpdateHandoff.mockReset();
+  commitManagedServiceUpdateHandoff.mockResolvedValue(true);
+});
+
+afterEach(() => {
+  supervisorEnvSnapshot?.restore();
+  supervisorEnvSnapshot = undefined;
+  vi.useRealTimers();
+  if (originalPlatformDescriptor) {
+    Object.defineProperty(process, "platform", originalPlatformDescriptor);
+  }
+});
+
 describe("runGatewayLoop", () => {
+  it("routes deferred startup failure through first-boot failure handling", async () => {
+    await withIsolatedSignals(async () => {
+      const startupError = new Error("deferred startup failed");
+      const close = createCloseMock();
+      let rejectStartup: (error: Error) => void = () => {};
+      const startupSettled = new Promise<void>((_resolve, reject) => {
+        rejectStartup = reject;
+      });
+      let markStarted: () => void = () => {};
+      const started = new Promise<void>((resolve) => {
+        markStarted = resolve;
+      });
+      const { runtime } = createRuntimeWithExitSignal();
+      const completeBoot = vi.fn();
+      const { runGatewayLoop } = await import("./run-loop.js");
+      const start = vi.fn(async () => {
+        markStarted();
+        return createGatewayServer(close, startupSettled);
+      });
+      const loop = runGatewayLoop({
+        start,
+        runtime: runtime as unknown as Parameters<typeof runGatewayLoop>[0]["runtime"],
+        completeBoot,
+      });
+
+      await started;
+      rejectStartup(startupError);
+
+      await expect(loop).rejects.toBe(startupError);
+      expect(close).toHaveBeenCalledWith({ reason: "gateway startup failed" });
+      expect(completeBoot).toHaveBeenCalledWith({
+        outcome: "startup_failed",
+        reason: startupError.message,
+      });
+    });
+  });
+
+  it("keeps running when deferred startup fails after a SIGUSR1 replacement", async () => {
+    await withIsolatedSignals(async ({ captureSignal }) => {
+      const unresolvedFirstStartup = new Promise<void>(() => {});
+      const replacementError = new Error("replacement deferred startup failed");
+      const cleanupError = new Error("replacement cleanup failed");
+      const closeFirst = createCloseMock();
+      const closeSecond = vi.fn<GatewayCloseFn>(async () => {
+        throw cleanupError;
+      });
+      const closeThird = createCloseMock();
+      let markThirdStarted: (() => void) | undefined;
+      const thirdStarted = new Promise<void>((resolve) => {
+        markThirdStarted = resolve;
+      });
+      const start = vi
+        .fn()
+        .mockResolvedValueOnce(createGatewayServer(closeFirst, unresolvedFirstStartup))
+        .mockImplementationOnce(async () =>
+          createGatewayServer(closeSecond, Promise.reject(replacementError)),
+        )
+        .mockImplementationOnce(async () => {
+          markThirdStarted?.();
+          return createGatewayServer(closeThird);
+        });
+      const { runtime, exited } = createRuntimeWithExitSignal();
+      const { runGatewayLoop } = await import("./run-loop.js");
+      void runGatewayLoop({
+        start: start as unknown as Parameters<typeof runGatewayLoop>[0]["start"],
+        runtime: runtime as unknown as Parameters<typeof runGatewayLoop>[0]["runtime"],
+      });
+      await waitForLoopCondition(
+        () => start.mock.calls.length === 1,
+        "expected first deferred startup server",
+      );
+      const sigusr1 = captureSignal("SIGUSR1");
+      const sigterm = captureSignal("SIGTERM");
+
+      sigusr1();
+      await waitForLoopCondition(
+        () =>
+          gatewayLog.error.mock.calls.some(([message]) =>
+            String(message).includes(replacementError.message),
+          ),
+        "expected replacement deferred startup failure",
+      );
+      expect(closeSecond).toHaveBeenCalledWith({ reason: "gateway startup failed" });
+      expect(gatewayLog.warn).toHaveBeenCalledWith(expect.stringContaining(cleanupError.message));
+
+      sigusr1();
+      await thirdStarted;
+      expect(start).toHaveBeenCalledTimes(3);
+
+      sigterm();
+      await expect(exited).resolves.toBe(0);
+    });
+  });
+
+  it("keeps truncated startup failure reasons free of lone surrogates", async () => {
+    await withIsolatedSignals(async () => {
+      const failure = `${"a".repeat(499)}😀tail`;
+      const { runtime } = createRuntimeWithExitSignal();
+      const completeBoot = vi.fn();
+      const { runGatewayLoop } = await import("./run-loop.js");
+      await expect(
+        runGatewayLoop({
+          start: vi.fn(async () => {
+            throw new Error(failure);
+          }) as unknown as Parameters<typeof runGatewayLoop>[0]["start"],
+          runtime: runtime as unknown as Parameters<typeof runGatewayLoop>[0]["runtime"],
+          completeBoot,
+        }),
+      ).rejects.toThrow(failure);
+
+      const reason =
+        (completeBoot.mock.calls[0]?.[0] as { reason?: string } | undefined)?.reason ?? "";
+      expect(reason).toHaveLength(499);
+      expect(Buffer.from(reason).toString()).toBe(reason);
+    });
+  });
+
+  it("records a typed reason for media-migration startup failures", async () => {
+    await withIsolatedSignals(async () => {
+      const failure = new OpenClawAgentDatabaseMediaMigrationRequiredError(
+        "/tmp/openclaw-agent.sqlite",
+        14,
+      );
+      const { runtime } = createRuntimeWithExitSignal();
+      const completeBoot = vi.fn();
+      const { runGatewayLoop } = await import("./run-loop.js");
+
+      await expect(
+        runGatewayLoop({
+          start: vi.fn(async () => {
+            throw failure;
+          }) as unknown as Parameters<typeof runGatewayLoop>[0]["start"],
+          runtime: runtime as unknown as Parameters<typeof runGatewayLoop>[0]["runtime"],
+          completeBoot,
+        }),
+      ).rejects.toBe(failure);
+
+      expect(completeBoot).toHaveBeenCalledWith({
+        outcome: "startup_failed",
+        reason: failure.message,
+        startupReason: GATEWAY_AGENT_MEDIA_MIGRATION_REQUIRED_REASON,
+      });
+    });
+  });
+
   it("exits 0 on SIGTERM after graceful close", async () => {
     vi.clearAllMocks();
 
     await withIsolatedSignals(async ({ captureSignal }) => {
-      const { close, runtime, exited } = await createSignaledLoopHarness();
+      const { close, start, runtime, exited } = await createSignaledLoopHarness();
       const sigterm = captureSignal("SIGTERM");
+      const { emitDiagnosticsTimelineEvent, flushDiagnosticsTimeline } =
+        await import("../../infra/diagnostics-timeline.js");
+      const tempDirs = createTempDirTracker();
+      const timelinePath = join(tempDirs.make("openclaw-gateway-stop-"), "timeline.jsonl");
+      let timelineAtLogFlush: string | undefined;
+      close.mockImplementationOnce(async () => {
+        emitDiagnosticsTimelineEvent(
+          { type: "mark", name: "gateway.stop" },
+          {
+            env: {
+              OPENCLAW_DIAGNOSTICS: "timeline",
+              OPENCLAW_DIAGNOSTICS_TIMELINE_PATH: timelinePath,
+            },
+          },
+        );
+      });
+      flushLogger.mockImplementationOnce(async () => {
+        expect(runtime.exit).not.toHaveBeenCalled();
+        timelineAtLogFlush = existsSync(timelinePath)
+          ? readFileSync(timelinePath, "utf8")
+          : undefined;
+      });
 
-      sigterm();
+      try {
+        sigterm();
+
+        await expect(exited).resolves.toBe(0);
+        expect(close).toHaveBeenCalledWith({
+          reason: "gateway stopping",
+          restartExpectedMs: null,
+        });
+        expect(start).toHaveBeenCalledWith({
+          startupStartedAt: expect.any(Number),
+          requestHotReloadRecovery: requestGatewayRestartWithSignalAdmission,
+          gatewayStateOwner: expect.objectContaining({ release: expect.any(Function) }),
+        });
+        expect(runtime.exit).toHaveBeenCalledWith(0);
+        expect(flushLogger).toHaveBeenCalledOnce();
+        expect(timelineAtLogFlush).toContain('"name":"gateway.stop"');
+        expect(armShutdownHardExitWatchdog).not.toHaveBeenCalled();
+      } finally {
+        flushDiagnosticsTimeline();
+        tempDirs.cleanup();
+      }
+    });
+  });
+
+  it("names and canonically formats a gateway close failure", async () => {
+    vi.clearAllMocks();
+
+    await withIsolatedSignals(async ({ captureSignal }) => {
+      const close = vi.fn<GatewayCloseFn>(async () => {
+        throw new TypeError("close owner failed");
+      });
+      const { start, started } = createSignaledStart(close);
+      const { runtime, exited } = createRuntimeWithExitSignal();
+      await runLoopWithStart({ start, runtime });
+      await waitForStart(started);
+
+      captureSignal("SIGTERM")();
 
       await expect(exited).resolves.toBe(0);
+      expect(gatewayLog.error).toHaveBeenCalledWith(
+        "shutdown step failed (gateway server close): close owner failed",
+      );
+    });
+  });
+
+  it("exits instead of starting a new lifecycle when restart close fails", async () => {
+    vi.clearAllMocks();
+
+    await withIsolatedSignals(async ({ captureSignal }) => {
+      const close = vi.fn<GatewayCloseFn>(async () => {
+        throw new TypeError("close owner failed");
+      });
+      const { start, started } = createSignaledStart(close);
+      const { runtime, exited } = createRuntimeWithExitSignal();
+      await runLoopWithStart({ start, runtime });
+      await waitForStart(started);
+
+      captureSignal("SIGUSR1")();
+
+      await waitForLoopCondition(
+        () => runtime.exit.mock.calls.length > 0 || start.mock.calls.length > 1,
+        "expected restart close failure to exit or start a new lifecycle",
+      );
+      expect(runtime.exit).toHaveBeenCalledWith(1);
+      await expect(exited).resolves.toBe(1);
+      expect(start).toHaveBeenCalledOnce();
+      expect(gatewayLog.error).toHaveBeenCalledWith(
+        "shutdown step failed (gateway server close): close owner failed",
+      );
+    });
+  });
+
+  it("completes SIGTERM shutdown while sidecar startup remains unresolved", async () => {
+    vi.clearAllMocks();
+
+    await withIsolatedSignals(async ({ captureSignal }) => {
+      const unresolvedSidecarStartup = new Promise<void>(() => {});
+      const close = vi.fn<GatewayCloseFn>(async () => {});
+      const { start, started } = createSignaledStart(close, unresolvedSidecarStartup);
+      const { runtime, exited } = createRuntimeWithExitSignal();
+      await runLoopWithStart({ start, runtime });
+      await waitForStart(started);
+
+      captureSignal("SIGTERM")();
+
+      await expect(exited).resolves.toBe(0);
+      expect(close).toHaveBeenCalledWith({
+        reason: "gateway stopping",
+        restartExpectedMs: null,
+      });
+    });
+  });
+
+  it.each(["SIGTERM", "SIGINT"] as const)(
+    "drains rootless embedded work before closing on direct %s stop",
+    async (signal) => {
+      vi.clearAllMocks();
+
+      await withIsolatedSignals(async ({ captureSignal }) => {
+        const { close, runtime, exited } = await createSignaledLoopHarness();
+        let releaseDrain: (() => void) | undefined;
+        const pendingDrain = new Promise<void>((resolve) => {
+          releaseDrain = resolve;
+        });
+        const activeSnapshot = createActiveWorkSnapshot({ embeddedRuns: 1 }, [
+          { kind: "embedded-run", count: 1, message: "1 active embedded run(s)" },
+        ]);
+        waitForGatewayActiveWork.mockImplementationOnce(async (_timeoutMs, options) => {
+          options?.onSnapshot?.(activeSnapshot);
+          await pendingDrain;
+          return { drained: true, snapshot: idleActiveWorkSnapshot };
+        });
+
+        try {
+          captureSignal(signal)();
+          await waitForLoopCondition(
+            () => waitForGatewayActiveWork.mock.calls.length === 1,
+            `expected ${signal} to drain canonical active work`,
+          );
+
+          expect(gatewayWorkAdmissionActual.isGatewayWorkAdmissionClosed()).toBe(true);
+          expect(waitForGatewayActiveWork).toHaveBeenCalledWith(315_000, undefined);
+          expect(close).not.toHaveBeenCalled();
+          expect(runtime.exit).not.toHaveBeenCalled();
+
+          releaseDrain?.();
+
+          await expect(exited).resolves.toBe(0);
+          expect(close).toHaveBeenCalledWith({
+            reason: "gateway stopping",
+            restartExpectedMs: null,
+          });
+        } finally {
+          releaseDrain?.();
+          await exited;
+        }
+      });
+    },
+  );
+
+  it("continues direct shutdown when the bounded active-work drain times out", async () => {
+    vi.clearAllMocks();
+
+    await withIsolatedSignals(async ({ captureSignal }) => {
+      const timedOutSnapshot = createActiveWorkSnapshot({ embeddedRuns: 2 }, [
+        { kind: "embedded-run", count: 2, message: "2 active embedded run(s)" },
+      ]);
+      waitForGatewayActiveWork.mockResolvedValueOnce({
+        drained: false,
+        snapshot: timedOutSnapshot,
+      });
+      const { close, runtime, exited } = await createSignaledLoopHarness();
+
+      captureSignal("SIGTERM")();
+
+      await expect(exited).resolves.toBe(0);
+      expect(waitForGatewayActiveWork).toHaveBeenCalledWith(315_000, undefined);
+      expect(gatewayLog.warn).toHaveBeenCalledWith(
+        "gateway active-work drain timeout reached; proceeding with shutdown: 2 active embedded run(s)",
+      );
       expect(close).toHaveBeenCalledWith({
         reason: "gateway stopping",
         restartExpectedMs: null,
@@ -434,78 +896,146 @@ describe("runGatewayLoop", () => {
     });
   });
 
-  it("treats SIGTERM with a restart intent as a draining restart", async () => {
+  it("still closes and exits when the direct-shutdown active-work drain fails", async () => {
     vi.clearAllMocks();
-    consumeGatewayRestartIntentPayloadSync.mockReturnValueOnce({});
-    getActiveTaskCount.mockReturnValueOnce(1).mockReturnValue(0);
 
     await withIsolatedSignals(async ({ captureSignal }) => {
-      const closeFirst = createCloseMock();
-      const closeSecond = createCloseMock();
-      const { runtime, exited } = createRuntimeWithExitSignal();
-      let resolveSecond: (() => void) | null = null;
-      const startedSecond = new Promise<void>((resolve) => {
-        resolveSecond = resolve;
-      });
-      const start = vi
-        .fn()
-        .mockResolvedValueOnce({ close: closeFirst })
-        .mockImplementationOnce(async () => {
-          resolveSecond?.();
-          return { close: closeSecond };
-        });
-      const { runGatewayLoop } = await import("./run-loop.js");
-      void runGatewayLoop({
-        start: start as unknown as Parameters<typeof runGatewayLoop>[0]["start"],
-        runtime: runtime as unknown as Parameters<typeof runGatewayLoop>[0]["runtime"],
-      });
-      await new Promise<void>((resolve) => {
-        setImmediate(resolve);
-      });
-      const sigterm = captureSignal("SIGTERM");
-      const sigint = captureSignal("SIGINT");
+      waitForGatewayActiveWork.mockRejectedValueOnce(new Error("active-work drain unavailable"));
+      const { close, runtime, exited } = await createSignaledLoopHarness();
 
-      sigterm();
-      await new Promise<void>((resolve) => {
-        setImmediate(resolve);
-      });
-      await new Promise<void>((resolve) => {
-        setImmediate(resolve);
-      });
+      captureSignal("SIGTERM")();
 
-      expect(consumeGatewayRestartIntentPayloadSync).toHaveBeenCalledOnce();
-      expect(markGatewayDraining).toHaveBeenCalledOnce();
-      expect(markGatewayClosing).toHaveBeenCalledOnce();
-      expect(markGatewayClosing.mock.invocationCallOrder[0]).toBeLessThan(
-        markGatewayDraining.mock.invocationCallOrder[0] ?? 0,
-      );
-      expect(waitForActiveTasks).toHaveBeenCalledWith(90_000);
-      expectRestartCloseCall(closeFirst, 90_000);
-      await startedSecond;
-      expect(start).toHaveBeenCalledTimes(2);
-      await new Promise<void>((resolve) => {
-        setImmediate(resolve);
-      });
-
-      sigint();
       await expect(exited).resolves.toBe(0);
-      expect(closeSecond).toHaveBeenCalledWith({
+      expect(waitForGatewayActiveWork).toHaveBeenCalledWith(315_000, undefined);
+      expect(gatewayLog.warn).toHaveBeenCalledWith(
+        "gateway active-work drain failed; proceeding with shutdown: active-work drain unavailable",
+      );
+      expect(close).toHaveBeenCalledWith({
         reason: "gateway stopping",
         restartExpectedMs: null,
       });
+      expect(runtime.exit).toHaveBeenCalledWith(0);
+    });
+  });
+
+  it("does not start a second active-work drain for repeated shutdown signals", async () => {
+    vi.clearAllMocks();
+
+    await withIsolatedSignals(async ({ captureSignal }) => {
+      const { exited } = await createSignaledLoopHarness();
+      let releaseDrain: (() => void) | undefined;
+      const pendingDrain = new Promise<void>((resolve) => {
+        releaseDrain = resolve;
+      });
+      waitForGatewayActiveWork.mockImplementationOnce(async () => {
+        await pendingDrain;
+        return { drained: true, snapshot: idleActiveWorkSnapshot };
+      });
+
+      try {
+        const sigterm = captureSignal("SIGTERM");
+        const sigint = captureSignal("SIGINT");
+        sigterm();
+        await waitForLoopCondition(
+          () => waitForGatewayActiveWork.mock.calls.length === 1,
+          "expected first shutdown signal to begin the active-work drain",
+        );
+
+        sigint();
+
+        expect(waitForGatewayActiveWork).toHaveBeenCalledOnce();
+        expect(gatewayWorkAdmissionActual.isGatewayWorkAdmissionClosed()).toBe(true);
+        expect(gatewayLog.info).toHaveBeenCalledWith("received SIGINT during shutdown; ignoring");
+
+        releaseDrain?.();
+        await expect(exited).resolves.toBe(0);
+      } finally {
+        releaseDrain?.();
+        await exited;
+      }
+    });
+  });
+
+  it("bounds the file-log flush before a graceful SIGTERM exit", async () => {
+    vi.clearAllMocks();
+
+    await withIsolatedSignals(async ({ captureSignal }) => {
+      const { runtime, exited } = await createSignaledLoopHarness();
+      const sigterm = captureSignal("SIGTERM");
+      flushLogger.mockReturnValueOnce(new Promise<void>(() => {}));
+      vi.useFakeTimers();
+      try {
+        sigterm();
+        await vi.advanceTimersByTimeAsync(4_000);
+
+        await expect(exited).resolves.toBe(0);
+        expect(runtime.exit).toHaveBeenCalledWith(0);
+        expect(gatewayLog.warn).toHaveBeenCalledWith(
+          "log flush did not settle within 4000ms; continuing shutdown",
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it("exits after draining a SIGTERM restart intent without starting a successor", async () => {
+    vi.clearAllMocks();
+    consumeGatewayRestartIntentPayloadSync.mockReturnValueOnce({ reason: "gateway.restart" });
+    createGatewayActiveWorkSnapshot
+      .mockReturnValueOnce(
+        createActiveWorkSnapshot({ activeTasks: 1 }, [
+          { kind: "task", count: 1, message: "1 active background task run(s)" },
+        ]),
+      )
+      .mockReturnValue(idleActiveWorkSnapshot);
+
+    await withIsolatedSignals(async ({ captureSignal }) => {
+      const close = createCloseMock();
+      const { start, started } = createSignaledStart(close);
+      const { runtime, exited } = createRuntimeWithExitSignal();
+      const completeBoot = vi.fn();
+      await runLoopWithStart({ start, runtime, completeBoot });
+      await waitForStart(started);
+      captureSignal("SIGTERM")();
+      await waitForLoopCondition(
+        () => runtime.exit.mock.calls.length > 0 || start.mock.calls.length > 1,
+        "SIGTERM restart did not finish",
+      );
+
+      expect(start).toHaveBeenCalledOnce();
+      await expect(exited).resolves.toBe(0);
+      expect(consumeGatewayRestartIntentPayloadSync).toHaveBeenCalledOnce();
+      expect(waitForGatewayActiveWork).toHaveBeenCalledOnce();
+      expect(waitForGatewayActiveWork.mock.calls[0]?.[0]).toBeLessThanOrEqual(
+        DEFAULT_RESTART_DEFERRAL_TIMEOUT_MS,
+      );
+      expectRestartCloseCall(close, DEFAULT_RESTART_DEFERRAL_TIMEOUT_MS);
+      expect(completeBoot).toHaveBeenCalledWith({
+        outcome: "planned_restart",
+        reason: "gateway.restart",
+      });
+      expect(restartGatewayProcessWithFreshPid).not.toHaveBeenCalled();
+      expect(respawnGatewayProcessForUpdate).not.toHaveBeenCalled();
+      expect(acquireGatewayLock).toHaveBeenCalledOnce();
     });
   });
 
   it("uses restart intent wait overrides for SIGTERM drain", async () => {
     vi.clearAllMocks();
     consumeGatewayRestartIntentPayloadSync.mockReturnValueOnce({ waitMs: 2_500 });
-    getActiveTaskCount.mockReturnValueOnce(1).mockReturnValue(0);
-    getActiveEmbeddedRunCount.mockReturnValueOnce(1).mockReturnValue(0);
+    createGatewayActiveWorkSnapshot
+      .mockReturnValueOnce(
+        createActiveWorkSnapshot({ activeTasks: 1, embeddedRuns: 1 }, [
+          { kind: "task", count: 1, message: "1 active background task run(s)" },
+          { kind: "embedded-run", count: 1, message: "1 active embedded run(s)" },
+        ]),
+      )
+      .mockReturnValue(idleActiveWorkSnapshot);
 
     await withIsolatedSignals(async ({ captureSignal }) => {
       const { start, exited } = await createSignaledLoopHarness();
       const sigterm = captureSignal("SIGTERM");
-      const sigint = captureSignal("SIGINT");
 
       sigterm();
       await new Promise<void>((resolve) => {
@@ -515,11 +1045,10 @@ describe("runGatewayLoop", () => {
         setImmediate(resolve);
       });
 
-      expect(waitForActiveTasks).toHaveBeenCalledWith(2_500);
-      expect(waitForActiveEmbeddedRuns).toHaveBeenCalledWith(2_500);
-      expect(start).toHaveBeenCalledTimes(2);
+      expect(waitForGatewayActiveWork).toHaveBeenCalledOnce();
+      expect(waitForGatewayActiveWork.mock.calls[0]?.[0]).toBeLessThanOrEqual(2_500);
+      expect(start).toHaveBeenCalledOnce();
 
-      sigint();
       await expect(exited).resolves.toBe(0);
     });
   });
@@ -531,7 +1060,6 @@ describe("runGatewayLoop", () => {
     await withIsolatedSignals(async ({ captureSignal }) => {
       const { close, start, exited } = await createSignaledLoopHarness();
       const sigterm = captureSignal("SIGTERM");
-      const sigint = captureSignal("SIGINT");
 
       sigterm();
       await new Promise<void>((resolve) => {
@@ -541,107 +1069,69 @@ describe("runGatewayLoop", () => {
         setImmediate(resolve);
       });
 
-      expectRestartCloseCall(close, 15_000);
-      expect(start).toHaveBeenCalledTimes(2);
+      expectRestartCloseCall(close, 315_000);
+      expect(start).toHaveBeenCalledOnce();
 
-      sigint();
       await expect(exited).resolves.toBe(0);
     });
   });
 
-  it("waits indefinitely for active embedded runs on unbounded restarts", async () => {
+  it("waits for the drain before handing recovery ownership to server close", async () => {
     vi.clearAllMocks();
     consumeGatewayRestartIntentPayloadSync.mockReturnValueOnce({ waitMs: 0 });
-    getActiveEmbeddedRunCount.mockReturnValueOnce(1).mockReturnValue(0);
-    waitForActiveEmbeddedRuns.mockResolvedValueOnce({ drained: true });
+    const drainStart = createActiveWorkSnapshot({ embeddedRuns: 2 }, [
+      { kind: "embedded-run", count: 2, message: "2 active embedded run(s)" },
+    ]);
+    let releaseDrain: (() => void) | undefined;
+    const pendingDrain = new Promise<void>((resolve) => {
+      releaseDrain = resolve;
+    });
+    createGatewayActiveWorkSnapshot.mockReturnValueOnce(drainStart);
+    waitForGatewayActiveWork.mockImplementationOnce(async () => {
+      // Recovery ownership must be collected later by server close, after this
+      // window lets active work settle.
+      await pendingDrain;
+      return { drained: true, snapshot: idleActiveWorkSnapshot };
+    });
 
     await withIsolatedSignals(async ({ captureSignal }) => {
       const { close, start, exited } = await createSignaledLoopHarness();
       const sigterm = captureSignal("SIGTERM");
-      const sigint = captureSignal("SIGINT");
 
       sigterm();
-      await new Promise<void>((resolve) => {
-        setImmediate(resolve);
-      });
-      await new Promise<void>((resolve) => {
-        setImmediate(resolve);
-      });
+      await vi.waitFor(() => expect(waitForGatewayActiveWork).toHaveBeenCalledOnce());
 
-      expect(waitForActiveEmbeddedRuns).toHaveBeenCalledWith(undefined);
       expect(abortEmbeddedAgentRun).toHaveBeenCalledWith(undefined, {
         mode: "compacting",
         reason: "restart",
       });
-      expect(abortEmbeddedAgentRun).not.toHaveBeenCalledWith(undefined, {
-        mode: "all",
-        reason: "restart",
-      });
-      expectRestartCloseCall(close, 15_000);
-      expect(start).toHaveBeenCalledTimes(2);
+      expect(close).not.toHaveBeenCalled();
 
-      sigint();
+      releaseDrain?.();
       await expect(exited).resolves.toBe(0);
+
+      expect(waitForGatewayActiveWork).toHaveBeenCalledWith(undefined, expect.any(Object));
+      expectRestartCloseCall(close, 315_000);
+      expect(start).toHaveBeenCalledOnce();
     });
   });
 
-  it("waits indefinitely for active embedded runs when reload config disables deferral timeout", async () => {
-    vi.clearAllMocks();
-    loadConfig.mockReturnValueOnce({
-      gateway: {
-        reload: {
-          deferralTimeoutMs: 0,
-        },
-      },
-    });
-    getActiveEmbeddedRunCount.mockReturnValueOnce(1).mockReturnValue(0);
-    waitForActiveEmbeddedRuns.mockResolvedValueOnce({ drained: true });
-
-    await withIsolatedSignals(async ({ captureSignal }) => {
-      const { close, start, exited } = await createSignaledLoopHarness();
-      const sigusr1 = captureSignal("SIGUSR1");
-      const sigint = captureSignal("SIGINT");
-
-      sigusr1();
-      await new Promise<void>((resolve) => {
-        setImmediate(resolve);
-      });
-      await new Promise<void>((resolve) => {
-        setImmediate(resolve);
-      });
-
-      expect(waitForActiveEmbeddedRuns).toHaveBeenCalledWith(undefined);
-      expect(abortEmbeddedAgentRun).toHaveBeenCalledWith(undefined, {
-        mode: "compacting",
-        reason: "restart",
-      });
-      expect(abortEmbeddedAgentRun).not.toHaveBeenCalledWith(undefined, {
-        mode: "all",
-        reason: "restart",
-      });
-      expectRestartCloseCall(close, 15_000);
-      expect(start).toHaveBeenCalledTimes(2);
-
-      sigint();
-      await expect(exited).resolves.toBe(0);
-    });
-  });
-
-  it("uses the restart drain timeout for active embedded runs before aborting", async () => {
+  it("hands timed-out active work to server close", async () => {
     vi.clearAllMocks();
     consumeGatewayRestartIntentPayloadSync.mockReturnValueOnce({});
-    getActiveTaskCount.mockReturnValueOnce(1).mockReturnValue(0);
-    getActiveEmbeddedRunCount.mockReturnValueOnce(1).mockReturnValue(0);
-    listActiveEmbeddedRunSessionIds.mockReturnValueOnce(["session-embedded-timeout"]);
-    listActiveEmbeddedRunSessionKeys.mockReturnValueOnce(["agent:main:embedded-timeout"]);
-    waitForActiveTasks.mockResolvedValueOnce({ drained: false });
-    waitForActiveEmbeddedRuns.mockResolvedValueOnce({ drained: false });
-    markRestartAbortedMainSessions.mockRejectedValueOnce(new Error("store read-only"));
+    const timedOutSnapshot = createActiveWorkSnapshot({ activeTasks: 1, embeddedRuns: 1 }, [
+      { kind: "task", count: 1, message: "1 active background task run(s)" },
+      { kind: "embedded-run", count: 1, message: "1 active embedded run(s)" },
+    ]);
+    createGatewayActiveWorkSnapshot.mockReturnValue(timedOutSnapshot);
+    waitForGatewayActiveWork.mockResolvedValueOnce({
+      drained: false,
+      snapshot: timedOutSnapshot,
+    });
 
     await withIsolatedSignals(async ({ captureSignal }) => {
       const { close, start, exited } = await createSignaledLoopHarness();
       const sigterm = captureSignal("SIGTERM");
-      const sigint = captureSignal("SIGINT");
 
       sigterm();
       await new Promise<void>((resolve) => {
@@ -651,37 +1141,16 @@ describe("runGatewayLoop", () => {
         setImmediate(resolve);
       });
 
-      expect(waitForActiveTasks).toHaveBeenCalledWith(90_000);
-      expect(waitForActiveEmbeddedRuns).toHaveBeenCalledWith(90_000);
-      expect(abortEmbeddedAgentRun).toHaveBeenCalledWith(undefined, {
-        mode: "compacting",
-        reason: "restart",
-      });
-      expect(abortEmbeddedAgentRun).toHaveBeenCalledWith(undefined, {
-        mode: "all",
-        reason: "restart",
-      });
-      expect(gatewayLog.warn).toHaveBeenCalledWith(ACTIVE_RUN_DRAIN_TIMEOUT_LOG);
-      expect(gatewayLog.warn).toHaveBeenCalledWith(DRAIN_TIMEOUT_LOG);
-      expect(markRestartAbortedMainSessions).toHaveBeenCalledWith({
-        cfg: {
-          gateway: {
-            reload: {
-              deferralTimeoutMs: 90_000,
-            },
-          },
-        },
-        sessionIds: new Set(["session-embedded-timeout"]),
-        sessionKeys: new Set(["agent:main:embedded-timeout"]),
-        reason: "gateway restart drain timeout",
-      });
-      expect(gatewayLog.warn).toHaveBeenCalledWith(
-        "failed to mark interrupted main sessions for restart recovery: Error: store read-only",
+      expect(waitForGatewayActiveWork).toHaveBeenCalledOnce();
+      expect(waitForGatewayActiveWork.mock.calls[0]?.[0]).toBeLessThanOrEqual(
+        DEFAULT_RESTART_DEFERRAL_TIMEOUT_MS,
       );
-      expectRestartCloseCall(close, 90_000);
-      expect(start).toHaveBeenCalledTimes(2);
+      expect(gatewayLog.warn).toHaveBeenCalledWith(
+        "active-work drain timeout reached; proceeding with restart: 1 active background task run(s); 1 active embedded run(s)",
+      );
+      expectRestartCloseCall(close, DEFAULT_RESTART_DEFERRAL_TIMEOUT_MS);
+      expect(start).toHaveBeenCalledOnce();
 
-      sigint();
       await expect(exited).resolves.toBe(0);
     });
   });
@@ -692,10 +1161,12 @@ describe("runGatewayLoop", () => {
       force: true,
       reason: "config reload forced restart",
     });
-    getActiveTaskCount.mockReturnValueOnce(1).mockReturnValue(0);
-    getActiveEmbeddedRunCount.mockReturnValueOnce(1).mockReturnValue(0);
-    listActiveEmbeddedRunSessionIds.mockReturnValueOnce(["session-deferral-timeout"]);
-    listActiveEmbeddedRunSessionKeys.mockReturnValueOnce(["agent:main:deferral-timeout"]);
+    createGatewayActiveWorkSnapshot.mockReturnValue(
+      createActiveWorkSnapshot({ activeTasks: 1, embeddedRuns: 1 }, [
+        { kind: "task", count: 1, message: "1 active background task run(s)" },
+        { kind: "embedded-run", count: 1, message: "1 active embedded run(s)" },
+      ]),
+    );
 
     await withIsolatedSignals(async ({ captureSignal }) => {
       const { close, start, exited } = await createSignaledLoopHarness();
@@ -710,28 +1181,7 @@ describe("runGatewayLoop", () => {
         setImmediate(resolve);
       });
 
-      expect(waitForActiveTasks).not.toHaveBeenCalled();
-      expect(waitForActiveEmbeddedRuns).not.toHaveBeenCalled();
-      expect(abortEmbeddedAgentRun).toHaveBeenCalledWith(undefined, {
-        mode: "compacting",
-        reason: "restart",
-      });
-      expect(abortEmbeddedAgentRun).toHaveBeenCalledWith(undefined, {
-        mode: "all",
-        reason: "restart",
-      });
-      expect(markRestartAbortedMainSessions).toHaveBeenCalledWith({
-        cfg: {
-          gateway: {
-            reload: {
-              deferralTimeoutMs: 90_000,
-            },
-          },
-        },
-        sessionIds: new Set(["session-deferral-timeout"]),
-        sessionKeys: new Set(["agent:main:deferral-timeout"]),
-        reason: "gateway restart drain",
-      });
+      expect(waitForGatewayActiveWork).not.toHaveBeenCalled();
       expect(markGatewaySigusr1RestartHandled).toHaveBeenCalledOnce();
       expectRestartCloseCall(close, 0);
       expect(start).toHaveBeenCalledTimes(2);
@@ -744,28 +1194,19 @@ describe("runGatewayLoop", () => {
   it("forces SIGTERM restarts without waiting for active task drain", async () => {
     vi.clearAllMocks();
     consumeGatewayRestartIntentPayloadSync.mockReturnValueOnce({ force: true });
-    getActiveTaskCount.mockReturnValueOnce(1).mockReturnValue(0);
-    getActiveEmbeddedRunCount.mockReturnValueOnce(1).mockReturnValue(0);
-    listActiveEmbeddedRunSessionIds.mockReturnValueOnce(["session-forced-task"]);
-    listActiveEmbeddedRunSessionKeys.mockReturnValueOnce(["agent:main:forced-task"]);
-    const forceTaskBlockers = [
-      {
-        taskId: "task-force",
-        runId: "run-force",
-        status: "running" as const,
-        runtime: "cron" as const,
-        label: "forced",
-      },
-    ];
-    getInspectableActiveTaskRestartBlockers
-      .mockReturnValueOnce(forceTaskBlockers)
-      .mockReturnValueOnce(forceTaskBlockers)
-      .mockReturnValueOnce(forceTaskBlockers);
-
+    createGatewayActiveWorkSnapshot.mockReturnValue(
+      createActiveWorkSnapshot({ activeTasks: 1, embeddedRuns: 1 }, [
+        {
+          kind: "task",
+          count: 1,
+          message: "taskId=task-force runId=run-force status=running runtime=cron label=forced",
+        },
+        { kind: "embedded-run", count: 1, message: "1 active embedded run(s)" },
+      ]),
+    );
     await withIsolatedSignals(async ({ captureSignal }) => {
-      const { start, exited } = await createSignaledLoopHarness();
+      const { close, start, exited } = await createSignaledLoopHarness();
       const sigterm = captureSignal("SIGTERM");
-      const sigint = captureSignal("SIGINT");
 
       sigterm();
       await new Promise<void>((resolve) => {
@@ -775,60 +1216,50 @@ describe("runGatewayLoop", () => {
         setImmediate(resolve);
       });
 
-      expect(waitForActiveTasks).not.toHaveBeenCalled();
-      expect(waitForActiveEmbeddedRuns).not.toHaveBeenCalled();
-      expect(abortEmbeddedAgentRun).toHaveBeenCalledWith(undefined, {
-        mode: "all",
-        reason: "restart",
-      });
-      expect(markRestartAbortedMainSessions).toHaveBeenCalledWith({
-        cfg: {
-          gateway: {
-            reload: {
-              deferralTimeoutMs: 90_000,
-            },
-          },
-        },
-        sessionIds: new Set(["session-forced-task"]),
-        sessionKeys: new Set(["agent:main:forced-task"]),
-        reason: "gateway restart drain",
-      });
-      expect(gatewayLog.warn).toHaveBeenCalledWith(
-        "restart blocked by active background task run(s): taskId=task-force runId=run-force status=running runtime=cron label=forced",
+      expect(waitForGatewayActiveWork).not.toHaveBeenCalled();
+      expect(gatewayLog.info).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "taskId=task-force runId=run-force status=running runtime=cron label=forced",
+        ),
       );
       expect(gatewayLog.warn).toHaveBeenCalledWith(
         "forced restart requested; skipping active work drain",
       );
-      expect(start).toHaveBeenCalledTimes(2);
+      expectRestartCloseCall(close, 0);
+      expect(start).toHaveBeenCalledOnce();
 
-      sigint();
       await expect(exited).resolves.toBe(0);
     });
   });
 
   it("restarts after SIGUSR1 even when drain times out, and resets runtime state for the new iteration", async () => {
     vi.clearAllMocks();
-    loadConfig.mockReturnValue({
-      gateway: {
-        reload: {
-          deferralTimeoutMs: 1_234,
-        },
-      },
-    });
     peekGatewaySigusr1RestartReason.mockReturnValue(undefined);
     respawnGatewayProcessForUpdate.mockReturnValue({
       mode: "disabled",
       detail: "OPENCLAW_NO_RESPAWN",
     });
     markUpdateRestartSentinelFailure.mockClear();
+    let releaseFirstCronTaskDrain: (() => void) | undefined;
+    waitForActiveCronTaskRuns.mockImplementationOnce(
+      async () =>
+        await new Promise<{ drained: true; active: 0 }>((resolve) => {
+          releaseFirstCronTaskDrain = () => resolve({ drained: true, active: 0 });
+        }),
+    );
 
     await withIsolatedSignals(async ({ captureSignal }) => {
-      getActiveTaskCount.mockReturnValueOnce(2).mockReturnValueOnce(0);
-      getActiveEmbeddedRunCount.mockReturnValueOnce(1).mockReturnValueOnce(0);
-      listActiveEmbeddedRunSessionIds.mockReturnValueOnce(["session-issue-82433"]);
-      listActiveEmbeddedRunSessionKeys.mockReturnValueOnce(["agent:main:issue-82433"]);
-      waitForActiveTasks.mockResolvedValueOnce({ drained: false });
-      waitForActiveEmbeddedRuns.mockResolvedValueOnce({ drained: true });
+      const timedOutSnapshot = createActiveWorkSnapshot({ activeTasks: 2, embeddedRuns: 1 }, [
+        { kind: "task", count: 2, message: "2 active background task run(s)" },
+        { kind: "embedded-run", count: 1, message: "1 active embedded run(s)" },
+      ]);
+      createGatewayActiveWorkSnapshot
+        .mockReturnValueOnce(timedOutSnapshot)
+        .mockReturnValue(idleActiveWorkSnapshot);
+      waitForGatewayActiveWork.mockResolvedValueOnce({
+        drained: false,
+        snapshot: timedOutSnapshot,
+      });
 
       type StartServer = () => Promise<{
         close: GatewayCloseFn;
@@ -838,6 +1269,14 @@ describe("runGatewayLoop", () => {
       const closeSecond = createCloseMock();
       const closeThird = createCloseMock();
       const { runtime, exited } = createRuntimeWithExitSignal();
+      const lifecycleSlot = resolveGlobalMap<string, number>(
+        Symbol("run-loop-lifecycle-slot"),
+        (state) => state.clear(),
+      );
+      const agentEventsActual = await vi.importActual<typeof import("../../infra/agent-events.js")>(
+        "../../infra/agent-events.js",
+      );
+      const firstAgentEventGeneration = agentEventsActual.getAgentEventLifecycleGeneration();
 
       const start = vi.fn<StartServer>();
       let resolveFirst: (() => void) | null = null;
@@ -846,16 +1285,23 @@ describe("runGatewayLoop", () => {
       });
       start.mockImplementationOnce(async () => {
         resolveFirst?.();
-        return { close: closeFirst };
+        return createGatewayServer(closeFirst);
       });
 
       let resolveSecond: (() => void) | null = null;
+      let secondAgentEventGeneration: string | undefined;
+      let secondRestartDrainSignal: AbortSignal | undefined;
       const startedSecond = new Promise<void>((resolve) => {
         resolveSecond = resolve;
       });
       start.mockImplementationOnce(async () => {
+        expect(lifecycleSlot.size).toBe(0);
+        secondAgentEventGeneration = agentEventsActual.getAgentEventLifecycleGeneration();
+        secondRestartDrainSignal = gatewayWorkAdmissionActual.getGatewayRestartDrainSignal();
+        expect(secondRestartDrainSignal.aborted).toBe(false);
+        lifecycleSlot.set("second", 2);
         resolveSecond?.();
-        return { close: closeSecond };
+        return createGatewayServer(closeSecond);
       });
 
       let resolveThird: (() => void) | null = null;
@@ -863,8 +1309,9 @@ describe("runGatewayLoop", () => {
         resolveThird = resolve;
       });
       start.mockImplementationOnce(async () => {
+        expect(lifecycleSlot.size).toBe(0);
         resolveThird?.();
-        return { close: closeThird };
+        return createGatewayServer(closeThird);
       });
 
       const { runGatewayLoop } = await import("./run-loop.js");
@@ -874,6 +1321,7 @@ describe("runGatewayLoop", () => {
       });
 
       await startedFirst;
+      lifecycleSlot.set("first", 1);
       const sigusr1 = captureSignal("SIGUSR1");
       const sigterm = captureSignal("SIGTERM");
       expect(start).toHaveBeenCalledTimes(1);
@@ -883,52 +1331,46 @@ describe("runGatewayLoop", () => {
 
       sigusr1();
 
+      await waitForLoopCondition(
+        () => waitForActiveCronTaskRuns.mock.calls.length === 1,
+        "expected first restart to reach cron task drain",
+      );
+      sigusr1();
+      releaseFirstCronTaskDrain?.();
       await startedSecond;
-      expect(start).toHaveBeenCalledTimes(2);
+      expect(secondAgentEventGeneration).not.toBe(firstAgentEventGeneration);
+
+      expect(waitForGatewayActiveWork.mock.calls[0]?.[0]).toBeLessThanOrEqual(
+        DEFAULT_RESTART_DEFERRAL_TIMEOUT_MS,
+      );
+      expect(gatewayLog.warn).toHaveBeenCalledWith(
+        "active-work drain timeout reached; proceeding with restart: 2 active background task run(s); 1 active embedded run(s)",
+      );
+      expectRestartCloseCall(closeFirst, DEFAULT_RESTART_DEFERRAL_TIMEOUT_MS);
+      await startedThird;
+      expect(secondRestartDrainSignal?.aborted).toBe(true);
+      const thirdAgentEventGeneration = agentEventsActual.getAgentEventLifecycleGeneration();
+      expect(thirdAgentEventGeneration).not.toBe(secondAgentEventGeneration);
+      expect(gatewayWorkAdmissionActual.isGatewayWorkAdmissionClosed()).toBe(false);
       await new Promise<void>((resolve) => {
         setImmediate(resolve);
       });
-
-      expect(abortEmbeddedAgentRun).toHaveBeenCalledWith(undefined, {
-        mode: "compacting",
-        reason: "restart",
-      });
-      expect(waitForActiveTasks).toHaveBeenCalledWith(1_234);
-      expect(waitForActiveEmbeddedRuns).toHaveBeenCalledWith(1_234);
-      expect(abortEmbeddedAgentRun).toHaveBeenCalledWith(undefined, {
-        mode: "all",
-        reason: "restart",
-      });
-      expect(markRestartAbortedMainSessions).toHaveBeenCalledWith({
-        cfg: {
-          gateway: {
-            reload: {
-              deferralTimeoutMs: 1_234,
-            },
-          },
-        },
-        sessionIds: new Set(["session-issue-82433"]),
-        sessionKeys: new Set(["agent:main:issue-82433"]),
-        reason: "gateway restart drain",
-      });
-      expect(markGatewayDraining).toHaveBeenCalledTimes(1);
-      expect(gatewayLog.warn).toHaveBeenCalledWith(DRAIN_TIMEOUT_LOG);
-      expectRestartCloseCall(closeFirst, 1_234);
-      expect(markGatewaySigusr1RestartHandled).toHaveBeenCalledTimes(1);
-      expect(abortActiveCronTaskRuns).toHaveBeenCalledWith("Gateway restarting.");
-      expect(waitForActiveCronTaskRuns).toHaveBeenCalledWith(1_000);
-      expect(waitForActiveCronJobs).toHaveBeenCalledWith(1_000);
-      expect(resetAllLanes).toHaveBeenCalledTimes(1);
-      expect(advanceCronActiveJobGeneration).toHaveBeenCalledTimes(1);
-      expect(retireActiveCronTaskRunTracking).toHaveBeenCalledTimes(1);
-      expect(resetCronActiveJobs).toHaveBeenCalledTimes(1);
-      expect(clearRuntimeConfigSnapshot).toHaveBeenCalledTimes(1);
-      expect(resetGatewayRestartStateForInProcessRestart).toHaveBeenCalledTimes(1);
-      expect(rotateAgentEventLifecycleGeneration).toHaveBeenCalledTimes(1);
-      expect(reloadTaskRegistryFromStore).toHaveBeenCalledTimes(1);
-      expect(
-        rotateAgentEventLifecycleGeneration.mock.invocationCallOrder[0] ?? Infinity,
-      ).toBeLessThan(resetAllLanes.mock.invocationCallOrder[0] ?? Infinity);
+      expectRestartCloseCall(closeSecond, DEFAULT_RESTART_DEFERRAL_TIMEOUT_MS);
+      expect(markGatewaySigusr1RestartHandled).toHaveBeenCalledTimes(2);
+      expect(abortActiveCronTaskRuns).toHaveBeenCalledTimes(2);
+      expect(waitForActiveCronTaskRuns).toHaveBeenCalledTimes(2);
+      expect(waitForActiveCronJobs).toHaveBeenCalledTimes(2);
+      expect(advanceCronActiveJobGeneration).toHaveBeenCalledTimes(2);
+      expect(retireActiveCronTaskRunTracking).toHaveBeenCalledTimes(2);
+      expect(resetCronActiveJobs).toHaveBeenCalledTimes(2);
+      expect(clearRuntimeConfigSnapshot).toHaveBeenCalledTimes(2);
+      expect(resetGatewaySuspendCoordinatorForLifecycleRestart).toHaveBeenCalledTimes(2);
+      expect(resetGatewayRestartStateForInProcessRestart).toHaveBeenCalledTimes(2);
+      expect(reloadTaskRuntimeStateFromStore).toHaveBeenCalledTimes(2);
+      expect(acquireGatewayLock).toHaveBeenCalledTimes(3);
+      expect(reloadTaskRuntimeStateFromStore.mock.invocationCallOrder[0] ?? Infinity).toBeLessThan(
+        start.mock.invocationCallOrder[1] ?? Infinity,
+      );
       expect(advanceCronActiveJobGeneration.mock.invocationCallOrder[0] ?? Infinity).toBeLessThan(
         abortActiveCronTaskRuns.mock.invocationCallOrder[0] ?? Infinity,
       );
@@ -938,31 +1380,6 @@ describe("runGatewayLoop", () => {
       expect(retireActiveCronTaskRunTracking.mock.invocationCallOrder[0] ?? Infinity).toBeLessThan(
         resetCronActiveJobs.mock.invocationCallOrder[0] ?? Infinity,
       );
-      expect(resetCronActiveJobs.mock.invocationCallOrder[0] ?? Infinity).toBeLessThan(
-        resetAllLanes.mock.invocationCallOrder[0] ?? Infinity,
-      );
-
-      sigusr1();
-
-      await startedThird;
-      await new Promise<void>((resolve) => {
-        setImmediate(resolve);
-      });
-      expectRestartCloseCall(closeSecond, 1_234);
-      expect(markGatewaySigusr1RestartHandled).toHaveBeenCalledTimes(2);
-      expect(markGatewayDraining).toHaveBeenCalledTimes(2);
-      expect(abortActiveCronTaskRuns).toHaveBeenCalledTimes(2);
-      expect(waitForActiveCronTaskRuns).toHaveBeenCalledTimes(2);
-      expect(waitForActiveCronJobs).toHaveBeenCalledTimes(2);
-      expect(resetAllLanes).toHaveBeenCalledTimes(2);
-      expect(advanceCronActiveJobGeneration).toHaveBeenCalledTimes(2);
-      expect(retireActiveCronTaskRunTracking).toHaveBeenCalledTimes(2);
-      expect(resetCronActiveJobs).toHaveBeenCalledTimes(2);
-      expect(clearRuntimeConfigSnapshot).toHaveBeenCalledTimes(2);
-      expect(resetGatewayRestartStateForInProcessRestart).toHaveBeenCalledTimes(2);
-      expect(rotateAgentEventLifecycleGeneration).toHaveBeenCalledTimes(2);
-      expect(reloadTaskRegistryFromStore).toHaveBeenCalledTimes(2);
-      expect(acquireGatewayLock).toHaveBeenCalledTimes(3);
 
       sigterm();
       await expect(exited).resolves.toBe(0);
@@ -996,7 +1413,6 @@ describe("runGatewayLoop", () => {
       expect(abortActiveCronTaskRuns).toHaveBeenCalledWith("Gateway restarting.");
       expect(waitForActiveCronTaskRuns).toHaveBeenCalledWith(1_000);
       expect(waitForActiveCronJobs).toHaveBeenCalledWith(1_000);
-      expect(resetAllLanes).toHaveBeenCalledTimes(1);
       expect(advanceCronActiveJobGeneration).toHaveBeenCalledTimes(1);
       expect(retireActiveCronTaskRunTracking).toHaveBeenCalledTimes(1);
       expect(resetCronActiveJobs).toHaveBeenCalledTimes(1);
@@ -1039,14 +1455,14 @@ describe("runGatewayLoop", () => {
           "expected SIGUSR1 handler to consume the restart before startup returned",
         );
         await waitForLoopCondition(
-          () => markGatewayDraining.mock.calls.length > 0,
+          () => gatewayWorkAdmissionActual.isGatewayWorkAdmissionClosed(),
           "expected queued startup restart to mark gateway draining before startup returned",
         );
-        return { close: closeFirst };
+        return createGatewayServer(closeFirst);
       });
       start.mockImplementationOnce(async () => {
         resolveSecondStart?.();
-        return { close: closeSecond };
+        return createGatewayServer(closeSecond);
       });
 
       const { runGatewayLoop } = await import("./run-loop.js");
@@ -1068,12 +1484,12 @@ describe("runGatewayLoop", () => {
           "expected queued SIGUSR1 to trigger the second gateway start",
         );
         await startedSecond;
-        expectRestartCloseCall(closeFirst, 90_000);
+        expectRestartCloseCall(closeFirst, DEFAULT_RESTART_DEFERRAL_TIMEOUT_MS);
         expect(markGatewaySigusr1RestartHandled).toHaveBeenCalledTimes(1);
-        expect(markGatewayDraining).toHaveBeenCalledTimes(1);
-        expect(resetAllLanes).toHaveBeenCalledTimes(1);
+        expect(gatewayWorkAdmissionActual.isGatewayWorkAdmissionClosed()).toBe(false);
+        expect(resetGatewaySuspendCoordinatorForLifecycleRestart).toHaveBeenCalledTimes(1);
         expect(resetGatewayRestartStateForInProcessRestart).toHaveBeenCalledTimes(1);
-        expect(reloadTaskRegistryFromStore).toHaveBeenCalledTimes(1);
+        expect(reloadTaskRuntimeStateFromStore).toHaveBeenCalledTimes(1);
       } finally {
         sigterm();
         await expect(exited).resolves.toBe(0);
@@ -1090,11 +1506,16 @@ describe("runGatewayLoop", () => {
       await withIsolatedSignals(async ({ captureSignal }) => {
         const close = vi.fn(async () => {});
         const startupNeverReturns = new Promise<void>(() => {});
+        let markStartupEntered: () => void = () => {};
+        const startupEntered = new Promise<void>((resolve) => {
+          markStartupEntered = resolve;
+        });
         const { runtime, exited } = createRuntimeWithExitSignal();
         const completeBoot = vi.fn();
         const start = vi.fn(async () => {
+          markStartupEntered();
           await startupNeverReturns;
-          return { close };
+          return createGatewayServer(close);
         });
 
         const { runGatewayLoop } = await import("./run-loop.js");
@@ -1104,15 +1525,16 @@ describe("runGatewayLoop", () => {
           completeBoot,
         });
         await vi.advanceTimersByTimeAsync(0);
+        await startupEntered;
         const sigusr1 = captureSignal("SIGUSR1");
 
         sigusr1();
         await vi.advanceTimersByTimeAsync(0);
         expect(markGatewaySigusr1RestartHandled).toHaveBeenCalledTimes(1);
-        expect(markGatewayDraining).toHaveBeenCalledTimes(1);
+        expect(gatewayWorkAdmissionActual.isGatewayWorkAdmissionClosed()).toBe(true);
         expect(runtime.exit).not.toHaveBeenCalled();
 
-        await vi.advanceTimersByTimeAsync(24_999);
+        await vi.advanceTimersByTimeAsync(324_999);
         expect(runtime.exit).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(1);
 
@@ -1141,7 +1563,7 @@ describe("runGatewayLoop", () => {
       const { runtime, exited } = createRuntimeWithExitSignal();
       const start = vi.fn(async () => {
         await startupNeverReturns;
-        return { close };
+        return createGatewayServer(close);
       });
 
       const { runGatewayLoop } = await import("./run-loop.js");
@@ -1173,7 +1595,7 @@ describe("runGatewayLoop", () => {
       const { runtime, exited } = createRuntimeWithExitSignal();
       const start = vi.fn(async () => {
         await startupNeverReturns;
-        return { close };
+        return createGatewayServer(close);
       });
 
       const { runGatewayLoop } = await import("./run-loop.js");
@@ -1197,7 +1619,7 @@ describe("runGatewayLoop", () => {
 
       await expect(exited).resolves.toBe(0);
       expect(close).not.toHaveBeenCalled();
-      expect(markGatewayDraining).toHaveBeenCalledTimes(1);
+      expect(gatewayWorkAdmissionActual.isGatewayWorkAdmissionClosed()).toBe(true);
       expect(start).toHaveBeenCalledTimes(1);
       expect(acquireGatewayLock).toHaveBeenCalledTimes(1);
       expect(gatewayLog.info).toHaveBeenCalledWith(
@@ -1224,7 +1646,7 @@ describe("runGatewayLoop", () => {
         resolveThirdStart = resolve;
       });
       const start = vi.fn();
-      start.mockResolvedValueOnce({ close: closeFirst });
+      start.mockResolvedValueOnce(createGatewayServer(closeFirst));
       start.mockImplementationOnce(async () => {
         sigusr1?.();
         await waitForLoopCondition(
@@ -1235,7 +1657,7 @@ describe("runGatewayLoop", () => {
       });
       start.mockImplementationOnce(async () => {
         resolveThirdStart?.();
-        return { close: closeThird };
+        return createGatewayServer(closeThird);
       });
 
       const { runGatewayLoop } = await import("./run-loop.js");
@@ -1257,12 +1679,12 @@ describe("runGatewayLoop", () => {
           "expected queued SIGUSR1 to advance past failed restart startup",
         );
         await startedThird;
-        expectRestartCloseCall(closeFirst, 90_000);
+        expectRestartCloseCall(closeFirst, DEFAULT_RESTART_DEFERRAL_TIMEOUT_MS);
         expect(markGatewaySigusr1RestartHandled).toHaveBeenCalledTimes(2);
-        expect(markGatewayDraining).toHaveBeenCalledTimes(2);
-        expect(resetAllLanes).toHaveBeenCalledTimes(2);
+        expect(gatewayWorkAdmissionActual.isGatewayWorkAdmissionClosed()).toBe(false);
+        expect(resetGatewaySuspendCoordinatorForLifecycleRestart).toHaveBeenCalledTimes(2);
         expect(resetGatewayRestartStateForInProcessRestart).toHaveBeenCalledTimes(2);
-        expect(reloadTaskRegistryFromStore).toHaveBeenCalledTimes(2);
+        expect(reloadTaskRuntimeStateFromStore).toHaveBeenCalledTimes(2);
         expect(acquireGatewayLock).toHaveBeenCalledTimes(3);
         expect(gatewayLog.error).toHaveBeenCalledWith(
           expect.stringContaining("gateway startup failed: restart startup failed."),
@@ -1291,11 +1713,11 @@ describe("runGatewayLoop", () => {
         resolveThirdStart = resolve;
       });
       const start = vi.fn();
-      start.mockResolvedValueOnce({ close: closeFirst });
+      start.mockResolvedValueOnce(createGatewayServer(closeFirst));
       start.mockRejectedValueOnce(new Error("restart startup failed"));
       start.mockImplementationOnce(async () => {
         resolveThirdStart?.();
-        return { close: closeThird };
+        return createGatewayServer(closeThird);
       });
 
       const { runGatewayLoop } = await import("./run-loop.js");
@@ -1329,12 +1751,12 @@ describe("runGatewayLoop", () => {
           "expected post-failure SIGUSR1 to retry gateway startup",
         );
         await startedThird;
-        expectRestartCloseCall(closeFirst, 90_000);
+        expectRestartCloseCall(closeFirst, DEFAULT_RESTART_DEFERRAL_TIMEOUT_MS);
         expect(markGatewaySigusr1RestartHandled).toHaveBeenCalledTimes(2);
-        expect(markGatewayDraining).toHaveBeenCalledTimes(2);
-        expect(resetAllLanes).toHaveBeenCalledTimes(2);
+        expect(gatewayWorkAdmissionActual.isGatewayWorkAdmissionClosed()).toBe(false);
+        expect(resetGatewaySuspendCoordinatorForLifecycleRestart).toHaveBeenCalledTimes(2);
         expect(resetGatewayRestartStateForInProcessRestart).toHaveBeenCalledTimes(2);
-        expect(reloadTaskRegistryFromStore).toHaveBeenCalledTimes(2);
+        expect(reloadTaskRuntimeStateFromStore).toHaveBeenCalledTimes(2);
         expect(acquireGatewayLock).toHaveBeenCalledTimes(3);
       } finally {
         sigterm();
@@ -1343,9 +1765,104 @@ describe("runGatewayLoop", () => {
     });
   });
 
-  it("uses the default restart drain timeout when config omits deferralTimeoutMs", async () => {
+  it("keeps the process alive and retries after task runtime state restores fail", async () => {
     vi.clearAllMocks();
-    loadConfig.mockReturnValue({ gateway: { reload: {} } });
+    reloadTaskRuntimeStateFromStore.mockReset();
+    reloadTaskRuntimeStateFromStore
+      .mockImplementationOnce(() => {
+        throw new Error("task-flow registry restore failed");
+      })
+      .mockImplementationOnce(() => {
+        throw new Error("task registry restore failed");
+      });
+    peekGatewaySigusr1RestartReason.mockReturnValue(undefined);
+    respawnGatewayProcessForUpdate.mockReturnValue({
+      mode: "disabled",
+      detail: "OPENCLAW_NO_RESPAWN",
+    });
+
+    try {
+      await withIsolatedSignals(async ({ captureSignal }) => {
+        const closeFirst = createCloseMock();
+        const closeSecond = createCloseMock();
+        const { runtime, exited } = createRuntimeWithExitSignal();
+        let resolveSecondStart: (() => void) | null = null;
+        const startedSecond = new Promise<void>((resolve) => {
+          resolveSecondStart = resolve;
+        });
+        const start = vi
+          .fn()
+          .mockResolvedValueOnce(createGatewayServer(closeFirst))
+          .mockImplementationOnce(async () => {
+            resolveSecondStart?.();
+            return createGatewayServer(closeSecond);
+          });
+
+        const { runGatewayLoop } = await import("./run-loop.js");
+        void runGatewayLoop({
+          start: start as unknown as Parameters<typeof runGatewayLoop>[0]["start"],
+          runtime: runtime as unknown as Parameters<typeof runGatewayLoop>[0]["runtime"],
+        });
+        await waitForLoopCondition(
+          () => start.mock.calls.length === 1,
+          "expected initial gateway start",
+        );
+        const sigusr1 = captureSignal("SIGUSR1");
+        const sigterm = captureSignal("SIGTERM");
+
+        try {
+          sigusr1();
+          await waitForLoopCondition(
+            () =>
+              gatewayLog.error.mock.calls.some(([message]) =>
+                String(message).includes(
+                  "gateway startup failed: task-flow registry restore failed.",
+                ),
+              ),
+            "expected failed task-flow registry restore to be logged",
+          );
+
+          expectRestartCloseCall(closeFirst, DEFAULT_RESTART_DEFERRAL_TIMEOUT_MS);
+          expect(reloadTaskRuntimeStateFromStore).toHaveBeenCalledTimes(1);
+          expect(start).toHaveBeenCalledTimes(1);
+          expect(runtime.exit).not.toHaveBeenCalled();
+
+          sigusr1();
+          await waitForLoopCondition(
+            () =>
+              gatewayLog.error.mock.calls.some(([message]) =>
+                String(message).includes("gateway startup failed: task registry restore failed."),
+              ),
+            "expected failed task-registry restore to be logged",
+          );
+
+          expect(reloadTaskRuntimeStateFromStore).toHaveBeenCalledTimes(2);
+          expect(start).toHaveBeenCalledTimes(1);
+          expect(runtime.exit).not.toHaveBeenCalled();
+
+          sigusr1();
+          await startedSecond;
+
+          expect(reloadTaskRuntimeStateFromStore).toHaveBeenCalledTimes(3);
+          expect(start).toHaveBeenCalledTimes(2);
+          expect(runtime.exit).not.toHaveBeenCalled();
+        } finally {
+          sigterm();
+          await expect(exited).resolves.toBe(0);
+        }
+
+        expect(closeSecond).toHaveBeenCalledWith({
+          reason: "gateway stopping",
+          restartExpectedMs: null,
+        });
+      });
+    } finally {
+      reloadTaskRuntimeStateFromStore.mockReset();
+    }
+  });
+
+  it("uses the built-in restart drain timeout", async () => {
+    vi.clearAllMocks();
     peekGatewaySigusr1RestartReason.mockReturnValue(undefined);
     respawnGatewayProcessForUpdate.mockReturnValue({
       mode: "disabled",
@@ -1353,8 +1870,14 @@ describe("runGatewayLoop", () => {
     });
 
     await withIsolatedSignals(async ({ captureSignal }) => {
-      getActiveTaskCount.mockReturnValueOnce(1).mockReturnValue(0);
-      getActiveEmbeddedRunCount.mockReturnValueOnce(1).mockReturnValue(0);
+      createGatewayActiveWorkSnapshot
+        .mockReturnValueOnce(
+          createActiveWorkSnapshot({ activeTasks: 1, embeddedRuns: 1 }, [
+            { kind: "task", count: 1, message: "1 active background task run(s)" },
+            { kind: "embedded-run", count: 1, message: "1 active embedded run(s)" },
+          ]),
+        )
+        .mockReturnValue(idleActiveWorkSnapshot);
 
       const { start } = await createSignaledLoopHarness();
       const sigusr1 = captureSignal("SIGUSR1");
@@ -1367,9 +1890,11 @@ describe("runGatewayLoop", () => {
         setImmediate(resolve);
       });
 
-      expect(waitForActiveTasks).toHaveBeenCalledWith(DEFAULT_RESTART_DEFERRAL_TIMEOUT_MS);
-      expect(waitForActiveEmbeddedRuns).toHaveBeenCalledWith(DEFAULT_RESTART_DEFERRAL_TIMEOUT_MS);
-      expect(markGatewayDraining).toHaveBeenCalledOnce();
+      expect(waitForGatewayActiveWork).toHaveBeenCalledOnce();
+      expect(waitForGatewayActiveWork.mock.calls[0]?.[0]).toBeLessThanOrEqual(
+        DEFAULT_RESTART_DEFERRAL_TIMEOUT_MS,
+      );
+      expect(gatewayWorkAdmissionActual.isGatewayWorkAdmissionClosed()).toBe(false);
       expect(start).toHaveBeenCalledTimes(2);
     });
   });
@@ -1409,6 +1934,7 @@ describe("runGatewayLoop", () => {
     await withIsolatedSignals(async ({ captureSignal }) => {
       const { close, start } = await createSignaledLoopHarness();
       const sigusr1 = captureSignal("SIGUSR1");
+      const restartDrainSignal = gatewayWorkAdmissionActual.getGatewayRestartDrainSignal();
 
       sigusr1();
       await new Promise<void>((resolve) => {
@@ -1417,10 +1943,12 @@ describe("runGatewayLoop", () => {
 
       expect(markGatewaySigusr1RestartHandled).toHaveBeenCalledTimes(1);
       expect(scheduleGatewaySigusr1Restart).not.toHaveBeenCalled();
+      expect(restartDrainSignal.aborted).toBe(false);
+      expect(gatewayWorkAdmissionActual.isGatewayRestartDraining()).toBe(false);
       expect(close).not.toHaveBeenCalled();
       expect(start).toHaveBeenCalledTimes(1);
       expect(gatewayLog.warn).toHaveBeenCalledWith(
-        "SIGUSR1 restart ignored (not authorized; commands.restart=false or use gateway tool).",
+        "SIGUSR1 restart ignored (not authorized; commands.restart=false).",
       );
       expect(gatewayLog.warn).toHaveBeenCalledTimes(2);
       expect(gatewayLog.warn).toHaveBeenNthCalledWith(
@@ -1438,16 +1966,11 @@ describe("runGatewayLoop", () => {
       force: true,
       reason: "file-intent restart",
     });
-    loadConfig.mockReturnValueOnce({
-      gateway: {
-        reload: {
-          deferralTimeoutMs: 90_000,
-        },
-      },
-    });
-    getActiveEmbeddedRunCount.mockReturnValueOnce(1).mockReturnValue(0);
-    listActiveEmbeddedRunSessionIds.mockReturnValueOnce(["session-file-intent"]);
-    listActiveEmbeddedRunSessionKeys.mockReturnValueOnce(["agent:main:file-intent"]);
+    createGatewayActiveWorkSnapshot.mockReturnValue(
+      createActiveWorkSnapshot({ embeddedRuns: 1 }, [
+        { kind: "embedded-run", count: 1, message: "1 active embedded run(s)" },
+      ]),
+    );
 
     await withIsolatedSignals(async ({ captureSignal }) => {
       const { start, exited } = await createSignaledLoopHarness();
@@ -1464,18 +1987,6 @@ describe("runGatewayLoop", () => {
 
       expect(consumeGatewaySigusr1RestartAuthorization).toHaveBeenCalledOnce();
       expect(markGatewaySigusr1RestartHandled).toHaveBeenCalledOnce();
-      expect(markRestartAbortedMainSessions).toHaveBeenCalledWith({
-        cfg: {
-          gateway: {
-            reload: {
-              deferralTimeoutMs: 90_000,
-            },
-          },
-        },
-        sessionIds: new Set(["session-file-intent"]),
-        sessionKeys: new Set(["agent:main:file-intent"]),
-        reason: "gateway restart drain",
-      });
       expect(start).toHaveBeenCalledTimes(2);
 
       sigint();
@@ -1490,16 +2001,11 @@ describe("runGatewayLoop", () => {
       reason: "file-intent restart",
     });
     consumeGatewaySigusr1RestartAuthorization.mockReturnValueOnce(false);
-    loadConfig.mockReturnValueOnce({
-      gateway: {
-        reload: {
-          deferralTimeoutMs: 90_000,
-        },
-      },
-    });
-    getActiveEmbeddedRunCount.mockReturnValueOnce(1).mockReturnValue(0);
-    listActiveEmbeddedRunSessionIds.mockReturnValueOnce(["session-file-intent"]);
-    listActiveEmbeddedRunSessionKeys.mockReturnValueOnce(["agent:main:file-intent"]);
+    createGatewayActiveWorkSnapshot.mockReturnValue(
+      createActiveWorkSnapshot({ embeddedRuns: 1 }, [
+        { kind: "embedded-run", count: 1, message: "1 active embedded run(s)" },
+      ]),
+    );
 
     await withIsolatedSignals(async ({ captureSignal }) => {
       const { start, exited } = await createSignaledLoopHarness();
@@ -1530,11 +2036,12 @@ describe("runGatewayLoop", () => {
     });
   });
 
-  it("releases the lock before exiting on spawned restart", async () => {
+  it("releases the lock before exiting on supervised restart", async () => {
     vi.clearAllMocks();
     peekGatewaySigusr1RestartReason.mockReturnValue(undefined);
     const originalTraceEnv = process.env.OPENCLAW_GATEWAY_RESTART_TRACE;
     process.env.OPENCLAW_GATEWAY_RESTART_TRACE = "1";
+    process.env.OPENCLAW_SUPERVISOR_MODE = "external";
 
     try {
       await withIsolatedSignals(async ({ captureSignal }) => {
@@ -1543,11 +2050,7 @@ describe("runGatewayLoop", () => {
           release: lockRelease,
         });
 
-        // Override process-respawn to return "spawned" mode
-        restartGatewayProcessWithFreshPid.mockReturnValueOnce({
-          mode: "spawned",
-          pid: 9999,
-        });
+        restartGatewayProcessWithFreshPid.mockReturnValueOnce({ mode: "supervised" });
 
         const exitCallOrder: string[] = [];
         const { runtime, exited } = await createSignaledLoopHarness(exitCallOrder);
@@ -1565,9 +2068,10 @@ describe("runGatewayLoop", () => {
         const [respawnOpts] = restartGatewayProcessWithFreshPid.mock.calls[0] ?? [];
         expect(respawnOpts?.env?.OPENCLAW_GATEWAY_RESTART_TRACE_STARTED_AT_MS).toMatch(/^\d/u);
         expect(respawnOpts?.env?.OPENCLAW_GATEWAY_RESTART_TRACE_LAST_AT_MS).toMatch(/^\d/u);
-        expect(writeGatewayRestartHandoffSync).not.toHaveBeenCalled();
+        expect(writeGatewayRestartHandoffSync).toHaveBeenCalledOnce();
       });
     } finally {
+      delete process.env.OPENCLAW_SUPERVISOR_MODE;
       if (originalTraceEnv === undefined) {
         delete process.env.OPENCLAW_GATEWAY_RESTART_TRACE;
       } else {
@@ -1584,6 +2088,7 @@ describe("runGatewayLoop", () => {
       process.env.OPENCLAW_LAUNCHD_LABEL = "ai.openclaw.gateway";
       restartGatewayProcessWithFreshPid.mockReturnValueOnce({
         mode: "supervised",
+        handoffSpawned: Promise.resolve(true),
       });
 
       await withIsolatedSignals(async ({ captureSignal }) => {
@@ -1613,30 +2118,35 @@ describe("runGatewayLoop", () => {
     }
   });
 
-  it("carries SIGTERM restart intent reason into launchd supervised handoff", async () => {
+  it("falls back in-process when the launchd restart handoff fails to spawn", async () => {
     vi.clearAllMocks();
-    consumeGatewayRestartIntentPayloadSync.mockReturnValueOnce({ reason: "gateway.restart" });
+    peekGatewaySigusr1RestartReason.mockReturnValue(undefined);
     try {
       setPlatform("darwin");
       process.env.OPENCLAW_LAUNCHD_LABEL = "ai.openclaw.gateway";
       restartGatewayProcessWithFreshPid.mockReturnValueOnce({
         mode: "supervised",
+        handoffSpawned: Promise.resolve(false),
       });
 
       await withIsolatedSignals(async ({ captureSignal }) => {
-        const { exited } = await createSignaledLoopHarness();
-        const sigterm = captureSignal("SIGTERM");
+        const { start, runtime, exited } = await createSignaledLoopHarness();
+        const sigusr1 = captureSignal("SIGUSR1");
+        const sigint = captureSignal("SIGINT");
 
         vi.useFakeTimers();
-        sigterm();
+        sigusr1();
         await vi.advanceTimersByTimeAsync(1500);
 
+        expect(start).toHaveBeenCalledTimes(2);
+        expect(runtime.exit).not.toHaveBeenCalled();
+        expect(acquireGatewayLock).toHaveBeenCalledTimes(2);
+        expect(gatewayLog.warn).toHaveBeenCalledWith(
+          "launchd restart handoff failed to spawn; falling back to in-process restart",
+        );
+
+        sigint();
         await expect(exited).resolves.toBe(0);
-        expectRestartHandoffCall({
-          restartKind: "full-process",
-          reason: "gateway.restart",
-          supervisorMode: "launchd",
-        });
       });
     } finally {
       vi.useRealTimers();
@@ -1644,6 +2154,90 @@ describe("runGatewayLoop", () => {
       if (originalPlatformDescriptor) {
         Object.defineProperty(process, "platform", originalPlatformDescriptor);
       }
+    }
+  });
+
+  it("leaves the successor to launchd after a SIGTERM restart intent", async () => {
+    vi.clearAllMocks();
+    consumeGatewayRestartIntentPayloadSync.mockReturnValueOnce({ reason: "gateway.restart" });
+    setPlatform("darwin");
+    process.env.OPENCLAW_LAUNCHD_LABEL = "ai.openclaw.gateway";
+    restartGatewayProcessWithFreshPid.mockReturnValueOnce({
+      mode: "supervised",
+      handoffSpawned: Promise.resolve(true),
+    });
+
+    await withIsolatedSignals(async ({ captureSignal }) => {
+      const { start, exited } = await createSignaledLoopHarness();
+      captureSignal("SIGTERM")();
+      await expect(exited).resolves.toBe(0);
+      expect(start).toHaveBeenCalledOnce();
+      expect(restartGatewayProcessWithFreshPid).not.toHaveBeenCalled();
+      expect(respawnGatewayProcessForUpdate).not.toHaveBeenCalled();
+    });
+  });
+
+  it("records external ownership even when native supervisor markers are inherited", async () => {
+    vi.clearAllMocks();
+    peekGatewaySigusr1RestartReason.mockReturnValue(undefined);
+    process.env.OPENCLAW_SUPERVISOR_MODE = "external";
+    process.env.OPENCLAW_LAUNCHD_LABEL = "ai.openclaw.gateway";
+    restartGatewayProcessWithFreshPid.mockReturnValueOnce({
+      mode: "supervised",
+    });
+
+    try {
+      await withIsolatedSignals(async ({ captureSignal }) => {
+        const { exited } = await createSignaledLoopHarness();
+        const sigusr1 = captureSignal("SIGUSR1");
+
+        sigusr1();
+
+        await expect(exited).resolves.toBe(0);
+        expectRestartHandoffCall({
+          restartKind: "full-process",
+          reason: undefined,
+          supervisorMode: "external",
+        });
+      });
+    } finally {
+      delete process.env.OPENCLAW_SUPERVISOR_MODE;
+      delete process.env.OPENCLAW_LAUNCHD_LABEL;
+    }
+  });
+
+  it("falls back in-process when an external restart handoff cannot be persisted", async () => {
+    vi.clearAllMocks();
+    peekGatewaySigusr1RestartReason.mockReturnValue(undefined);
+    process.env.OPENCLAW_SUPERVISOR_MODE = "external";
+    restartGatewayProcessWithFreshPid.mockReturnValueOnce({
+      mode: "supervised",
+    });
+    writeGatewayRestartHandoffSync.mockReturnValueOnce(null);
+
+    try {
+      await withIsolatedSignals(async ({ captureSignal }) => {
+        const { start, runtime, exited } = await createSignaledLoopHarness();
+        const sigusr1 = captureSignal("SIGUSR1");
+        const sigint = captureSignal("SIGINT");
+
+        sigusr1();
+        await waitForLoopCondition(
+          () => start.mock.calls.length === 2,
+          "external handoff failure did not restart in-process",
+        );
+
+        expect(runtime.exit).not.toHaveBeenCalled();
+        expect(acquireGatewayLock).toHaveBeenCalledTimes(2);
+        expect(gatewayLog.warn).toHaveBeenCalledWith(
+          "external supervisor restart handoff could not be persisted; falling back to in-process restart",
+        );
+
+        sigint();
+        await expect(exited).resolves.toBe(0);
+      });
+    } finally {
+      delete process.env.OPENCLAW_SUPERVISOR_MODE;
     }
   });
 
@@ -1659,9 +2253,9 @@ describe("runGatewayLoop", () => {
 
       const start = vi
         .fn()
-        .mockResolvedValueOnce({ close: closeFirst })
-        .mockResolvedValueOnce({ close: closeSecond })
-        .mockResolvedValueOnce({ close: closeThird });
+        .mockResolvedValueOnce(createGatewayServer(closeFirst))
+        .mockResolvedValueOnce(createGatewayServer(closeSecond))
+        .mockResolvedValueOnce(createGatewayServer(closeThird));
       const { runGatewayLoop } = await import("./run-loop.js");
       void runGatewayLoop({
         start: start as unknown as Parameters<typeof runGatewayLoop>[0]["start"],
@@ -1755,11 +2349,12 @@ describe("runGatewayLoop", () => {
     async (reason) => {
       vi.clearAllMocks();
       peekGatewaySigusr1RestartReason.mockReturnValue(reason);
-      respawnGatewayProcessForUpdate.mockReturnValueOnce({
+      restartGatewayProcessWithFreshPid.mockReturnValueOnce({
         mode: "supervised",
       });
       try {
         setPlatform("freebsd");
+        process.env.OPENCLAW_SUPERVISOR_MODE = "external";
         await withIsolatedSignals(async ({ captureSignal }) => {
           const { runtime, exited } = await createSignaledLoopHarness();
           const sigusr1 = captureSignal("SIGUSR1");
@@ -1773,8 +2368,10 @@ describe("runGatewayLoop", () => {
             reason,
             supervisorMode: "external",
           });
+          expect(respawnGatewayProcessForUpdate).not.toHaveBeenCalled();
         });
       } finally {
+        delete process.env.OPENCLAW_SUPERVISOR_MODE;
         if (originalPlatformDescriptor) {
           Object.defineProperty(process, "platform", originalPlatformDescriptor);
         }
@@ -1782,19 +2379,126 @@ describe("runGatewayLoop", () => {
     },
   );
 
-  it("upgrades an accepted restart when a managed update arrives during shutdown", async () => {
+  it("falls back in-process when a launchd update handoff fails to spawn", async () => {
     vi.clearAllMocks();
-    consumeGatewayRestartIntentPayloadSync.mockReset();
-    consumeGatewayRestartIntentPayloadSync.mockReturnValue(null);
-    consumeGatewaySigusr1RestartIntent.mockReset();
-    consumeGatewaySigusr1RestartIntent.mockReturnValue(null);
-    consumeGatewaySigusr1RestartAuthorization.mockReset();
-    consumeGatewaySigusr1RestartAuthorization.mockReturnValue(true);
-    peekGatewaySigusr1RestartReason.mockReset();
+    peekGatewaySigusr1RestartReason.mockReturnValue("update.run");
+    restartGatewayProcessWithFreshPid.mockReturnValueOnce({
+      mode: "supervised",
+      handoffSpawned: Promise.resolve(false),
+    });
+    try {
+      setPlatform("darwin");
+      process.env.OPENCLAW_LAUNCHD_LABEL = "ai.openclaw.gateway";
+      await withIsolatedSignals(async ({ captureSignal }) => {
+        const { start, runtime, exited } = await createSignaledLoopHarness();
+        const sigusr1 = captureSignal("SIGUSR1");
+        const sigint = captureSignal("SIGINT");
+
+        vi.useFakeTimers();
+        sigusr1();
+        await vi.advanceTimersByTimeAsync(1500);
+
+        expect(start).toHaveBeenCalledTimes(2);
+        expect(runtime.exit).not.toHaveBeenCalled();
+        expect(markUpdateRestartSentinelFailure).toHaveBeenCalledWith(
+          "restart-handoff-unavailable",
+        );
+
+        sigint();
+        await expect(exited).resolves.toBe(0);
+      });
+    } finally {
+      vi.useRealTimers();
+      delete process.env.OPENCLAW_LAUNCHD_LABEL;
+      if (originalPlatformDescriptor) {
+        Object.defineProperty(process, "platform", originalPlatformDescriptor);
+      }
+    }
+  });
+
+  it("keeps running when an external update restart handoff cannot be persisted", async () => {
+    vi.clearAllMocks();
+    peekGatewaySigusr1RestartReason.mockReturnValue("update.run");
+    process.env.OPENCLAW_SUPERVISOR_MODE = "external";
+    restartGatewayProcessWithFreshPid.mockReturnValueOnce({
+      mode: "supervised",
+    });
+    writeGatewayRestartHandoffSync.mockReturnValueOnce(null);
+
+    try {
+      await withIsolatedSignals(async ({ captureSignal }) => {
+        const { start, runtime, exited } = await createSignaledLoopHarness();
+        const sigusr1 = captureSignal("SIGUSR1");
+        const sigint = captureSignal("SIGINT");
+
+        sigusr1();
+        await waitForLoopCondition(
+          () => start.mock.calls.length === 2,
+          "external update handoff failure did not restart in-process",
+        );
+
+        expect(runtime.exit).not.toHaveBeenCalled();
+        expect(markUpdateRestartSentinelFailure).toHaveBeenCalledWith(
+          "restart-handoff-unavailable",
+        );
+
+        sigint();
+        await expect(exited).resolves.toBe(0);
+      });
+    } finally {
+      delete process.env.OPENCLAW_SUPERVISOR_MODE;
+    }
+  });
+
+  it.each(["update.run", "update.auto"])(
+    "keeps SIGTERM restart ownership when %s arrives during shutdown",
+    async (reason) => {
+      vi.clearAllMocks();
+      consumeGatewayRestartIntentPayloadSync.mockReturnValueOnce({ reason: "gateway.restart" });
+      peekGatewaySigusr1RestartReason.mockReturnValueOnce(reason);
+      const closing = createDeferred();
+      const close = vi.fn<GatewayCloseFn>(() => closing.promise);
+
+      await withIsolatedSignals(async ({ captureSignal }) => {
+        const { start, started } = createSignaledStart(close);
+        const { runtime, exited } = createRuntimeWithExitSignal();
+        const completeBoot = vi.fn();
+        await runLoopWithStart({ start, runtime, completeBoot });
+        await waitForStart(started);
+        try {
+          captureSignal("SIGTERM")();
+          await waitForLoopCondition(() => close.mock.calls.length === 1, "close did not start");
+          captureSignal("SIGUSR1")();
+          await waitForLoopCondition(
+            () => markGatewaySigusr1RestartHandled.mock.calls.length === 1,
+            "update signal was not handled",
+          );
+          closing.resolve();
+          await waitForLoopCondition(
+            () => runtime.exit.mock.calls.length > 0 || start.mock.calls.length > 1,
+            "SIGTERM restart did not finish",
+          );
+          expect(start).toHaveBeenCalledOnce();
+          await expect(exited).resolves.toBe(0);
+          expect(completeBoot).toHaveBeenCalledWith({
+            outcome: "planned_restart",
+            reason: "gateway.restart",
+          });
+          expect(restartGatewayProcessWithFreshPid).not.toHaveBeenCalled();
+          expect(respawnGatewayProcessForUpdate).not.toHaveBeenCalled();
+        } finally {
+          closing.resolve();
+        }
+      });
+    },
+  );
+
+  it("upgrades an accepted restart when an update arrives during shutdown", async () => {
+    vi.clearAllMocks();
     peekGatewaySigusr1RestartReason
       .mockReturnValueOnce("config.patch")
       .mockReturnValueOnce("update.auto");
-    respawnGatewayProcessForUpdate.mockReturnValueOnce({ mode: "supervised" });
+    restartGatewayProcessWithFreshPid.mockReturnValueOnce({ mode: "supervised" });
 
     let releaseClose: () => void = () => {};
     const close = vi.fn<GatewayCloseFn>(
@@ -1803,13 +2507,13 @@ describe("runGatewayLoop", () => {
           releaseClose = resolve;
         }),
     );
-
+    setPlatform("freebsd");
+    process.env.OPENCLAW_SUPERVISOR_MODE = "external";
     try {
-      setPlatform("freebsd");
       await withIsolatedSignals(async ({ captureSignal }) => {
         const { start, started } = createSignaledStart(close);
         const { runtime, exited } = createRuntimeWithExitSignal();
-        await runLoopWithStart({ start, runtime });
+        await runLoopWithStart({ start, runtime, ownsProcessLifecycle: true });
         await waitForStart(started);
         const sigusr1 = captureSignal("SIGUSR1");
 
@@ -1829,7 +2533,7 @@ describe("runGatewayLoop", () => {
 
         releaseClose();
         await expect(exited).resolves.toBe(0);
-        expect(respawnGatewayProcessForUpdate).toHaveBeenCalledTimes(1);
+        expect(restartGatewayProcessWithFreshPid).toHaveBeenCalledOnce();
         expectRestartHandoffCall({
           restartKind: "update-process",
           reason: "update.auto",
@@ -1837,25 +2541,17 @@ describe("runGatewayLoop", () => {
         });
       });
     } finally {
-      if (originalPlatformDescriptor) {
-        Object.defineProperty(process, "platform", originalPlatformDescriptor);
-      }
+      releaseClose();
+      delete process.env.OPENCLAW_SUPERVISOR_MODE;
     }
   });
 
-  it("reads a managed update upgrade after asynchronous lock release", async () => {
+  it("reads an update upgrade after asynchronous lock release", async () => {
     vi.clearAllMocks();
-    consumeGatewayRestartIntentPayloadSync.mockReset();
-    consumeGatewayRestartIntentPayloadSync.mockReturnValue(null);
-    consumeGatewaySigusr1RestartIntent.mockReset();
-    consumeGatewaySigusr1RestartIntent.mockReturnValue(null);
-    consumeGatewaySigusr1RestartAuthorization.mockReset();
-    consumeGatewaySigusr1RestartAuthorization.mockReturnValue(true);
-    peekGatewaySigusr1RestartReason.mockReset();
     peekGatewaySigusr1RestartReason
       .mockReturnValueOnce("config.patch")
       .mockReturnValueOnce("update.auto");
-    respawnGatewayProcessForUpdate.mockReturnValueOnce({ mode: "supervised" });
+    restartGatewayProcessWithFreshPid.mockReturnValueOnce({ mode: "supervised" });
 
     let releaseLock: () => void = () => {};
     const lockReleaseBlocked = new Promise<void>((resolve) => {
@@ -1865,31 +2561,157 @@ describe("runGatewayLoop", () => {
       await lockReleaseBlocked;
     });
     acquireGatewayLock.mockResolvedValueOnce({ release: lockRelease });
+    process.env.OPENCLAW_SUPERVISOR_MODE = "external";
+    try {
+      await withIsolatedSignals(async ({ captureSignal }) => {
+        const { runtime, exited } = await createSignaledLoopHarness();
+        const sigusr1 = captureSignal("SIGUSR1");
+        sigusr1();
+        await waitForLoopCondition(
+          () => lockRelease.mock.calls.length === 1,
+          "restart did not reach lock release",
+        );
+        sigusr1();
+        await waitForLoopCondition(
+          () =>
+            gatewayLog.info.mock.calls.some(([message]) =>
+              String(message).includes("upgrading to update.auto"),
+            ),
+          "lock-release restart was not upgraded",
+        );
 
-    await withIsolatedSignals(async ({ captureSignal }) => {
-      const { runtime, exited } = await createSignaledLoopHarness();
-      const sigusr1 = captureSignal("SIGUSR1");
-
-      sigusr1();
-      await waitForLoopCondition(
-        () => lockRelease.mock.calls.length === 1,
-        "restart did not reach lock release",
-      );
-      sigusr1();
-      await waitForLoopCondition(
-        () =>
-          gatewayLog.info.mock.calls.some(([message]) =>
-            String(message).includes("upgrading to update.auto"),
-          ),
-        "lock-release restart was not upgraded",
-      );
-
+        releaseLock();
+        await expect(exited).resolves.toBe(0);
+        expect(restartGatewayProcessWithFreshPid).toHaveBeenCalledOnce();
+        expect(runtime.exit).toHaveBeenCalledWith(0);
+      });
+    } finally {
       releaseLock();
-      await expect(exited).resolves.toBe(0);
-      expect(respawnGatewayProcessForUpdate).toHaveBeenCalledTimes(1);
-      expect(restartGatewayProcessWithFreshPid).not.toHaveBeenCalled();
-      expect(runtime.exit).toHaveBeenCalledWith(0);
+      delete process.env.OPENCLAW_SUPERVISOR_MODE;
+    }
+  });
+
+  it("recovers in process after exactly cancelling a replacement managed owner before exit", async () => {
+    vi.clearAllMocks();
+    const replacementOwner = { ...managedUpdateSuccessorOwner, handoffId: "replacement-handoff" };
+    consumeGatewaySigusr1RestartIntent
+      .mockReturnValueOnce({ reason: "update.run", successorOwner: managedUpdateSuccessorOwner })
+      .mockReturnValueOnce({ reason: "update.auto", successorOwner: replacementOwner });
+    cancelManagedServiceUpdateHandoff
+      .mockResolvedValueOnce("restored-in-process")
+      .mockResolvedValueOnce("restored-in-process");
+
+    let releaseCommit: () => void = () => {};
+    const commitBlocked = new Promise<void>((resolve) => {
+      releaseCommit = resolve;
     });
+    commitManagedServiceUpdateHandoff.mockImplementationOnce(async () => {
+      await commitBlocked;
+      return true;
+    });
+    setPlatform("linux");
+    process.env.OPENCLAW_SERVICE_MARKER = "openclaw";
+    process.env.OPENCLAW_SERVICE_KIND = "gateway";
+    try {
+      await withIsolatedSignals(async ({ captureSignal }) => {
+        const { start, runtime, exited } = await createSignaledLoopHarness();
+        const sigusr1 = captureSignal("SIGUSR1");
+        const sigint = captureSignal("SIGINT");
+        sigusr1();
+        await waitForLoopCondition(
+          () => commitManagedServiceUpdateHandoff.mock.calls.length === 1,
+          "managed owner did not reach its final helper commit",
+        );
+        sigusr1();
+        await waitForLoopCondition(
+          () => consumeGatewaySigusr1RestartIntent.mock.calls.length === 2,
+          "replacement owner was not admitted before exit",
+        );
+        releaseCommit();
+        await waitForLoopCondition(
+          () => start.mock.calls.length === 2,
+          "replacement managed owner cancellation did not reopen gateway admission",
+        );
+
+        expect(requestManagedServiceUpdateHandoffPark).toHaveBeenCalledExactlyOnceWith(
+          managedUpdateSuccessorOwner,
+        );
+        expect(cancelManagedServiceUpdateHandoff).toHaveBeenNthCalledWith(
+          1,
+          managedUpdateSuccessorOwner,
+        );
+        expect(cancelManagedServiceUpdateHandoff).toHaveBeenNthCalledWith(2, replacementOwner);
+        expect(commitManagedServiceUpdateHandoff).toHaveBeenCalledExactlyOnceWith(
+          managedUpdateSuccessorOwner,
+          "update",
+        );
+        expect(runtime.exit).not.toHaveBeenCalled();
+        expect(start).toHaveBeenCalledTimes(2);
+        expect(gatewayWorkAdmissionActual.isGatewayWorkAdmissionClosed()).toBe(false);
+
+        sigint();
+        await expect(exited).resolves.toBe(0);
+      });
+    } finally {
+      releaseCommit();
+      delete process.env.OPENCLAW_SERVICE_MARKER;
+      delete process.env.OPENCLAW_SERVICE_KIND;
+    }
+  });
+
+  it("reopens admission after a broken control pipe waits for the exact helper to exit", async () => {
+    vi.clearAllMocks();
+    consumeGatewaySigusr1RestartIntent.mockReturnValueOnce({
+      reason: "update.run",
+      successorOwner: managedUpdateSuccessorOwner,
+    });
+    requestManagedServiceUpdateHandoffPark.mockResolvedValueOnce(false);
+    let releaseHelperExit: () => void = () => {};
+    const helperExit = new Promise<void>((resolve) => {
+      releaseHelperExit = resolve;
+    });
+    cancelManagedServiceUpdateHandoff.mockImplementationOnce(async () => {
+      await helperExit;
+      return "restored-in-process";
+    });
+    setPlatform("linux");
+    process.env.OPENCLAW_SERVICE_MARKER = "openclaw";
+    process.env.OPENCLAW_SERVICE_KIND = "gateway";
+
+    try {
+      await withIsolatedSignals(async ({ captureSignal }) => {
+        const { start, runtime, exited } = await createSignaledLoopHarness();
+        const sigusr1 = captureSignal("SIGUSR1");
+        const sigint = captureSignal("SIGINT");
+
+        sigusr1();
+        await waitForLoopCondition(
+          () => cancelManagedServiceUpdateHandoff.mock.calls.length === 1,
+          "broken helper control pipe did not begin exact-owner cancellation",
+        );
+        expect(start).toHaveBeenCalledOnce();
+        expect(gatewayWorkAdmissionActual.isGatewayWorkAdmissionClosed()).toBe(true);
+        releaseHelperExit();
+        await waitForLoopCondition(
+          () => start.mock.calls.length === 2,
+          "broken helper control pipe left the gateway permanently draining",
+        );
+
+        expect(cancelManagedServiceUpdateHandoff).toHaveBeenCalledExactlyOnceWith(
+          managedUpdateSuccessorOwner,
+        );
+        expect(commitManagedServiceUpdateHandoff).not.toHaveBeenCalled();
+        expect(runtime.exit).not.toHaveBeenCalled();
+        expect(gatewayWorkAdmissionActual.isGatewayWorkAdmissionClosed()).toBe(false);
+
+        sigint();
+        await expect(exited).resolves.toBe(0);
+      });
+    } finally {
+      releaseHelperExit();
+      delete process.env.OPENCLAW_SERVICE_MARKER;
+      delete process.env.OPENCLAW_SERVICE_KIND;
+    }
   });
 
   it("probes the configured gateway host for update respawn health", async () => {
@@ -1940,8 +2762,8 @@ describe("runGatewayLoop", () => {
       const { runtime, exited } = createRuntimeWithExitSignal();
       const start = vi
         .fn()
-        .mockResolvedValueOnce({ close: closeFirst })
-        .mockResolvedValueOnce({ close: closeSecond });
+        .mockResolvedValueOnce(createGatewayServer(closeFirst))
+        .mockResolvedValueOnce(createGatewayServer(closeSecond));
 
       await runLoopWithStart({ start, runtime, lockPort: 18789, waitForHealthyChild });
       await new Promise<void>((resolve) => {
@@ -2015,6 +2837,7 @@ describe("runGatewayLoop", () => {
         "SIGUSR1 handler failed: lifecycle module corrupted",
       );
       expect(markGatewaySigusr1RestartHandled).toHaveBeenCalled();
+      expect(rollbackGatewayRestartSignalAdmission).toHaveBeenCalledOnce();
       expect(close).not.toHaveBeenCalled();
       expect(start).toHaveBeenCalledTimes(1);
 
@@ -2050,8 +2873,40 @@ describe("runGatewayLoop", () => {
       // Restart token must be cleared so future SIGUSR1 restarts are not
       // permanently coalesced as "already in-flight".
       expect(markGatewaySigusr1RestartHandled).toHaveBeenCalled();
+      expect(rollbackGatewayRestartSignalAdmission).toHaveBeenCalledOnce();
       expect(close).not.toHaveBeenCalled();
       expect(start).toHaveBeenCalledTimes(1);
+
+      sigterm();
+      await expect(exited).resolves.toBe(0);
+    });
+  });
+
+  it("recloses restart admission after a failed SIGUSR1 handler rolls it back", async () => {
+    vi.clearAllMocks();
+    markGatewaySigusr1RestartHandled.mockImplementationOnce(() => {
+      throw new Error("restart token cleanup failed");
+    });
+
+    await withIsolatedSignals(async ({ captureSignal }) => {
+      const { close, start, exited } = await createSignaledLoopHarness();
+      const sigusr1 = captureSignal("SIGUSR1");
+      const sigterm = captureSignal("SIGTERM");
+
+      sigusr1();
+      await waitForLoopCondition(
+        () => rollbackGatewayRestartSignalAdmission.mock.calls.length === 1,
+        "failed SIGUSR1 handler did not roll back restart admission",
+      );
+
+      sigusr1();
+      await waitForLoopCondition(
+        () => start.mock.calls.length === 2,
+        "second SIGUSR1 did not start a restart",
+      );
+
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(gatewayWorkAdmissionActual.isGatewayWorkAdmissionClosed()).toBe(false);
 
       sigterm();
       await expect(exited).resolves.toBe(0);
@@ -2091,3 +2946,4 @@ describe("gateway discover routing helpers", () => {
     expect(pickGatewayPort(beacon)).toBeNull();
   });
 });
+/* oxlint-disable max-lines -- TODO: split this grandfathered oversized file. */

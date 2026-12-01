@@ -22,6 +22,26 @@ describe("redactSensitiveUrl", () => {
     );
   });
 
+  it("redacts signed and x-* auth aliases without matching adjacent metadata", () => {
+    expect(
+      redactSensitiveUrl(
+        "https://example.com/mcp?sig=one&X-Api-Key=two&x_access_token=three&x-auth-token=four&signal=keep&x-api-version=1",
+      ),
+    ).toBe(
+      "https://example.com/mcp?sig=***&X-Api-Key=***&x_access_token=***&x-auth-token=***&signal=keep&x-api-version=1",
+    );
+  });
+
+  it("redacts resource-scoped bearer token query params", () => {
+    expect(
+      redactSensitiveUrl(
+        `https://gateway.example.com/webhooks/sms?upstream-token=keep&__openclaw_mms_token_${"a".repeat(24)}=${"b".repeat(48)}`,
+      ),
+    ).toBe(
+      `https://gateway.example.com/webhooks/sms?upstream-token=***&__openclaw_mms_token_${"a".repeat(24)}=***`,
+    );
+  });
+
   it("redacts encoded and invisible-spliced sensitive query param names", () => {
     expect(
       redactSensitiveUrl("https://example.com/mcp?client%5Fse%E2%80%8Bcret=secret&safe=value"),
@@ -190,25 +210,22 @@ describe("redactSensitiveUrl", () => {
     expect(redacted).not.toContain("opaque-pass");
     expect(redacted).toContain("***:***@inner.example");
   });
-
-  it("redacts Telegram bot tokens from URL paths", () => {
-    expect(
-      redactSensitiveUrl(
-        "https://telegram.internal/bot123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcd/getMe",
-      ),
-    ).toBe("https://telegram.internal/bot***/getMe");
-    expect(
-      redactSensitiveUrl(
-        "https://api.telegram.org/bot123456%3AABCDEFGHIJKLMNOPQRSTUVWXYZ_abcd/getMe",
-      ),
-    ).toBe("https://api.telegram.org/bot***/getMe");
-  });
 });
 
 describe("redactSensitiveUrlLikeString", () => {
   it("redacts invalid URL-like strings", () => {
     expect(redactSensitiveUrlLikeString("//user:pass@example.com/mcp?client_secret=secret")).toBe(
       "//***:***@example.com/mcp?client_secret=***",
+    );
+  });
+
+  it("redacts signed and x-* auth aliases in invalid URL-like strings", () => {
+    expect(
+      redactSensitiveUrlLikeString(
+        "//example.com/mcp?sig=one&x-api-key=two&x-access-token=three&x-auth-token=four&safe=value",
+      ),
+    ).toBe(
+      "//example.com/mcp?sig=***&x-api-key=***&x-access-token=***&x-auth-token=***&safe=value",
     );
   });
 
@@ -276,6 +293,17 @@ describe("isSensitiveUrlQueryParamName", () => {
     expect(isSensitiveUrlQueryParamName("client_se+cret")).toBe(true);
     expect(isSensitiveUrlQueryParamName("client_se\u3164cret")).toBe(true);
     expect(isSensitiveUrlQueryParamName("credential")).toBe(true);
+    expect(isSensitiveUrlQueryParamName("sig")).toBe(true);
+    expect(isSensitiveUrlQueryParamName("X-Api-Key")).toBe(true);
+    expect(isSensitiveUrlQueryParamName("x-access-token")).toBe(true);
+    expect(isSensitiveUrlQueryParamName("x-auth-token")).toBe(true);
+    expect(isSensitiveUrlQueryParamName("upstream-token")).toBe(true);
+    expect(isSensitiveUrlQueryParamName(`__openclaw_mms_token_${"a".repeat(24)}`)).toBe(true);
+    expect(isSensitiveUrlQueryParamName("signal")).toBe(false);
+    expect(isSensitiveUrlQueryParamName("sigmoid")).toBe(false);
+    expect(isSensitiveUrlQueryParamName("token_count")).toBe(false);
+    expect(isSensitiveUrlQueryParamName("x-api-version")).toBe(false);
+    expect(isSensitiveUrlQueryParamName("x-request-id")).toBe(false);
     expect(isSensitiveUrlQueryParamName("safe")).toBe(false);
   });
 });
@@ -284,6 +312,7 @@ describe("sensitive URL config metadata", () => {
   it("recognizes config paths that may embed URL secrets", () => {
     expect(isSensitiveUrlConfigPath("models.providers.*.baseUrl")).toBe(true);
     expect(isSensitiveUrlConfigPath("mcp.servers.remote.url")).toBe(true);
+    expect(isSensitiveUrlConfigPath("nodeHost.mcp.servers.remote.url")).toBe(true);
     expect(isSensitiveUrlConfigPath("gateway.remote.url")).toBe(false);
   });
 

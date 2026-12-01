@@ -6,8 +6,21 @@
 import { normalizeOptionalLowercaseString } from "@openclaw/normalization-core/string-coerce";
 import { isLikelyMutatingToolName, type FileTarget } from "./tool-mutation.js";
 
+export type ProcessTerminalDiagnostic = {
+  kind: "process";
+  sessionId: string;
+  reason:
+    | { kind: "exit"; exitCode: number }
+    | { kind: "signal"; signal: string | number }
+    | {
+        kind: "timeout";
+        timeoutKind?: "overall-timeout" | "no-output-timeout";
+      };
+};
+
 export type ToolErrorSummary = {
   toolName: string;
+  executionStarted?: boolean;
   meta?: string;
   errorCode?: string;
   error?: string;
@@ -25,6 +38,7 @@ export type ToolErrorSummary = {
    * actual task failing (ENG-16318). Display heuristic, not a security signal.
    */
   benignHousekeepingError?: boolean;
+  terminalDiagnostic?: ProcessTerminalDiagnostic;
 };
 
 const EXEC_LIKE_TOOL_NAMES = new Set(["exec", "bash"]);

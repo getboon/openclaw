@@ -31,6 +31,7 @@ export type RoomPinnedEventsEventContent = {
 export type MatrixActionClientOpts = {
   client?: MatrixClient;
   cfg?: CoreConfig;
+  mediaAccess?: OutboundMediaAccess;
   mediaLocalRoots?: readonly string[];
   mediaAccess?: OutboundMediaAccess;
   timeoutMs?: number;

@@ -84,8 +84,10 @@ function isResolvedButton(props) {
 }
 function isResolvedCard(props) {
 	if (!isObject(props)) return false;
-	if (!("child" in props)) if (!("children" in props)) return false;
-	else return Array.isArray(props.children) && props.children.every(isAnyComponentNode);
+	if (!("child" in props)) {
+		if (!("children" in props)) return false;
+		else return Array.isArray(props.children) && props.children.every(isAnyComponentNode);
+	}
 	return isAnyComponentNode(props.child);
 }
 function isResolvedCheckbox(props) {
@@ -136,6 +138,21 @@ function isResolvedTextField(props) {
 function isResolvedVideo(props) {
 	return isObject(props) && "url" in props && isStringValue(props.url);
 }
+/**
+* Copyright 2025 Google LLC
+*
+* Licensed under the Apache License, Version 2.0 (the "License");
+* you may not use this file except in compliance with the License.
+* You may obtain a copy of the License at
+*
+*      https://www.apache.org/licenses/LICENSE-2.0
+*
+* Unless required by applicable law or agreed to in writing, software
+* distributed under the License is distributed on an "AS IS" BASIS,
+* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+* See the License for the specific language governing permissions and
+* limitations under the License.
+*/
 /**
 * Event dispatched when an input component's validation state is updated.
 */
@@ -378,13 +395,14 @@ const errorMap = (issue, _ctx) => {
 			message = `Invalid date`;
 			break;
 		case ZodIssueCode.invalid_string:
-			if (typeof issue.validation === "object") if ("includes" in issue.validation) {
-				message = `Invalid input: must include "${issue.validation.includes}"`;
-				if (typeof issue.validation.position === "number") message = `${message} at one or more positions greater than or equal to ${issue.validation.position}`;
-			} else if ("startsWith" in issue.validation) message = `Invalid input: must start with "${issue.validation.startsWith}"`;
-			else if ("endsWith" in issue.validation) message = `Invalid input: must end with "${issue.validation.endsWith}"`;
-			else util.assertNever(issue.validation);
-			else if (issue.validation !== "regex") message = `Invalid ${issue.validation}`;
+			if (typeof issue.validation === "object") {
+				if ("includes" in issue.validation) {
+					message = `Invalid input: must include "${issue.validation.includes}"`;
+					if (typeof issue.validation.position === "number") message = `${message} at one or more positions greater than or equal to ${issue.validation.position}`;
+				} else if ("startsWith" in issue.validation) message = `Invalid input: must start with "${issue.validation.startsWith}"`;
+				else if ("endsWith" in issue.validation) message = `Invalid input: must end with "${issue.validation.endsWith}"`;
+				else util.assertNever(issue.validation);
+			} else if (issue.validation !== "regex") message = `Invalid ${issue.validation}`;
 			else message = "Invalid";
 			break;
 		case ZodIssueCode.too_small:
@@ -541,8 +559,10 @@ var ParseInputLazyPath = class {
 		this._key = key;
 	}
 	get path() {
-		if (!this._cachedPath.length) if (Array.isArray(this._key)) this._cachedPath.push(...this._path, ...this._key);
-		else this._cachedPath.push(...this._path, this._key);
+		if (!this._cachedPath.length) {
+			if (Array.isArray(this._key)) this._cachedPath.push(...this._path, ...this._key);
+			else this._cachedPath.push(...this._path, this._key);
+		}
 		return this._cachedPath;
 	}
 };
@@ -641,11 +661,12 @@ var ZodType = class {
 			data,
 			parsedType: getParsedType(data)
 		};
-		return handleResult(ctx, this._parseSync({
+		const result = this._parseSync({
 			data,
 			path: ctx.path,
 			parent: ctx
-		}));
+		});
+		return handleResult(ctx, result);
 	}
 	"~validate"(data) {
 		const ctx = {
@@ -702,7 +723,8 @@ var ZodType = class {
 			path: ctx.path,
 			parent: ctx
 		});
-		return handleResult(ctx, await (isAsync(maybeAsyncResult) ? maybeAsyncResult : Promise.resolve(maybeAsyncResult)));
+		const result = await (isAsync(maybeAsyncResult) ? maybeAsyncResult : Promise.resolve(maybeAsyncResult));
+		return handleResult(ctx, result);
 	}
 	refine(check, message) {
 		const getIssueProperties = (val) => {
@@ -3255,7 +3277,8 @@ var ZodPromise = class extends ZodType {
 			});
 			return INVALID;
 		}
-		return OK((ctx.parsedType === ZodParsedType.promise ? ctx.data : Promise.resolve(ctx.data)).then((data) => {
+		const promisified = ctx.parsedType === ZodParsedType.promise ? ctx.data : Promise.resolve(ctx.data);
+		return OK(promisified.then((data) => {
 			return this._def.type.parseAsync(data, {
 				path: ctx.path,
 				errorMap: ctx.common.contextualErrorMap
@@ -3353,30 +3376,32 @@ var ZodEffects = class extends ZodType {
 				});
 			});
 		}
-		if (effect.type === "transform") if (ctx.common.async === false) {
-			const base = this._def.schema._parseSync({
+		if (effect.type === "transform") {
+			if (ctx.common.async === false) {
+				const base = this._def.schema._parseSync({
+					data: ctx.data,
+					path: ctx.path,
+					parent: ctx
+				});
+				if (!isValid(base)) return INVALID;
+				const result = effect.transform(base.value, checkCtx);
+				if (result instanceof Promise) throw new Error(`Asynchronous transform encountered during synchronous parse operation. Use .parseAsync instead.`);
+				return {
+					status: status.value,
+					value: result
+				};
+			} else return this._def.schema._parseAsync({
 				data: ctx.data,
 				path: ctx.path,
 				parent: ctx
+			}).then((base) => {
+				if (!isValid(base)) return INVALID;
+				return Promise.resolve(effect.transform(base.value, checkCtx)).then((result) => ({
+					status: status.value,
+					value: result
+				}));
 			});
-			if (!isValid(base)) return INVALID;
-			const result = effect.transform(base.value, checkCtx);
-			if (result instanceof Promise) throw new Error(`Asynchronous transform encountered during synchronous parse operation. Use .parseAsync instead.`);
-			return {
-				status: status.value,
-				value: result
-			};
-		} else return this._def.schema._parseAsync({
-			data: ctx.data,
-			path: ctx.path,
-			parent: ctx
-		}).then((base) => {
-			if (!isValid(base)) return INVALID;
-			return Promise.resolve(effect.transform(base.value, checkCtx)).then((result) => ({
-				status: status.value,
-				value: result
-			}));
-		});
+		}
 		util.assertNever(effect);
 	}
 };
@@ -3682,6 +3707,21 @@ ZodOptional.create;
 ZodNullable.create;
 ZodEffects.createWithPreprocess;
 ZodPipeline.create;
+/**
+* Copyright 2026 Google LLC
+*
+* Licensed under the Apache License, Version 2.0 (the "License");
+* you may not use this file except in compliance with the License.
+* You may obtain a copy of the License at
+*
+*     http://www.apache.org/licenses/LICENSE-2.0
+*
+* Unless required by applicable law or agreed to in writing, software
+* distributed under the License is distributed on an "AS IS" BASIS,
+* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+* See the License for the specific language governing permissions and
+* limitations under the License.
+*/
 /**
 * Base primitives
 */
@@ -4017,9 +4057,7 @@ const SurfaceUpdateMessageSchema = objectType({
 			case "Modal":
 				checkRefs([properties.entryPointChild, properties.contentChild], component.id);
 				break;
-			case "Button":
-				if (properties.child) checkRefs([properties.child], component.id);
-				break;
+			case "Button": if (properties.child) checkRefs([properties.child], component.id);
 		}
 	}
 }).describe("Updates a surface with a new set of components.");
@@ -4177,15 +4215,17 @@ var A2uiMessageProcessor = class A2uiMessageProcessor {
 		return map;
 	}
 	setDataByPath(root, path, value) {
-		if (Array.isArray(value) && (value.length === 0 || isObject(value[0]) && "key" in value[0])) if (value.length === 1 && isObject(value[0]) && value[0].key === ".") {
-			const item = value[0];
-			const valueKey = this.findValueKey(item);
-			if (valueKey) {
-				value = item[valueKey];
-				if (valueKey === "valueMap" && Array.isArray(value)) value = this.convertKeyValueArrayToMap(value);
-				else if (typeof value === "string") value = this.parseIfJsonString(value);
+		if (Array.isArray(value) && (value.length === 0 || isObject(value[0]) && "key" in value[0])) {
+			if (value.length === 1 && isObject(value[0]) && value[0].key === ".") {
+				const item = value[0];
+				const valueKey = this.findValueKey(item);
+				if (valueKey) {
+					value = item[valueKey];
+					if (valueKey === "valueMap" && Array.isArray(value)) value = this.convertKeyValueArrayToMap(value);
+					else if (typeof value === "string") value = this.parseIfJsonString(value);
+				} else value = this.convertKeyValueArrayToMap(value);
 			} else value = this.convertKeyValueArrayToMap(value);
-		} else value = this.convertKeyValueArrayToMap(value);
+		}
 		const segments = this.normalizePath(path).split("/").filter((s) => s);
 		if (segments.length === 0) {
 			if (value instanceof Map || isObject(value)) {
@@ -5509,7 +5549,7 @@ var Signal;
 * (though, see deep.ts for nested / deep behavior)
 */
 const createStorage = (initial = null) => new Signal.State(initial, { equals: () => false });
-const ARRAY_GETTER_METHODS = new Set([
+const ARRAY_GETTER_METHODS = /* @__PURE__ */ new Set([
 	Symbol.iterator,
 	"concat",
 	"entries",
@@ -5532,7 +5572,7 @@ const ARRAY_GETTER_METHODS = new Set([
 	"some",
 	"values"
 ]);
-const ARRAY_WRITE_THEN_READ_METHODS = new Set([
+const ARRAY_WRITE_THEN_READ_METHODS = /* @__PURE__ */ new Set([
 	"fill",
 	"push",
 	"unshift"
@@ -5861,7 +5901,10 @@ const Data = {
 * Copyright 2019 Google LLC
 * SPDX-License-Identifier: BSD-3-Clause
 */
-const t$7 = globalThis, e$13 = t$7.ShadowRoot && (void 0 === t$7.ShadyCSS || t$7.ShadyCSS.nativeShadow) && "adoptedStyleSheets" in Document.prototype && "replace" in CSSStyleSheet.prototype, s$9 = Symbol(), o$14 = /* @__PURE__ */ new WeakMap();
+const t$7 = globalThis;
+const e$13 = t$7.ShadowRoot && (void 0 === t$7.ShadyCSS || t$7.ShadyCSS.nativeShadow) && "adoptedStyleSheets" in Document.prototype && "replace" in CSSStyleSheet.prototype;
+const s$9 = Symbol();
+const o$14 = /* @__PURE__ */ new WeakMap();
 var n$13 = class {
 	constructor(t, e, o) {
 		if (this._$cssResult$ = !0, o !== s$9) throw Error("CSSResult is not constructable. Use `unsafeCSS` or `css` instead.");
@@ -5880,19 +5923,22 @@ var n$13 = class {
 		return this.cssText;
 	}
 };
-const r$11 = (t) => new n$13("string" == typeof t ? t : t + "", void 0, s$9), i$10 = (t, ...e) => {
+const r$11 = (t) => new n$13("string" == typeof t ? t : t + "", void 0, s$9);
+const i$10 = (t, ...e) => {
 	return new n$13(1 === t.length ? t[0] : e.reduce((e, s, o) => e + ((t) => {
 		if (!0 === t._$cssResult$) return t.cssText;
 		if ("number" == typeof t) return t;
 		throw Error("Value passed to 'css' function must be a 'css' function result: " + t + ". Use 'unsafeCSS' to pass non-literal values, but take care to ensure page security.");
 	})(s) + t[o + 1], t[0]), t, s$9);
-}, S$1 = (s, o) => {
+};
+const S$1 = (s, o) => {
 	if (e$13) s.adoptedStyleSheets = o.map((t) => t instanceof CSSStyleSheet ? t : t.styleSheet);
 	else for (const e of o) {
 		const o = document.createElement("style"), n = t$7.litNonce;
 		void 0 !== n && o.setAttribute("nonce", n), o.textContent = e.cssText, s.appendChild(o);
 	}
-}, c$7 = e$13 ? (t) => t : (t) => t instanceof CSSStyleSheet ? ((t) => {
+};
+const c$7 = e$13 ? (t) => t : (t) => t instanceof CSSStyleSheet ? ((t) => {
 	let e = "";
 	for (const s of t.cssRules) e += s.cssText;
 	return r$11(e);
@@ -6000,7 +6046,7 @@ var y$1 = class extends HTMLElement {
 	static finalizeStyles(s) {
 		const i = [];
 		if (Array.isArray(s)) {
-			const e = new Set(s.flat(Infinity).reverse());
+			const e = new Set(s.flat(1 / 0).reverse());
 			for (const s of e) i.unshift(c$7(s));
 		} else void 0 !== s && i.push(c$7(s));
 		return i;
@@ -6130,11 +6176,37 @@ y$1.elementStyles = [], y$1.shadowRootOptions = { mode: "open" }, y$1[d$2("eleme
 * Copyright 2017 Google LLC
 * SPDX-License-Identifier: BSD-3-Clause
 */
-const t$6 = globalThis, i$8 = (t) => t, s$8 = t$6.trustedTypes, e$11 = s$8 ? s$8.createPolicy("lit-html", { createHTML: (t) => t }) : void 0, h$6 = "$lit$", o$12 = `lit$${Math.random().toFixed(9).slice(2)}$`, n$11 = "?" + o$12, r$9 = `<${n$11}>`, l$3 = document, c$5 = () => l$3.createComment(""), a = (t) => null === t || "object" != typeof t && "function" != typeof t, u$2 = Array.isArray, d$1 = (t) => u$2(t) || "function" == typeof t?.[Symbol.iterator], f$2 = "[ 	\n\f\r]", v$1 = /<(?:(!--|\/[^a-zA-Z])|(\/?[a-zA-Z][^>\s]*)|(\/?$))/g, _ = /-->/g, m$3 = />/g, p$1 = RegExp(`>|${f$2}(?:([^\\s"'>=/]+)(${f$2}*=${f$2}*(?:[^ \t\n\f\r"'\`<>=]|("|')|))|$)`, "g"), g = /'/g, $ = /"/g, y = /^(?:script|style|textarea|title)$/i, x = (t) => (i, ...s) => ({
+const t$6 = globalThis;
+const i$8 = (t) => t;
+const s$8 = t$6.trustedTypes;
+const e$11 = s$8 ? s$8.createPolicy("lit-html", { createHTML: (t) => t }) : void 0;
+const h$6 = "$lit$";
+const o$12 = `lit$${Math.random().toFixed(9).slice(2)}$`;
+const n$11 = "?" + o$12;
+const r$9 = `<${n$11}>`;
+const l$3 = document;
+const c$5 = () => l$3.createComment("");
+const a = (t) => null === t || "object" != typeof t && "function" != typeof t;
+const u$2 = Array.isArray;
+const d$1 = (t) => u$2(t) || "function" == typeof t?.[Symbol.iterator];
+const f$2 = "[ 	\n\f\r]";
+const v$1 = /<(?:(!--|\/[^a-zA-Z])|(\/?[a-zA-Z][^>\s]*)|(\/?$))/g;
+const _ = /-->/g;
+const m$3 = />/g;
+const p$1 = RegExp(`>|${f$2}(?:([^\\s"'>=/]+)(${f$2}*=${f$2}*(?:[^ \t\n\f\r"'\`<>=]|("|')|))|$)`, "g");
+const g = /'/g;
+const $ = /"/g;
+const y = /^(?:script|style|textarea|title)$/i;
+const x = (t) => (i, ...s) => ({
 	_$litType$: t,
 	strings: i,
 	values: s
-}), b = x(1), E = Symbol.for("lit-noChange"), A = Symbol.for("lit-nothing"), C = /* @__PURE__ */ new WeakMap(), P = l$3.createTreeWalker(l$3, 129);
+});
+const b = x(1);
+const E = Symbol.for("lit-noChange");
+const A = Symbol.for("lit-nothing");
+const C = /* @__PURE__ */ new WeakMap();
+const P = l$3.createTreeWalker(l$3, 129);
 function V(t, i) {
 	if (!u$2(t) || !t.hasOwnProperty("raw")) throw Error("invalid template strings array");
 	return void 0 !== e$11 ? e$11.createHTML(i) : i;
@@ -6379,7 +6451,8 @@ const j$1 = {
 	U: z,
 	B: I,
 	F: Z
-}, B = t$6.litHtmlPolyfillSupport;
+};
+const B = t$6.litHtmlPolyfillSupport;
 B?.(S, k), (t$6.litHtmlVersions ??= []).push("3.3.3");
 const D = (t, i, s) => {
 	const e = s?.renderBefore ?? i;
@@ -6446,7 +6519,8 @@ const t$5 = (t) => (e, o) => {
 	converter: u$3,
 	reflect: !1,
 	hasChanged: f$3
-}, r$8 = (t = o$9, e, r) => {
+};
+const r$8 = (t = o$9, e, r) => {
 	const { kind: n, metadata: i } = r;
 	let s = globalThis.litPropertyMetadata.get(i);
 	if (void 0 === s && globalThis.litPropertyMetadata.set(i, s = /* @__PURE__ */ new Map()), "setter" === n && ((t = Object.create(t)).wrapped = !0), s.set(r.name, t), "accessor" === n) {
@@ -6558,9 +6632,12 @@ const s$6 = new Signal.subtle.Watcher(() => {
 		for (const t of s$6.getPending()) t.get();
 		s$6.watch();
 	}));
-}), h$5 = Symbol("SignalWatcherBrand"), e$7 = new FinalizationRegistry((i) => {
+});
+const h$5 = Symbol("SignalWatcherBrand");
+const e$7 = new FinalizationRegistry((i) => {
 	i.unwatch(...Signal.subtle.introspectSources(i));
-}), n$7 = /* @__PURE__ */ new WeakMap();
+});
+const n$7 = /* @__PURE__ */ new WeakMap();
 function o$7(i) {
 	return !0 === i[h$5] ? (console.warn("SignalWatcher should not be applied to the same class more than once."), i) : class extends i {
 		constructor() {
@@ -6635,7 +6712,8 @@ const t$3 = {
 	BOOLEAN_ATTRIBUTE: 4,
 	EVENT: 5,
 	ELEMENT: 6
-}, e$6 = (t) => (...e) => ({
+};
+const e$6 = (t) => (...e) => ({
 	_$litDirective$: t,
 	values: e
 });
@@ -6660,8 +6738,10 @@ var i$5 = class {
 * SPDX-License-Identifier: BSD-3-Clause
 */ const { I: t$2 } = j$1, i$4 = (o) => o, n$6 = (o) => null === o || "object" != typeof o && "function" != typeof o, r$4 = (o) => void 0 === o.strings, s$5 = () => document.createComment(""), v = (o, n, e) => {
 	const l = o._$AA.parentNode, d = void 0 === n ? o._$AB : n._$AA;
-	if (void 0 === e) e = new t$2(l.insertBefore(s$5(), d), l.insertBefore(s$5(), d), o, o.options);
-	else {
+	if (void 0 === e) {
+		const i = l.insertBefore(s$5(), d), n = l.insertBefore(s$5(), d);
+		e = new t$2(i, n, o, o.options);
+	} else {
 		const t = e._$AB.nextSibling, n = e._$AM, c = n !== o;
 		if (c) {
 			let t;
@@ -6688,13 +6768,15 @@ var i$5 = class {
 	if (void 0 === e) return !1;
 	for (const i of e) i._$AO?.(t, !1), s$4(i, t);
 	return !0;
-}, o$6 = (i) => {
+};
+const o$6 = (i) => {
 	let t, e;
 	do {
 		if (void 0 === (t = i._$AM)) break;
 		e = t._$AN, e.delete(i), i = t;
 	} while (0 === e?.size);
-}, r$3 = (i) => {
+};
+const r$3 = (i) => {
 	for (let t; t = i._$AM; i = t) {
 		let e = t._$AN;
 		if (void 0 === e) t._$AN = e = /* @__PURE__ */ new Set();
@@ -7021,8 +7103,10 @@ var __esDecorate$19 = function(ctor, descriptorIn, decorators, contextIn, initia
 			if (_ = accept(result.get)) descriptor.get = _;
 			if (_ = accept(result.set)) descriptor.set = _;
 			if (_ = accept(result.init)) initializers.unshift(_);
-		} else if (_ = accept(result)) if (kind === "field") initializers.unshift(_);
-		else descriptor[key] = _;
+		} else if (_ = accept(result)) {
+			if (kind === "field") initializers.unshift(_);
+			else descriptor[key] = _;
+		}
 	}
 	if (target) Object.defineProperty(target, contextIn.name, descriptor);
 	done = true;
@@ -7271,7 +7355,8 @@ let Root = (() => {
 				if (this.#lightDomEffectDisposer) this.#lightDomEffectDisposer();
 				this.#lightDomEffectDisposer = effect(() => {
 					const allChildren = this.childComponents ?? null;
-					D(this.renderComponentTree(allChildren), this, { host: this });
+					const lightDomTemplate = this.renderComponentTree(allChildren);
+					D(lightDomTemplate, this, { host: this });
 				});
 			}
 		}
@@ -7653,7 +7738,9 @@ let Root = (() => {
 * @license
 * Copyright 2018 Google LLC
 * SPDX-License-Identifier: BSD-3-Clause
-*/ const n$2 = "important", i$1 = " !important", o$2 = e$6(class extends i$5 {
+*/ const n$2 = "important";
+const i$1 = " !" + n$2;
+const o$2 = e$6(class extends i$5 {
 	constructor(t) {
 		if (super(t), t.type !== t$3.ATTRIBUTE || "style" !== t.name || t.strings?.length > 2) throw Error("The `styleMap` directive must be used in the `style` attribute and must be the only part in the attribute.");
 	}
@@ -7705,8 +7792,10 @@ var __esDecorate$18 = function(ctor, descriptorIn, decorators, contextIn, initia
 			if (_ = accept(result.get)) descriptor.get = _;
 			if (_ = accept(result.set)) descriptor.set = _;
 			if (_ = accept(result.init)) initializers.unshift(_);
-		} else if (_ = accept(result)) if (kind === "field") initializers.unshift(_);
-		else descriptor[key] = _;
+		} else if (_ = accept(result)) {
+			if (kind === "field") initializers.unshift(_);
+			else descriptor[key] = _;
+		}
 	}
 	if (target) Object.defineProperty(target, contextIn.name, descriptor);
 	done = true;
@@ -7845,8 +7934,10 @@ var __esDecorate$17 = function(ctor, descriptorIn, decorators, contextIn, initia
 			if (_ = accept(result.get)) descriptor.get = _;
 			if (_ = accept(result.set)) descriptor.set = _;
 			if (_ = accept(result.init)) initializers.unshift(_);
-		} else if (_ = accept(result)) if (kind === "field") initializers.unshift(_);
-		else descriptor[key] = _;
+		} else if (_ = accept(result)) {
+			if (kind === "field") initializers.unshift(_);
+			else descriptor[key] = _;
+		}
 	}
 	if (target) Object.defineProperty(target, contextIn.name, descriptor);
 	done = true;
@@ -7996,8 +8087,10 @@ var __esDecorate$16 = function(ctor, descriptorIn, decorators, contextIn, initia
 			if (_ = accept(result.get)) descriptor.get = _;
 			if (_ = accept(result.set)) descriptor.set = _;
 			if (_ = accept(result.init)) initializers.unshift(_);
-		} else if (_ = accept(result)) if (kind === "field") initializers.unshift(_);
-		else descriptor[key] = _;
+		} else if (_ = accept(result)) {
+			if (kind === "field") initializers.unshift(_);
+			else descriptor[key] = _;
+		}
 	}
 	if (target) Object.defineProperty(target, contextIn.name, descriptor);
 	done = true;
@@ -8129,8 +8222,10 @@ var __esDecorate$15 = function(ctor, descriptorIn, decorators, contextIn, initia
 			if (_ = accept(result.get)) descriptor.get = _;
 			if (_ = accept(result.set)) descriptor.set = _;
 			if (_ = accept(result.init)) initializers.unshift(_);
-		} else if (_ = accept(result)) if (kind === "field") initializers.unshift(_);
-		else descriptor[key] = _;
+		} else if (_ = accept(result)) {
+			if (kind === "field") initializers.unshift(_);
+			else descriptor[key] = _;
+		}
 	}
 	if (target) Object.defineProperty(target, contextIn.name, descriptor);
 	done = true;
@@ -8317,8 +8412,10 @@ var __esDecorate$14 = function(ctor, descriptorIn, decorators, contextIn, initia
 			if (_ = accept(result.get)) descriptor.get = _;
 			if (_ = accept(result.set)) descriptor.set = _;
 			if (_ = accept(result.init)) initializers.unshift(_);
-		} else if (_ = accept(result)) if (kind === "field") initializers.unshift(_);
-		else descriptor[key] = _;
+		} else if (_ = accept(result)) {
+			if (kind === "field") initializers.unshift(_);
+			else descriptor[key] = _;
+		}
 	}
 	if (target) Object.defineProperty(target, contextIn.name, descriptor);
 	done = true;
@@ -8513,8 +8610,10 @@ var __esDecorate$13 = function(ctor, descriptorIn, decorators, contextIn, initia
 			if (_ = accept(result.get)) descriptor.get = _;
 			if (_ = accept(result.set)) descriptor.set = _;
 			if (_ = accept(result.init)) initializers.unshift(_);
-		} else if (_ = accept(result)) if (kind === "field") initializers.unshift(_);
-		else descriptor[key] = _;
+		} else if (_ = accept(result)) {
+			if (kind === "field") initializers.unshift(_);
+			else descriptor[key] = _;
+		}
 	}
 	if (target) Object.defineProperty(target, contextIn.name, descriptor);
 	done = true;
@@ -8674,6 +8773,12 @@ var __runInitializers$13 = function(thisArg, initializers, value) {
         padding: 8px;
         border: 1px solid #ccc;
         width: 100%;
+        color: #333;
+      }
+
+      input::-webkit-datetime-edit,
+      input::-webkit-datetime-edit-fields-wrapper {
+        color: #333;
       }
     `];
 		}
@@ -8782,8 +8887,10 @@ var __esDecorate$12 = function(ctor, descriptorIn, decorators, contextIn, initia
 			if (_ = accept(result.get)) descriptor.get = _;
 			if (_ = accept(result.set)) descriptor.set = _;
 			if (_ = accept(result.init)) initializers.unshift(_);
-		} else if (_ = accept(result)) if (kind === "field") initializers.unshift(_);
-		else descriptor[key] = _;
+		} else if (_ = accept(result)) {
+			if (kind === "field") initializers.unshift(_);
+			else descriptor[key] = _;
+		}
 	}
 	if (target) Object.defineProperty(target, contextIn.name, descriptor);
 	done = true;
@@ -8799,12 +8906,66 @@ var __runInitializers$12 = function(thisArg, initializers, value) {
 	let _classExtraInitializers = [];
 	let _classThis;
 	let _classSuper = Root;
+	let _axis_decorators;
+	let _axis_initializers = [];
+	let _axis_extraInitializers = [];
+	let _color_decorators;
+	let _color_initializers = [];
+	let _color_extraInitializers = [];
+	let _thickness_decorators;
+	let _thickness_initializers = [];
+	let _thickness_extraInitializers = [];
 	var Divider = class extends _classSuper {
 		static {
 			_classThis = this;
 		}
 		static {
 			const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+			_axis_decorators = [n$9()];
+			_color_decorators = [n$9()];
+			_thickness_decorators = [n$9({ type: Number })];
+			__esDecorate$12(this, null, _axis_decorators, {
+				kind: "accessor",
+				name: "axis",
+				static: false,
+				private: false,
+				access: {
+					has: (obj) => "axis" in obj,
+					get: (obj) => obj.axis,
+					set: (obj, value) => {
+						obj.axis = value;
+					}
+				},
+				metadata: _metadata
+			}, _axis_initializers, _axis_extraInitializers);
+			__esDecorate$12(this, null, _color_decorators, {
+				kind: "accessor",
+				name: "color",
+				static: false,
+				private: false,
+				access: {
+					has: (obj) => "color" in obj,
+					get: (obj) => obj.color,
+					set: (obj, value) => {
+						obj.color = value;
+					}
+				},
+				metadata: _metadata
+			}, _color_initializers, _color_extraInitializers);
+			__esDecorate$12(this, null, _thickness_decorators, {
+				kind: "accessor",
+				name: "thickness",
+				static: false,
+				private: false,
+				access: {
+					has: (obj) => "thickness" in obj,
+					get: (obj) => obj.thickness,
+					set: (obj, value) => {
+						obj.thickness = value;
+					}
+				},
+				metadata: _metadata
+			}, _thickness_initializers, _thickness_extraInitializers);
 			__esDecorate$12(null, _classDescriptor = { value: _classThis }, _classDecorators, {
 				kind: "class",
 				name: _classThis.name,
@@ -8818,26 +8979,79 @@ var __runInitializers$12 = function(thisArg, initializers, value) {
 				value: _metadata
 			});
 		}
+		#axis_accessor_storage = __runInitializers$12(this, _axis_initializers, "horizontal");
+		get axis() {
+			return this.#axis_accessor_storage;
+		}
+		set axis(value) {
+			this.#axis_accessor_storage = value;
+		}
+		#color_accessor_storage = (__runInitializers$12(this, _axis_extraInitializers), __runInitializers$12(this, _color_initializers, null));
+		get color() {
+			return this.#color_accessor_storage;
+		}
+		set color(value) {
+			this.#color_accessor_storage = value;
+		}
+		#thickness_accessor_storage = (__runInitializers$12(this, _color_extraInitializers), __runInitializers$12(this, _thickness_initializers, null));
+		get thickness() {
+			return this.#thickness_accessor_storage;
+		}
+		set thickness(value) {
+			this.#thickness_accessor_storage = value;
+		}
 		static {
 			this.styles = [structuralStyles, i$10`
       :host {
         display: block;
         min-height: 0;
         overflow: auto;
+        align-self: stretch;
+      }
+
+      hr,
+      .vertical-divider {
+        background: #ccc;
+        border: none;
       }
 
       hr {
         height: 1px;
-        background: #ccc;
-        border: none;
+      }
+
+      .vertical-divider {
+        width: 1px;
+        height: 100%;
       }
     `];
 		}
 		render() {
-			return b`<hr
-      class=${e$2(this.theme.components.Divider)}
-      style=${this.theme.additionalStyles?.Divider ? o$2(this.theme.additionalStyles?.Divider) : A}
-    />`;
+			const classes = {
+				...typeof this.theme?.components?.Divider === "string" ? { [this.theme.components.Divider]: true } : this.theme?.components?.Divider,
+				vertical: this.axis === "vertical",
+				horizontal: this.axis !== "vertical"
+			};
+			const dynamicStyle = {};
+			if (this.color) dynamicStyle["background-color"] = this.color;
+			if (this.thickness !== null && this.thickness !== void 0) {
+				if (this.axis === "vertical") dynamicStyle["width"] = `${this.thickness}px`;
+				else dynamicStyle["height"] = `${this.thickness}px`;
+			}
+			const style = {
+				...this.theme?.additionalStyles?.Divider,
+				...dynamicStyle
+			};
+			return this.axis === "vertical" ? b`<div
+          class=${e$2({
+				...classes,
+				"vertical-divider": true
+			})}
+          style=${o$2(style)}
+        ></div>` : b`<hr class=${e$2(classes)} style=${o$2(style)} />`;
+		}
+		constructor() {
+			super(...arguments);
+			__runInitializers$12(this, _thickness_extraInitializers);
 		}
 		static {
 			__runInitializers$12(_classThis, _classExtraInitializers);
@@ -8872,8 +9086,10 @@ var __esDecorate$11 = function(ctor, descriptorIn, decorators, contextIn, initia
 			if (_ = accept(result.get)) descriptor.get = _;
 			if (_ = accept(result.set)) descriptor.set = _;
 			if (_ = accept(result.init)) initializers.unshift(_);
-		} else if (_ = accept(result)) if (kind === "field") initializers.unshift(_);
-		else descriptor[key] = _;
+		} else if (_ = accept(result)) {
+			if (kind === "field") initializers.unshift(_);
+			else descriptor[key] = _;
+		}
 	}
 	if (target) Object.defineProperty(target, contextIn.name, descriptor);
 	done = true;
@@ -9028,8 +9244,10 @@ var __esDecorate$10 = function(ctor, descriptorIn, decorators, contextIn, initia
 			if (_ = accept(result.get)) descriptor.get = _;
 			if (_ = accept(result.set)) descriptor.set = _;
 			if (_ = accept(result.init)) initializers.unshift(_);
-		} else if (_ = accept(result)) if (kind === "field") initializers.unshift(_);
-		else descriptor[key] = _;
+		} else if (_ = accept(result)) {
+			if (kind === "field") initializers.unshift(_);
+			else descriptor[key] = _;
+		}
 	}
 	if (target) Object.defineProperty(target, contextIn.name, descriptor);
 	done = true;
@@ -9217,8 +9435,9 @@ var __runInitializers$10 = function(thisArg, initializers, value) {
 			return b`(empty)`;
 		}
 		render() {
+			const classes = merge(this.theme.components.Image.all, this.usageHint ? this.theme.components.Image[this.usageHint] : {});
 			return b`<section
-      class=${e$2(merge(this.theme.components.Image.all, this.usageHint ? this.theme.components.Image[this.usageHint] : {}))}
+      class=${e$2(classes)}
       style=${o$2({
 				...this.theme.additionalStyles?.Image ?? {},
 				"--object-fit": this.fit ?? "fill"
@@ -9264,8 +9483,10 @@ var __esDecorate$9 = function(ctor, descriptorIn, decorators, contextIn, initial
 			if (_ = accept(result.get)) descriptor.get = _;
 			if (_ = accept(result.set)) descriptor.set = _;
 			if (_ = accept(result.init)) initializers.unshift(_);
-		} else if (_ = accept(result)) if (kind === "field") initializers.unshift(_);
-		else descriptor[key] = _;
+		} else if (_ = accept(result)) {
+			if (kind === "field") initializers.unshift(_);
+			else descriptor[key] = _;
+		}
 	}
 	if (target) Object.defineProperty(target, contextIn.name, descriptor);
 	done = true;
@@ -9404,8 +9625,10 @@ var __esDecorate$8 = function(ctor, descriptorIn, decorators, contextIn, initial
 			if (_ = accept(result.get)) descriptor.get = _;
 			if (_ = accept(result.set)) descriptor.set = _;
 			if (_ = accept(result.init)) initializers.unshift(_);
-		} else if (_ = accept(result)) if (kind === "field") initializers.unshift(_);
-		else descriptor[key] = _;
+		} else if (_ = accept(result)) {
+			if (kind === "field") initializers.unshift(_);
+			else descriptor[key] = _;
+		}
 	}
 	if (target) Object.defineProperty(target, contextIn.name, descriptor);
 	done = true;
@@ -9910,10 +10133,11 @@ var __runInitializers$8 = function(thisArg, initializers, value) {
         </div>
       `;
 			const count = currentSelections.length;
+			const headerText = count > 0 ? `${count} Selected` : this.description ?? "Select items";
 			return b`
       <div class="container">
         <div class="dropdown-header" @click=${() => this.isOpen = !this.isOpen}>
-          <span class="header-text">${count > 0 ? `${count} Selected` : this.description ?? "Select items"}</span>
+          <span class="header-text">${headerText}</span>
           <span class="chevron ${this.isOpen ? "open" : ""}">
             <svg
               xmlns="http://www.w3.org/2000/svg"
@@ -9932,9 +10156,10 @@ var __runInitializers$8 = function(thisArg, initializers, value) {
           <div class="options-scroll-container">
             ${filteredOptions.map((option) => {
 				const label = extractStringValue(option.label, this.component, this.processor, this.surfaceId);
+				const isSelected = currentSelections.includes(option.value);
 				return b`
                 <div
-                  class="option-item ${currentSelections.includes(option.value) ? "selected" : ""}"
+                  class="option-item ${isSelected ? "selected" : ""}"
                   @click=${(e) => {
 					e.stopPropagation();
 					this.toggleSelection(option.value);
@@ -9972,7 +10197,8 @@ var __runInitializers$8 = function(thisArg, initializers, value) {
 * Copyright 2020 Google LLC
 * SPDX-License-Identifier: BSD-3-Clause
 */
-const o$1 = /* @__PURE__ */ new WeakMap(), n$1 = e$6(class extends f {
+const o$1 = /* @__PURE__ */ new WeakMap();
+const n$1 = e$6(class extends f {
 	render(i) {
 		return A;
 	}
@@ -10024,8 +10250,10 @@ var __esDecorate$7 = function(ctor, descriptorIn, decorators, contextIn, initial
 			if (_ = accept(result.get)) descriptor.get = _;
 			if (_ = accept(result.set)) descriptor.set = _;
 			if (_ = accept(result.init)) initializers.unshift(_);
-		} else if (_ = accept(result)) if (kind === "field") initializers.unshift(_);
-		else descriptor[key] = _;
+		} else if (_ = accept(result)) {
+			if (kind === "field") initializers.unshift(_);
+			else descriptor[key] = _;
+		}
 	}
 	if (target) Object.defineProperty(target, contextIn.name, descriptor);
 	done = true;
@@ -10246,8 +10474,10 @@ var __esDecorate$6 = function(ctor, descriptorIn, decorators, contextIn, initial
 			if (_ = accept(result.get)) descriptor.get = _;
 			if (_ = accept(result.set)) descriptor.set = _;
 			if (_ = accept(result.init)) initializers.unshift(_);
-		} else if (_ = accept(result)) if (kind === "field") initializers.unshift(_);
-		else descriptor[key] = _;
+		} else if (_ = accept(result)) {
+			if (kind === "field") initializers.unshift(_);
+			else descriptor[key] = _;
+		}
 	}
 	if (target) Object.defineProperty(target, contextIn.name, descriptor);
 	done = true;
@@ -10442,8 +10672,10 @@ var __esDecorate$5 = function(ctor, descriptorIn, decorators, contextIn, initial
 			if (_ = accept(result.get)) descriptor.get = _;
 			if (_ = accept(result.set)) descriptor.set = _;
 			if (_ = accept(result.init)) initializers.unshift(_);
-		} else if (_ = accept(result)) if (kind === "field") initializers.unshift(_);
-		else descriptor[key] = _;
+		} else if (_ = accept(result)) {
+			if (kind === "field") initializers.unshift(_);
+			else descriptor[key] = _;
+		}
 	}
 	if (target) Object.defineProperty(target, contextIn.name, descriptor);
 	done = true;
@@ -10680,8 +10912,10 @@ var __esDecorate$4 = function(ctor, descriptorIn, decorators, contextIn, initial
 			if (_ = accept(result.get)) descriptor.get = _;
 			if (_ = accept(result.set)) descriptor.set = _;
 			if (_ = accept(result.init)) initializers.unshift(_);
-		} else if (_ = accept(result)) if (kind === "field") initializers.unshift(_);
-		else descriptor[key] = _;
+		} else if (_ = accept(result)) {
+			if (kind === "field") initializers.unshift(_);
+			else descriptor[key] = _;
+		}
 	}
 	if (target) Object.defineProperty(target, contextIn.name, descriptor);
 	done = true;
@@ -10873,7 +11107,6 @@ var __runInitializers$4 = function(thisArg, initializers, value) {
 				case "font":
 					styles["--font-family"] = value;
 					styles["--font-family-flex"] = value;
-					break;
 			}
 			return b`<a2ui-root
       style=${o$2(styles)}
@@ -10906,7 +11139,8 @@ const u = (e, s, t) => {
 	const r = /* @__PURE__ */ new Map();
 	for (let l = s; l <= t; l++) r.set(e[l], l);
 	return r;
-}, c$1 = e$6(class extends i$5 {
+};
+const c$1 = e$6(class extends i$5 {
 	constructor(e) {
 		if (super(e), e.type !== t$3.CHILD) throw Error("repeat() can only be used in text expressions");
 	}
@@ -10982,8 +11216,10 @@ var __esDecorate$3 = function(ctor, descriptorIn, decorators, contextIn, initial
 			if (_ = accept(result.get)) descriptor.get = _;
 			if (_ = accept(result.set)) descriptor.set = _;
 			if (_ = accept(result.init)) initializers.unshift(_);
-		} else if (_ = accept(result)) if (kind === "field") initializers.unshift(_);
-		else descriptor[key] = _;
+		} else if (_ = accept(result)) {
+			if (kind === "field") initializers.unshift(_);
+			else descriptor[key] = _;
+		}
 	}
 	if (target) Object.defineProperty(target, contextIn.name, descriptor);
 	done = true;
@@ -11161,8 +11397,10 @@ var __esDecorate$2 = function(ctor, descriptorIn, decorators, contextIn, initial
 			if (_ = accept(result.get)) descriptor.get = _;
 			if (_ = accept(result.set)) descriptor.set = _;
 			if (_ = accept(result.init)) initializers.unshift(_);
-		} else if (_ = accept(result)) if (kind === "field") initializers.unshift(_);
-		else descriptor[key] = _;
+		} else if (_ = accept(result)) {
+			if (kind === "field") initializers.unshift(_);
+			else descriptor[key] = _;
+		}
 	}
 	if (target) Object.defineProperty(target, contextIn.name, descriptor);
 	done = true;
@@ -11439,7 +11677,8 @@ var i = class {
 * @license
 * Copyright 2017 Google LLC
 * SPDX-License-Identifier: BSD-3-Clause
-*/ const n = (t) => !n$6(t) && "function" == typeof t.then, h = 1073741823;
+*/ const n = (t) => !n$6(t) && "function" == typeof t.then;
+const h = 1073741823;
 var c = class extends f {
 	constructor() {
 		super(...arguments), this._$Cwt = h, this._$Cbt = [], this._$CK = new s(this), this._$CX = new i();
@@ -11493,13 +11732,17 @@ const markdown$1 = e$6(class MarkdownDirective extends i$5 {
 	* if present. Otherwise, it returns the value wrapped in a span.
 	*/
 	render(value, markdownRenderer, markdownOptions) {
-		if (markdownRenderer) return m(markdownRenderer(value, markdownOptions).then((value) => {
-			return o(value);
-		}), b`<span class="no-markdown-renderer">${value}</span>`);
-		return m((async () => {
+		if (markdownRenderer) {
+			const rendered = markdownRenderer(value, markdownOptions).then((value) => {
+				return o(value);
+			});
+			return m(rendered, b`<span class="no-markdown-renderer">${value}</span>`);
+		}
+		const dynamicRendererPromise = (async () => {
 			try {
 				const { renderMarkdown } = await import("@a2ui/markdown-it");
-				return o(await renderMarkdown(value, markdownOptions));
+				const rendered = await renderMarkdown(value, markdownOptions);
+				return o(rendered);
 			} catch {
 				if (!MarkdownDirective.defaultMarkdownWarningLogged) {
 					console.warn("[MarkdownDirective] Failed to load optional `@a2ui/markdown-it` renderer. Using fallback regex.");
@@ -11507,7 +11750,8 @@ const markdown$1 = e$6(class MarkdownDirective extends i$5 {
 				}
 				return b`<span class="no-markdown-renderer">${value}</span>`;
 			}
-		})(), b`<span class="no-markdown-renderer">${value}</span>`);
+		})();
+		return m(dynamicRendererPromise, b`<span class="no-markdown-renderer">${value}</span>`);
 	}
 });
 /**
@@ -11541,8 +11785,10 @@ var __esDecorate$1 = function(ctor, descriptorIn, decorators, contextIn, initial
 			if (_ = accept(result.get)) descriptor.get = _;
 			if (_ = accept(result.set)) descriptor.set = _;
 			if (_ = accept(result.init)) initializers.unshift(_);
-		} else if (_ = accept(result)) if (kind === "field") initializers.unshift(_);
-		else descriptor[key] = _;
+		} else if (_ = accept(result)) {
+			if (kind === "field") initializers.unshift(_);
+			else descriptor[key] = _;
+		}
 	}
 	if (target) Object.defineProperty(target, contextIn.name, descriptor);
 	done = true;
@@ -11701,10 +11947,7 @@ var __runInitializers$1 = function(thisArg, initializers, value) {
 				case "h5":
 					markdownText = `##### ${markdownText}`;
 					break;
-				case "caption":
-					markdownText = `*${markdownText}*`;
-					break;
-				default: break;
+				case "caption": markdownText = `*${markdownText}*`;
 			}
 			return b`${markdown$1(markdownText, this.markdownRenderer, { tagClassMap: appendToAll(this.theme.markdown, [
 				"ol",
@@ -11736,8 +11979,9 @@ var __runInitializers$1 = function(thisArg, initializers, value) {
 			return additionalStyles;
 		}
 		render() {
+			const classes = merge(this.theme.components.Text.all, this.usageHint ? this.theme.components.Text[this.usageHint] : {});
 			return b`<section
-      class=${e$2(merge(this.theme.components.Text.all, this.usageHint ? this.theme.components.Text[this.usageHint] : {}))}
+      class=${e$2(classes)}
       style=${this.theme.additionalStyles?.Text ? o$2(this.#getAdditionalStyles()) : A}
     >
       ${this.#renderText()}
@@ -11780,8 +12024,10 @@ var __esDecorate = function(ctor, descriptorIn, decorators, contextIn, initializ
 			if (_ = accept(result.get)) descriptor.get = _;
 			if (_ = accept(result.set)) descriptor.set = _;
 			if (_ = accept(result.init)) initializers.unshift(_);
-		} else if (_ = accept(result)) if (kind === "field") initializers.unshift(_);
-		else descriptor[key] = _;
+		} else if (_ = accept(result)) {
+			if (kind === "field") initializers.unshift(_);
+			else descriptor[key] = _;
+		}
 	}
 	if (target) Object.defineProperty(target, contextIn.name, descriptor);
 	done = true;
@@ -11894,8 +12140,7 @@ var __runInitializers = function(thisArg, initializers, value) {
 	return _classThis;
 })();
 /**
-* Canvas A2UI browser bootstrap that installs theme overrides and native bridge
-* helpers.
+* Canvas A2UI browser bootstrap for sandboxed board documents.
 */
 const modalStyles = i$10`
   dialog {
@@ -11977,8 +12222,14 @@ const cardShadow = isAndroid ? "0 2px 10px rgba(0,0,0,.18)" : "0 10px 30px rgba(
 const buttonShadow = isAndroid ? "0 2px 10px rgba(6, 182, 212, 0.14)" : "0 10px 25px rgba(6, 182, 212, 0.18)";
 const statusShadow = isAndroid ? "0 2px 10px rgba(0, 0, 0, 0.18)" : "0 10px 24px rgba(0, 0, 0, 0.25)";
 const statusBlur = isAndroid ? "10px" : "14px";
-const postNativeMessage = (handler, payload) => {
-	Reflect.apply(handler.postMessage, handler, [payload]);
+const createSecureActionId = () => {
+	const crypto = globalThis.crypto;
+	if (typeof crypto?.randomUUID === "function") return crypto.randomUUID();
+	if (typeof crypto?.getRandomValues === "function") {
+		const bytes = crypto.getRandomValues(/* @__PURE__ */ new Uint8Array(16));
+		return `a2ui_${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+	}
+	return null;
 };
 const openclawTheme = {
 	components: {
@@ -12272,6 +12523,8 @@ var OpenClawA2UIHost = class extends i$7 {
 		this.#statusListener = (evt) => this.#handleActionStatus(evt);
 		for (const eventName of ["openclaw:a2ui-action-status"]) globalThis.addEventListener(eventName, this.#statusListener);
 		this.#syncSurfaces();
+		const bootMessages = globalThis.openclawA2UIBoot?.messages;
+		if (Array.isArray(bootMessages)) this.applyMessages(bootMessages);
 	}
 	disconnectedCallback() {
 		super.disconnectedCallback();
@@ -12281,7 +12534,7 @@ var OpenClawA2UIHost = class extends i$7 {
 		}
 	}
 	#makeActionId() {
-		return globalThis.crypto?.randomUUID?.() ?? `a2ui_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+		return createSecureActionId();
 	}
 	#setToast(text, kind = "ok", timeoutMs = 1400) {
 		const toast = {
@@ -12360,6 +12613,10 @@ var OpenClawA2UIHost = class extends i$7 {
 			}
 		}
 		const actionId = this.#makeActionId();
+		if (!actionId) {
+			this.#setToast("Secure action identifiers unavailable", "error", 4500);
+			return;
+		}
 		this.pendingAction = {
 			id: actionId,
 			name,
@@ -12376,31 +12633,30 @@ var OpenClawA2UIHost = class extends i$7 {
 			...Object.keys(context).length ? { context } : {}
 		};
 		globalThis["__openclawLastA2UIAction"] = userAction;
-		const handler = globalThis.webkit?.messageHandlers?.openclawCanvasA2UIAction ?? globalThis.openclawCanvasA2UIAction;
-		if (handler?.postMessage) try {
-			if (handler === globalThis.openclawCanvasA2UIAction) postNativeMessage(handler, JSON.stringify({ userAction }));
-			else postNativeMessage(handler, { userAction });
-		} catch (e) {
-			const msg = String(e?.message ?? e);
-			this.pendingAction = {
+		const boardApi = globalThis.openclaw;
+		if (boardApi?.state?.emit) {
+			const request = globalThis.openclawA2UIBoot?.actionTier === "prompt" && boardApi.prompt?.send ? boardApi.prompt.send(Object.keys(context).length ? `A2UI action ${name}: ${JSON.stringify(context)}` : `A2UI action ${name}`) : boardApi.state.emit({
+				eventType: "a2ui.action",
+				action: userAction
+			});
+			Promise.resolve(request).then(() => this.#handleActionStatus({ detail: {
 				id: actionId,
-				name,
-				phase: "error",
-				startedAt: Date.now(),
-				error: msg
-			};
-			this.#setToast(`Failed: ${msg}`, "error", 4500);
-		}
-		else {
-			this.pendingAction = {
+				ok: true
+			} }), (error) => this.#handleActionStatus({ detail: {
 				id: actionId,
-				name,
-				phase: "error",
-				startedAt: Date.now(),
-				error: "missing native bridge"
-			};
-			this.#setToast("Failed: missing native bridge", "error", 4500);
+				ok: false,
+				error: String(error?.message ?? error)
+			} }));
+			return;
 		}
+		this.pendingAction = {
+			id: actionId,
+			name,
+			phase: "error",
+			startedAt: Date.now(),
+			error: "missing board action bridge"
+		};
+		this.#setToast("Failed: missing board action bridge", "error", 4500);
 	}
 	applyMessages(messages) {
 		if (!Array.isArray(messages)) throw new Error("A2UI: expected messages array");

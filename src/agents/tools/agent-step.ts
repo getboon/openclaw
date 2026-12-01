@@ -4,16 +4,22 @@
  * Sends annotated inter-session messages through in-process or Gateway execution and reads the assistant reply.
  */
 import crypto from "node:crypto";
-import { callGateway } from "../../gateway/call.js";
+import { getRuntimeConfig } from "../../config/config.js";
+import { resolveSessionStorePathCore } from "../../config/sessions/paths.js";
 import { annotateInterSessionPromptText } from "../../sessions/input-provenance.js";
+import { recordSessionParticipantBestEffort } from "../../sessions/session-participant-recording.js";
 import { INTERNAL_MESSAGE_CHANNEL } from "../../utils/message-channel.js";
 import { retireSessionMcpRuntimeForSessionKey } from "../agent-bundle-mcp-tools.js";
 import { resolveNestedAgentLaneForSession } from "../lanes.js";
 import { waitForAgentRunAndReadUpdatedAssistantReply } from "../run-wait.js";
-import { callAgentWithUsageAttribution } from "../usage-attribution-dispatch.js";
+import {
+  callAgentToolGatewayRequest,
+  hasInProcessGatewayToolContext,
+  type AgentToolGatewayRequestCaller,
+} from "./in-process-gateway.js";
 import type { UsageAttribution } from "../usage-attribution.js";
 
-type GatewayCaller = typeof callGateway;
+type GatewayCaller = AgentToolGatewayRequestCaller;
 type AgentCommandRunner = typeof import("../../commands/agent.js").agentCommandFromIngress;
 
 const defaultAgentStepDeps = {
@@ -21,16 +27,25 @@ const defaultAgentStepDeps = {
     const { agentCommandFromIngress } = await import("../../commands/agent.js");
     return await agentCommandFromIngress(...args);
   }) as AgentCommandRunner,
-  callGateway,
 };
 
 let agentStepDeps: {
   agentCommandFromIngress: AgentCommandRunner;
-  callGateway: GatewayCaller;
 } = defaultAgentStepDeps;
 
 function extractAgentCommandReply(result: unknown): string | undefined {
-  const payloads = (result as { payloads?: unknown } | undefined)?.payloads;
+  const candidate = result as { meta?: { error?: unknown }; payloads?: unknown } | null | undefined;
+  const error =
+    candidate?.meta?.error &&
+    typeof candidate.meta.error === "object" &&
+    !Array.isArray(candidate.meta.error)
+      ? (candidate.meta.error as { kind?: unknown; terminalPresentation?: unknown })
+      : undefined;
+  // Plain incomplete-turn output is a control failure; trusted terminal tool presentations remain deliverable.
+  if (error?.kind === "incomplete_turn" && error.terminalPresentation !== true) {
+    return undefined;
+  }
+  const payloads = candidate?.payloads;
   if (!Array.isArray(payloads)) {
     return undefined;
   }
@@ -48,6 +63,7 @@ function extractAgentCommandReply(result: unknown): string | undefined {
 
 /** Sends one annotated message to a target session and returns the resulting assistant text. */
 export async function runAgentStep(params: {
+  agentId?: string;
   sessionKey: string;
   message: string;
   extraSystemPrompt: string;
@@ -55,12 +71,15 @@ export async function runAgentStep(params: {
   channel?: string;
   lane?: string;
   transcriptMessage?: string;
+  sourceAgentId?: string;
   sourceSessionKey?: string;
   sourceChannel?: string;
   sourceTool?: string;
   /** Billing-only user of the turn that started this step (never sender identity). */
   usageAttribution?: UsageAttribution;
+  callGateway?: GatewayCaller;
 }): Promise<string | undefined> {
+  const promptedAt = Date.now();
   const stepIdem = crypto.randomUUID();
   const inputProvenance = {
     kind: "inter_session" as const,
@@ -72,10 +91,13 @@ export async function runAgentStep(params: {
   const message = annotateInterSessionPromptText(params.message, inputProvenance);
   const lane = params.lane ?? resolveNestedAgentLaneForSession(params.sessionKey);
   const channel = params.channel ?? INTERNAL_MESSAGE_CHANNEL;
+  const gatewayCall = params.callGateway ?? callAgentToolGatewayRequest;
   if (params.transcriptMessage !== undefined) {
-    // Transcript-message mode must use the in-process command path to preserve transcript text.
+    // Intentional direct in-process exception: the public agent schema rejects transcriptMessage.
+    // Keep announce bookkeeping off the wire without expanding the model-authored RPC surface.
     const result = await agentStepDeps.agentCommandFromIngress({
       message,
+      ...(params.agentId ? { agentId: params.agentId } : {}),
       transcriptMessage: params.transcriptMessage,
       sessionKey: params.sessionKey,
       deliver: false,
@@ -94,24 +116,39 @@ export async function runAgentStep(params: {
     });
     return extractAgentCommandReply(result);
   }
-  const response = await callAgentWithUsageAttribution({
-    callGateway: agentStepDeps.callGateway,
-    request: {
-      params: {
-        message,
-        sessionKey: params.sessionKey,
-        idempotencyKey: stepIdem,
-        deliver: false,
-        sourceReplyDeliveryMode: "message_tool_only",
-        channel,
-        lane,
-        extraSystemPrompt: params.extraSystemPrompt,
-        inputProvenance,
-      },
-      timeoutMs: 10_000,
+  const response = await gatewayCall({
+    method: "agent",
+    params: {
+      message,
+      ...(params.agentId ? { agentId: params.agentId } : {}),
+      sessionKey: params.sessionKey,
+      idempotencyKey: stepIdem,
+      deliver: false,
+      sourceReplyDeliveryMode: "message_tool_only",
+      channel,
+      lane,
+      extraSystemPrompt: params.extraSystemPrompt,
+      inputProvenance,
+      // Trust usageAttribution only for in-process dispatch; an older gateway's
+      // closed `agent` schema over the socket rejects unknown params.
+      ...(params.usageAttribution && hasInProcessGatewayToolContext()
+        ? { usageAttribution: params.usageAttribution }
+        : {}),
     },
-    usageAttribution: params.usageAttribution,
+    timeoutMs: 10_000,
   });
+
+  if (params.sourceAgentId && params.agentId) {
+    recordSessionParticipantBestEffort({
+      identity: { type: "agent", id: params.sourceAgentId },
+      agentId: params.agentId,
+      sessionKey: params.sessionKey,
+      storePath: resolveSessionStorePathCore(getRuntimeConfig().session?.store, {
+        agentId: params.agentId,
+      }),
+      promptedAt,
+    });
+  }
 
   const stepRunId = typeof response?.runId === "string" && response.runId ? response.runId : "";
   const resolvedRunId = stepRunId || stepIdem;
@@ -119,7 +156,9 @@ export async function runAgentStep(params: {
   const result = await waitForAgentRunAndReadUpdatedAssistantReply({
     runId: resolvedRunId,
     sessionKey: params.sessionKey,
+    agentId: params.agentId,
     timeoutMs: Math.min(params.timeoutMs, 60_000),
+    callGateway: gatewayCall,
   });
   if (result.status === "ok" || result.status === "error") {
     await retireSessionMcpRuntimeForSessionKey({
@@ -134,11 +173,10 @@ export async function runAgentStep(params: {
 }
 
 /** Test-only dependency overrides for gateway and in-process command execution. */
-export const testing = {
+const testing = {
   setDepsForTest(
     overrides?: Partial<{
       agentCommandFromIngress: AgentCommandRunner;
-      callGateway: GatewayCaller;
     }>,
   ) {
     agentStepDeps = overrides
@@ -149,4 +187,9 @@ export const testing = {
       : defaultAgentStepDeps;
   },
 };
-export { testing as __testing };
+
+if (process.env.VITEST || process.env.NODE_ENV === "test") {
+  (globalThis as Record<PropertyKey, unknown>)[Symbol.for("openclaw.agentStepTestApi")] = {
+    testing,
+  };
+}
