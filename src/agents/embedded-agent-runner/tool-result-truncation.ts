@@ -451,7 +451,6 @@ export function truncateToolResultText(
   if (lastNewline > keptText.length * 0.8) {
     keptText = sliceUtf16Safe(keptText, 0, lastNewline);
   }
-  const keptText = sliceUtf16Safe(text, 0, cutPoint);
   return appendBoundedTruncationSuffix({
     keptText,
     originalTextLength: text.length,
@@ -732,20 +731,6 @@ export function truncateOversizedToolResultsInMessages(
         !projectionState.frozen.has(projectionKey),
     };
   });
-  const sourceBranch = messages.map((message, index) => ({
-    id: `message-${index}`,
-    type: "message",
-    message,
-  }));
-  const projection = projectionState
-    ? projectToolResultBranch({
-        branch: sourceBranch,
-        projectionState,
-        recordSources: true,
-      })
-    : undefined;
-  const branch = projection?.branch ?? sourceBranch;
-  const projectionKeys = projection?.keys ?? [];
   const plan = buildToolResultReplacementPlan({
     branch,
     maxChars,

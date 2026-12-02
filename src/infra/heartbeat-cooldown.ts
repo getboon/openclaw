@@ -17,14 +17,14 @@ import type { HeartbeatWakeIntent, HeartbeatWakeSource } from "./heartbeat-wake.
 // Default minimum spacing between heartbeat runs for the same agent, regardless
 // of configured `every`. Even when `nextDueMs` is enforced, two wakes arriving
 // within milliseconds can race the schedule update; this floor prevents that.
-const DEFAULT_MIN_WAKE_SPACING_MS = 30_000;
+export const DEFAULT_MIN_WAKE_SPACING_MS = 30_000;
 
 // Flood guard: if more than this many wakes for the same agent fall within the
 // flood window, the dispatcher logs a warning and forces the wake to defer to
 // the next scheduled tick. Tuned so a normal heartbeat that legitimately uses
 // `manual` retry doesn't trip it but a feedback loop does.
-const DEFAULT_FLOOD_WINDOW_MS = 60_000;
-const DEFAULT_FLOOD_THRESHOLD = 5;
+export const DEFAULT_FLOOD_WINDOW_MS = 60_000;
+export const DEFAULT_FLOOD_THRESHOLD = 5;
 
 export type DeferDecision =
   | { defer: false }
@@ -58,6 +58,8 @@ type ShouldDeferInput = {
   floodThreshold?: number;
   /** Work already retained by the wake queue after a prior guard deferral. */
   retainedWork?: boolean;
+  /** A command completion queued in a chat session, not the heartbeat session. */
+  chatCommandCompletion?: boolean;
 };
 
 /**
@@ -72,6 +74,8 @@ type ShouldDeferInput = {
  * | scheduled     | Defer if now < nextDueMs   | Defer if now < nextDueMs                |
  * | task          | Run                        | Defer only within floor or on flood      |
  * | event         | Run (bootstrap responsive) | Defer if now < nextDueMs OR within floor |
+ *
+ * A chat command completion event skips only the `now < nextDueMs` check.
  *
  * Immediate is for documented wake-now delivery paths such as `openclaw system
  * event --mode now`, task completion follow-ups, cron `--wake now`, and
@@ -136,7 +140,7 @@ export function shouldDeferWake(input: ShouldDeferInput): DeferDecision {
     return { defer: false };
   }
 
-  if (!input.retainedWork && input.now < input.nextDueMs) {
+  if (!input.retainedWork && !input.chatCommandCompletion && input.now < input.nextDueMs) {
     const spacingRetryAtMs = resolveMinSpacingRetryAtMs(input);
     return {
       defer: true,

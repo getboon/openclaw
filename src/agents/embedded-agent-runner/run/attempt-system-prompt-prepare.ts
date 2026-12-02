@@ -149,7 +149,10 @@ export async function prepareEmbeddedAttemptSystemPrompt(params: {
   const promptSurface = resolveAgentPromptSurfaceForSessionKey(attempt.sessionKey);
   const toolPolicyRestricted = toolPolicyRestrictsTools({ allow: attempt.toolsAllow });
   const effectivePromptMode = toolPolicyRestricted ? ("minimal" as const) : promptMode;
-  const effectiveSkillsPrompt = toolPolicyRestricted ? undefined : params.skillsPrompt;
+  // An explicit skill name still needs its own catalog entry injected even in
+  // a restricted-tools run, since that skill is the only thing in scope.
+  const effectiveSkillsPrompt =
+    toolPolicyRestricted && !attempt.explicitSkillName ? undefined : params.skillsPrompt;
   const openClawReferences = await resolveOpenClawReferencePaths({
     workspaceDir: params.effectiveWorkspace,
     argv1: process.argv[1],

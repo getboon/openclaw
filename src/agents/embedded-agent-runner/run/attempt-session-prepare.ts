@@ -23,10 +23,11 @@ import { raceWithAbortSignal } from "../../agent-tools.abort.js";
 import { sanitizeCompactionReplayMessages } from "../../compaction-replay.js";
 import { resolveUserTimezone } from "../../date-time.js";
 import { bootstrapHarnessContextEngine } from "../../harness/context-engine-lifecycle.js";
-import { relocateCurrentRuntimeContextCarrierToTail } from "../../internal-runtime-context.js";
+import { relocateCurrentRuntimeContextCarrierAfterActiveUser } from "../../internal-runtime-context.js";
 import type { AgentMessage } from "../../runtime/index.js";
 import { guardSessionManager } from "../../session-tool-result-guard-wrapper.js";
 import { agentSessionSetPromptPreparation } from "../../sessions/agent-session-prompting.js";
+import { isSubagentAnnounceInputProvenance } from "../../../sessions/input-provenance.js";
 import {
   type AgentSession,
   type CreateAgentSessionOptions,
@@ -55,6 +56,8 @@ import { createUserTranscriptContextRegistry } from "./attempt-user-transcript-c
 import { installCodeModeOutcomeHook } from "./code-mode-outcome.js";
 import { buildCodeModeRecoveryCandidate } from "./code-mode-reconciliation.js";
 import { installMessageToolOnlyTerminalHook } from "./message-tool-terminal.js";
+import { applyModelRequestHeaders } from "./model-request-headers.js";
+import { installNotExecutedToolLoopHook } from "./not-executed-tool-loop.js";
 import { reconcilePrePersistedCurrentUserTurn } from "./pre-persisted-user-turn.js";
 import { resolveSessionBoundaryPromptCacheKey } from "./session-boundary-prompt-cache-key.js";
 import { notifyToolActivity } from "./tool-activity-heartbeat.js";
@@ -157,7 +160,7 @@ export async function prepareEmbeddedAttemptAgentSession(input: {
     agentDir: input.agentDir,
     authStorage: attempt.authStorage,
     modelRegistry: attempt.modelRegistry,
-    model: attempt.model,
+    model: applyModelRequestHeaders(attempt.model, attempt.modelRequestHeaders),
     thinkingLevel: input.agentCoreThinkingLevel,
     tools: sessionToolAllowlist,
     customTools: allCustomTools,
@@ -298,6 +301,12 @@ export async function prepareEmbeddedAttemptAgentSession(input: {
   const markSourceReplyDelivered = () => {
     didDeliverSourceReplyViaMessageTool = true;
   };
+  if (input.clientToolPreparation.catalogToolHookContext) {
+    installNotExecutedToolLoopHook({
+      agent: activeSession.agent,
+      ctx: input.clientToolPreparation.catalogToolHookContext,
+    });
+  }
   installMessageToolOnlyTerminalHook({
     agent: activeSession.agent,
     sourceReplyDeliveryMode: attempt.sourceReplyDeliveryMode,
@@ -482,7 +491,7 @@ export async function prepareEmbeddedAttemptSessionBoundary(input: {
         // moving one would change the prefix bound to later thinking signatures.
         input.appendOnlyRuntimeContext
           ? normalized
-          : relocateCurrentRuntimeContextCarrierToTail(normalized),
+          : relocateCurrentRuntimeContextCarrierAfterActiveUser(normalized),
       );
       return input.appendOnlyRuntimeContext
         ? converted.map((message) =>
@@ -589,6 +598,13 @@ export async function prepareEmbeddedAttemptSessionManager(input: {
       suppressTranscriptOnlyAssistantPersistence:
         attempt.suppressTranscriptOnlyAssistantPersistence,
       suppressAssistantErrorPersistence: attempt.suppressAssistantErrorPersistence,
+      // Subagent-announce delivery runs relay a completion; a NO_REPLY final on
+      // such a run is a failed/empty announce, not a customer turn. Suppress it
+      // so retried/failed announces cannot persist silent turns the model later
+      // mimics. Normal customer turns never carry this provenance.
+      suppressSilentAssistantFinalPersistence: isSubagentAnnounceInputProvenance(
+        attempt.inputProvenance,
+      ),
       skipBeforeMessageWriteHooks: attempt.operation === "settled-tool-finalization",
       prepareAssistantTranscriptMessage: attempt.prepareAssistantTranscriptMessage,
       onUserMessagePreparingForPersistence: (_message, recorder) => {

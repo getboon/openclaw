@@ -1,17 +1,16 @@
 // Coverage for waiting on completion-required async tool tasks.
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   completeTaskRunByRunId,
   createRunningTaskRun,
 } from "../../../tasks/detached-task-runtime.js";
-import type { TaskRecord } from "../../../tasks/runtime-internal.js";
-import { resetTaskRegistryForTests } from "../../../tasks/task-runtime.test-helpers.js";
+import { resetTaskRegistryForTests, type TaskRecord } from "../../../tasks/runtime-internal.js";
 import {
   requiresCompletionRequiredAsyncTaskWait,
   shouldWaitForCompletionRequiredAsyncTasks,
   waitForCompletionRequiredAsyncTasks,
   type AsyncStartedToolMeta,
-} from "./attempt-async-tasks.js";
+} from "./attempt.async-tasks.js";
 
 function requireCreatedTask(task: TaskRecord | null): TaskRecord {
   // Task registry creation returns null for invalid task shapes; tests require
@@ -23,13 +22,10 @@ function requireCreatedTask(task: TaskRecord | null): TaskRecord {
 }
 
 describe("waitForCompletionRequiredAsyncTasks", () => {
-  beforeAll(() => resetTaskRegistryForTests());
-  // Aborted and timed-out waits leave tasks running; release them before the next suite.
-  afterEach(() => resetTaskRegistryForTests());
-
   it("waits for async task ids discovered during the attempt", async () => {
     // Tool metadata is the primary source for async task ids produced during
     // the current attempt.
+    resetTaskRegistryForTests();
     const task = requireCreatedTask(
       createRunningTaskRun({
         runtime: "cli",
@@ -77,6 +73,7 @@ describe("waitForCompletionRequiredAsyncTasks", () => {
   });
 
   it("requires a wait when the cron run has an active tracked media task", () => {
+    resetTaskRegistryForTests();
     const sessionKey = "agent:main:cron:daily-media:run:run-123";
     createRunningTaskRun({
       runtime: "cli",
@@ -102,6 +99,7 @@ describe("waitForCompletionRequiredAsyncTasks", () => {
   });
 
   it("skips media task waiting after sessions_yield pauses the attempt", () => {
+    resetTaskRegistryForTests();
     const sessionKey = "agent:main:cron:daily-media:run:run-123";
     createRunningTaskRun({
       runtime: "cli",
@@ -143,6 +141,7 @@ describe("waitForCompletionRequiredAsyncTasks", () => {
   it("waits for active cron media tasks from the task registry", async () => {
     // Cron media tools may start tasks before metadata is flushed, so the
     // registry is also consulted by session key.
+    resetTaskRegistryForTests();
     const sessionKey = "agent:main:cron:daily-media:run:run-123";
     createRunningTaskRun({
       runtime: "cli",
@@ -182,6 +181,7 @@ describe("waitForCompletionRequiredAsyncTasks", () => {
   });
 
   it("waits for active cron video tasks from the task registry", async () => {
+    resetTaskRegistryForTests();
     const sessionKey = "agent:main:cron:daily-media:run:run-123";
     createRunningTaskRun({
       runtime: "cli",
@@ -221,6 +221,7 @@ describe("waitForCompletionRequiredAsyncTasks", () => {
   });
 
   it("waits for async task ids discovered after an earlier async completion", async () => {
+    resetTaskRegistryForTests();
     const sessionKey = "agent:main:cron:daily-media:run:run-123";
     const imageTask = requireCreatedTask(
       createRunningTaskRun({
@@ -310,6 +311,7 @@ describe("waitForCompletionRequiredAsyncTasks", () => {
   });
 
   it("reports tasks that do not finish before the deadline", async () => {
+    resetTaskRegistryForTests();
     createRunningTaskRun({
       runtime: "cli",
       taskKind: "music_generation",
@@ -349,6 +351,7 @@ describe("waitForCompletionRequiredAsyncTasks", () => {
   });
 
   it("stops waiting when the run abort signal fires", async () => {
+    resetTaskRegistryForTests();
     const sessionKey = "agent:main:cron:daily-media:run:run-123";
     createRunningTaskRun({
       runtime: "cli",

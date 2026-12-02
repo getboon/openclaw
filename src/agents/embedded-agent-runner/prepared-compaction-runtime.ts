@@ -226,6 +226,10 @@ export async function buildPreparedCompactionRuntime(prepared: DirectCompactionP
             sessionId: params.sessionId,
             chatType: params.chatType,
             agentId: sessionAgentId,
+            // Compaction rebuilds the successor system prompt. Without the sender
+            // the rebuild would reload the shared workspace-root USER.md/MEMORY.md
+            // and undo the per-sender partition for the rest of the session.
+            senderId: params.senderId ?? undefined,
             warn: makeBootstrapWarn({
               sessionLabel,
               warn: (message) => log.warn(message),

@@ -7,7 +7,7 @@ import {
 } from "../../runtime-deps.js";
 import type { AgentMessage } from "../../types.js";
 import { convertToLlm } from "../messages.js";
-import { projectSessionEntryMessage } from "../session/session.js";
+import { projectSessionEntryMessage, type Session } from "../session/session.js";
 import {
   type BranchSummaryResult,
   type SessionTreeEntry,
@@ -103,6 +103,28 @@ export function collectEntriesForBranchSummaryFromBranches<TEntry extends Branch
       ? 0
       : oldBranch.findIndex((entry) => entry.id === commonAncestorId) + 1;
   return { entries: oldBranch.slice(firstSummarizedIndex), commonAncestorId };
+}
+
+/** Result of collecting concrete session entries to summarize before moving between leaves. */
+export interface CollectEntriesResult {
+  /** Entries to summarize in chronological order. */
+  entries: SessionTreeEntry[];
+  /** Deepest common ancestor between the previous leaf and target entry. */
+  commonAncestorId: string | null;
+}
+
+/** Collect concrete session entries to summarize before moving from one leaf to another. */
+export async function collectEntriesForBranchSummary(
+  session: Session,
+  oldLeafId: string | null,
+  targetId: string,
+): Promise<CollectEntriesResult> {
+  if (!oldLeafId) {
+    return { entries: [], commonAncestorId: null };
+  }
+  const oldBranch = await session.getBranch(oldLeafId);
+  const targetPath = await session.getBranch(targetId);
+  return collectEntriesForBranchSummaryFromBranches(oldBranch, targetPath);
 }
 
 /** Prepare branch entries for summarization within an optional token budget. */

@@ -15,6 +15,7 @@ import {
 } from "./model-selection-shared.js";
 
 export {
+  buildConfiguredAllowlistKeys,
   buildModelAliasIndex,
   getModelRefStatus,
   normalizeModelSelection,

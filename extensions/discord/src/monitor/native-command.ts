@@ -5,7 +5,7 @@ import { resolveNativeCommandSessionTargets } from "openclaw/plugin-sdk/command-
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
 import { buildPairingReply } from "openclaw/plugin-sdk/conversation-runtime";
 import { isDangerousNameMatchingEnabled } from "openclaw/plugin-sdk/dangerous-name-runtime";
-import { getAgentScopedMediaLocalRoots } from "openclaw/plugin-sdk/media-runtime";
+import { resolveAgentScopedOutboundMediaAccess } from "openclaw/plugin-sdk/media-runtime";
 import {
   buildCommandTextFromArgs,
   findCommandByNativeName,
@@ -586,6 +586,16 @@ async function dispatchDiscordCommandInteraction(params: {
       agentId: pluginCommandAgentId,
       sessionKey: effectiveRoute.sessionKey,
     });
+    // Roots alone are not enough: a relative attachment path a plugin command
+    // returns must resolve against the agent workspace before the allowed-
+    // directory check runs, or it falls through to the gateway cwd and is
+    // rejected even though the workspace is an allowed root.
+    const pluginMediaAccess = resolveAgentScopedOutboundMediaAccess({
+      cfg,
+      agentId: pluginCommandAgentId,
+      sessionKey: effectiveRoute.sessionKey,
+      accountId,
+    });
     const pluginReply = await params.pluginCommandDispatch.execute({
       senderId: sender.id,
       channel: "discord",
@@ -618,6 +628,7 @@ async function dispatchDiscordCommandInteraction(params: {
     await deliverDiscordInteractionReply({
       interaction,
       payload: pluginReply,
+      mediaAccess: pluginMediaAccess,
       textLimit: resolveTextChunkLimit(cfg, "discord", accountId, {
         fallbackLimit: 2000,
       }),
@@ -668,7 +679,16 @@ async function dispatchDiscordCommandInteraction(params: {
     targetSessionKey: effectiveRoute.sessionKey,
     boundSessionKey,
   });
-  const mediaLocalRoots = getAgentScopedMediaLocalRoots(cfg, effectiveRoute.agentId);
+  // Roots alone are not enough: a relative attachment path (e.g. from the
+  // message tool) must resolve against the agent workspace before the
+  // allowed-directory check runs, or it falls through to the gateway cwd and
+  // is rejected even though the workspace is an allowed root.
+  const mediaAccess = resolveAgentScopedOutboundMediaAccess({
+    cfg,
+    agentId: effectiveRoute.agentId,
+    sessionKey,
+    accountId: effectiveRoute.accountId,
+  });
   const ctxPayload = buildDiscordNativeCommandContext({
     prompt,
     commandArgs: commandArgs ?? {},
@@ -715,7 +735,7 @@ async function dispatchDiscordCommandInteraction(params: {
     defaultGroupActivation: () =>
       !isGuild ? "always" : channelConfig?.requireMention === false ? "always" : "mention",
     interaction,
-    mediaLocalRoots,
+    mediaAccess,
     preferFollowUp,
     responseEphemeral,
     effectiveRoute,
@@ -733,7 +753,7 @@ async function dispatchDiscordCommandInteraction(params: {
     ctxPayload,
     effectiveRoute,
     channelConfig,
-    mediaLocalRoots,
+    mediaAccess,
     preferFollowUp,
     responseEphemeral,
     suppressReplies,

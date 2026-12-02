@@ -42,7 +42,10 @@ import {
   recordAnnounceDeliveryResult,
   safeSetSubagentTaskDeliveryStatus,
 } from "./subagent-registry-lifecycle-delivery.js";
-import type { SubagentRunRecord } from "./subagent-registry.types.js";
+import type {
+  SubagentAnnounceGiveUpReason,
+  SubagentRunRecord,
+} from "./subagent-registry.types.js";
 import { deleteSubagentSessionForCleanup } from "./subagent-session-cleanup.js";
 import { loadSubagentSessionEntry } from "./subagent-session-reconciliation.js";
 
@@ -60,7 +63,7 @@ export const finalizeResumedAnnounceGiveUp = async (
   giveUpParams: {
     runId: string;
     entry: SubagentRunRecord;
-    reason: "expiry" | "permanent_failure";
+    reason: SubagentAnnounceGiveUpReason;
     cleanup?: "delete" | "keep";
     cleanupGeneration?: number;
     retryCount?: number;

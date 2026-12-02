@@ -4,6 +4,8 @@ import {
   buildHeartbeatOutcomeContext,
   claimHeartbeatOutcomeForRun,
 } from "../../../infra/heartbeat-outcome-store.js";
+import { isSubagentSessionKey } from "../../../routing/session-key.js";
+import { isSubagentRunKilled } from "../../subagents/registry/subagent-registry-read.js";
 import { releasePendingAgentSteeringItems } from "../../subagents/registry/subagent-registry.js";
 import { prepareGooglePromptCacheStreamFn } from "../google-prompt-cache.js";
 import { log } from "../logger.js";
@@ -140,6 +142,7 @@ export async function runEmbeddedAttemptPromptPhase(input: {
     >;
     stopAcceptingSteerMessages: () => void;
     takePendingMidTurnPrecheckRequest: () => MidTurnPrecheckRequest | null | undefined;
+    abortActiveRunExternally: (reason?: "user_abort" | "restart" | "superseded") => void;
   };
 }): Promise<{ promptStartedAt: number }> {
   const { activeSession, attempt, sessionManager } = input;
@@ -339,6 +342,16 @@ export async function runEmbeddedAttemptPromptPhase(input: {
       toolResultMaxChars: promptContext.promptToolResultMaxChars,
     });
     publishDispatchState(state);
+
+    // A kill request that lands before this run became active, or during the
+    // awaits above, only marks the registry record — there is no abortSignal
+    // listener for it to trip. Catch up on it here, before the prompt actually
+    // reaches the model.
+    if (isSubagentSessionKey(attempt.sessionKey) && isSubagentRunKilled(attempt.runId)) {
+      input.lifecycle.abortActiveRunExternally("user_abort");
+      state = { ...state, skipPromptSubmission: true };
+      publishDispatchState(state);
+    }
 
     if (!state.skipPromptSubmission) {
       await submitEmbeddedAttemptPrompt({

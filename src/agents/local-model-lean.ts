@@ -23,6 +23,9 @@ const LOCAL_MODEL_LEAN_DENY_TOOL_NAMES = new Set([
   "tts",
   "video_generate",
 ]);
+// Exec stays directly cataloged; routing it through tool search would add a
+// discovery round-trip to the most latency-sensitive local-model lean tool.
+const LOCAL_MODEL_LEAN_DIRECT_TOOL_NAMES = new Set(["exec"]);
 const LOCAL_MODEL_LEAN_TOOL_SEARCH_DEFAULTS = {
   enabled: true,
   mode: "tools",
@@ -111,6 +114,11 @@ export function filterLocalModelLeanTools(params: {
       !LOCAL_MODEL_LEAN_DENY_TOOL_NAMES.has(normalizedName)
     );
   });
+}
+
+/** Returns false for tools that must stay directly cataloged, skipping tool search. */
+export function shouldCatalogToolForLocalModelLean(tool: AnyAgentTool): boolean {
+  return !LOCAL_MODEL_LEAN_DIRECT_TOOL_NAMES.has(normalizeToolPolicyName(tool.name));
 }
 
 export function applyLocalModelLeanToolSearchDefaults(params: {

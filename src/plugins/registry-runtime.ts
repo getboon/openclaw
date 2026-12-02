@@ -591,6 +591,8 @@ export function createPluginRuntimeResolver(state: PluginRegistryState) {
               return await subagent.run(params);
             });
           },
+          registerCompletionOwner: (owner) =>
+            withPluginRuntimePluginIdScope(pluginId, () => subagent.registerCompletionOwner(owner)),
           waitForRun: (params) =>
             withPluginRuntimePluginIdScope(pluginId, () => subagent.waitForRun(params)),
           getSessionMessages: (params) =>

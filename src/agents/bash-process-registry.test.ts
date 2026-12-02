@@ -458,6 +458,23 @@ describe("bash process registry", () => {
       vi.useRealTimers();
     }
   });
+
+  it("removes a recorded exit event once, even if acknowledged twice", () => {
+    const session = createRegistrySession({
+      id: "ack-twice",
+      maxOutputChars: 10_000,
+      pendingMaxOutputChars: 30_000,
+      backgrounded: true,
+    });
+    addSession(session);
+    const remove = vi.fn();
+    recordNotifyOnExitRemoval(session, remove);
+    expect(remove).not.toHaveBeenCalled();
+
+    acknowledgeNotifyOnExit(session);
+    acknowledgeNotifyOnExit(session);
+    expect(remove).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("cursorKeyMode", () => {

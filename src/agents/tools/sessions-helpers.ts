@@ -14,7 +14,6 @@ import type { FastModeSource } from "../../shared/fast-mode.js";
  */
 import {
   createAgentToAgentPolicy,
-  createSessionVisibilityGuard,
   createSessionVisibilityRowChecker,
   isSessionToolsVisibilityClampedToTree,
   resolveEffectiveSessionToolsVisibility,

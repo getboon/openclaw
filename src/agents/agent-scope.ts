@@ -571,6 +571,17 @@ export function resolveRunModelFallbacksOverride(params: {
   return agentId ? resolveAgentModelFallbacksOverride(params.cfg, agentId) : undefined;
 }
 
+/** Returns whether the resolved run has any configured model fallback candidates. */
+export function hasConfiguredModelFallbacks(params: {
+  cfg: OpenClawConfig | undefined;
+  agentId?: string | null;
+  sessionKey?: string | null;
+}): boolean {
+  const fallbacksOverride = resolveRunModelFallbacksOverride(params);
+  const defaultFallbacks = resolveAgentModelFallbackValues(params.cfg?.agents?.defaults?.model);
+  return (fallbacksOverride ?? defaultFallbacks).length > 0;
+}
+
 export type ModelFallbackAvailability =
   // `source` records whether an explicit fallbacks override owns the ladder or the
   // models were inherited from defaults; the run-override projection depends on it.

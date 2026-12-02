@@ -231,6 +231,10 @@ export function classifyHeartbeatAgentOutcome(params: {
     !shouldSuppressSourceReply &&
     (!heartbeatToolResponse || agentRunFailed) &&
     replyPayload !== undefined &&
+    // A reply mirrored into its own chat session via the message tool was
+    // already flushed there by the caller's staged source-reply delivery;
+    // it must not also be treated as fresh content for the main channel.
+    !(replyPayload && getReplyPayloadMetadata(replyPayload)?.sourceReplyTranscriptMirror) &&
     hasOutboundReplyContent({
       ...replyPayload,
       text: undefined,
@@ -617,7 +621,7 @@ export async function finalizeHeartbeatOutcome(params: {
 // pre-normalization (no responsePrefix), so a byte compare would leave
 // prefixed agents permanently stuck. Ownership is gated on createdAt instead,
 // so an older final this run did not produce is preserved, not erased.
-async function clearSatisfiedPendingFinalDelivery(
+export async function clearSatisfiedPendingFinalDelivery(
   wake: ReadyHeartbeatWake,
   prepared: PreparedHeartbeatRun,
   expectedText?: string,

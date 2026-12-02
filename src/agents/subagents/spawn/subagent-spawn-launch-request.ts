@@ -1,6 +1,7 @@
 import { stringifyRouteThreadId } from "../../../plugin-sdk/channel-route.js";
 import type { BootstrapContextMode } from "../../bootstrap-files.js";
 import { normalizeSpawnedRunMetadata } from "../../spawned-context.js";
+import type { UsageAttribution } from "../../usage-attribution.js";
 import { buildSubagentInitialUserMessage } from "./subagent-initial-user-message.js";
 import type { SubagentLaunchAuthorization } from "./subagent-launch-authorization.js";
 import { resolveSubagentAgentGatewayTimeoutMs } from "./subagent-spawn-gateway.js";
@@ -43,6 +44,8 @@ export function buildSubagentLaunchRequest(params: {
   launchAuthorization?: SubagentLaunchAuthorization;
   swarmSchedulerGroupKey?: string;
   swarmMaxConcurrent: number;
+  usageAttribution?: UsageAttribution;
+  oboToken?: string;
 }): {
   childLaunch: {
     request: Record<string, unknown>;
@@ -118,6 +121,8 @@ export function buildSubagentLaunchRequest(params: {
         }
       : {}),
     ...publicSpawnedMetadata,
+    ...(params.usageAttribution ? { usageAttribution: params.usageAttribution } : {}),
+    ...(params.oboToken ? { oboToken: params.oboToken } : {}),
   };
   const childLaunch = {
     request,

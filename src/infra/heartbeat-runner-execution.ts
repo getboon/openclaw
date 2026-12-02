@@ -7,6 +7,7 @@ import { transitionMainSessionRecovery } from "../agents/main-session-recovery/m
 import {
   type HeartbeatTerminalToolFailure,
   resolveHeartbeatReplyPayload,
+  resolveHeartbeatSourceReplyPayloads,
   resolveHeartbeatTerminalToolFailure,
 } from "../auto-reply/heartbeat-reply-payload.js";
 import {
@@ -697,6 +698,13 @@ export async function invokeHeartbeatAgentRun(
   const heartbeatTerminalToolFailure: HeartbeatTerminalToolFailure | undefined =
     resolveHeartbeatTerminalToolFailure(replyResult);
   const replyPayload = resolveHeartbeatReplyPayload(replyResult);
+  // Message-tool replies the agent staged for this chat's own session (not the
+  // heartbeat's own session) during the run; the caller flushes these so a
+  // background result sent via the message tool is not lost.
+  const sourceReplyPayloads = resolveHeartbeatSourceReplyPayloads(replyResult, {
+    sessionKey: runSessionKey,
+    exclude: replyPayload,
+  });
   const agentRunFailed = agentTurnStatus === "failed";
   if (
     heartbeatScratchProposal !== undefined &&
@@ -735,6 +743,7 @@ export async function invokeHeartbeatAgentRun(
     heartbeatTerminalToolFailure,
     agentRunFailed,
     replyPayload,
+    sourceReplyPayloads,
   } as const;
 }
 

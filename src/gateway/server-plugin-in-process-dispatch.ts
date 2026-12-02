@@ -64,6 +64,9 @@ type DispatchGatewayMethodInProcessOptions = {
   disableSyntheticClient?: boolean;
   expectFinal?: boolean;
   forceSyntheticClient?: boolean;
+  // The `agent` method trusts billing-only params (usageAttribution, oboToken) only when
+  // this dispatch came from core in-process code, never from an untrusted caller params blob.
+  inProcessDispatch?: boolean;
   internalDeliveryMediaUrls?: string[];
   internalDeliverySuppressText?: boolean;
   nodeInvokeStream?: GatewayNodeInvokeStream;
@@ -198,6 +201,7 @@ function resolveInProcessGatewayDispatch(
     agentToolCaller: options?.agentToolCaller,
     agentRunTracking: options?.agentRunTracking,
     ...(operatorRoleActor ? { operatorRoleActor } : {}),
+    inProcessDispatch: options?.inProcessDispatch === true,
     cronRunContinuation: options?.allowSyntheticCronRunContinuation === true,
     internalDeliveryMediaUrls: options?.internalDeliveryMediaUrls,
     internalDeliverySuppressText: options?.internalDeliverySuppressText,

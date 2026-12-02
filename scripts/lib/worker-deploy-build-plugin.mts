@@ -21,18 +21,11 @@ const UNDICI_REQUIRE_BOOTSTRAP = [
   'return requireUndici("undici") as typeof import("undici");',
 ] as const;
 const WORKER_UNDICI_IMPORT = 'import * as bundledUndici from "undici";';
-const FS_SAFE_NATIVE_DIRECTORY =
-  'const bundledNativeDirectory = fileURLToPath(new URL("../dist/native/", import.meta.url));';
-const WORKER_FS_SAFE_NATIVE_DIRECTORY =
-  'const bundledNativeDirectory = fileURLToPath(new URL("../../dist/native/", import.meta.url));';
 
 /** Composes bundled-plugin runtime and removes dependency package reads from the worker build. */
 export function createWorkerDeployBuildPlugin(rootDir = process.cwd()) {
   const playwrightRoot = fs.realpathSync(path.resolve(rootDir, "node_modules/playwright-core"));
   const coreBundlePath = fs.realpathSync(path.join(playwrightRoot, "lib/coreBundle.js"));
-  const fsSafeNativePath = fs.realpathSync(
-    path.resolve(rootDir, "node_modules/@openclaw/fs-safe/dist/native.js"),
-  );
   const browserRuntimeBridgePath = fs.realpathSync(
     path.resolve("src/worker/worker-deploy-browser-runtime.ts"),
   );
@@ -81,12 +74,12 @@ export function createWorkerDeployBuildPlugin(rootDir = process.cwd()) {
           .replace(UNDICI_REQUIRE_BOOTSTRAP[1], "")
           .replace(UNDICI_REQUIRE_BOOTSTRAP[2], "return bundledUndici;");
       }
-      if (resolvedId === fsSafeNativePath) {
-        if (!code.includes(FS_SAFE_NATIVE_DIRECTORY)) {
-          this.error("fs-safe native asset lookup changed; update the worker deploy transform");
-        }
-        return code.replace(FS_SAFE_NATIVE_DIRECTORY, WORKER_FS_SAFE_NATIVE_DIRECTORY);
-      }
+      // fs-safe >=0.6 resolves its native binding by bare package specifier
+      // (`require("@openclaw/fs-safe-<target>")`), not a directory path relative to
+      // this file's own bundled location, so the worker bundle's deeper output depth
+      // needs no path-rewrite here. A missing platform package at runtime fails the
+      // bare require(), which fs-safe's own default "auto" mode already catches and
+      // degrades from gracefully (no native acceleration, no crash).
       if (
         resolvedId !== coreBundlePath ||
         !id.replaceAll("\\", "/").endsWith("/playwright-core/lib/coreBundle.js")

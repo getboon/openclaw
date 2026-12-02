@@ -125,6 +125,14 @@ export type SwarmQueuedLaunch = {
   maxConcurrent: number;
 };
 
+/** Stable reasons boon's own announce retry/give-up loop stops retrying a completion delivery. */
+export type SubagentAnnounceGiveUpReason =
+  | "retry-limit"
+  | "expiry"
+  | "subagent_no_output"
+  | "owner_terminal"
+  | "permanent_failure";
+
 export type SubagentCompletionDeliveryState = {
   status:
     | "not_required"
@@ -156,7 +164,7 @@ export type SubagentCompletionDeliveryState = {
   steeringLeasedAt?: number;
   steeringInjectedAt?: number;
   suspendedAt?: number;
-  suspendedReason?: "expiry" | "permanent_failure";
+  suspendedReason?: SubagentAnnounceGiveUpReason;
   dismissedAt?: number;
   discardedAt?: number;
   discardReason?: "expired";
@@ -174,7 +182,9 @@ export type SubagentCompletionDeliveryState = {
     | "sink_unavailable"
     | "steer_dropped"
     | "dedupe"
-    | "waiting_for_requester_turn";
+    | "waiting_for_requester_turn"
+    | "subagent_no_output"
+    | "owner_terminal";
 };
 
 /** Durable outbox state for the top-level requester settle wake. */

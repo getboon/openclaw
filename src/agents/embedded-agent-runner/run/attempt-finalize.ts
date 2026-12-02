@@ -16,6 +16,7 @@ import {
 } from "../../../sessions/nested-tool-activity.js";
 import { buildTrajectoryArtifacts } from "../../../trajectory/metadata.js";
 import { projectAgentRunAttemptTerminal } from "../../agent-run-terminal-outcome.js";
+import { isRunnerAbortError } from "../abort.js";
 import type { createAnthropicPayloadLogger } from "../../anthropic-payload-log.js";
 import { FULL_BOOTSTRAP_COMPLETED_CUSTOM_TYPE } from "../../bootstrap-files.js";
 import { isHeartbeatLifecycleRunKind } from "../../bootstrap-mode.js";
@@ -366,8 +367,12 @@ export async function completeEmbeddedAttemptAfterTurn(
     // Abort outranks failure in terminal-outcome precedence: teardown races can
     // stamp an AbortError into promptError, and surfacing it as `error` would
     // make agent_end consumers treat a user abort as an errored completion.
+    // Gate on the error actually being abort-shaped too: a genuine unrelated
+    // failure (e.g. a provider 500) can still be sitting in promptError when a
+    // later wait observes the same already-fired abort signal, and suppressing
+    // on `aborted` alone would silently discard that real error.
     const agentEndError =
-      state.promptError && !lifecycleForAgentEnd.aborted
+      state.promptError && !(lifecycleForAgentEnd.aborted && isRunnerAbortError(state.promptError))
         ? formatErrorMessage(state.promptError)
         : undefined;
     runAgentEndSideEffects({

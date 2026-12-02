@@ -13,6 +13,10 @@ export const FAILOVER_REASONS = [
   "session_expired",
   "empty_response",
   "no_error_details",
+  // A CDN/WAF edge block (Cloudflare, Render) relayed by the gateway instead of a
+  // real provider response. Content-based and deterministic, so it is terminal
+  // (surface_error, never rotate_profile/fallback_model) and distinct from "auth".
+  "edge_blocked",
   "unclassified",
   "unknown",
 ] as const;

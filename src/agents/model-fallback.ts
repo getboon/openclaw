@@ -72,7 +72,7 @@ import {
   modelKey,
   normalizeModelRef,
   normalizeProviderId,
-} from "./model-selection-normalize.js";
+} from "./model-ref-shared.js";
 import {
   buildConfiguredAllowlistKeys,
   buildModelAliasIndex,
@@ -707,7 +707,7 @@ function findLiveSessionModelSwitchRedirectIndex(params: {
   const targetKey = modelKey(params.error.provider, params.error.model);
   for (let i = params.currentIndex + 1; i < params.candidates.length; i += 1) {
     const candidate = params.candidates[i];
-    if (modelKey(candidate.provider, candidate.model) === targetKey) {
+    if (candidate && modelKey(candidate.provider, candidate.model) === targetKey) {
       return i;
     }
   }
@@ -748,7 +748,6 @@ function throwFallbackFailureSummary(params: {
       cfg: params.cfg,
       agentDir: params.agentDir,
       sessionId: params.attribution.sessionId,
-      laneId: params.attribution.lane,
       reason: "circuit_open",
       failedProvider: params.attempts[params.attempts.length - 1]?.provider ?? "unknown",
       failedModel: params.attempts[params.attempts.length - 1]?.model ?? "unknown",
@@ -1478,8 +1477,6 @@ async function runWithModelFallbackInternal<T>(
       outcome: "chain_exhausted",
     });
   };
-  const resolveTerminalSuspensionLane = () =>
-    deferredSuspension.pending ? deferredSuspension.pending.laneId : params.lane;
   const observeDecision = async (decision: ModelFallbackDecisionParams) => {
     if (!params.onFallbackStep && !isModelFallbackDecisionLogEnabled()) {
       return;
@@ -1526,6 +1523,9 @@ async function runWithModelFallbackInternal<T>(
 
   for (let i = 0; i < candidates.length; i += 1) {
     const candidate = candidates[i];
+    if (!candidate) {
+      continue;
+    }
     const candidateHarnessAuth = await resolveModelFallbackCandidateHarnessAuthPrecheck({
       cfg: params.cfg,
       agentId: params.agentId,
@@ -1649,13 +1649,11 @@ async function runWithModelFallbackInternal<T>(
               suspended: !hasRemainingCandidates,
             });
             if (!hasRemainingCandidates) {
-              const laneId = resolveTerminalSuspensionLane();
               deferredSuspension.pending = undefined;
               void suspendSession({
                 cfg: params.cfg,
                 agentDir: params.agentDir,
                 sessionId: params.sessionId,
-                laneId,
                 reason: resolveSessionSuspensionReason(decision.reason),
                 failedProvider: candidate.provider,
                 failedModel: candidate.model,
@@ -2083,7 +2081,7 @@ async function runWithModelFallbackInternal<T>(
       cfg: params.cfg,
       candidates,
     }),
-    attribution: { sessionId: params.sessionId, lane: resolveTerminalSuspensionLane() },
+    attribution: { sessionId: params.sessionId, lane: params.lane },
     cfg: params.cfg,
     agentDir: params.agentDir,
   });
@@ -2111,6 +2109,9 @@ export async function runWithImageModelFallback<T>(params: {
 
   for (let i = 0; i < candidates.length; i += 1) {
     const candidate = candidates[i];
+    if (!candidate) {
+      continue;
+    }
     const attemptRun = await runFallbackAttempt({
       run: params.run,
       ...candidate,

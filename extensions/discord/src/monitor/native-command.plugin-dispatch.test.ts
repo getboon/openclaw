@@ -65,6 +65,11 @@ const runtimeModuleMocks = vi.hoisted(() => ({
   dispatchReplyWithDispatcher: vi.fn(),
   resolveDirectStatusReplyForSession: vi.fn(),
   getSessionEntry: vi.fn(),
+  loadWebMedia: vi.fn(),
+}));
+
+vi.mock("openclaw/plugin-sdk/web-media", () => ({
+  loadWebMedia: (...args: unknown[]) => runtimeModuleMocks.loadWebMedia(...args),
 }));
 let observedNativeTurnDispatcher: unknown;
 
@@ -1098,6 +1103,50 @@ describe("Discord native plugin command dispatch", () => {
     expect(interaction.deleteReply).not.toHaveBeenCalled();
   });
 
+  it("threads the agent workspaceDir into a direct plugin command's media reply", async () => {
+    const cfg = {
+      ...createConfig(),
+      agents: { defaults: { workspace: "/tmp/eng-21758-plugin-command-fixture" } },
+    };
+    const commandSpec: NativeCommandSpec = {
+      name: "cron_jobs",
+      description: "List cron jobs",
+      acceptsArgs: false,
+    };
+    const interaction = createInteraction();
+    const pluginMatch = {
+      command: {
+        name: "cron_jobs",
+        description: "List cron jobs",
+        pluginId: "cron-jobs",
+        acceptsArgs: false,
+        handler: vi.fn().mockResolvedValue({ text: "jobs" }),
+      },
+      args: undefined,
+    };
+
+    runtimeModuleMocks.matchPluginCommand.mockReturnValue(pluginMatch as never);
+    runtimeModuleMocks.loadWebMedia.mockResolvedValue({
+      buffer: Buffer.from("report"),
+      fileName: "report.pdf",
+    });
+    runtimeModuleMocks.executePluginCommand.mockResolvedValue({
+      text: "direct plugin output",
+      mediaUrl: "projects/report.pdf",
+    });
+    const command = await createNativeCommand(cfg, commandSpec);
+
+    await (command as { run: (interaction: unknown) => Promise<void> }).run(interaction as unknown);
+
+    expect(runtimeModuleMocks.loadWebMedia).toHaveBeenCalledTimes(1);
+    const [mediaUrl, mediaOptions] = runtimeModuleMocks.loadWebMedia.mock.calls[0] as [
+      string,
+      { workspaceDir?: string } | undefined,
+    ];
+    expect(mediaUrl).toBe("projects/report.pdf");
+    expect(mediaOptions?.workspaceDir).toMatch(/eng-21758-plugin-command-fixture$/);
+  });
+
   it("returns an explicit warning instead of success when dispatch produces zero visible replies", async () => {
     const cfg = createConfig();
     const interaction = createInteraction();
@@ -1119,6 +1168,43 @@ describe("Discord native plugin command dispatch", () => {
     });
     expect(interaction.reply).not.toHaveBeenCalled();
     expect(interaction.deleteReply).not.toHaveBeenCalled();
+  });
+
+  it("threads the agent workspaceDir into agent-reply media loads so relative paths resolve", async () => {
+    const cfg = {
+      ...createConfig(),
+      agents: { defaults: { workspace: "/tmp/eng-21758-agent-reply-fixture" } },
+    };
+    runtimeModuleMocks.matchPluginCommand.mockReturnValue(null);
+    runtimeModuleMocks.loadWebMedia.mockResolvedValue({
+      buffer: Buffer.from("report"),
+      fileName: "report.pdf",
+    });
+    runtimeModuleMocks.dispatchReplyWithDispatcher.mockImplementation(async (params) => {
+      const { deliver } = (
+        params as { dispatcherOptions: { deliver: (payload: unknown) => Promise<void> } }
+      ).dispatcherOptions;
+      // Exercise the terminal loadWebMedia call so workspaceDir, not just
+      // localRoots, is asserted.
+      await deliver({ text: "here", mediaUrl: "projects/report.pdf" });
+      return { counts: { final: 1, block: 0, tool: 0 }, queuedFinal: false };
+    });
+    const command = await createNativeCommand(cfg, {
+      name: "new",
+      description: "Start a new session.",
+      acceptsArgs: true,
+    });
+    const interaction = createInteraction();
+
+    await (command as { run: (interaction: unknown) => Promise<void> }).run(interaction as unknown);
+
+    expect(runtimeModuleMocks.loadWebMedia).toHaveBeenCalledTimes(1);
+    const [mediaUrl, mediaOptions] = runtimeModuleMocks.loadWebMedia.mock.calls[0] as [
+      string,
+      { workspaceDir?: string } | undefined,
+    ];
+    expect(mediaUrl).toBe("projects/report.pdf");
+    expect(mediaOptions?.workspaceDir).toMatch(/eng-21758-agent-reply-fixture$/);
   });
 
   it("settles an accepted active-run steer without an empty warning", async () => {
@@ -1162,7 +1248,7 @@ describe("Discord native plugin command dispatch", () => {
         sessionKey: "agent:main:discord:dm:owner",
       },
       channelConfig: null,
-      mediaLocalRoots: [],
+      mediaAccess: {},
       preferFollowUp: true,
       pluginCommandDispatch: { kind: "non-plugin" },
       log: { error: vi.fn() } as never,
@@ -1307,7 +1393,7 @@ describe("Discord native plugin command dispatch", () => {
         sessionKey: "agent:main:discord:dm:owner",
       },
       channelConfig: null,
-      mediaLocalRoots: [],
+      mediaAccess: {},
       preferFollowUp: true,
       pluginCommandDispatch: { kind: "non-plugin" },
       suppressReplies: true,
@@ -1369,7 +1455,7 @@ describe("Discord native plugin command dispatch", () => {
         sessionKey: "agent:main:discord:dm:owner",
       },
       channelConfig: null,
-      mediaLocalRoots: [],
+      mediaAccess: {},
       preferFollowUp: true,
       pluginCommandDispatch: { kind: "non-plugin" },
       suppressReplies: true,

@@ -321,10 +321,6 @@ function shouldNeverBundleDeclarationDependency(id: string): boolean {
   return shouldNeverBundleDependency(id) || id === "zod" || id.startsWith("zod/");
 }
 
-function shouldNeverBundleDeclarationDependency(id: string): boolean {
-  return shouldNeverBundleDependency(id) || id === "zod" || id.startsWith("zod/");
-}
-
 function shouldAlwaysBundleDependency(id: string): boolean {
   return (
     id === "openclaw/plugin-sdk/ssrf-runtime-internal" ||

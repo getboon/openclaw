@@ -20,7 +20,7 @@ import { resolveSessionPermissionCoreToolPolicy } from "../agents/session-permis
 import { guardSessionManager } from "../agents/session-tool-result-guard-wrapper.js";
 import { AuthStorage } from "../agents/sessions/auth-storage.js";
 import { ModelRegistry } from "../agents/sessions/model-registry.js";
-import { createAgentSession } from "../agents/sessions/sdk.js";
+import { createAgentSessionForEmbeddedRunner as createAgentSession } from "../agents/sessions/sdk.js";
 import { SessionManager } from "../agents/sessions/session-manager.js";
 import { SettingsManager } from "../agents/sessions/settings-manager.js";
 import { resolveToolLoopDetectionConfig } from "../agents/tool-loop-detection-config.js";
@@ -289,24 +289,27 @@ export async function runWorkerEmbeddedTurn(params: RunWorkerEmbeddedTurnParams)
           )
         : [];
 
-      return await createAgentSession({
-        cwd: params.cwd,
-        agentDir: params.stateDir,
-        authStorage,
-        modelRegistry,
-        model,
-        thinkingLevel: "medium",
-        tools: [...activeToolNames],
-        customTools: toToolDefinitions([
-          ...localTools.filter((tool) => allowedToolNameSet.has(tool.name)),
-          ...sessionTools.map((tool) => wrapToolWithAbortSignal(tool, toolSignal)),
-        ]),
-        noTools: "all",
-        sessionManager,
-        settingsManager,
-        resourceLoader,
-        withSessionWriteSettlement: transcriptRuntime.withSessionWriteSettlement,
-      });
+      return await createAgentSession(
+        {
+          cwd: params.cwd,
+          agentDir: params.stateDir,
+          authStorage,
+          modelRegistry,
+          model,
+          thinkingLevel: "medium",
+          tools: [...activeToolNames],
+          customTools: toToolDefinitions([
+            ...localTools.filter((tool) => allowedToolNameSet.has(tool.name)),
+            ...sessionTools.map((tool) => wrapToolWithAbortSignal(tool, toolSignal)),
+          ]),
+          noTools: "all",
+          sessionManager,
+          settingsManager,
+          resourceLoader,
+          withSessionWriteSettlement: transcriptRuntime.withSessionWriteSettlement,
+        },
+        {},
+      );
     } catch (error) {
       turnLifetime.abort();
       try {

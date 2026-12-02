@@ -1,3 +1,4 @@
+import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
 import { GATEWAY_CLIENT_MODES } from "../../../packages/gateway-protocol/src/client-info.js";
 import { ErrorCodes, errorShape } from "../../../packages/gateway-protocol/src/index.js";
 import { getCliSessionBinding } from "../../agents/cli-session.js";
@@ -5,6 +6,7 @@ import { AGENT_INTERNAL_EVENT_TYPE_TASK_COMPLETION } from "../../agents/internal
 import type { AgentInternalEvent } from "../../agents/internal-events.js";
 import { resolveCliRuntimeExecutionProvider } from "../../agents/model-runtime-aliases.js";
 import { isCliProvider } from "../../agents/model-selection.js";
+import { normalizeUsageAttribution, type UsageAttribution } from "../../agents/usage-attribution.js";
 import {
   resolveAgentIdFromSessionKey,
   resolveSessionWorkStartError,
@@ -140,6 +142,28 @@ export function resolveAllowModelOverrideFromClient(
   client: GatewayRequestHandlerOptions["client"],
 ): boolean {
   return clientHasAdminScope(client) || client?.internal?.allowModelOverride === true;
+}
+
+// Usage attribution only changes billing headers, but it is still caller-supplied
+// identity: accept it only from in-process dispatch (subagent spawn, plugin
+// runtime), never from a socket client. The request lane is caller-controlled and
+// is not a trust signal on its own.
+export function resolveTrustedUsageAttribution(
+  client: GatewayRequestHandlerOptions["client"],
+  value: unknown,
+): UsageAttribution | undefined {
+  return client?.internal?.inProcessDispatch === true
+    ? normalizeUsageAttribution(value)
+    : undefined;
+}
+
+// Gateway-audience OBO token forwarded for the run's model calls. It is a bearer
+// credential: same in-process-only trust gate as usage attribution, never persisted.
+export function resolveTrustedOboToken(
+  client: GatewayRequestHandlerOptions["client"],
+  value: unknown,
+): string | undefined {
+  return client?.internal?.inProcessDispatch === true ? normalizeOptionalString(value) : undefined;
 }
 
 export function resolveCanUseInternalRuntimeHandoff(

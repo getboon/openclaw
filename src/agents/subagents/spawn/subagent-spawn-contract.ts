@@ -1,5 +1,7 @@
 import type { FastMode } from "../../../shared/fast-mode.js";
+import type { InputProvenance } from "../../../sessions/input-provenance.js";
 import type { SpawnedToolContext } from "../../spawned-context.js";
+import type { UsageAttribution } from "../../usage-attribution.js";
 import type {
   SpawnSubagentContextMode,
   SpawnSubagentMode,
@@ -53,6 +55,9 @@ export type SpawnSubagentContext = SpawnedToolContext & {
   currentMessageId?: string | number;
   requesterAgentIdOverride?: string;
   requesterRunId?: string;
+  requesterInputProvenanceKind?: InputProvenance["kind"];
+  requesterUsageAttribution?: UsageAttribution;
+  requesterOboToken?: string;
   /** Private invocation fence, consumed only before registration transfers ownership. */
   assertActive?: () => void;
 };

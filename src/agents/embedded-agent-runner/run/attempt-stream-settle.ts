@@ -261,7 +261,10 @@ export async function settleEmbeddedAttemptStream(input: {
     if (!isRunnerAbortError(err)) {
       throw err;
     }
-    if (!promptError) {
+    // An aborted run legitimately leaves compaction mid-flight; stamping a
+    // failure here would reclassify the abort as an errored completion, the
+    // same reclassification the async-task wait above already guards against.
+    if (!promptError && !input.readLifecycleState().aborted) {
       promptError = err;
       promptErrorSource = "compaction";
       state.promptError = promptError;

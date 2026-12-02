@@ -988,6 +988,15 @@ export function resolveActiveEmbeddedRunSessionIdBySessionFile(
   return resolveActiveEmbeddedRunHandleSessionIdBySessionFile(sessionFile);
 }
 
+/** Re-points the active run's session-file registry entry after transcript rotation. */
+export function updateActiveEmbeddedRunSessionFile(
+  sessionId: string,
+  sessionFile: string | undefined,
+): void {
+  clearActiveRunSessionFiles(sessionId);
+  setActiveRunSessionFile(sessionFile, sessionId);
+}
+
 export function getActiveEmbeddedRunSnapshot(
   sessionId: string,
 ): ActiveEmbeddedRunSnapshot | undefined {

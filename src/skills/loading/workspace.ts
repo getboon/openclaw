@@ -33,14 +33,13 @@ import type {
   SkillUsagePath,
 } from "../types.js";
 import { WORKSPACE_SKILLS_PROMPT_FORMAT_VERSION } from "../types.js";
-import { getArchivedSkillFiles } from "../workshop/curator.js";
 import { resolveBundledSkillsDir } from "./bundled-dir.js";
 import { resolveBundledAllowlist, shouldIncludeSkill } from "./config.js";
-import { resolveOpenClawMetadata, resolveSkillInvocationPolicy } from "./frontmatter.js";
+import { resolveSkillInvocationPolicy, resolveSkillManifestMetadata } from "./frontmatter.js";
 import { loadSkillsFromDirSafe, readSkillFrontmatterSafe } from "./local-loader.js";
-import { resolvePluginSkillDirs } from "./plugin-skills.js";
+import { resolvePluginSkillRoots } from "./plugin-skills.js";
 import { serializeByKey } from "./serialize.js";
-import { formatSkillsForPrompt, type Skill } from "./skill-contract.js";
+import { formatSkillsForPromptCore, type Skill } from "./skill-contract.js";
 import { resolveSkillTelemetrySource } from "./source.js";
 import { resolveAllowedSkillSymlinkTargetRealPaths, tryRealpath } from "./symlink-targets.js";
 
@@ -661,7 +660,7 @@ function resolveSkillEntryMetadata(params: {
   frontmatter: ParsedSkillFrontmatter;
   skillDir: string;
 }): OpenClawSkillMetadata | undefined {
-  const metadata = resolveOpenClawMetadata(params.frontmatter);
+  const metadata = resolveSkillManifestMetadata(params.frontmatter);
   if (metadata?.skillKey) {
     return metadata;
   }
@@ -1165,11 +1164,11 @@ function loadSkillEntries(
   const extraDirs = normalizeTrimmedStringList(extraDirsRaw);
   const pluginSkillDirs = workspaceOnly
     ? []
-    : resolvePluginSkillDirs({
+    : resolvePluginSkillRoots({
         workspaceDir,
         config: opts?.config,
         pluginSkillsDir,
-      });
+      }).map((root) => root.dir);
   const mergedExtraDirs = [...extraDirs, ...pluginSkillDirs];
 
   const bundledSkills = bundledSkillsDir
@@ -1222,7 +1221,13 @@ function loadSkillEntries(
   });
 
   const merged = new Map<string, LoadedSkillRecord>();
-  const archivedSkillFiles = opts?.includeArchived ? null : getArchivedSkillFiles();
+  // Skill-lifecycle archiving (skill_lifecycle table, pin/unpin/restore) is retired
+  // upstream (see SKILL_LIFECYCLE_CURATION_RETIRED_MESSAGE in workshop/curator.ts);
+  // there is no longer a source of archived skill files to filter against, so this
+  // behaves like getArchivedSkillFiles()'s own documented fail-open path. The
+  // `includeArchived` option stays wired for its public tool-schema contract
+  // (message-tool-schema.ts) pending the broader skills/ module reconciliation.
+  const archivedSkillFiles: ReadonlySet<string> | null = null;
   const mergeRecord = (record: LoadedSkillRecord) => {
     if (archivedSkillFiles?.has(canonicalizePath(record.skill.filePath))) {
       return;
@@ -1288,9 +1293,9 @@ function loadSkillEntries(
 }
 
 function filterArchivedSkillEntries(entries: SkillEntry[]): SkillEntry[] {
-  // One discovery-level query covers prompts, commands, runtime entries, and sandbox sync.
-  const archivedSkillFiles = getArchivedSkillFiles();
-  return entries.filter((entry) => !archivedSkillFiles.has(canonicalizePath(entry.skill.filePath)));
+  // Skill-lifecycle archiving is retired upstream (see the archivedSkillFiles
+  // comment in loadSkillEntries above); nothing is archived to filter out.
+  return entries;
 }
 
 function escapeXml(str: string): string {
@@ -1362,7 +1367,7 @@ function buildRenderedSkillsPrompt(params: {
   });
   const catalog = params.compact
     ? formatSkillsCompact(params.skills)
-    : formatSkillsForPrompt(params.skills);
+    : formatSkillsForPromptCore(params.skills);
   return [params.remoteNote, limitNote, catalog].filter(Boolean).join("\n");
 }
 
@@ -1558,7 +1563,7 @@ export function resolveSkillsPromptForRun(params: {
 }): string {
   if (params.explicitSkillName) {
     const selected = resolveExplicitSkillForRun(params);
-    return selected ? formatSkillsForPrompt(compactSkillPaths([selected])) : "";
+    return selected ? formatSkillsForPromptCore(compactSkillPaths([selected])) : "";
   }
   const snapshotPrompt = params.skillsSnapshot?.prompt?.trim();
   if (snapshotPrompt) {

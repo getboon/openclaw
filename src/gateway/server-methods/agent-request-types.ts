@@ -56,4 +56,6 @@ export type AgentRunRequest = {
   inputProvenance?: InputProvenance;
   workspaceDir?: string;
   voiceWakeTrigger?: string;
+  usageAttribution?: unknown;
+  oboToken?: unknown;
 };

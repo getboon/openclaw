@@ -76,7 +76,7 @@ vi.mock("../../plugins/hook-runner-global.js", () => ({
   }),
 }));
 
-vi.mock("../subagent-control.js", () => ({
+vi.mock("../subagents/registry/subagent-control.js", () => ({
   killSubagentRunAdmin: (...args: unknown[]) => hoisted.killSubagentRunAdminMock(...args),
 }));
 

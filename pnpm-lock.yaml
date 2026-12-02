@@ -746,6 +746,25 @@ importers:
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
 
+  extensions/codex-supervisor:
+    dependencies:
+      '@modelcontextprotocol/sdk':
+        specifier: 1.32.1
+        version: 1.32.1(zod@4.6.7)
+      typebox:
+        specifier: 1.3.17
+        version: 1.3.17
+      ws:
+        specifier: 8.21.0
+        version: 8.21.0
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@openclaw/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+
   extensions/cohere:
     devDependencies:
       '@openclaw/plugin-sdk':
@@ -1338,6 +1357,12 @@ importers:
         specifier: workspace:*
         version: link:../..
 
+  extensions/media-understanding-core:
+    devDependencies:
+      '@openclaw/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+
   extensions/memory-core:
     dependencies:
       chokidar:
@@ -1591,6 +1616,12 @@ importers:
       '@openclaw/fs-safe':
         specifier: 0.8.5
         version: 0.8.5
+    devDependencies:
+      '@openclaw/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+
+  extensions/open-prose:
     devDependencies:
       '@openclaw/plugin-sdk':
         specifier: workspace:*
@@ -2093,6 +2124,12 @@ importers:
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
 
+  extensions/video-generation-core:
+    devDependencies:
+      '@openclaw/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+
   extensions/visitor-access:
     dependencies:
       typebox:
@@ -2469,6 +2506,12 @@ importers:
         specifier: workspace:*
         version: link:../normalization-core
 
+  packages/speech-core:
+    dependencies:
+      openclaw:
+        specifier: workspace:*
+        version: link:../..
+
   packages/terminal-core:
     dependencies:
       '@clack/prompts':
@@ -2489,6 +2532,8 @@ importers:
       '@openclaw/normalization-core':
         specifier: workspace:*
         version: link:../normalization-core
+
+  packages/web-content-core: {}
 
   packages/workboard-contract: {}
 

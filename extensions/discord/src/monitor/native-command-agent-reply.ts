@@ -6,7 +6,8 @@ import {
 } from "openclaw/plugin-sdk/channel-inbound";
 import { resolveChannelStreamingBlockEnabled } from "openclaw/plugin-sdk/channel-outbound";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
-import { getAgentScopedMediaLocalRoots } from "openclaw/plugin-sdk/media-runtime";
+import { PlatformMessageNotDispatchedError } from "openclaw/plugin-sdk/error-runtime";
+import type { OutboundMediaAccess } from "openclaw/plugin-sdk/media-runtime";
 import {
   PLUGIN_COMMAND_DISPATCH,
   type PluginCommandCatalogDecision,
@@ -51,7 +52,7 @@ export async function dispatchDiscordNativeAgentReply(params: {
   ctxPayload: ReturnType<typeof buildDiscordNativeCommandContext>;
   effectiveRoute: NativeCommandEffectiveRoute;
   channelConfig: DiscordChannelConfigResolved | null;
-  mediaLocalRoots: ReturnType<typeof getAgentScopedMediaLocalRoots>;
+  mediaAccess: OutboundMediaAccess;
   preferFollowUp: boolean;
   responseEphemeral?: boolean;
   suppressReplies?: boolean;
@@ -82,22 +83,37 @@ export async function dispatchDiscordNativeAgentReply(params: {
             suppression: { reason: "no_visible_result" as const },
           };
         }
-        const payloadDelivered = await deliverDiscordInteractionReply({
-          interaction: params.interaction,
-          payload,
-          mediaLocalRoots: params.mediaLocalRoots,
-          textLimit: resolveTextChunkLimit(params.cfg, "discord", params.accountId, {
-            fallbackLimit: 2000,
-          }),
-          maxLinesPerMessage: resolveDiscordMaxLinesPerMessage({
-            cfg: params.cfg,
-            discordConfig: params.discordConfig,
-            accountId: params.accountId,
-          }),
-          preferFollowUp: params.preferFollowUp || didReply,
-          responseEphemeral: params.responseEphemeral,
-          chunkMode: resolveChunkMode(params.cfg, "discord", params.accountId),
-        });
+        let payloadDelivered = false;
+        try {
+          payloadDelivered = await deliverDiscordInteractionReply({
+            interaction: params.interaction,
+            payload,
+            mediaAccess: params.mediaAccess,
+            textLimit: resolveTextChunkLimit(params.cfg, "discord", params.accountId, {
+              fallbackLimit: 2000,
+            }),
+            maxLinesPerMessage: resolveDiscordMaxLinesPerMessage({
+              cfg: params.cfg,
+              discordConfig: params.discordConfig,
+              accountId: params.accountId,
+            }),
+            preferFollowUp: params.preferFollowUp || didReply,
+            responseEphemeral: params.responseEphemeral,
+            chunkMode: resolveChunkMode(params.cfg, "discord", params.accountId),
+          });
+        } catch (error) {
+          // A fresh (nothing-delivered-yet) interaction expiry throws this bare, distinct
+          // from isChannelPartialDeliveryError's already-wrapped shape below; only the
+          // fresh case is a quiet no-op, so onError still handles partial deliveries.
+          if (error instanceof PlatformMessageNotDispatchedError) {
+            logVerbose("discord: interaction reply skipped (interaction expired)");
+            return {
+              visibleReplySent: false,
+              suppression: { reason: "no_visible_result" as const },
+            };
+          }
+          throw error;
+        }
         didReply ||= payloadDelivered;
         return payloadDelivered
           ? { visibleReplySent: true }

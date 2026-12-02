@@ -3,8 +3,17 @@ import { getRuntimeConfig } from "../config/config.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { normalizeAgentId, resolveAgentIdFromSessionKey } from "../routing/session-key.js";
 import { defaultRuntime, type RuntimeEnv } from "../runtime.js";
+import { isCronSessionKey } from "../sessions/session-key-utils.js";
 import { formatErrorMessage } from "./errors.js";
-import { recordRunStart, shouldDeferWake, type DeferDecision } from "./heartbeat-cooldown.js";
+import { isExecCompletionEvent } from "./heartbeat-events-filter.js";
+import {
+  DEFAULT_FLOOD_THRESHOLD,
+  DEFAULT_FLOOD_WINDOW_MS,
+  DEFAULT_MIN_WAKE_SPACING_MS,
+  recordRunStart,
+  shouldDeferWake,
+  type DeferDecision,
+} from "./heartbeat-cooldown.js";
 import {
   heartbeatLog,
   isHeartbeatOwnerUnresolved,
@@ -15,10 +24,15 @@ import {
   type HeartbeatConfig,
 } from "./heartbeat-runner-config.js";
 import { runHeartbeatOnce } from "./heartbeat-runner-run.js";
+import {
+  resolveHeartbeatSession,
+  resolveIsolatedHeartbeatSessionKey,
+} from "./heartbeat-runner-session.js";
 import { isConfiguredHeartbeatAgent, isTargetedUnscheduledWake } from "./heartbeat-wake-policy.js";
 import {
   areHeartbeatsEnabled,
   HEARTBEAT_SKIP_NO_PENDING_EVENT,
+  requestHeartbeat,
   type HeartbeatRunResult,
   type HeartbeatWakeHandler,
   type HeartbeatWakeIntent,
@@ -26,6 +40,7 @@ import {
   isRetryableHeartbeatSkipReason,
   setHeartbeatWakeHandler,
 } from "./heartbeat-wake.js";
+import { peekSystemEventEntries } from "./system-events.js";
 
 const log = heartbeatLog;
 
@@ -47,6 +62,52 @@ export type HeartbeatRunner = {
   updateConfig: (cfg: OpenClawConfig) => void;
 };
 
+// A chat-session exec completion (not the periodic/isolated heartbeat session itself)
+// waking its own heartbeat is a command-completion notification, not a scheduled tick.
+function isChatCommandCompletion(params: {
+  cfg: OpenClawConfig;
+  agentId: string;
+  heartbeat?: HeartbeatConfig;
+  sessionKey: string;
+}): boolean {
+  const { cfg, agentId, heartbeat, sessionKey } = params;
+  const runSessionKey = resolveHeartbeatSession(cfg, agentId, heartbeat, sessionKey).sessionKey;
+  if (isCronSessionKey(runSessionKey)) {
+    return false;
+  }
+  const periodicSession = resolveHeartbeatSession(cfg, agentId, heartbeat);
+  if (runSessionKey === periodicSession.sessionKey) {
+    return false;
+  }
+  if (heartbeat?.isolatedSession === true) {
+    const { isolatedSessionKey } = resolveIsolatedHeartbeatSessionKey({
+      agentId,
+      sessionKey: periodicSession.sessionKey,
+      configuredSessionKey: periodicSession.sessionKey,
+      sessionEntry: periodicSession.entry,
+    });
+    if (runSessionKey === isolatedSessionKey) {
+      return false;
+    }
+  }
+  return peekSystemEventEntries(runSessionKey).some((event) => isExecCompletionEvent(event.text));
+}
+
+function resolveDeferralRetryInMs(
+  agent: HeartbeatAgentState,
+  now: number,
+  reason: "min-spacing" | "flood",
+): number {
+  // The flood clears once fewer than the threshold starts stay in the window,
+  // and the window counts an entry until one ms past `ts + window`.
+  const starts = agent.recentRunStarts;
+  const retryAtMs =
+    reason === "min-spacing"
+      ? (agent.lastRunStartedAtMs ?? now) + DEFAULT_MIN_WAKE_SPACING_MS
+      : (starts[starts.length - DEFAULT_FLOOD_THRESHOLD] ?? now) + DEFAULT_FLOOD_WINDOW_MS + 1;
+  return Math.max(1, retryAtMs - now);
+}
+
 export function startHeartbeatRunner(opts: {
   cfg?: OpenClawConfig;
   readCurrentConfig?: () => OpenClawConfig;
@@ -63,6 +124,9 @@ export function startHeartbeatRunner(opts: {
     runtime,
     agents: new Map<string, HeartbeatAgentState>(),
     stopped: false,
+    // The wake layer reschedules its batch at 0 ms, so a delayed requestHeartbeat
+    // from inside the handler would spin; spacing retries need their own timers.
+    completionRetryTimers: new Map<string, NodeJS.Timeout>(),
   };
   const readCurrentConfig = opts.readCurrentConfig ?? (() => state.cfg);
   let initialized = false;
@@ -107,7 +171,11 @@ export function startHeartbeatRunner(opts: {
     now: number,
     reason?: string,
     intent: HeartbeatWakeIntent = "event",
-    options: { authoritativeScheduledTick?: boolean; retainedWork?: boolean } = {},
+    options: {
+      authoritativeScheduledTick?: boolean;
+      retainedWork?: boolean;
+      chatCommandCompletion?: boolean;
+    } = {},
   ): DeferDecision => {
     const decision = shouldDeferWake({
       intent,
@@ -117,6 +185,7 @@ export function startHeartbeatRunner(opts: {
       lastRunStartedAtMs: agent.lastRunStartedAtMs,
       recentRunStarts: agent.recentRunStarts,
       retainedWork: options.retainedWork,
+      chatCommandCompletion: options.chatCommandCompletion,
     });
     if (decision.defer && decision.reason === "flood") {
       if (!agent.floodLoggedSinceLastRun) {
@@ -132,12 +201,47 @@ export function startHeartbeatRunner(opts: {
   };
 
   // Called immediately before `runOnce` actually executes. Updates the
-  // bookkeeping that the cooldown gate consults on the next wake.
-  const recordRunBookkeeping = (agent: HeartbeatAgentState, now: number) => {
+  // bookkeeping that the cooldown gate consults on the next wake. A chat
+  // command completion still records run history for spacing/flood
+  // detection, but must not advance the periodic schedule: it rides on the
+  // agent's own heartbeat session, so advancing here would starve or delay
+  // the agent's real periodic cadence.
+  const recordRunBookkeeping = (
+    agent: HeartbeatAgentState,
+    now: number,
+    chatCommandCompletion = false,
+  ) => {
     agent.lastRunStartedAtMs = now;
-    agent.cooldownUntilMs = now + agent.intervalMs;
+    if (!chatCommandCompletion) {
+      agent.cooldownUntilMs = now + agent.intervalMs;
+    }
     recordRunStart(agent.recentRunStarts, now);
     agent.floodLoggedSinceLastRun = false;
+  };
+
+  const armCompletionRetry = (params: {
+    agentId: string;
+    sessionKey: string;
+    reason?: string;
+    retryInMs: number;
+  }) => {
+    const key = `${params.agentId}::${params.sessionKey}`;
+    if (state.completionRetryTimers.has(key)) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      state.completionRetryTimers.delete(key);
+      requestHeartbeat({
+        source: "exec-event",
+        intent: "event",
+        reason: params.reason,
+        agentId: params.agentId,
+        sessionKey: params.sessionKey,
+        coalesceMs: 0,
+      });
+    }, params.retryInMs);
+    timer.unref?.();
+    state.completionRetryTimers.set(key, timer);
   };
 
   const updateConfig = (cfg: OpenClawConfig) => {
@@ -255,12 +359,52 @@ export function startHeartbeatRunner(opts: {
       if (agent && authoritativeScheduledTick) {
         applyScheduledCadence(agent, scheduledEveryMs);
       }
+
+      // Persisted monitor ticks use their enrolled config; targeted event and
+      // cron wakes merge overrides through the canonical wake-policy owner.
+      const useEnrolledHeartbeat =
+        !targeted ||
+        ((isInterval || authoritativeScheduledTick) && !requestedSessionKey && !requestedHeartbeat);
+      const heartbeat = useEnrolledHeartbeat
+        ? agent?.heartbeat
+        : resolveHeartbeatForWake({
+            cfg: wakeConfig,
+            agentId,
+            configuredHeartbeat: agent?.heartbeat,
+            requestedHeartbeat,
+            source: params.source,
+            mergeRequestedHeartbeat: true,
+          });
+      // A targeted exec-event wake for a chat session (not the agent's own
+      // periodic/isolated heartbeat session) is a command-completion
+      // notification, not a scheduled tick: it must not advance cadence.
+      const chatCommandCompletion =
+        execEventWake &&
+        requestedSessionKey !== undefined &&
+        isChatCommandCompletion({
+          cfg: wakeConfig,
+          agentId,
+          heartbeat,
+          sessionKey: requestedSessionKey,
+        });
+
       if (agent) {
         const deferral = evaluateWakeDeferral(agent, now, reason, intent, {
           authoritativeScheduledTick,
           retainedWork,
+          chatCommandCompletion,
         });
         if (deferral.defer) {
+          const deferralLog = { agentId, sessionKey: requestedSessionKey, reason: deferral.reason };
+          if (chatCommandCompletion && requestedSessionKey && deferral.reason !== "not-due") {
+            const retryInMs = resolveDeferralRetryInMs(agent, now, deferral.reason);
+            armCompletionRetry({ agentId, sessionKey: requestedSessionKey, reason, retryInMs });
+            log.info("heartbeat: exec event wake deferred", { ...deferralLog, retryInMs });
+            return { ran: false, result: { status: "skipped", reason: deferral.reason } };
+          }
+          if (execEventWake) {
+            log.info("heartbeat: exec event wake deferred", { ...deferralLog, dropped: true });
+          }
           advanceCooldownAfterDeferral(agent, now, deferral, {
             authoritativeScheduledTick,
             execEventWake,
@@ -276,26 +420,12 @@ export function startHeartbeatRunner(opts: {
         }
       }
 
-      // Persisted monitor ticks use their enrolled config; targeted event and
-      // cron wakes merge overrides through the canonical wake-policy owner.
-      const useEnrolledHeartbeat =
-        !targeted ||
-        ((isInterval || authoritativeScheduledTick) && !requestedSessionKey && !requestedHeartbeat);
       let res: HeartbeatRunResult;
       try {
         res = await runOnce({
           cfg: wakeConfig,
           agentId,
-          heartbeat: useEnrolledHeartbeat
-            ? agent?.heartbeat
-            : resolveHeartbeatForWake({
-                cfg: wakeConfig,
-                agentId,
-                configuredHeartbeat: agent?.heartbeat,
-                requestedHeartbeat,
-                source: params.source,
-                mergeRequestedHeartbeat: true,
-              }),
+          heartbeat,
           source: params.source,
           intent,
           reason,
@@ -311,7 +441,7 @@ export function startHeartbeatRunner(opts: {
           agentId,
         });
         if (agent) {
-          recordRunBookkeeping(agent, now);
+          recordRunBookkeeping(agent, now, chatCommandCompletion);
         }
         return { ran: false, result: { status: "failed", reason: errMsg } };
       }
@@ -328,7 +458,7 @@ export function startHeartbeatRunner(opts: {
         return { ran: false, result: res };
       }
       if (agent) {
-        recordRunBookkeeping(agent, now);
+        recordRunBookkeeping(agent, now, chatCommandCompletion);
       }
       return { ran: res.status === "ran", result: res };
     };
@@ -415,6 +545,10 @@ export function startHeartbeatRunner(opts: {
     state.stopped = true;
     opts.abortSignal?.removeEventListener("abort", cleanup);
     disposeWakeHandler();
+    for (const timer of state.completionRetryTimers.values()) {
+      clearTimeout(timer);
+    }
+    state.completionRetryTimers.clear();
   };
 
   if (opts.abortSignal?.aborted) {

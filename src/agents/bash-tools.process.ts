@@ -532,6 +532,13 @@ export function createProcessTool(
           if (!record) {
             return failText(`No session found for ${params.sessionId}`);
           }
+          // A process poll already covers the live-poll-observes-exit race via
+          // markTerminalPollObserved; the log action must cancel the same queued
+          // notify-on-exit event when it is the one that first shows the exit —
+          // but only once the command has actually exited, not on every log read.
+          if (record.exited) {
+            acknowledgeNotifyOnExit(record);
+          }
           if (scopedSession && !scopedSession.backgrounded) {
             return failText(`Session ${params.sessionId} is not backgrounded.`);
           }

@@ -34,7 +34,11 @@ import {
   maskLifecycleIdentifier,
 } from "./subagent-registry-lifecycle-delivery.js";
 import { scheduleRequesterSettleWake } from "./subagent-registry-lifecycle-wake.js";
-import type { SubagentCompletionRequest, SubagentRunRecord } from "./subagent-registry.types.js";
+import type {
+  SubagentAnnounceGiveUpReason,
+  SubagentCompletionRequest,
+  SubagentRunRecord,
+} from "./subagent-registry.types.js";
 
 const MAX_DETACHED_CLEANUP_RETRIES = 3;
 type BrowserCleanup = typeof cleanupBrowserSessionsForLifecycleEnd;
@@ -161,7 +165,7 @@ export function suspendPendingFinalDelivery(
   args: {
     runId: string;
     entry: SubagentRunRecord;
-    reason: "expiry" | "permanent_failure";
+    reason: SubagentAnnounceGiveUpReason;
     error?: string;
   },
 ): void {

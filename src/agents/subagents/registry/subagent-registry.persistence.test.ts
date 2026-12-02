@@ -14,7 +14,6 @@ import { getActiveGatewayRootWorkCount } from "../../../process/gateway-work-adm
 import { closeOpenClawStateDatabaseForTest } from "../../../state/openclaw-state-db.js";
 import { captureEnv, setTestEnvValue, withEnv } from "../../../test-utils/env.js";
 import { createAgentsWaitTool } from "../../tools/agents-wait-tool.js";
-import { scheduleOrphanRecovery } from "../../subagent-orphan-recovery.js";
 import { subagentRegistryDeps } from "./subagent-registry-deps.js";
 import { persistSubagentSessionTiming } from "./subagent-registry-helpers.js";
 import { getLatestSubagentRunByChildSessionKey } from "./subagent-registry-read.js";
@@ -858,46 +857,10 @@ describe("subagent registry persistence", () => {
     expect(listSubagentRunsForRequester("agent:main:main")).toHaveLength(0);
   });
 
-  it("keeps stale unended restored runs with abortedLastRun for orphan recovery", async () => {
-    vi.mocked(scheduleOrphanRecovery).mockClear();
-    const now = Date.now();
-    const runId = "run-stale-aborted-restore";
-    const childSessionKey = "agent:main:subagent:stale-aborted-restore";
-    await writePersistedRegistry(
-      {
-        version: 2,
-        runs: {
-          [runId]: {
-            runId,
-            childSessionKey,
-            requesterSessionKey: "agent:main:main",
-            requesterDisplayKey: "main",
-            task: "stale restart-recoverable work",
-            cleanup: "keep",
-            createdAt: now - 3 * 60 * 60 * 1_000,
-            startedAt: now - 3 * 60 * 60 * 1_000,
-          },
-        },
-      },
-      { seedChildSessions: false },
-    );
-    await writeChildSessionEntry({
-      sessionKey: childSessionKey,
-      sessionId: "sess-stale-aborted-restore",
-      updatedAt: now,
-      abortedLastRun: true,
-    });
-
-    restartRegistry();
-    await waitForRegistryWork(() => vi.mocked(scheduleOrphanRecovery).mock.calls.length > 0);
-
-    const recoveryParams = vi.mocked(scheduleOrphanRecovery).mock.calls[0]?.[0];
-    expect([...(recoveryParams?.getActiveRuns().keys() ?? [])]).toContain(runId);
-    expect(callGateway).not.toHaveBeenCalled();
-    expect(
-      listSubagentRunsForRequester("agent:main:main").some((entry) => entry.runId === runId),
-    ).toBe(true);
-  });
+  // The "keeps stale unended restored runs with abortedLastRun for orphan
+  // recovery" case now lives in subagent-registry-restart-recovery.test.ts,
+  // which covers the current recoverInterruptedSubagentRow mechanism; this
+  // file no longer depends on the retired scheduleOrphanRecovery path.
 
   it("removes attachments when pruning orphaned restored runs", async () => {
     tempStateDir = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-subagent-"));

@@ -37,7 +37,11 @@ function stripSignatureFieldsFromThinkingBlock(
   return stripped;
 }
 
-function stripThinkingSignaturesFromMessage(message: AgentMessage): AgentMessage {
+/**
+ * Strips all thinking-signature fields from a single assistant message.
+ * Thinking text is preserved; only the provider replay signature is removed.
+ */
+export function stripThinkingSignaturesFromMessage(message: AgentMessage): AgentMessage {
   if (!isAssistantMessageWithContent(message)) {
     return message;
   }

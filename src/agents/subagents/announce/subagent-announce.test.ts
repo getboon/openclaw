@@ -227,7 +227,7 @@ import { runSubagentAnnounceFlow } from "./subagent-announce.js";
 import {
   registerSubagentCompletionOwner,
   resetSubagentCompletionOwnersForTest,
-} from "./subagent-completion-owner.js";
+} from "../../subagent-completion-owner.js";
 
 function requireQueuedMessageCall() {
   const call = queueEmbeddedAgentMessageWithOutcomeMock.mock.calls[0];

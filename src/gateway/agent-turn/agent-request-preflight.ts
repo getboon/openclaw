@@ -10,6 +10,7 @@ import {
 } from "../../agents/subagents/registry/subagent-registry-memory.js";
 import { resolveSwarmConfig } from "../../agents/subagents/swarm/swarm-config.js";
 import { validateStructuredOutputSchema } from "../../agents/subagents/swarm/swarm-output-schema.js";
+import type { UsageAttribution } from "../../agents/usage-attribution.js";
 import { resolveSessionStorePathCore } from "../../config/sessions.js";
 import { loadSessionEntry } from "../../config/sessions/session-accessor.js";
 import { parseAgentSessionKey } from "../../routing/session-key.js";
@@ -30,6 +31,8 @@ import {
   resolveAllowModelOverrideFromClient,
   resolveCanUseCronRunContinuation,
   resolveCanUseInternalRuntimeHandoff,
+  resolveTrustedOboToken,
+  resolveTrustedUsageAttribution,
 } from "./agent-handler-helpers.js";
 import type { AgentTurnContext, AgentTurnIo, AgentTurnPrincipal } from "./types.js";
 
@@ -38,6 +41,8 @@ export type AgentRequestPreflight = {
   cfg: ReturnType<AgentTurnContext["getRuntimeConfig"]>;
   runId: string;
   allowModelOverride: boolean;
+  usageAttribution?: UsageAttribution;
+  oboToken?: string;
   canUseInternalRuntimeHandoff: boolean;
   canUseCronRunContinuation: boolean;
   expectedSession?: ExpectedExistingSessionConstraint;
@@ -175,6 +180,8 @@ export function prepareAgentRequestPreflight(params: {
     return undefined;
   }
   const allowModelOverride = resolveAllowModelOverrideFromClient(params.client);
+  const usageAttribution = resolveTrustedUsageAttribution(params.client, request.usageAttribution);
+  const oboToken = resolveTrustedOboToken(params.client, request.oboToken);
   const canUseCronRunContinuation = resolveCanUseCronRunContinuation(params.client);
   const expectedSessionResult = resolveExpectedExistingSessionConstraint({
     canUseInternalRuntimeHandoff,
@@ -283,6 +290,8 @@ export function prepareAgentRequestPreflight(params: {
     cfg,
     runId,
     allowModelOverride,
+    ...(usageAttribution ? { usageAttribution } : {}),
+    ...(oboToken ? { oboToken } : {}),
     canUseInternalRuntimeHandoff,
     canUseCronRunContinuation,
     expectedSession: expectedSessionResult.constraint,

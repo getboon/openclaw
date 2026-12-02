@@ -12,6 +12,7 @@ import {
   normalizeInheritedToolDenylist,
 } from "../../inherited-tool-deny.js";
 import type { PreparedSessionPermissionPolicy } from "../../tool-fs-policy.types.js";
+import type { UsageAttribution } from "../../usage-attribution.js";
 import { getSubagentSpawnDeps } from "./subagent-spawn-deps.js";
 import { splitModelRef } from "./subagent-spawn-plan.js";
 import {
@@ -77,6 +78,9 @@ function buildDirectChildSessionPatch(patch: Record<string, unknown>): Partial<S
   if (typeof patch.swarmGroupId === "string" && patch.swarmGroupId.trim()) {
     entry.swarmGroupId = patch.swarmGroupId.trim();
   }
+  if (patch.usageAttribution && typeof patch.usageAttribution === "object") {
+    entry.usageAttribution = patch.usageAttribution as UsageAttribution;
+  }
   if (patch.swarmCollector === true) {
     entry.swarmCollector = true;
   }
@@ -130,6 +134,7 @@ export async function createInitialSubagentSession(params: {
   swarmGroupId?: string;
   collect: boolean;
   outputSchema?: Record<string, unknown>;
+  usageAttribution?: UsageAttribution;
 }): Promise<{ status: "ok"; entry?: SessionEntry } | { status: "error"; error: string }> {
   const initialChildSessionPatch: Record<string, unknown> = {
     spawnedBy: params.requesterInternalKey,
@@ -148,6 +153,7 @@ export async function createInitialSubagentSession(params: {
     ...(params.collect ? { swarmCollector: true } : {}),
     ...(params.outputSchema ? { swarmOutputSchema: params.outputSchema } : {}),
     ...(params.incognito ? { incognito: true } : {}),
+    ...(params.usageAttribution ? { usageAttribution: params.usageAttribution } : {}),
   };
   // Spawn owns a fresh child lifecycle. Cleanup freezes both fields before
   // launch so it cannot delete a reset successor that reuses the session id.

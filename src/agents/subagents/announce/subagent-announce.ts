@@ -538,7 +538,7 @@ export async function runSubagentAnnounceFlow(params: {
           endedAt: params.endedAt,
         });
     const statsLine = childSessionEffectsAllowed() ? candidateStatsLine : undefined;
-    const internalEvents: AgentInternalEvent[] = [
+    const internalEvents: [AgentInternalEvent] = [
       {
         type: "task_completion",
         source: announceType === "cron job" ? "cron" : "subagent",
@@ -554,6 +554,7 @@ export async function runSubagentAnnounceFlow(params: {
       },
     ];
     const triggerMessage = buildAnnounceSteerMessage(internalEvents);
+    const [primaryInternalEvent] = internalEvents;
 
     // Send to the requester session. For nested subagents this is an internal
     // follow-up injection (deliver=false) so the orchestrator receives it.
@@ -632,7 +633,7 @@ export async function runSubagentAnnounceFlow(params: {
             to: routeTo,
             threadId: ownerOrigin?.threadId,
           },
-          event: internalEvents[0],
+          event: primaryInternalEvent,
           promptText: formatAgentInternalEventsForPlainPrompt(internalEvents),
           outcome,
           startedAt: params.startedAt,

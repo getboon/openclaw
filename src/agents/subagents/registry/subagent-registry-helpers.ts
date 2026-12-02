@@ -23,7 +23,10 @@ import {
   hasRetainedRequiredCompletionDelivery,
 } from "./subagent-delivery-state.js";
 import { SUBAGENT_ENDED_REASON_KILLED } from "./subagent-lifecycle-events.js";
-import type { SubagentRunRecord } from "./subagent-registry.types.js";
+import type {
+  SubagentAnnounceGiveUpReason,
+  SubagentRunRecord,
+} from "./subagent-registry.types.js";
 import {
   getSubagentSessionRuntimeMs,
   getSubagentSessionStartedAt,
@@ -82,15 +85,7 @@ function formatAnnounceGiveUpLogField(value: string): string {
   );
 }
 
-// TODO: upstream's new subagents/registry/subagent-registry.types.ts dropped
-// the old flat subagent-registry.types.ts's SubagentAnnounceGiveUpReason
-// export (retry-limit/subagent_no_output/owner_terminal, boon's own give-up
-// reasons from resolveDeferredCleanupDecision); accept the full superset here
-// until that type is restored in the new location.
-export function logAnnounceGiveUp(
-  entry: SubagentRunRecord,
-  reason: "retry-limit" | "expiry" | "subagent_no_output" | "owner_terminal" | "permanent_failure",
-) {
+export function logAnnounceGiveUp(entry: SubagentRunRecord, reason: SubagentAnnounceGiveUpReason) {
   const retryCount = getDeliveryAttemptCount(entry);
   const endedAt = entry.execution.endedAt;
   const endedAgoMs = typeof endedAt === "number" ? Math.max(0, Date.now() - endedAt) : undefined;

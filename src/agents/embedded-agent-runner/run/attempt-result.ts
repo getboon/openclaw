@@ -27,6 +27,7 @@ import {
 import type { EmbeddedAttemptDeferredLifecycleOwner } from "./deferred-lifecycle-owner.js";
 import { shouldTreatEmptyAssistantReplyAsSilent } from "./incomplete-turn-recovery.js";
 import { resolveSilentToolResultReplyPayload } from "./incomplete-turn-resolution.js";
+import { resolveEmbeddedHostOwnedToolMediaUrls } from "./tool-media-payloads.js";
 import type {
   EmbeddedRunAttemptParams,
   EmbeddedRunAttemptResult,
@@ -237,6 +238,7 @@ export function completeEmbeddedAttemptResult(
     getAssistantTurnCount,
     getCompactionCount,
     getHeartbeatToolResponse,
+    getHostOwnedToolMediaUrls,
     getItemLifecycle,
     getLastAssistantTextMessageIndex,
     getLastCompactionTokensAfter,
@@ -362,6 +364,13 @@ export function completeEmbeddedAttemptResult(
 
   const acceptedSessionSpawns = getAcceptedSessionSpawns();
   const messagingToolSentMediaUrls = getMessagingToolSentMediaUrls();
+  // Media a host-owned tool (e.g. image generation) produced but that the
+  // messaging tool never actually sent; subtracted so the same file isn't
+  // reported twice under two different attribution fields.
+  const hostOwnedToolMediaUrls = resolveEmbeddedHostOwnedToolMediaUrls({
+    hostOwnedToolMediaUrls: getHostOwnedToolMediaUrls(),
+    messagingToolSentMediaUrls,
+  });
   const sentMediaUrls = new Set(messagingToolSentMediaUrls.map((url) => url.trim()));
   const toolAutoDeliveryMediaUrls = getToolAutoDeliveryMediaUrls().filter(
     (url) => !sentMediaUrls.has(url.trim()),
@@ -497,6 +506,7 @@ export function completeEmbeddedAttemptResult(
     didSendDeterministicApprovalPrompt: didSendDeterministicApprovalPromptNow,
     messagingToolSentTexts: getMessagingToolSentTexts(),
     messagingToolSentMediaUrls,
+    hostOwnedToolMediaUrls,
     messagingToolSentTargets: getMessagingToolSentTargets(),
     messagingToolSourceReplyPayloads,
     heartbeatToolResponse,

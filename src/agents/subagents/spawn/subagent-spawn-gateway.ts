@@ -30,6 +30,23 @@ const SUBAGENT_AGENT_RECONCILE_TIMEOUT_MS = 6_400;
 type SubagentGatewayResponse = Awaited<ReturnType<typeof callGateway>>;
 type SubagentGatewayDispatchMode = "in_process" | "out_of_process";
 
+// Both fields are honored only for in-process dispatch, so keep them off the socket:
+// the OBO is a live credential, and an older gateway's closed `agent` schema rejects
+// `usageAttribution`. The child stays attributed via its session-entry patch.
+function stripInProcessOnlyParams(params: unknown): unknown {
+  if (!params || typeof params !== "object" || Array.isArray(params)) {
+    return params;
+  }
+  if (!("oboToken" in params) && !("usageAttribution" in params)) {
+    return params;
+  }
+  const { oboToken: _oboToken, usageAttribution: _usageAttribution, ...rest } = params as Record<
+    string,
+    unknown
+  >;
+  return rest;
+}
+
 async function callSubagentGatewayWithDispatchMode(
   params: Parameters<typeof callGateway>[0],
   authorization?: SubagentLaunchAuthorization,
@@ -50,14 +67,6 @@ async function callSubagentGatewayWithDispatchMode(
   // Only admin-requiring calls are pinned to ADMIN_SCOPE; other methods (e.g.
   // "agent" -> write) keep their least-privilege scope. Apply the trusted
   // launch authorization before resolving the request's required scope.
-  const authorizedParams =
-    params.params != null && typeof params.params === "object" && !Array.isArray(params.params)
-      ? applySubagentLaunchAuthorization(params.params as Record<string, unknown>, authorization)
-      : params.params;
-  const leastPrivilegeScopes = resolveLeastPrivilegeOperatorScopesForMethod(
-    params.method,
-    authorizedParams,
-  );
   const allowModelOverride = authorization !== undefined;
   const deps = getSubagentSpawnDeps();
   const gatewayCaller = getGatewayToolCallerIdentity();
@@ -68,6 +77,18 @@ async function callSubagentGatewayWithDispatchMode(
   // A closed owner still requires in-process rejection, never a new socket route.
   const hasInProcessGateway =
     gatewayContextResolver !== undefined || deps.hasInProcessGatewayContext();
+  const sourceParams =
+    params.method === "agent" && !hasInProcessGateway
+      ? stripInProcessOnlyParams(params.params)
+      : params.params;
+  const authorizedParams =
+    sourceParams != null && typeof sourceParams === "object" && !Array.isArray(sourceParams)
+      ? applySubagentLaunchAuthorization(sourceParams as Record<string, unknown>, authorization)
+      : sourceParams;
+  const leastPrivilegeScopes = resolveLeastPrivilegeOperatorScopesForMethod(
+    params.method,
+    authorizedParams,
+  );
   const needsOutOfProcessModelOverrideAuth = allowModelOverride && !hasInProcessGateway;
   const scopes =
     params.scopes ??
@@ -121,6 +142,8 @@ async function callSubagentGatewayWithDispatchMode(
         withInProcessAgentRuntimeIdentity(
           {
             expectFinal: request.expectFinal,
+            // Spawn-built params: the agent method may trust their in-process-only fields.
+            inProcessDispatch: true,
             ...(allowModelOverride ? { allowSyntheticModelOverride: true } : {}),
             ...(options?.agentRunTracking ? { agentRunTracking: options.agentRunTracking } : {}),
             ...(gatewayContextResolver ? { resolveGatewayContext: gatewayContextResolver } : {}),

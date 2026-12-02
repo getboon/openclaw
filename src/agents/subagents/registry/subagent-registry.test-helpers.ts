@@ -12,6 +12,7 @@ export {
   getSubagentSessionRuntimeMs,
   getSubagentSessionStartedAt,
   hasDescendantRunAwaitingSettle,
+  isSubagentRunKilled,
   isSubagentRunLive,
   isSubagentSessionRunActive,
   listDescendantRunsForRequester,

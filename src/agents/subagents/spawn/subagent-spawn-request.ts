@@ -11,6 +11,7 @@ import { listSwarmRunsForGroup } from "../registry/subagent-registry.js";
 import { resolveSwarmConfig } from "../swarm/swarm-config.js";
 import { validateStructuredOutputSchema } from "../swarm/swarm-output-schema.js";
 import { reserveSwarmRun } from "../swarm/swarm-scheduler.js";
+import { resolveSpawnFailureBackstop } from "./subagent-spawn-backstop.js";
 import { resolveSubagentContextMode } from "./subagent-spawn-context.js";
 import type {
   SpawnSubagentContext,
@@ -252,6 +253,17 @@ export function resolveSubagentSpawnRequest(
         ? `tools.swarm.defaultAgentId is unavailable: ${admission.error}`
         : admission.error,
     );
+  }
+  // Refuse an autonomous re-spawn loop before any side effect; child runs are registered under
+  // the completion owner, so that is the history to read.
+  const backstopError = resolveSpawnFailureBackstop({
+    cfg,
+    requesterSessionKey: ownership.completionRequesterSessionKey,
+    provenanceKind: ctx.requesterInputProvenanceKind,
+    requesterTurnRunId: ctx.requesterTurnRunId,
+  });
+  if (backstopError) {
+    return rejectSubagentSpawnRequest("error", backstopError);
   }
   if (params.collect && !swarmGroupId) {
     return rejectSubagentSpawnRequest(

@@ -38,6 +38,7 @@ export function createSyntheticPluginRuntimeClient(params?: {
   delegatedToolPolicyHandoffId?: string;
   sessionCreation?: TrustedSessionCreation;
   scopes?: string[];
+  inProcessDispatch?: boolean;
 }): NonNullable<GatewayRequestOptions["client"]> {
   const pluginRuntimeOwnerId =
     typeof params?.pluginRuntimeOwnerId === "string" && params.pluginRuntimeOwnerId.trim()
@@ -73,6 +74,7 @@ export function createSyntheticPluginRuntimeClient(params?: {
       ...(params?.internalDeliverySuppressText === true
         ? { internalDeliverySuppressText: true }
         : {}),
+      ...(params?.inProcessDispatch === true ? { inProcessDispatch: true } : {}),
       ...(params?.scopes?.includes(APPROVALS_SCOPE) ? { approvalRuntime: true } : {}),
       ...(pluginRuntimeOwnerId ? { pluginRuntimeOwnerId } : {}),
       ...(params?.nodeInvokeApprovalSessionKey

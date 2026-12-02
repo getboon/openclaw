@@ -7,6 +7,7 @@ import {
   registryContainsRuntimePluginIds,
 } from "../plugins/active-runtime-registry.js";
 import { normalizePluginsConfig } from "../plugins/config-state.js";
+import { getCurrentPluginMetadataSnapshot } from "../plugins/current-plugin-metadata-snapshot.js";
 import { extractPluginInstallRecordsFromInstalledPluginIndex } from "../plugins/installed-plugin-index-install-records.js";
 import { loadPluginRegistryHandle } from "../plugins/loader.js";
 import { adoptRuntimeMemoryRegistrations } from "../plugins/memory-state.js";
@@ -16,11 +17,13 @@ import type { PluginRegistry } from "../plugins/registry-types.js";
 import {
   getActivePluginRegistry,
   getActivePluginRegistryWorkspaceDir,
+  getActivePluginRuntimeSubagentMode,
 } from "../plugins/runtime.js";
 import {
   getPluginRuntimeGatewayRequestScope,
   withPluginRuntimeRegistryScope,
 } from "../plugins/runtime/gateway-request-scope.js";
+import { ensureStandaloneRuntimePluginRegistryLoaded } from "../plugins/runtime/standalone-runtime-registry-loader.js";
 import { adoptRuntimeWidgetPresenterRegistrations } from "../plugins/widget-presenters.js";
 import { resolveUserPath } from "../utils.js";
 import {
@@ -181,4 +184,61 @@ export async function withAgentPluginRegistry<T>(params: {
         )
       : pluginRegistry;
   return await withPluginRuntimeRegistryScope(scopedRegistry, params.run);
+}
+
+type StartupScopedPluginSnapshot = NonNullable<
+  ReturnType<typeof getCurrentPluginMetadataSnapshot>
+> & {
+  startup?: {
+    pluginIds?: readonly unknown[];
+  };
+};
+
+function resolveStartupPluginIdsFromCurrentSnapshot(params: {
+  config?: OpenClawConfig;
+  workspaceDir?: string;
+}): string[] | undefined {
+  const snapshot = getCurrentPluginMetadataSnapshot({
+    config: params.config,
+    workspaceDir: params.workspaceDir,
+  }) as StartupScopedPluginSnapshot | undefined;
+  const pluginIds = snapshot?.startup?.pluginIds;
+  if (!Array.isArray(pluginIds)) {
+    return undefined;
+  }
+  return pluginIds.filter((pluginId): pluginId is string => typeof pluginId === "string");
+}
+
+/** Ensure standalone runtime plugins are loaded for the current agent context. */
+export function ensureRuntimePluginsLoaded(params: {
+  config?: OpenClawConfig;
+  workspaceDir?: string | null;
+  allowGatewaySubagentBinding?: boolean;
+}): void {
+  if (params.config && !normalizePluginsConfig(params.config.plugins).enabled) {
+    return;
+  }
+  const workspaceDir =
+    typeof params.workspaceDir === "string" && params.workspaceDir.trim()
+      ? resolveUserPath(params.workspaceDir)
+      : undefined;
+  const startupPluginIds = resolveStartupPluginIdsFromCurrentSnapshot({
+    config: params.config,
+    workspaceDir,
+  });
+  const allowGatewaySubagentBinding =
+    params.allowGatewaySubagentBinding === true ||
+    getActivePluginRuntimeSubagentMode() === "gateway-bindable";
+  ensureStandaloneRuntimePluginRegistryLoaded({
+    requiredPluginIds: startupPluginIds,
+    loadOptions: {
+      config: params.config,
+      workspaceDir,
+      ...(startupPluginIds === undefined ? {} : { onlyPluginIds: startupPluginIds }),
+      ...(startupPluginIds === undefined ? {} : { channelPluginLoadIntent: "full" as const }),
+      runtimeOptions: allowGatewaySubagentBinding
+        ? { allowGatewaySubagentBinding: true }
+        : undefined,
+    },
+  });
 }

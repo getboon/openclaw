@@ -105,8 +105,8 @@ export async function sendInboundMediaFailureNotice(params: {
   const text = buildInboundMediaFailureNotice(failures);
 
   try {
-    const { sendDurableMessageBatch } = await loadMessageRuntime();
-    const send = await sendDurableMessageBatch({
+    const { sendDurableMessageBatchCore } = await loadMessageRuntime();
+    const send = await sendDurableMessageBatchCore({
       cfg,
       channel: normalizedChannel,
       to,

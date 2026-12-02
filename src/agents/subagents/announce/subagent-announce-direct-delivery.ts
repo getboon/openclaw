@@ -79,6 +79,8 @@ async function runAnnounceAgentCall(params: {
 }): Promise<unknown> {
   return await dispatchSubagentAnnounceAgent(params.agentParams, {
     expectFinal: params.expectFinal,
+    // Core-built handoff params: the agent method may trust their usageAttribution.
+    inProcessDispatch: true,
     forceSyntheticClient: shouldPreserveUserFacingSessionStateForInputProvenance(
       params.agentParams.inputProvenance,
     ),
@@ -112,6 +114,7 @@ export async function sendSubagentAnnounceDirectly(params: {
   onDeliveryResult?: (delivery: SubagentAnnounceDeliveryResult) => void;
   signal?: AbortSignal;
   resolveGatewayContext?: import("../../../gateway/server-methods/types.js").GatewayContextResolver;
+  usageAttribution?: import("../../usage-attribution.js").UsageAttribution;
 }): Promise<SubagentAnnounceDeliveryResult> {
   if (params.signal?.aborted) {
     return {
@@ -358,6 +361,7 @@ export async function sendSubagentAnnounceDirectly(params: {
       ...(completionSourceReplyDeliveryMode
         ? { sourceReplyDeliveryMode: completionSourceReplyDeliveryMode }
         : {}),
+      ...(params.usageAttribution ? { usageAttribution: params.usageAttribution } : {}),
       idempotencyKey: params.directIdempotencyKey,
     };
     let directAnnounceResponse: unknown;

@@ -161,6 +161,7 @@ export async function deliverSubagentAnnouncement(params: {
   onDeliveryResult?: (delivery: SubagentAnnounceDeliveryResult) => void;
   signal?: AbortSignal;
   resolveGatewayContext?: import("../../../gateway/server-methods/types.js").GatewayContextResolver;
+  usageAttribution?: import("../../usage-attribution.js").UsageAttribution;
 }): Promise<SubagentAnnounceDeliveryResult> {
   const sourceOwnerChanged = () => params.isSourceSessionEffectsAllowed?.() === false;
   if (sourceOwnerChanged()) {
@@ -328,6 +329,7 @@ export async function deliverSubagentAnnouncement(params: {
         signal: params.signal,
         bestEffortDeliver: params.bestEffortDeliver,
         resolveGatewayContext: params.resolveGatewayContext,
+        usageAttribution: params.usageAttribution,
       });
     },
   });

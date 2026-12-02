@@ -15,6 +15,7 @@ import {
 } from "../../agents/main-session-recovery/main-session-recovery-store.js";
 import { withPreparedModelRuntimePluginGenerationScope } from "../../agents/prepared-model-runtime-generation-scope.js";
 import { resolveScheduledToolPolicyContext } from "../../agents/scheduled-tool-policy.js";
+import type { UsageAttribution } from "../../agents/usage-attribution.js";
 import { isExecutionIdentityCollectionEnabled } from "../../audit/audit-config.js";
 import {
   setChannelSourceTurnId,
@@ -89,6 +90,8 @@ export function startAgentRunExecution(params: {
   inputProvenance?: InputProvenance;
   runId: string;
   agentDedupeKeys: readonly string[];
+  usageAttribution?: UsageAttribution;
+  oboToken?: string;
   spawnedBy?: string;
   groupId?: string;
   groupChannel?: string;
@@ -458,6 +461,8 @@ export function startAgentRunExecution(params: {
                 sessionEntry: params.sessionEntry,
               }),
               allowGatewaySubagentBinding: true,
+              ...(params.usageAttribution ? { usageAttribution: params.usageAttribution } : {}),
+              ...(params.oboToken ? { oboToken: params.oboToken } : {}),
               ...(params.mainRestartRecoveryOwnerLease
                 ? { mainRestartRecoveryOwnerLease: params.mainRestartRecoveryOwnerLease }
                 : {}),

@@ -35,11 +35,11 @@ export async function sendCrashRecoveryNotice(params: {
     return false;
   }
   try {
-    const { sendDurableMessageBatch } = await import("../channels/message/runtime.js");
+    const { sendDurableMessageBatchCore } = await import("../channels/message/runtime.js");
     const outboundSession = target.sessionKey
       ? buildOutboundSessionContext({ cfg: params.cfg, sessionKey: target.sessionKey })
       : undefined;
-    const send = await sendDurableMessageBatch({
+    const send = await sendDurableMessageBatchCore({
       cfg: params.cfg,
       channel,
       to: target.to,

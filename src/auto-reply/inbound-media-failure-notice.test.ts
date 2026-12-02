@@ -8,7 +8,7 @@ import type { InboundMediaFailure, MsgContext } from "./templating.js";
 const mockDeliverOutboundPayloads = vi.hoisted(() => vi.fn());
 
 vi.mock("../channels/message/runtime.js", () => ({
-  sendDurableMessageBatch: (...args: unknown[]) => mockDeliverOutboundPayloads(...args),
+  sendDurableMessageBatchCore: (...args: unknown[]) => mockDeliverOutboundPayloads(...args),
 }));
 
 vi.mock("../utils/message-channel.js", () => ({

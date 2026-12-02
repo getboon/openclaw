@@ -462,7 +462,7 @@ interface CutPointResult {
 /**
  * Estimated tokens of entries retained from `cutIndex` (inclusive) to `endIndex`.
  * Counts every entry that replays into the LLM context — messages plus
- * custom_message/branch_summary/compaction — via getMessageFromEntry, so a large
+ * custom_message/branch_summary/compaction — via getMessageFromEntryForCompaction, so a large
  * retained non-message entry can't defeat the overflow-recovery budget.
  */
 function estimateRetainedTokens(
@@ -472,7 +472,8 @@ function estimateRetainedTokens(
 ): number {
   let tokens = 0;
   for (let i = cutIndex; i < endIndex; i++) {
-    const message = getMessageFromEntry(entries[i]);
+    const entry = entries[i];
+    const message = entry ? getMessageFromEntryForCompaction(entry) : undefined;
     if (message) {
       tokens += estimateTokens(message);
     }
@@ -503,9 +504,7 @@ function advanceCutToRetainedBudget(
     }
   }
   // Nothing fits — keep the newest cut point so the maximum amount of history is summarized.
-  return forwardCutPoints.length > 0
-    ? forwardCutPoints[forwardCutPoints.length - 1]
-    : currentCutIndex;
+  return forwardCutPoints[forwardCutPoints.length - 1] ?? currentCutIndex;
 }
 
 /** Find the compaction cut point that keeps approximately the requested recent-token budget. */

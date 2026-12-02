@@ -7,6 +7,7 @@ import { getAgentRunContext } from "../../../infra/agent-run-registry.js";
 import { normalizeDeliveryContext } from "../../../utils/delivery-context.shared.js";
 import type { DeliveryContext } from "../../../utils/delivery-context.types.js";
 import { ownsSwarmRunReservation } from "../swarm/swarm-scheduler.js";
+import { SUBAGENT_ENDED_REASON_KILLED } from "./subagent-lifecycle-events.js";
 import { getSubagentRunsForChildSession, subagentRuns } from "./subagent-registry-memory.js";
 import {
   buildLatestSubagentRunReadIndexFromRuns,
@@ -142,6 +143,11 @@ export function shouldIgnorePostCompletionAnnounceForSession(childSessionKey: st
     getSubagentRunsSnapshotForRead(subagentRuns),
     childSessionKey,
   );
+}
+
+/** True once a kill marker has landed for the run, independent of final completion reason races. */
+export function isSubagentRunKilled(runId: string): boolean {
+  return getSubagentRunsSnapshotForRead(subagentRuns).get(runId)?.endedReason === SUBAGENT_ENDED_REASON_KILLED;
 }
 
 /** True when the process-local registry still owns an active run for the child session. */

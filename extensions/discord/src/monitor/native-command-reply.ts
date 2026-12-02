@@ -2,6 +2,10 @@ import type { APIEmbed } from "discord-api-types/v10";
 import { createChannelPartialDeliveryError } from "openclaw/plugin-sdk/channel-inbound";
 // Discord plugin module implements native command reply behavior.
 import { PlatformMessageNotDispatchedError } from "openclaw/plugin-sdk/error-runtime";
+import {
+  buildOutboundMediaLoadOptions,
+  type OutboundMediaAccess,
+} from "openclaw/plugin-sdk/media-runtime";
 import type { ReplyPayload } from "openclaw/plugin-sdk/reply-dispatch-runtime";
 import {
   resolveSendableOutboundReplyParts,
@@ -90,7 +94,7 @@ export async function settleDiscordInteractionWithoutVisibleReply(
 export async function deliverDiscordInteractionReply(params: {
   interaction: CommandInteraction | ButtonInteraction | StringSelectMenuInteraction;
   payload: ReplyPayload;
-  mediaLocalRoots?: readonly string[];
+  mediaAccess?: OutboundMediaAccess;
   textLimit: number;
   maxLinesPerMessage?: number;
   preferFollowUp: boolean;
@@ -153,9 +157,10 @@ export async function deliverDiscordInteractionReply(params: {
   if (reply.hasMedia) {
     const media = await Promise.all(
       reply.mediaUrls.map(async (url) => {
-        const loaded = await loadWebMedia(url, {
-          localRoots: params.mediaLocalRoots,
-        });
+        const loaded = await loadWebMedia(
+          url,
+          buildOutboundMediaLoadOptions({ mediaAccess: params.mediaAccess }),
+        );
         return {
           name: loaded.fileName ?? "upload",
           data: loaded.buffer,

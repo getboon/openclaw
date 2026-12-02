@@ -36,7 +36,10 @@ import {
   readSubagentRun,
   upsertSubagentRunRowInDatabase,
 } from "../registry/subagent-registry.store.sqlite.js";
-import type { SubagentRunRecord } from "../registry/subagent-registry.types.js";
+import type {
+  SubagentAnnounceGiveUpReason,
+  SubagentRunRecord,
+} from "../registry/subagent-registry.types.js";
 
 export const SUSPENDED_RETENTION_MS = 7 * 24 * 60 * 60_000;
 
@@ -170,7 +173,7 @@ export function blockSubagentCompletionDelivery(params: {
   subagent: SubagentRunRecord;
   taskId: string;
   reason: string;
-  suspendedReason?: "expiry" | "permanent_failure";
+  suspendedReason?: SubagentAnnounceGiveUpReason;
   disposition?: NonNullable<SubagentRunRecord["delivery"]>["disposition"];
   databaseOptions?: OpenClawStateDatabaseOptions;
 }): boolean {

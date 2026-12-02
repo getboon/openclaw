@@ -52,8 +52,8 @@ let runEmbeddedAgent: typeof import("./run.js").runEmbeddedAgent;
 // `isReplyPayloadNonTerminalToolErrorWarning` inside `run.ts` read from two
 // disjoint WeakMaps.
 let setReplyPayloadMetadata: typeof import("../../auto-reply/reply-payload.js").setReplyPayloadMetadata;
-let addSubagentRunForTests: typeof import("../subagent-registry.js").addSubagentRunForTests;
-let resetSubagentRegistryForTests: typeof import("../subagent-registry.js").resetSubagentRegistryForTests;
+let addSubagentRunForTests: typeof import("../subagents/registry/subagent-registry.test-helpers.js").addSubagentRunForTests;
+let resetSubagentRegistryForTests: typeof import("../subagents/registry/subagent-registry.test-helpers.js").resetSubagentRegistryForTests;
 
 function resolveIncompleteTurnPayloadText(
   params: Omit<Parameters<typeof resolveIncompleteTurnPayloadTextCore>[0], "externalAbort"> & {
@@ -70,8 +70,9 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     ({ runEmbeddedAgent } = await loadRunOverflowCompactionHarness());
     ({ setReplyPayloadMetadata } = await import("../../auto-reply/reply-payload.js"));
     await warmRunOverflowCompactionHarness(runEmbeddedAgent);
-    ({ addSubagentRunForTests, resetSubagentRegistryForTests } =
-      await import("../subagent-registry.js"));
+    ({ addSubagentRunForTests, resetSubagentRegistryForTests } = await import(
+      "../subagents/registry/subagent-registry.test-helpers.js"
+    ));
   });
 
   beforeEach(() => {

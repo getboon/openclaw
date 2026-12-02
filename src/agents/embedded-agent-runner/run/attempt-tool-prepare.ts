@@ -74,6 +74,11 @@ export function prepareEmbeddedAttemptToolBase(params: {
   sessionAgentId: string;
   skillUsagePaths: SkillUsagePaths;
   skillsSnapshot: EmbeddedRunAttemptParams["skillsSnapshot"];
+  // An explicit-skill run narrows what the tool catalog exposes to just the
+  // invoked skill, separately from the broader snapshot the capability
+  // profile above reasons about. Defaults to `skillsSnapshot` so every other
+  // caller keeps seeing the same value in both places.
+  toolCatalogSkillsSnapshot?: EmbeddedRunAttemptParams["skillsSnapshot"];
   codeModeSkills: readonly CodeModeSkill[];
   toolSearchCatalogExecutor: ToolSearchCatalogToolExecutor;
 }) {
@@ -381,7 +386,7 @@ export function prepareEmbeddedAttemptToolBase(params: {
             onToolOutcome: attempt.onToolOutcome,
             isTurnTainted: attempt.isTurnTainted,
             allocateToolOutcomeOrdinal: attempt.allocateToolOutcomeOrdinal,
-            skillsSnapshot: params.skillsSnapshot,
+            skillsSnapshot: params.toolCatalogSkillsSnapshot ?? params.skillsSnapshot,
             skillUsagePaths: params.skillUsagePaths,
             conversationCapabilityProfile: runtimeCapabilityProfile,
             scheduledToolPolicy: attempt.scheduledToolPolicy,

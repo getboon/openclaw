@@ -18,7 +18,7 @@ import { RETRY_NUDGE_TEXT } from "../../auto-reply/reply/commands-retry.js";
 import type { ThinkLevel } from "../../auto-reply/thinking.js";
 import { SILENT_REPLY_TOKEN } from "../../auto-reply/tokens.js";
 import { getRuntimeConfigSnapshot } from "../../config/config.js";
-import { resolveStorePath } from "../../config/sessions.js";
+import { resolveStorePath } from "../../plugin-sdk/session-store-runtime.js";
 import { updateSessionEntry } from "../../config/sessions/session-accessor.js";
 import { OPENCLAW_EMBEDDED_CONTEXT_ENGINE_HOST } from "../../context-engine/host-compat.js";
 import { ensureContextEnginesInitialized } from "../../context-engine/init.js";
@@ -28,16 +28,18 @@ import {
 } from "../../context-engine/registry.js";
 import { buildContextEngineRuntimeSettings } from "../../context-engine/runtime-settings.js";
 import { resolveCompactionSuccessorTranscript } from "../../context-engine/types.js";
+import { emitAgentActivityEvent } from "../../infra/agent-activity-events.js";
 import {
   assertAgentRunLifecycleGenerationCurrent,
   captureAgentRunLifecycleGeneration,
-  claimAgentRunContext,
-  emitAgentItemEvent,
   getAgentEventLifecycleGeneration,
-  getAgentRunContext,
-  registerAgentRunContext,
   withAgentRunLifecycleGeneration,
 } from "../../infra/agent-events.js";
+import {
+  claimAgentRunContext,
+  getAgentRunContext,
+  registerAgentRunContext,
+} from "../../infra/agent-run-registry.js";
 import { sleepWithAbort } from "../../infra/backoff.js";
 import { freezeDiagnosticTraceContext } from "../../infra/diagnostic-trace-context.js";
 import { formatErrorMessage, toErrorObject } from "../../infra/errors.js";
@@ -61,7 +63,7 @@ import {
   resolveAgentWorkspaceDir,
 } from "../agent-scope.js";
 import type { ToolOutcomeObservation } from "../agent-tools.before-tool-call.js";
-import { resolveProcessToolScopeKey } from "../agent-tools.js";
+import { resolveProcessToolScopeKey } from "../bash-process-scope.js";
 import {
   type AuthProfileFailureReason,
   type AuthProfileStore,
@@ -73,7 +75,7 @@ import {
 import { resolveExternalCliAuthOverlayScopeFromSelection } from "../auth-profiles/external-cli-auth-selection.js";
 import { listActiveProcessSessionReferences } from "../bash-process-references.js";
 import {
-  resolveSessionKeyForRequest,
+  resolveSessionKeyForRequestCore as resolveSessionKeyForRequest,
   resolveStoredSessionKeyForSessionId,
 } from "../command/session.js";
 import { DEFAULT_MODEL, DEFAULT_PROVIDER } from "../defaults.js";
@@ -152,8 +154,8 @@ import {
   suspendSession,
   type SessionSuspensionParams,
 } from "../session-suspension.js";
-import { getSubagentRunByChildSessionKey } from "../subagent-registry.js";
-import { isLiveUnendedSubagentRun } from "../subagent-run-liveness.js";
+import { getSubagentRunByChildSessionKey } from "../subagents/registry/subagent-registry-read.js";
+import { isLiveUnendedSubagentRun } from "../subagents/registry/subagent-run-liveness.js";
 import { resolveCandidateThinkingLevel } from "../thinking-runtime.js";
 import { DEFAULT_AGENT_TIMEOUT_MS } from "../timeout.js";
 import { classifyToolFailureReason, type ToolErrorSummary } from "../tool-error-summary.js";
@@ -209,7 +211,7 @@ import { hasEmbeddedRunConfiguredModelFallbacks } from "./run/fallbacks.js";
 import {
   buildErrorAgentMeta,
   buildUsageAgentMetaFields,
-  createCompactionDiagId,
+  createRunRecoveryDiagId,
   isAssistantForModelRef,
   resolveActiveErrorContext,
   resolveFinalAssistantRawText,
@@ -269,7 +271,7 @@ import {
   resolveLiveToolResultMaxChars,
   resolveRecoveryAggregateToolResultChars,
   sessionLikelyHasOversizedToolResults,
-  truncateOversizedToolResultsInSession,
+  truncateOversizedToolResultsInSessionManager as truncateOversizedToolResultsInSession,
 } from "./tool-result-truncation.js";
 import type {
   EmbeddedAgentMeta,
@@ -963,8 +965,9 @@ async function runEmbeddedAgentInternal(
       }) => {
         const summary = formatFastModeAutoProgressText(payload);
         try {
-          emitAgentItemEvent({
+          emitAgentActivityEvent({
             runId: params.runId,
+            stream: "item",
             ...(params.sessionKey ? { sessionKey: params.sessionKey } : {}),
             data: {
               itemId: `fast-mode-auto:${payload.enabled ? "on" : "off"}`,
@@ -2719,7 +2722,7 @@ async function runEmbeddedAgentInternal(
                 `[timeout-compaction] already attempted timeout compaction ${timeoutCompactionAttempts} time(s); falling through to failover rotation`,
               );
             } else if (tokenUsedRatio > 0.65) {
-              const timeoutDiagId = createCompactionDiagId();
+              const timeoutDiagId = createRunRecoveryDiagId();
               timeoutCompactionAttempts++;
               log.warn(
                 `[timeout-compaction] LLM timed out with high prompt token usage (${Math.round(tokenUsedRatio * 100)}%); ` +
@@ -2872,7 +2875,7 @@ async function runEmbeddedAgentInternal(
             : null;
 
           if (contextOverflowError) {
-            const overflowDiagId = createCompactionDiagId();
+            const overflowDiagId = createRunRecoveryDiagId();
             const errorText = contextOverflowError.text;
             const msgCount = attempt.messagesSnapshot?.length ?? 0;
             const observedOverflowTokens = extractObservedOverflowTokenCount(errorText);

@@ -1,11 +1,11 @@
 // Tests the error/stall nudge: fires once for a run that went long then failed,
 // never for user-abort or completed runs, and never for a fast failure.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SubagentRunRecordOverrides } from "../agents/subagent-test-fixtures.test-helpers.js";
 import {
   addSubagentRunForTests,
   resetSubagentRegistryForTests,
-} from "../agents/subagent-registry.js";
-import type { SubagentRunRecord } from "../agents/subagent-registry.types.js";
+} from "../agents/subagents/registry/subagent-registry.test-helpers.js";
 import type { ReplyRunTerminalEvent } from "../auto-reply/reply/reply-run-registry.js";
 import { messageOriginCodeCopy } from "../channels/message/message-origin.js";
 import type { OpenClawConfig } from "../config/config.js";
@@ -373,10 +373,7 @@ describe("startProgressNudgeRunner error nudge", () => {
       resetSubagentRegistryForTests({ persist: false });
     });
 
-    function addChildRun(
-      run: Pick<SubagentRunRecord, "runId" | "childSessionKey" | "createdAt"> &
-        Partial<SubagentRunRecord>,
-    ) {
+    function addChildRun(run: SubagentRunRecordOverrides) {
       addSubagentRunForTests({
         requesterSessionKey: SESSION,
         requesterDisplayKey: "main",

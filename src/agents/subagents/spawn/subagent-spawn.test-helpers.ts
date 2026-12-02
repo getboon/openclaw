@@ -130,7 +130,7 @@ export function expectPersistedRuntimeModel(params: {
 export async function loadSubagentSpawnModuleForTest(params: {
   callGatewayMock: MockFn;
   dispatchGatewayMethodInProcessMock?: MockFn;
-  dispatchGatewayMethodInProcessImpl?: typeof import("../gateway/server-plugins.js").dispatchGatewayMethodInProcess;
+  dispatchGatewayMethodInProcessImpl?: typeof import("../../../gateway/server-plugins.js").dispatchGatewayMethodInProcess;
   hasInProcessGatewayContextMock?: MockFn;
   getRuntimeConfig?: () => Record<string, unknown>;
   loadSessionStoreMock?: MockFn;

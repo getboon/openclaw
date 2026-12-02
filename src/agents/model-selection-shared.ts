@@ -523,6 +523,61 @@ function parseModelRefWithCompatAlias(
   );
 }
 
+/** Resolve a configured allowlist entry to its canonical provider/model key. */
+export function resolveAllowlistModelKey(
+  params: {
+    cfg?: OpenClawConfig;
+    raw: string;
+    defaultProvider: string;
+    allowManifestNormalization?: boolean;
+    allowPluginNormalization?: boolean;
+  } & ModelManifestNormalizationContext,
+): string | null {
+  const parsed = parseModelRefWithCompatAlias({
+    cfg: params.cfg,
+    raw: params.raw,
+    defaultProvider: params.defaultProvider,
+    allowManifestNormalization: params.allowManifestNormalization,
+    allowPluginNormalization: params.allowPluginNormalization,
+    manifestPlugins: params.manifestPlugins,
+  });
+  if (!parsed) {
+    return null;
+  }
+  return modelKey(parsed.provider, parsed.model);
+}
+
+/** Build the exact configured model keys that constrain model visibility. */
+export function buildConfiguredAllowlistKeys(
+  params: {
+    cfg: OpenClawConfig | undefined;
+    defaultProvider: string;
+    allowManifestNormalization?: boolean;
+    allowPluginNormalization?: boolean;
+  } & ModelManifestNormalizationContext,
+): Set<string> | null {
+  const visibility = parseConfiguredModelVisibilityEntries({ cfg: params.cfg });
+  if (visibility.exactModelRefs.length === 0) {
+    return null;
+  }
+
+  const keys = new Set<string>();
+  for (const raw of visibility.exactModelRefs) {
+    const key = resolveAllowlistModelKey({
+      cfg: params.cfg,
+      raw,
+      defaultProvider: params.defaultProvider,
+      allowManifestNormalization: params.allowManifestNormalization,
+      allowPluginNormalization: params.allowPluginNormalization,
+      manifestPlugins: params.manifestPlugins,
+    });
+    if (key) {
+      keys.add(key);
+    }
+  }
+  return keys.size > 0 ? keys : null;
+}
+
 function findExactConfiguredProviderRefParts(params: {
   cfg?: OpenClawConfig;
   raw: string;

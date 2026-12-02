@@ -20,6 +20,7 @@ import {
   recordSubagentSpawned,
 } from "../../../sessions/session-state-events.js";
 import { hasPromptUnsafeControlCharacter } from "../../sanitize-for-prompt.js";
+import { normalizeUsageAttribution } from "../../usage-attribution.js";
 import {
   runSpawnPipeline,
   type SpawnBackendAdapter,
@@ -178,6 +179,8 @@ export async function spawnSubagentDirect(
     let { childSessionOrigin } = childPlan.resolved;
     const spawnedByKey = requesterInternalKey;
     const { resolvedModel, thinkingOverride } = plan;
+    const usageAttribution = normalizeUsageAttribution(ctx.requesterUsageAttribution);
+    const requesterOboToken = normalizeOptionalString(ctx.requesterOboToken);
     const initialSession = await createInitialSubagentSession({
       cfg,
       targetAgentId,
@@ -197,6 +200,7 @@ export async function spawnSubagentDirect(
       swarmGroupId,
       collect: params.collect === true,
       outputSchema: params.outputSchema,
+      usageAttribution,
     });
     if (initialSession.status === "error") {
       return {
@@ -361,6 +365,8 @@ export async function spawnSubagentDirect(
         launchAuthorization,
         swarmSchedulerGroupKey,
         swarmMaxConcurrent: swarmConfig.maxConcurrent,
+        usageAttribution,
+        oboToken: requesterOboToken,
       });
     if (childEntry) {
       recordSessionCreated({

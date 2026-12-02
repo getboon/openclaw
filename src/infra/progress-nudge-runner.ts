@@ -14,8 +14,8 @@ import { resolveDefaultAgentId } from "../agents/agent-scope.js";
 import {
   countActiveDescendantRuns,
   listDescendantRunsForRequester,
-} from "../agents/subagent-registry-read.js";
-import { isLiveUnendedSubagentRun } from "../agents/subagent-run-liveness.js";
+} from "../agents/subagents/registry/subagent-registry-read.js";
+import { isLiveUnendedSubagentRun } from "../agents/subagents/registry/subagent-run-liveness.js";
 import { BOON_EXEC_BINARIES } from "../agents/tool-display-exec-boon.js";
 import { replaceGenericExternalRunFailureText } from "../auto-reply/reply/agent-runner-failure-copy.js";
 import {
@@ -27,12 +27,12 @@ import {
   type ReplyRunTerminalEvent,
 } from "../auto-reply/reply/reply-run-registry.js";
 import { messageOriginCodeCopy } from "../channels/message/message-origin.js";
-import { sendDurableMessageBatch } from "../channels/message/runtime.js";
+import { sendDurableMessageBatchCore } from "../channels/message/runtime.js";
 import { channelDeclaresMessageAction } from "../channels/plugins/message-action-discovery.js";
 import { dispatchChannelMessageAction } from "../channels/plugins/message-action-dispatch.js";
 import { getChannelPlugin } from "../channels/plugins/registry.js";
 import { getRuntimeConfig } from "../config/config.js";
-import { resolveStorePath } from "../config/sessions/paths.js";
+import { resolveStorePath } from "../plugin-sdk/session-store-runtime.js";
 import { loadSessionStore } from "../config/sessions/store-load.js";
 import type { SessionEntry } from "../config/sessions/types.js";
 import type { AgentDefaultsConfig } from "../config/types.agent-defaults.js";
@@ -113,7 +113,7 @@ export type ProgressNudgeDeps = {
    * user to resend.
    */
   countActiveChildRuns?: (params: { sessionKey: string; spawnedSinceMs: number }) => number;
-  sendMessage?: typeof sendDurableMessageBatch;
+  sendMessage?: typeof sendDurableMessageBatchCore;
   editMessage?: (params: {
     cfg: OpenClawConfig;
     channel: string;
@@ -273,7 +273,7 @@ export function startProgressNudgeRunner(opts: {
     ((params: { cfg: OpenClawConfig; channel: string }) =>
       getChannelPlugin(params.channel)?.capabilities?.reportsTurnOutcome === true);
   const countActiveChildRuns = deps.countActiveChildRuns ?? countLiveChildRunsSpawnedSince;
-  const sendMessage = deps.sendMessage ?? sendDurableMessageBatch;
+  const sendMessage = deps.sendMessage ?? sendDurableMessageBatchCore;
   const editMessage =
     deps.editMessage ??
     (async (params) => {

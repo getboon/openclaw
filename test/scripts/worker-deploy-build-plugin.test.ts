@@ -64,24 +64,17 @@ describe("worker deploy build plugin", () => {
     expect(transformed).not.toContain('requireUndici("undici")');
   });
 
-  it("shares the package native fs-safe assets with the runtime build", () => {
+  it("passes the fs-safe native loader through unmodified", () => {
+    // fs-safe >=0.6 resolves its native binding by bare package specifier, which
+    // resolves correctly regardless of the worker bundle's output depth; no
+    // path-rewrite is needed here.
     const nativePath = path.resolve("node_modules/@openclaw/fs-safe/dist/native.js");
     const source = fs.readFileSync(nativePath, "utf8");
     const plugin = createWorkerDeployBuildPlugin();
 
     const transformed = plugin.transform.call({ error: fail }, source, nativePath);
 
-    expect(transformed).toContain('new URL("../../dist/native/", import.meta.url)');
-    expect(transformed).not.toContain('new URL("../dist/native/", import.meta.url)');
-  });
-
-  it("fails closed when the fs-safe native lookup shape changes", () => {
-    const nativePath = path.resolve("node_modules/@openclaw/fs-safe/dist/native.js");
-    const plugin = createWorkerDeployBuildPlugin();
-
-    expect(() =>
-      plugin.transform.call({ error: fail }, "changed upstream source", nativePath),
-    ).toThrow("fs-safe native asset lookup changed");
+    expect(transformed).toBeNull();
   });
 
   it("fails closed when the undici dispatcher bootstrap shape changes", () => {

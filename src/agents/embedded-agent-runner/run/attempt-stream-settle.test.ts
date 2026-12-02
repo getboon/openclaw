@@ -121,6 +121,36 @@ describe("settleEmbeddedAttemptStream liveness", () => {
     expect(flushed).toHaveBeenCalledWith({ reason: "pre_compaction", attemptAccepted: false });
     expect(result.sessionIdUsed).toBe("sess-settle-1");
   });
+
+  it("does not stamp a promptError when the compaction-retry wait aborts on an already-aborted run", async () => {
+    // Regression guard: an aborted run (external timeout or otherwise)
+    // legitimately leaves compaction mid-flight. Reclassifying that as a
+    // "compaction" promptError would make agent_end report an errored
+    // completion for what is really just the caller's own abort — the same
+    // reclassification the completion-required async-task wait already
+    // guards against with its own `!aborted` check.
+    const abortError = new Error("aborted");
+    abortError.name = "AbortError";
+    const input = createSettleFixture({
+      subscription: {
+        toolMetas: [],
+        waitForCompactionRetry: () => Promise.reject(abortError),
+        isCompactionInFlight: () => false,
+        getCompactionCount: () => 0,
+        getCurrentAttemptAssistant: () => undefined,
+        getUsageTotals: () => undefined,
+        getLastAssistantUsage: () => undefined,
+      },
+      readLifecycleState: () => ({
+        aborted: true,
+        timedOut: true,
+        timedOutDuringCompaction: false,
+      }),
+    } as Partial<SettleInput>);
+    const result = await settleEmbeddedAttemptStream(input);
+    expect(result.promptError).toBeNull();
+    expect(result.promptErrorSource).toBeNull();
+  });
 });
 
 describe("prepareEmbeddedAttemptTransport", () => {

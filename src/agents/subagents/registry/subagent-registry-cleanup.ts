@@ -8,18 +8,10 @@ import {
   SUBAGENT_ENDED_REASON_COMPLETE,
   type SubagentLifecycleEndedReason,
 } from "./subagent-lifecycle-events.js";
-import type { SubagentRunRecord } from "./subagent-registry.types.js";
-
-// TODO: upstream's new subagents/registry/subagent-registry.types.ts dropped
-// the old flat subagent-registry.types.ts's SubagentAnnounceGiveUpReason
-// export; inline the superset of reasons here until that type is restored in
-// the new location so this and other give-up-reason consumers can share it.
-type SubagentAnnounceGiveUpReason =
-  | "retry-limit"
-  | "expiry"
-  | "subagent_no_output"
-  | "owner_terminal"
-  | "permanent_failure";
+import type {
+  SubagentAnnounceGiveUpReason,
+  SubagentRunRecord,
+} from "./subagent-registry.types.js";
 
 type DeferredCleanupDecision =
   | {

@@ -29,6 +29,7 @@ import {
   type ProviderRuntimePluginHandle,
 } from "../../../plugins/provider-hook-runtime.js";
 import { resolveSkillsPrompt } from "../../../skills/loading/workspace-skill-prompt.js";
+import { resolveExplicitSkillForRun, resolveSkillsPromptForRun } from "../../../skills/loading/workspace.js";
 import { resolveEmbeddedRunSkillEntries } from "../../../skills/runtime/embedded-run-entries.js";
 import {
   applySkillEnvOverrides,
@@ -423,6 +424,7 @@ export function installEmbeddedAttemptContextGuards(input: {
     const removeToolResultGuard = installToolResultContextGuard({
       agent: activeSession.agent,
       contextWindowTokens: contextTokenBudget,
+      liveToolResultMaxChars: toolResultMaxChars,
       ...midTurnPrecheckOptions,
     });
     removeLoopGuard = () => {
@@ -433,6 +435,7 @@ export function installEmbeddedAttemptContextGuards(input: {
     removeLoopGuard = installToolResultContextGuard({
       agent: activeSession.agent,
       contextWindowTokens: contextTokenBudget,
+      liveToolResultMaxChars: toolResultMaxChars,
       ...midTurnPrecheckOptions,
     });
   }
@@ -499,6 +502,7 @@ export function prepareEmbeddedAttemptSkills(params: {
       skillUsagePaths: undefined,
       skillsPrompt: "",
       skillsSnapshotForRun: undefined,
+      skillsSnapshotForTools: undefined,
       codeModeSkills: [],
     };
   }
@@ -520,6 +524,7 @@ export function prepareEmbeddedAttemptSkills(params: {
       agentId: params.sessionAgentId,
       eligibility: skillsEligibility,
       skillsSnapshot,
+      explicitSkillName: params.attempt.explicitSkillName,
       // Sandbox fallbacks stay inside their sandbox skill workspace;
       // host execution skills are not mounted there.
       ...(params.sandbox?.enabled === true
@@ -547,20 +552,44 @@ export function prepareEmbeddedAttemptSkills(params: {
       skillsWorkspaceDir,
       skillsPromptWorkspaceDir,
     });
-    const skillsPrompt = resolveSkillsPrompt({
-      skillsSnapshot,
-      entries: promptSkillEntries,
-      loadEntries: createSandboxPromptEntryLoader({
-        loadEntries: loadSkillEntries,
-        skillsWorkspaceDir,
-        skillsPromptWorkspaceDir,
-      }),
-      config: params.attempt.config,
-      workspaceDir: skillsPromptWorkspaceDir,
-      agentId: params.sessionAgentId,
-      eligibility: skillsEligibility,
-      preserveEntryOrder,
-    });
+    // An explicit skill name scopes the run to that one skill: the prompt and
+    // the tool-catalog's skills view must both narrow to it, not the full
+    // catalog resolveSkillsPrompt would otherwise build.
+    const explicitSkillName = params.attempt.explicitSkillName;
+    const explicitSkill = explicitSkillName
+      ? resolveExplicitSkillForRun({
+          skillsSnapshot,
+          entries: promptSkillEntries,
+          explicitSkillName,
+        })
+      : undefined;
+    const skillsPrompt = explicitSkillName
+      ? resolveSkillsPromptForRun({
+          skillsSnapshot,
+          entries: promptSkillEntries,
+          config: params.attempt.config,
+          workspaceDir: skillsPromptWorkspaceDir,
+          agentId: params.sessionAgentId,
+          eligibility: skillsEligibility,
+          explicitSkillName,
+        })
+      : resolveSkillsPrompt({
+          skillsSnapshot,
+          entries: promptSkillEntries,
+          loadEntries: createSandboxPromptEntryLoader({
+            loadEntries: loadSkillEntries,
+            skillsWorkspaceDir,
+            skillsPromptWorkspaceDir,
+          }),
+          config: params.attempt.config,
+          workspaceDir: skillsPromptWorkspaceDir,
+          agentId: params.sessionAgentId,
+          eligibility: skillsEligibility,
+          preserveEntryOrder,
+        });
+    const skillsSnapshotForTools = explicitSkillName
+      ? { prompt: "", skills: [], resolvedSkills: explicitSkill ? [explicitSkill] : [] }
+      : skillsSnapshot;
     const sandbox = params.sandbox;
     const sandboxSkillReader: CodeModeSkillReader | undefined = sandbox?.enabled
       ? async ({ location, signal }) => {
@@ -587,6 +616,7 @@ export function prepareEmbeddedAttemptSkills(params: {
       skillUsagePaths,
       skillsPrompt,
       skillsSnapshotForRun: skillsSnapshot,
+      skillsSnapshotForTools,
       codeModeSkills,
     };
   } catch (error) {
