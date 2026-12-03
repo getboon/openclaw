@@ -111,7 +111,7 @@ type CronCompletionDestination = {
 };
 
 /** Destination override for failed-run notifications. */
-type CronFailureDestination = {
+export type CronFailureDestination = {
   channel?: CronMessageChannel;
   to?: string;
   accountId?: string;

@@ -1,4 +1,11 @@
-import type { DispatchFromConfigResult } from "../auto-reply/reply/dispatch-from-config.js";
+import { withReplyDispatcher } from "../auto-reply/dispatch-dispatcher.js";
+import {
+  dispatchReplyFromConfig,
+  type DispatchFromConfigParams,
+  type DispatchFromConfigResult,
+} from "../auto-reply/reply/dispatch-from-config.js";
+import type { ReplyDispatcher } from "../auto-reply/reply/reply-dispatcher.types.js";
+import type { FinalizedMsgContext } from "../auto-reply/templating.js";
 // Channel inbound contracts define plugin ingress payloads and reply dispatch metadata.
 import {
   buildChannelInboundEventContext,
@@ -39,6 +46,7 @@ import type {
   PreparedChannelTurn,
   RunChannelTurnParams,
 } from "../channels/turn/types.js";
+import type { OpenClawConfig } from "../config/types.openclaw.js";
 
 export {
   readAgentRunTerminalOutcome,
@@ -249,6 +257,29 @@ export async function runChannelInboundEvent<TRaw, TDispatchResult = DispatchFro
 
 export async function dispatchChannelInboundReply(params: AssembledInboundReply) {
   return await dispatchAssembledChannelTurn(params);
+}
+
+/** Run `dispatchReplyFromConfig` with a dispatcher that always gets its settled callback. */
+export async function dispatchReplyFromConfigWithSettledDispatcher(params: {
+  cfg: OpenClawConfig;
+  ctxPayload: FinalizedMsgContext;
+  dispatcher: ReplyDispatcher;
+  onSettled: () => void | Promise<void>;
+  replyOptions?: DispatchFromConfigParams["replyOptions"];
+  configOverride?: OpenClawConfig;
+}): Promise<DispatchFromConfigResult> {
+  return await withReplyDispatcher({
+    dispatcher: params.dispatcher,
+    onSettled: params.onSettled,
+    run: () =>
+      dispatchReplyFromConfig({
+        ctx: params.ctxPayload,
+        cfg: params.cfg,
+        dispatcher: params.dispatcher,
+        replyOptions: params.replyOptions,
+        configOverride: params.configOverride,
+      }),
+  });
 }
 
 export function dispatchChannelInboundTurn(

@@ -130,7 +130,10 @@ function filterEmptyTelegramTextChunks(chunks: readonly TelegramTextDeliveryPage
 // Standard (peer-bot/QA) multi-chunk replies use invisible fragment framing so the
 // receiving side can reassemble one logical turn; a dropped middle chunk corrupts
 // that reassembly, so these batches are all-or-nothing instead of best-effort.
-function isFramedStandardTextBatch(standardMessages: boolean | undefined, chunkCount: number): boolean {
+function isFramedStandardTextBatch(
+  standardMessages: boolean | undefined,
+  chunkCount: number,
+): boolean {
   return standardMessages === true && chunkCount > 1;
 }
 
@@ -279,7 +282,11 @@ async function deliverTextReply(params: {
         const first = acceptedPages === 0;
         const replyToMessageId = suppressReply
           ? undefined
-          : resolveReplyToForSend({ replyToId: params.replyToId, replyToMode, progress: params.progress });
+          : resolveReplyToForSend({
+              replyToId: params.replyToId,
+              replyToMode,
+              progress: params.progress,
+            });
         const includeQuote = params.quoteOnlyOnFirstChunk !== true || first;
         const base = buildTelegramSendParams({
           replyToMessageId,
@@ -304,7 +311,9 @@ async function deliverTextReply(params: {
               ...(params.linkPreview === false
                 ? { link_preview_options: { is_disabled: true } }
                 : {}),
-              ...(first && params.replyMarkup && (!fallback || fallback.index === fallback.count - 1)
+              ...(first &&
+              params.replyMarkup &&
+              (!fallback || fallback.index === fallback.count - 1)
                 ? { reply_markup: params.replyMarkup }
                 : {}),
             };
@@ -327,7 +336,9 @@ async function deliverTextReply(params: {
             successfulSendThread: params.thread,
           });
         }
-        params.runtime.log?.(`telegram text delivery ok chat=${params.chatId} message=${messageId}`);
+        params.runtime.log?.(
+          `telegram text delivery ok chat=${params.chatId} message=${messageId}`,
+        );
         params.recordMessageId(messageId);
         await params.progress.promptContext?.accept({ messageId, text: plainText });
       },
@@ -702,7 +713,7 @@ function buildTelegramSentHookContext(params: EmitMessageSentHookParams) {
   });
 }
 
-function emitInternalMessageSentHook(params: EmitMessageSentHookParams): void {
+export function emitInternalMessageSentHook(params: EmitMessageSentHookParams): void {
   if (!params.sessionKeyForInternalHooks) {
     return;
   }

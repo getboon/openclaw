@@ -154,6 +154,8 @@ const FAILOVER_REASON_BASE_COPY = {
   session_expired: () => "The provider session expired. Start a new session and try again.",
   empty_response: () => "The model returned an empty response. Please try again.",
   no_error_details: () => "LLM request failed with an unknown error.",
+  edge_blocked: () =>
+    "LLM request failed: blocked by a security filter (CDN/WAF) in front of the provider.",
   unclassified: () => "LLM request failed.",
   unknown: () => "LLM request failed with an unknown error.",
 } satisfies Record<FailoverReason, FailoverBaseCopyRenderer>;
@@ -644,6 +646,8 @@ const AUTH_PROFILE_COOLDOWN_COPY = {
     `Couldn't reach ${provider} with any of your saved logins right now.`,
   no_error_details: (provider: string) =>
     `Couldn't reach ${provider} with any of your saved logins right now.`,
+  edge_blocked: (provider: string) =>
+    `Couldn't reach ${provider} with any of your saved logins right now.`,
   unclassified: (provider: string) =>
     `Couldn't reach ${provider} with any of your saved logins right now.`,
   unknown: (provider: string) =>
@@ -673,6 +677,7 @@ const AUTH_PROFILE_REASON_POLICY = {
   session_expired: { direct: AUTH_PROFILE_COOLDOWN_COPY.session_expired, recovery: true },
   empty_response: { direct: undefined, recovery: true },
   no_error_details: { direct: undefined, recovery: true },
+  edge_blocked: { direct: undefined, recovery: false },
   unclassified: { direct: undefined, recovery: true },
   unknown: { direct: undefined, recovery: true },
 } satisfies Record<FailoverReason, AuthProfileReasonPolicy>;

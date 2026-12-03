@@ -189,6 +189,7 @@ const PROBE_STATUS_BY_FAILOVER_REASON = {
   session_expired: "unknown",
   empty_response: "unknown",
   no_error_details: "unknown",
+  edge_blocked: "unknown",
   unclassified: "unknown",
   unknown: "unknown",
 } satisfies Record<FailoverReason, AuthProbeStatus>;

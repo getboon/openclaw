@@ -32,16 +32,17 @@ import { channelDeclaresMessageAction } from "../channels/plugins/message-action
 import { dispatchChannelMessageAction } from "../channels/plugins/message-action-dispatch.js";
 import { getChannelPlugin } from "../channels/plugins/registry.js";
 import { getRuntimeConfig } from "../config/config.js";
-import { resolveStorePath } from "../plugin-sdk/session-store-runtime.js";
 import { loadSessionStore } from "../config/sessions/store-load.js";
 import type { SessionEntry } from "../config/sessions/types.js";
 import type { AgentDefaultsConfig } from "../config/types.agent-defaults.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { createSubsystemLogger } from "../logging/subsystem.js";
+import { resolveStorePath } from "../plugin-sdk/session-store-runtime.js";
 import { resolveAgentIdFromSessionKey } from "../routing/session-key.js";
 import { defaultRuntime, type RuntimeEnv } from "../runtime.js";
 import { MAX_SAFE_TIMEOUT_DELAY_MS, resolveSafeTimeoutDelayMs } from "../utils/timer-delay.js";
-import { getAgentRunContext, onAgentEvent, type AgentEventPayload } from "./agent-events.js";
+import { onAgentEvent, type AgentEventPayload } from "./agent-events.js";
+import { getAgentRunContext } from "./agent-run-registry.js";
 import { isWithinActiveHours } from "./heartbeat-active-hours.js";
 import { buildOutboundSessionContext } from "./outbound/session-context.js";
 import { resolveHeartbeatDeliveryTargetWithSessionRoute } from "./outbound/targets.js";
@@ -584,7 +585,7 @@ export function startProgressNudgeRunner(opts: {
   const handleTerminal = (evt: ReplyRunTerminalEvent): void => {
     const entry = getOrCreateNudgeState(
       evt.sessionKey,
-      Number.isFinite(evt.startedAt) ? evt.startedAt : undefined,
+      Number.isFinite(evt.startedAtMs) ? evt.startedAtMs : undefined,
     );
     // A `completed` run delivered its real answer, so the exchange is over — the
     // next long turn on this sessionKey is new work and owes a fresh, visible
@@ -602,7 +603,7 @@ export function startProgressNudgeRunner(opts: {
     // happened to fire — a run that crosses the threshold then fails BETWEEN poll
     // ticks (so nudgeCount is still 0) has still been silent long enough to owe a
     // failure message. Fall back to the nudge count only if startedAt is missing.
-    const elapsed = Number.isFinite(evt.startedAt) ? now() - evt.startedAt : 0;
+    const elapsed = Number.isFinite(evt.startedAtMs) ? now() - evt.startedAtMs : 0;
     const wentLong = elapsed >= state.resolved.thresholdMs || entry.nudgeCount > 0;
     const isFailure = evt.result?.kind === "failed" && evt.result.code !== "aborted_by_user";
     const alreadySent = entry.errorNudgeSent;
@@ -620,7 +621,7 @@ export function startProgressNudgeRunner(opts: {
       void deliverNudge({
         sessionKey: evt.sessionKey,
         kind: "failure",
-        text: renderTerminalFailureText(evt.sessionKey, evt.startedAt),
+        text: renderTerminalFailureText(evt.sessionKey, evt.startedAtMs),
         threadIdOverride: evt.routeThreadId,
         nudgeState: entry,
       }).catch((err: unknown) => {

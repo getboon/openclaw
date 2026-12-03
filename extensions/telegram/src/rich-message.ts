@@ -12,6 +12,12 @@ import { markdownToTelegramRichBlocks } from "./rich-blocks.js";
 export const TELEGRAM_RICH_TEXT_LIMIT = 32_768;
 const TELEGRAM_RICH_BLOCK_LIMIT = 500;
 
+// grammY's Api["raw"] now types sendRichMessage/editMessageText directly, so
+// this helper only centralizes the one access point for call sites.
+export function getTelegramRichRawApi(api: Bot["api"]): Bot["api"]["raw"] {
+  return api.raw;
+}
+
 // The rich wire path is blocks-only: caller-authored HTML (formatting.parseMode
 // "HTML") stays on the legacy parse_mode HTML funnel even for rich accounts, so
 // literal-newline and chunking semantics match what HTML callers authored against.
@@ -24,13 +30,13 @@ type TelegramRichMessageOptions = {
   tableMode?: MarkdownTableMode;
 };
 
-type TelegramRichTextChunk = {
+export type TelegramRichTextChunk = {
   richMessage: TelegramInputRichMessage;
   plainText: string;
   degradationReasons: readonly TelegramRichBlocksDegradationReason[];
 };
 
-type TelegramRichMessagePlan = {
+export type TelegramRichMessagePlan = {
   richMessage: TelegramInputRichMessage;
   plainText: string;
   degradationReasons: readonly TelegramRichBlocksDegradationReason[];

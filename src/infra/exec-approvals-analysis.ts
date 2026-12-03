@@ -8,7 +8,6 @@ export {
   matchAllowlist,
   buildCwdBoundHashedArgPattern,
   parseExecArgvToken,
-  buildCwdBoundHashedArgPattern,
   resolveAllowlistCandidatePath,
   resolveApprovalAuditCandidatePath,
   resolveApprovalAuditTrustPath,

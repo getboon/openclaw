@@ -285,7 +285,7 @@ describe("openai transport stream", () => {
     }, 0);
 
     await expect(
-      testing.processResponsesStream(mockStream(), output, stream, model, {
+      testing.processOpenAIResponsesStreamLocal(mockStream(), output, stream, model, {
         signal: abort.signal,
       }),
     ).rejects.toThrow("Request was aborted");
@@ -298,7 +298,7 @@ describe("openai transport stream", () => {
     const output = createResponsesAssistantOutput(model);
     const events: CapturedStreamEvent[] = [];
 
-    await testing.processResponsesStream(
+    await testing.processOpenAIResponsesStreamLocal(
       streamChunks([
         { type: "response.output_item.added", item: { type: "message" } },
         { type: "response.output_text.delta", delta: "a" },
@@ -325,7 +325,7 @@ describe("openai transport stream", () => {
     const events: CapturedStreamEvent[] = [];
     const streamedArguments = '{"path":"docs/nodes/computer-use.md"}';
 
-    await testing.processResponsesStream(
+    await testing.processOpenAIResponsesStreamLocal(
       streamChunks([
         {
           type: "response.output_item.added",
@@ -389,7 +389,7 @@ describe("openai transport stream", () => {
       status: "completed",
     };
 
-    await testing.processResponsesStream(
+    await testing.processOpenAIResponsesStreamLocal(
       streamChunks([
         {
           type: "response.output_item.done",
@@ -444,7 +444,7 @@ describe("openai transport stream", () => {
       status: "completed",
     };
 
-    await testing.processResponsesStream(
+    await testing.processOpenAIResponsesStreamLocal(
       streamChunks([
         {
           type: "response.output_item.added",
@@ -492,7 +492,7 @@ describe("openai transport stream", () => {
       status: "completed",
     };
 
-    await testing.processResponsesStream(
+    await testing.processOpenAIResponsesStreamLocal(
       streamChunks([
         {
           type: "response.output_item.added",
@@ -540,7 +540,7 @@ describe("openai transport stream", () => {
       toolCall?: { id?: string };
     }> = [];
 
-    await testing.processResponsesStream(
+    await testing.processOpenAIResponsesStreamLocal(
       streamChunks([
         {
           type: "response.output_item.added",
@@ -666,7 +666,7 @@ describe("openai transport stream", () => {
       name: "write",
     };
 
-    await testing.processResponsesStream(
+    await testing.processOpenAIResponsesStreamLocal(
       streamChunks([
         {
           type: "response.output_item.added",
@@ -741,7 +741,7 @@ describe("openai transport stream", () => {
     const output = createResponsesAssistantOutput(model);
     const events: CapturedStreamEvent[] = [];
 
-    await testing.processResponsesStream(
+    await testing.processOpenAIResponsesStreamLocal(
       streamChunks([
         {
           type: "response.output_item.added",

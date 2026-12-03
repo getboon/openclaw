@@ -230,15 +230,8 @@ export async function executePreparedCliRun(
   const resolvedArgs = useResume
     ? baseArgs.map((entry) => entry.replaceAll("{sessionId}", resolvedSessionId ?? ""))
     : baseArgs;
-  // prepare.ts always populates claudeSkillsPluginArgs eagerly now, so this
-  // prepare-time fallback never fires; kept undefined-typed so the live-session
-  // cleanup-ownership plumbing below (which predates eager preparation) stays
-  // well-defined without reintroducing a dead prepareClaudeCliSkillsPlugin call.
-  const fallbackClaudeSkillsPlugin: Awaited<ReturnType<typeof prepareClaudeCliSkillsPlugin>> | undefined =
-    undefined;
-  let fallbackClaudeSkillsPluginCleanupOwned = false;
-  const claudeSkillsPluginArgs =
-    context.claudeSkillsPluginArgs ?? fallbackClaudeSkillsPlugin?.args ?? [];
+  // prepare.ts always populates claudeSkillsPluginArgs eagerly now.
+  const claudeSkillsPluginArgs = context.claudeSkillsPluginArgs ?? [];
   const baseArgsWithSkills =
     !nodePlacement && claudeSkillsPluginArgs.length > 0
       ? [...resolvedArgs, ...claudeSkillsPluginArgs]

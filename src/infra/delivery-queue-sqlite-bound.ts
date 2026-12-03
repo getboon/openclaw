@@ -52,7 +52,7 @@ export type DeliveryQueueSqliteRow = {
   recovery_state: string | null;
 };
 
-type DeliveryQueueRowMetadata = {
+export type DeliveryQueueRowMetadata = {
   entryKind?: string;
   sessionKey?: string;
   channel?: string;

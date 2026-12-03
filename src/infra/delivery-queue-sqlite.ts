@@ -32,6 +32,7 @@ export type {
   DeliveryQueueCompletionRetention,
   DeliveryQueueEntryState,
 } from "./delivery-queue-sqlite.types.js";
+export type { DeliveryQueueRowMetadata } from "./delivery-queue-sqlite-bound.js";
 
 // Generic durable delivery queue storage shared by session and outbound queues.
 // Queue-specific wrappers own payload shape; this layer owns SQLite state.

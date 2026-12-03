@@ -254,6 +254,7 @@ const CHAT_ERROR_KIND_BY_FAILOVER_REASON = {
   session_expired: undefined,
   empty_response: undefined,
   no_error_details: undefined,
+  edge_blocked: undefined,
   unclassified: undefined,
   unknown: undefined,
 } satisfies Record<FailoverReason, ChatErrorKind | undefined>;

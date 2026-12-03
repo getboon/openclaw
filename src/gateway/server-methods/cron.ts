@@ -261,60 +261,6 @@ function compactCronListJob(job: CronJob) {
   };
 }
 
-async function listCronPageForCallerScope({
-  callerScope,
-  context,
-  options,
-}: {
-  callerScope: CronCallerScope;
-  context: CronListCallerScopeContext;
-  options: CronListPageOptions;
-}): Promise<CronListPageResult> {
-  const scopedJobs: CronJob[] = [];
-  let offset = 0;
-
-  for (;;) {
-    const sourcePage = await context.cron.listPage({
-      ...options,
-      // Owner attribution can intentionally differ from a job's execution agent.
-      // Scan source pages, then apply the trusted caller predicate below.
-      agentId: undefined,
-      limit: 200,
-      offset,
-    });
-
-    scopedJobs.push(
-      ...sourcePage.jobs.filter((job) =>
-        cronJobMatchesCallerScope({
-          job,
-          callerScope,
-          defaultAgentId: context.cron.getDefaultAgentId(),
-        }),
-      ),
-    );
-
-    if (!sourcePage.hasMore || sourcePage.nextOffset === null || sourcePage.nextOffset <= offset) {
-      break;
-    }
-    offset = sourcePage.nextOffset;
-  }
-
-  const total = scopedJobs.length;
-  const pageOffset = Math.max(0, Math.min(total, Math.floor(options.offset ?? 0)));
-  const defaultLimit = total === 0 ? 50 : total;
-  const limit = Math.max(1, Math.min(200, Math.floor(options.limit ?? defaultLimit)));
-  const jobs = scopedJobs.slice(pageOffset, pageOffset + limit);
-  const nextOffset = pageOffset + jobs.length;
-  return {
-    jobs,
-    total,
-    offset: pageOffset,
-    limit,
-    hasMore: nextOffset < total,
-    nextOffset: nextOffset < total ? nextOffset : null,
-  };
-}
-
 async function assertValidCronUpdatePatch(params: {
   cfg: OpenClawConfig;
   defaultAgentId?: string;

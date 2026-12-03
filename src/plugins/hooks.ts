@@ -53,6 +53,8 @@ import type {
   PluginHookReplyDispatchContext,
   PluginHookReplyDispatchEvent,
   PluginHookReplyDispatchResult,
+  PluginHookBeforeAgentStartEvent,
+  PluginHookBeforeAgentStartResult,
   PluginHookBeforeModelResolveEvent,
   PluginHookBeforeModelResolveResult,
   PluginHookBeforePromptBuildEvent,
@@ -67,14 +69,8 @@ import type {
   PluginHeartbeatPromptContributionEvent,
   PluginHeartbeatPromptContributionResult,
   PluginHookBeforeAgentRunEvent,
-  PluginHookCronChangedEvent,
   PluginHookDeliveryRecoveryExhaustedEvent,
-  PluginHookGatewayCronDeliveryStatus,
-  PluginHookGatewayCronJobState,
-  PluginHookGatewayCronRunStatus,
   PluginHookGatewayContext,
-  PluginHookGatewayStartEvent,
-  PluginHookGatewayStopEvent,
   PluginHookMessageContext,
   PluginHookMessageSendingEvent,
   PluginHookMessageSendingResult,
@@ -1183,6 +1179,29 @@ export function createHookRunner(
   }
 
   /**
+   * @deprecated Use runBeforeModelResolve and runBeforePromptBuild.
+   *
+   * Run before_agent_start hook.
+   * Legacy compatibility hook that combines model resolve + prompt build phases.
+   */
+  async function runBeforeAgentStart(
+    event: PluginHookBeforeAgentStartEvent,
+    ctx: PluginHookAgentContext,
+  ): Promise<PluginHookBeforeAgentStartResult | undefined> {
+    return runModifyingHook<"before_agent_start", PluginHookBeforeAgentStartResult>(
+      "before_agent_start",
+      withAgentRunId(event, ctx),
+      ctx,
+      {
+        mergeResults: (acc, next) => ({
+          ...mergeBeforePromptBuild(acc, next),
+          ...mergeBeforeModelResolve(acc, next),
+        }),
+      },
+    );
+  }
+
+  /**
    * Run before_agent_reply hook.
    * Allows plugins to intercept messages and return a synthetic reply,
    * short-circuiting the LLM agent. First handler to return { handled: true } wins.
@@ -1788,6 +1807,7 @@ export function createHookRunner(
     runAgentTurnPrepare,
     runBeforePromptBuild,
     runAuthorizedPromptBuild,
+    runBeforeAgentStart,
     runBeforeAgentReply,
     runModelCallStarted: bindVoidHook("model_call_started"),
     runModelCallEnded: bindVoidHook("model_call_ended"),

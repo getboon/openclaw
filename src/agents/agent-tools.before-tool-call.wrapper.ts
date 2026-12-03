@@ -737,9 +737,13 @@ function recordPreExecutionBlockedToolCall(toolCallId?: string, runId?: string):
   if (!toolCallId) {
     return;
   }
-  preExecutionBlockedToolCallIds.add(buildAdjustedParamsKey({ runId, toolCallId }));
+  // No detail available at this call site: a thrown pre-execution failure's
+  // message is recorded only where the error itself is in scope (see the
+  // tool.execution.error diagnostic paths above); a plain policy veto records
+  // no detail by design (see the field comment on preExecutionBlockedToolCallIds).
+  preExecutionBlockedToolCallIds.set(buildAdjustedParamsKey({ runId, toolCallId }), undefined);
   while (preExecutionBlockedToolCallIds.size > MAX_TRACKED_ADJUSTED_PARAMS) {
-    const oldest = preExecutionBlockedToolCallIds.values().next().value;
+    const oldest = preExecutionBlockedToolCallIds.keys().next().value;
     if (!oldest) {
       break;
     }

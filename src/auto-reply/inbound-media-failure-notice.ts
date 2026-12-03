@@ -45,9 +45,9 @@ function formatFailureName(failure: InboundMediaFailure, index: number): string 
 
 /** Builds the user-facing sentence for one or more dropped inbound attachments. */
 export function buildInboundMediaFailureNotice(failures: readonly InboundMediaFailure[]): string {
-  if (failures.length === 1) {
-    const failure = failures[0];
-    return `I couldn't read ${formatFailureName(failure, 0)} — ${NOTICE_REASON_TEXT[failure.reason]}. Re-attach it and I'll take another look.`;
+  const [firstFailure] = failures;
+  if (failures.length === 1 && firstFailure) {
+    return `I couldn't read ${formatFailureName(firstFailure, 0)} — ${NOTICE_REASON_TEXT[firstFailure.reason]}. Re-attach it and I'll take another look.`;
   }
   const named = failures
     .slice(0, MAX_NAMED_FAILURES)

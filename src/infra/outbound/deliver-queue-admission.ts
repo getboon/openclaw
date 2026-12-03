@@ -128,6 +128,7 @@ export async function stageAndEnqueueOutboundDelivery(
       preparedBatch: queuedPreparedBatch,
       renderedBatchPlan,
       threadId: params.threadId,
+      threadSuppressed: params.threadSuppressed,
       reply: normalizeOutboundReplyFacts(params),
       formatting: params.formatting,
       identity: params.identity,

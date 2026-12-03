@@ -144,6 +144,87 @@ function mergeExternalDeliveryContextOverInternalRoute(
   });
 }
 
+/**
+ * @deprecated Use normalizeSessionDeliveryState with the canonical
+ * `entry.delivery` state. Reconciles legacy session delivery fields, route
+ * metadata, and explicit delivery context for callers still on the scattered
+ * legacy shape.
+ */
+export function normalizeSessionDeliveryFields(source?: {
+  route?: ChannelRouteRef;
+  channel?: string;
+  lastChannel?: string;
+  lastTo?: string;
+  lastAccountId?: string;
+  lastThreadId?: string | number;
+  deliveryContext?: DeliveryContext;
+}): {
+  route: ChannelRouteRef | undefined;
+  deliveryContext: DeliveryContext | undefined;
+  lastChannel: string | undefined;
+  lastTo: string | undefined;
+  lastAccountId: string | undefined;
+  lastThreadId: string | number | undefined;
+} {
+  if (!source) {
+    return {
+      route: undefined,
+      deliveryContext: undefined,
+      lastChannel: undefined,
+      lastTo: undefined,
+      lastAccountId: undefined,
+      lastThreadId: undefined,
+    };
+  }
+
+  const normalizedRoute = normalizeDeliveryChannelRoute(source.route);
+  const routeContext = deliveryContextFromChannelRoute(normalizedRoute);
+  const legacyContext = normalizeDeliveryContext({
+    channel: source.lastChannel ?? source.channel,
+    to: source.lastTo,
+    accountId: source.lastAccountId,
+    threadId: source.lastThreadId,
+  });
+  const deliveryContext = normalizeDeliveryContext(source.deliveryContext);
+  // Legacy webchat `last*` fields can outlive the external channel that should
+  // receive replies. Prefer an explicit deliverable context when it exists.
+  const sessionContext =
+    isInternalRouteContext(legacyContext) && hasExternalDeliveryTarget(deliveryContext)
+      ? mergeExternalDeliveryContextOverInternalRoute(deliveryContext, legacyContext)
+      : mergeDeliveryContext(legacyContext, deliveryContext);
+  const routeInternalContext = mergeDeliveryContext(routeContext, legacyContext);
+  // Route metadata normally wins, except for internal fallback routes paired
+  // with an explicit external delivery target from newer session state.
+  const routeIsInternalFallback =
+    isInternalRouteContext(routeContext) && hasExternalDeliveryTarget(deliveryContext);
+  const merged = routeIsInternalFallback
+    ? mergeExternalDeliveryContextOverInternalRoute(deliveryContext, routeInternalContext)
+    : mergeDeliveryContext(routeContext, sessionContext);
+
+  if (!merged) {
+    return {
+      route: undefined,
+      deliveryContext: undefined,
+      lastChannel: undefined,
+      lastTo: undefined,
+      lastAccountId: undefined,
+      lastThreadId: undefined,
+    };
+  }
+
+  return {
+    route: mergeRouteMetadataWithDeliveryContext(
+      routeIsInternalFallback ? undefined : normalizedRoute,
+      merged,
+    ),
+    deliveryContext: merged,
+    lastChannel: merged.channel,
+    lastTo: merged.to,
+    lastAccountId: merged.accountId,
+    lastThreadId: merged.threadId,
+  };
+}
+
 type SessionDeliveryProjection = {
   route?: ChannelRouteRef;
   deliveryContext?: DeliveryContext;

@@ -173,7 +173,7 @@ describe("runEmbeddedAgent before_agent_reply seam", () => {
     mockedRunEmbeddedAttempt.mockResolvedValueOnce(makeAttemptResult({ promptError: null }));
 
     await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       promptCacheKey: "cron-cache-key",
     });
 
@@ -188,7 +188,7 @@ describe("runEmbeddedAgent before_agent_reply seam", () => {
     mockedRunEmbeddedAttempt.mockResolvedValueOnce(makeAttemptResult({ promptError: null }));
 
     await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       oboToken: "obo-signed-token",
     });
 
@@ -198,7 +198,7 @@ describe("runEmbeddedAgent before_agent_reply seam", () => {
   it("leaves the OBO undefined on the embedded attempt when the run has none", async () => {
     mockedRunEmbeddedAttempt.mockResolvedValueOnce(makeAttemptResult({ promptError: null }));
 
-    await runEmbeddedAgent({ ...overflowBaseRunParams });
+    await runEmbeddedAgent({ ...createOverflowRunParams(state) });
 
     expect(firstAttemptParams().oboToken).toBeUndefined();
   });
@@ -208,7 +208,7 @@ describe("runEmbeddedAgent before_agent_reply seam", () => {
     const usageAttribution = { userId: "U-ALICE", userName: "Alice", userSource: "slack" };
 
     await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       senderSource: "slack",
       usageAttribution,
     });
@@ -221,7 +221,7 @@ describe("runEmbeddedAgent before_agent_reply seam", () => {
     mockedRunEmbeddedAttempt.mockResolvedValueOnce(makeAttemptResult({ promptError: null }));
 
     await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       suppressLiveStreamOutput: true,
     });
 

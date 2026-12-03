@@ -66,11 +66,6 @@ import { getZaloRuntime } from "./runtime.js";
 import type { ZaloWebhookIngressLifecycle } from "./webhook-spool.js";
 
 /** Default idle timeout for Zalo inbound photo downloads (30 seconds). */
-const ZALO_MEDIA_READ_IDLE_TIMEOUT_MS = 30_000;
-/** Maximum wait for Zalo inbound photo response headers (120 seconds). */
-const ZALO_MEDIA_RESPONSE_HEADER_TIMEOUT_MS = 120_000;
-
-/** Default idle timeout for Zalo inbound photo downloads (30 seconds). */
 export const ZALO_MEDIA_READ_IDLE_TIMEOUT_MS = 30_000;
 /** Maximum wait for Zalo inbound photo response headers (120 seconds). */
 export const ZALO_MEDIA_RESPONSE_HEADER_TIMEOUT_MS = 120_000;

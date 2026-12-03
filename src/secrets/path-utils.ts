@@ -29,16 +29,6 @@ function assertSafeMutationPath(segments: readonly ConcreteConfigPathSegment[]):
   }
 }
 
-function assertSafeMutationPath(segments: string[]): void {
-  if (segments.length === 0) {
-    throw new Error("Target path is empty.");
-  }
-  const blockedSegment = segments.find(isBlockedObjectKey);
-  if (blockedSegment) {
-    throw new Error(`Refusing to mutate prototype-polluting path segment "${blockedSegment}".`);
-  }
-}
-
 function parseArrayLeafTarget(
   cursor: unknown,
   leaf: ConcreteConfigPathSegment,

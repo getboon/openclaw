@@ -205,7 +205,7 @@ function parseOpenClawReleaseVersion(value: string): SemVer | null {
 }
 
 /** Returns whether a version is an OpenClaw monthly patch stable correction release. */
-function isOpenClawStableCorrectionVersion(value: string): boolean {
+export function isOpenClawStableCorrectionVersion(value: string): boolean {
   const parsed = parseOpenClawReleaseVersion(value);
   return parsed !== null && isOpenClawCorrectionSemver(parsed);
 }

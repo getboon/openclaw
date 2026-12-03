@@ -7,11 +7,11 @@ import type { SsrFPolicy } from "../../infra/net/ssrf.js";
 import { createSubsystemLogger } from "../../logging/subsystem.js";
 import { parseMusicGenerationModelRef } from "../../media-generation/model-ref.js";
 import { resolveGeneratedMediaMaxBytes } from "../../media/configured-max-bytes.js";
+import { probeMediaFilesWithinBudget } from "../../media/media-probe.js";
 import {
   classifyMediaReferenceSource,
   normalizeMediaReferenceSource,
 } from "../../media/media-reference.js";
-import { probeMediaFilesWithinBudget } from "../../media/media-probe.js";
 import { saveMediaBuffer } from "../../media/store.js";
 import { loadWebMedia } from "../../media/web-media.js";
 import { resolveMusicGenerationModeCapabilities } from "../../music-generation/capabilities.js";
@@ -40,12 +40,12 @@ import type { PreparedModelRuntimeSnapshot } from "../prepared-model-runtime.js"
 import { resolveSandboxedBridgeMediaPath } from "../sandbox-media-paths.js";
 import { ToolInputError, readNumberParam, readToolStringParam } from "./common.js";
 import { persistGeneratedMediaBatch } from "./generated-media-batch-persistence.js";
+import { decodeDataUrl } from "./image-tool.helpers.js";
 import {
   createDefaultMediaGenerateBackgroundScheduler,
   type MediaGenerateAsyncStartCallback,
   type MediaGenerateBackgroundScheduler,
 } from "./media-generate-background-shared.js";
-import { decodeDataUrl } from "./image-tool.helpers.js";
 import {
   musicGenerationTaskLifecycle,
   runMediaGenerationTask,
@@ -85,6 +85,7 @@ const GENERATED_MUSIC_MEDIA_SUBDIR = "tool-music-generation";
 const SUPPORTED_OUTPUT_FORMATS = new Set<MusicGenerationOutputFormat>(["mp3", "wav"]);
 const DEFAULT_MUSIC_GENERATION_TIMEOUT_MS = 300_000;
 const MIN_MUSIC_GENERATION_TIMEOUT_MS = 120_000;
+const DEFAULT_REFERENCE_FETCH_TIMEOUT_MS = 30_000;
 const GENERATED_MUSIC_PROBE_BUDGET_MS = 3000;
 const GENERATED_MUSIC_PROBE_CONCURRENCY = 2;
 const MAX_GENERATED_MUSIC_PROBES = 8;

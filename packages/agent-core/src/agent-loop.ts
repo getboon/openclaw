@@ -1612,6 +1612,7 @@ async function finalizeExecutedToolCall(
           args: finalArgs,
           result,
           isError,
+          executionStarted: true,
           context: batch.currentContext,
         },
         batch.signal,

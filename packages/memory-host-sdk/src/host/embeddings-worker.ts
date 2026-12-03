@@ -2,20 +2,66 @@
 import { fork, type ChildProcess } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
 import { DEFAULT_LOCAL_MODEL } from "./embedding-defaults.js";
-import {
-  createLocalEmbeddingWorkerFailureError,
-  LOCAL_EMBEDDING_WORKER_ERROR_CODES,
-} from "./embedding-worker-errors.js";
-import type { LocalEmbeddingProviderRuntimeOptions } from "./embeddings.js";
 import type {
   EmbeddingProvider,
   EmbeddingProviderCallOptions,
   EmbeddingProviderOptions,
 } from "./embeddings.types.js";
-import { normalizeOptionalString } from "./string-utils.js";
 
 // Parent-side local embedding worker client for isolating node-llama-cpp state.
+
+/**
+ * Runtime overrides for the local embedding worker. Previously imported from a
+ * sibling `embeddings.ts` (the in-process node-llama-cpp provider); that module
+ * had no remaining callers after the upstream sync and was dropped, so this is
+ * now the sole owner of the shape its one surviving consumer (this file) needs.
+ */
+export type LocalEmbeddingProviderRuntimeOptions = {
+  workerScriptPath?: string;
+  nodeLlamaCppImportUrl?: string;
+};
+
+/** Stable error codes emitted by the local embedding worker supervisor. */
+export const LOCAL_EMBEDDING_WORKER_ERROR_CODES = {
+  exited: "LOCAL_EMBEDDING_WORKER_EXITED",
+  processError: "LOCAL_EMBEDDING_WORKER_PROCESS_ERROR",
+  ipcError: "LOCAL_EMBEDDING_WORKER_IPC_ERROR",
+} as const;
+
+/** Error code union for local embedding worker failures. */
+type LocalEmbeddingWorkerFailureCode =
+  (typeof LOCAL_EMBEDDING_WORKER_ERROR_CODES)[keyof typeof LOCAL_EMBEDDING_WORKER_ERROR_CODES];
+
+/** Cause category for local embedding worker failures. */
+type LocalEmbeddingWorkerFailureReason = "exit" | "signal" | "process-error" | "ipc";
+
+/** Error shape returned by the local embedding worker failure factory. */
+type LocalEmbeddingWorkerFailureError = Error & {
+  code: LocalEmbeddingWorkerFailureCode;
+  reason: LocalEmbeddingWorkerFailureReason;
+  exitCode?: number | null;
+  signal?: NodeJS.Signals | null;
+};
+
+/** Create a local embedding worker failure with stable metadata fields. */
+function createLocalEmbeddingWorkerFailureError(params: {
+  message: string;
+  code: LocalEmbeddingWorkerFailureCode;
+  reason: LocalEmbeddingWorkerFailureReason;
+  exitCode?: number | null;
+  signal?: NodeJS.Signals | null;
+  cause?: unknown;
+}): LocalEmbeddingWorkerFailureError {
+  return Object.assign(new Error(params.message), {
+    code: params.code,
+    reason: params.reason,
+    ...(params.exitCode !== undefined ? { exitCode: params.exitCode } : {}),
+    ...(params.signal !== undefined ? { signal: params.signal } : {}),
+    ...(params.cause !== undefined ? { cause: params.cause } : {}),
+  });
+}
 
 /** Request payloads sent from the parent process to the local embedding worker child. */
 type LocalEmbeddingWorkerRequestPayload =
@@ -87,8 +133,7 @@ function serializeLocalEmbeddingOptions(
     config: {},
     provider: "local",
     model: options.model,
-    fallback: "none",
-    outputDimensionality: options.outputDimensionality,
+    dimensions: options.dimensions,
     local: {
       ...options.local,
       ...(runtimeOptions?.nodeLlamaCppImportUrl
@@ -386,12 +431,14 @@ export async function createLocalEmbeddingWorkerProvider(
   return {
     id: "local",
     model: modelPath,
-    embedQuery: async (text, callOptions) => {
+    embed: async (input, callOptions) => {
       throwIfClosed();
+      const text = typeof input === "string" ? input : input.text;
       return await client.embedQuery(workerOptions, text, callOptions);
     },
-    embedBatch: async (texts, callOptions) => {
+    embedBatch: async (inputs, callOptions) => {
       throwIfClosed();
+      const texts = inputs.map((input) => (typeof input === "string" ? input : input.text));
       return await client.embedBatch(workerOptions, texts, callOptions);
     },
     close: async () => {

@@ -56,10 +56,7 @@ import {
   createUserTurnTranscriptRecorder,
 } from "../../sessions/user-turn-transcript.js";
 import { stripFormattedReasoningMessage } from "../../shared/text/formatted-reasoning-message.js";
-import {
-  type GatewayMessageChannel,
-  INTERNAL_MESSAGE_CHANNEL,
-} from "../../utils/message-channel.js";
+import { INTERNAL_MESSAGE_CHANNEL } from "../../utils/message-channel.js";
 import { listAgentIds, resolveSessionAgentId } from "../agent-scope.js";
 import { resolveActiveEmbeddedRunSessionId } from "../embedded-agent-runner/active-run-projections.js";
 import {
@@ -99,7 +96,6 @@ import {
   resolveSessionReference,
   resolveSessionToolAccess,
   resolveSessionToolContext,
-  resolveSessionVisibilityContext,
   resolveVisibleSessionReference,
 } from "./sessions-helpers.js";
 import { buildAgentToAgentMessageContext, resolvePingPongTurns } from "./sessions-send-helpers.js";
@@ -518,7 +514,7 @@ export function createSessionsSendTool(opts?: {
    * same fix already applied to session_status and the goal tools.
    */
   runSessionKey?: string;
-  agentChannel?: GatewayMessageChannel;
+  agentChannel?: string;
   sandboxed?: boolean;
   config?: OpenClawConfig;
   callGateway?: GatewayCaller;
@@ -692,9 +688,6 @@ export function createSessionsSendTool(opts?: {
         cfg,
         sessionKey,
         mainKey,
-        requesterInternalKey: effectiveRequesterKey,
-        runSessionKey: opts?.runSessionKey,
-        restrictToSpawned,
       });
       const resolvedSession = resolvedLabelKey
         ? {
@@ -1187,6 +1180,7 @@ export function createSessionsSendTool(opts?: {
             callGateway: gatewayCall,
             runId,
             sendParams,
+            usageAttribution: opts?.requesterUsageAttribution,
             sessionKey: displayKey,
             deliveryTimeoutMs: announceTimeoutMs,
             ...(timeoutSeconds === 0

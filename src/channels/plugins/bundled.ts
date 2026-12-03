@@ -690,8 +690,7 @@ export async function listBundledChannelLegacyStateMigrationDetectors(
     config: options.config,
   });
   const detectors: BundledChannelLegacyStateMigrationDetector[] = [];
-  for (let index = 0; index < ids.length; index += 1) {
-    const id = ids[index];
+  for (const [index, id] of ids.entries()) {
     for (let attempt = 0; ; attempt += 1) {
       try {
         const setupEntry = getBundledChannelArtifactForRoot("setupEntry", id, rootScope);

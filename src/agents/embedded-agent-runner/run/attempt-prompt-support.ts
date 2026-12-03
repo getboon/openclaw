@@ -199,6 +199,7 @@ type AttemptPromptObservabilityParams = Pick<
   | "sessionFile"
   | "sessionId"
   | "sessionKey"
+  | "startedAtMs"
   | "trigger"
   | "workspaceDir"
 >;
@@ -316,6 +317,7 @@ export function observeEmbeddedAttemptPrompt(input: {
     promptImages: input.imageCount,
     contextTokenBudget: input.contextTokenBudget,
     reserveTokens: input.reserveTokens,
+    durationMs: attempt.startedAtMs !== undefined ? Date.now() - attempt.startedAtMs : 0,
     trace: freezeDiagnosticTraceContext(createChildDiagnosticTraceContext(input.runTrace)),
   });
   attempt.onExecutionPhase?.({

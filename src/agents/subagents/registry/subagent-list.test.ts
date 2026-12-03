@@ -109,6 +109,7 @@ describe("buildSubagentList", () => {
     expect(list.active[0]?.line).toContain("review_subagents: Review worker");
   });
 
+  it.each([
     {
       name: "a killed run with a provider failure",
       endedReason: SUBAGENT_ENDED_REASON_KILLED,

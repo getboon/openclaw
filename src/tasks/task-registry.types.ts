@@ -133,8 +133,6 @@ export type TaskDeliveryState = {
 };
 
 export type TaskRecord = {
-  /** Owner-minted canonical runtime instance; never derived from a managed action. */
-  detail?: JsonValue;
   taskId: string;
   runtime: TaskRuntime;
   taskKind?: string;

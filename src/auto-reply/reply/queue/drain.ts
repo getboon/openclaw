@@ -330,7 +330,7 @@ function splitCollectItemsByAuthorization(items: FollowupRun[]): FollowupRun[][]
   let currentKey: string | undefined;
 
   for (const item of items) {
-    const itemKey = resolveFollowupAuthorizationKey(item.run);
+    const itemKey = resolveFollowupAuthorizationKey(item);
     if (currentGroup.length === 0 || itemKey === currentKey) {
       currentGroup.push(item);
       currentKey = itemKey;
@@ -889,8 +889,7 @@ function collectRuntimeMetadata(
     queuedFollowupReplyDisposition: items.at(-1)?.queuedFollowupReplyDisposition,
     queuedDeliveryPayloadTransform:
       items.length === 1 ? items[0]?.queuedDeliveryPayloadTransform : undefined,
-    queuedDeliveryReplyToMode:
-      items.length === 1 ? items[0]?.queuedDeliveryReplyToMode : undefined,
+    queuedDeliveryReplyToMode: items.length === 1 ? items[0]?.queuedDeliveryReplyToMode : undefined,
     queuedDeliveryPayloadDidDeliver:
       items.length === 1 ? items[0]?.queuedDeliveryPayloadDidDeliver : undefined,
     queuedExecutionContext: items.length === 1 ? items[0]?.queuedExecutionContext : undefined,

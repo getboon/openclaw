@@ -456,23 +456,6 @@ function isBlockedTrustedResolvedIpv6Address(address: string): boolean {
   return isBlockedSpecialUseIpv6Address(parsed);
 }
 
-function isUnspecifiedIpAddressIncludingEmbeddedIpv4(address: string): boolean {
-  const parsed = parseCanonicalIpAddress(address);
-  if (!parsed) {
-    return false;
-  }
-  if (isIpv4Address(parsed)) {
-    return parsed.range() === "unspecified";
-  }
-  if (parsed.range() === "unspecified") {
-    return true;
-  }
-  if (parsed.range() === "loopback") {
-    return false;
-  }
-  return extractEmbeddedIpv4FromIpv6(parsed)?.range() === "unspecified";
-}
-
 function isExplicitLoopbackHostname(hostname: string): boolean {
   return (
     hostname === "localhost" ||

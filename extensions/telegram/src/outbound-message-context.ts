@@ -1,6 +1,7 @@
 // Telegram plugin module implements outbound message context behavior.
 import type { Message } from "grammy/types";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
+import type { ReplyPayload } from "openclaw/plugin-sdk/reply-payload";
 import { logVerbose } from "openclaw/plugin-sdk/runtime-env";
 import { resolveStorePath } from "openclaw/plugin-sdk/session-store-runtime";
 import { resolveTelegramAccountOwnerAgentId } from "./account-owner.js";
@@ -38,6 +39,32 @@ type TelegramOutboundPromptContextAccount = {
   name?: string;
   bot?: { first_name?: string; username?: string };
 };
+
+type TelegramPromptContextChannelData = {
+  promptContextTimestampMs?: unknown;
+};
+
+export function withTelegramPromptContextTimestampMs(
+  payload: ReplyPayload,
+  timestampMs: number | undefined,
+): ReplyPayload {
+  if (timestampMs === undefined) {
+    return payload;
+  }
+  const telegramData = payload.channelData?.telegram as
+    | TelegramPromptContextChannelData
+    | undefined;
+  return {
+    ...payload,
+    channelData: {
+      ...payload.channelData,
+      telegram: {
+        ...telegramData,
+        promptContextTimestampMs: timestampMs,
+      },
+    },
+  };
+}
 
 type TelegramOutboundGroupHistoryRecord = {
   chatId: string | number;

@@ -220,14 +220,3 @@ export function resolveAgentScopedOutboundMediaAccess(
     ...(resolvedWorkspaceDir ? { workspaceDir: resolvedWorkspaceDir } : {}),
   };
 }
-
-function getManagedMediaLocalRoots(mediaSources?: readonly string[]): readonly string[] {
-  const roots = new Set([path.join(resolveConfigDir(), "media", "outbound")]);
-  for (const source of mediaSources ?? []) {
-    const root = resolveManagedMediaRoot(source);
-    if (root) {
-      roots.add(root);
-    }
-  }
-  return Array.from(roots);
-}

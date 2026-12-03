@@ -78,6 +78,13 @@ export function resolveTelegramPrimaryMedia(
   return undefined;
 }
 
+export function resolveTelegramMediaPlaceholder(
+  msg: TelegramMediaMessage | undefined | null,
+): string | undefined {
+  const kind = resolveTelegramPrimaryMedia(msg)?.kind;
+  return kind ? `<media:${kind}>` : undefined;
+}
+
 export function buildSenderLabel(msg: Message, senderId?: number | string) {
   const name = buildSenderName(msg);
   const username = msg.from?.username ? `@${msg.from.username}` : undefined;

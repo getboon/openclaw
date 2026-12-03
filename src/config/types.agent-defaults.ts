@@ -472,6 +472,13 @@ export type AgentCompactionConfig = {
    */
   provider?: string;
   /**
+   * Rotate the active session JSONL file after compaction so the next turn
+   * starts from the compaction summary and unsummarized tail while the old
+   * transcript stays archived.
+   * Default: false (existing behavior preserved).
+   */
+  truncateAfterCompaction?: boolean;
+  /**
    * Byte threshold for normal preflight local compaction (bytes, or a byte-size
    * string like "20mb"). Set to 0 or leave unset to disable. Also caps Codex
    * app-server native rollouts; oversized native threads restart fresh.

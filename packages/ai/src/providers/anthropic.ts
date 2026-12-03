@@ -330,18 +330,6 @@ function mergeAnthropicHeadersPreservingSmokeSession(
   );
 }
 
-interface ServerSentEvent {
-  event: string | null;
-  data: string;
-  raw: string[];
-}
-
-interface SseDecoderState {
-  event: string | null;
-  data: string[];
-  raw: string[];
-}
-
 const ANTHROPIC_MESSAGE_EVENTS: ReadonlySet<string> = new Set([
   "message_start",
   "message_delta",
@@ -1432,6 +1420,9 @@ async function convertMessages(
       cacheControl,
       messageCacheControlLimit,
       cacheBreakpointOptOutMessageIndexes,
+      // No block-level opt-outs are tracked at this call site; empty set
+      // matches applyAnthropicPayloadPolicyToParams's own default.
+      new Set<object>(),
     );
   }
 

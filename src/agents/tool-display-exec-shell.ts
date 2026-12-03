@@ -794,7 +794,7 @@ function isBenignHousekeepingStage(stage: string): boolean {
   return segments.every((segment) => {
     // No word cap: a `find` with a long predicate list must still expose a
     // trailing `-delete`/`-exec`, or the side-effect guard below fails open.
-    const words = trimLeadingEnv(splitShellWords(segment, Number.MAX_SAFE_INTEGER));
+    const words = trimLeadingEnv(parseShellWords(segment, Number.MAX_SAFE_INTEGER).words);
     const bin = binaryName(words[0]);
     if (bin === undefined || !BENIGN_HOUSEKEEPING_SHELL_BINARIES.has(bin)) {
       return false;

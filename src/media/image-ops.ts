@@ -2,6 +2,7 @@
 import {
   createRastermill,
   isRastermillUnavailableError,
+  RastermillError,
   RastermillUnavailableError,
   readImageProbeFromHeader as readRastermillImageProbeFromHeader,
   type ImageProbe,

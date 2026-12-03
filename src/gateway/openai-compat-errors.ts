@@ -27,6 +27,7 @@ const ERROR_TYPE_BY_REASON = {
   session_expired: "invalid_request_error",
   empty_response: undefined,
   no_error_details: undefined,
+  edge_blocked: "permission_error",
   unclassified: undefined,
   unknown: undefined,
 } satisfies Record<FailoverReason, string | undefined>;

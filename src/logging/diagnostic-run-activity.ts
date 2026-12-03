@@ -87,21 +87,6 @@ type RunProgressEvent = Pick<
   "runId" | "sessionId" | "sessionKey" | "reason"
 > & { progressKind?: "semantic" | "liveness" };
 
-// Quiet-but-alive tools are normal agent behavior, so blocked-tool recovery
-// keeps this floor even when stuckSessionAbortMs is lower. CLI children also
-// retain their independent byte watchdog for truly silent subprocesses.
-export const BLOCKED_TOOL_CALL_ABORT_FLOOR_MS = 15 * 60_000;
-
-export type DiagnosticSessionActivitySnapshot = {
-  activeWorkKind?: DiagnosticSessionActiveWorkKind;
-  hasActiveEmbeddedRun?: boolean;
-  activeToolName?: string;
-  activeToolCallId?: string;
-  activeToolAgeMs?: number;
-  lastProgressAgeMs?: number;
-  lastProgressReason?: string;
-};
-
 const activityByRef = new Map<string, SessionActivity>();
 const activityByRunId = new Map<string, SessionActivity>();
 const embeddedRunIndex = createDiagnosticEmbeddedRunIndex(activityByRunId);

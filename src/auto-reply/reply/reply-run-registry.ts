@@ -6,6 +6,7 @@ export {
   ReplyRunSuccessorAdmissionBlockedError,
 } from "./reply-run-registry.contracts.js";
 export type {
+  ReplyBackendHandle,
   ReplyBackendQueueMessageOptions,
   ReplyMessageInjectionAttempt,
   ReplyMessageInjectionTarget,

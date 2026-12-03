@@ -7,7 +7,6 @@
     "src/agents/agent-command.ts": 2,
     "src/agents/bash-tools.exec-approval-followup.ts": 2,
     "src/agents/command/session.ts": 5,
-    "src/agents/main-session-restart-recovery.ts": 2,
     "src/agents/subagent-announce-delivery.ts": 3,
     "src/agents/subagent-announce-output.ts": 3,
     "src/agents/subagent-announce.test-support.ts": 1,
@@ -62,7 +61,6 @@
     "src/gateway/session-lifecycle-state.ts": 2,
     "src/gateway/test-helpers.mocks.ts": 1,
     "src/infra/heartbeat-runner.ts": 5,
-    "src/infra/state-migrations.ts": 2,
     "src/plugins/registry-runtime.ts": 1,
     "src/plugins/runtime/runtime-agent.ts": 2
   },

@@ -1636,6 +1636,14 @@ export async function createManagedOutgoingMediaBlocks(params: {
           if (!effectiveMetadata || resizeAttempt >= 3) {
             throw createManagedImageAttachmentError(metadataLimitError);
           }
+          // Reject outright instead of decoding: the shared processor's decode
+          // ceiling is far above this feature's own limits above, so a source
+          // this large would otherwise cost a full in-process decode first.
+          if (effectiveMetadata.width * effectiveMetadata.height > MAX_IMAGE_INPUT_PIXELS) {
+            throw createManagedImageAttachmentError(
+              `Managed image attachment ${JSON.stringify(label)} exceeds the ${MAX_IMAGE_INPUT_PIXELS.toLocaleString("en-US")} pixel decode limit and cannot be downscaled for forwarding`,
+            );
+          }
           const resized = await resizeManagedImageBufferToLimits({
             buffer: originalBuffer,
             limits,

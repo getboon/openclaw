@@ -31,11 +31,5 @@ export {
 } from "./agents/embedded-agent.js";
 export { resolveAgentTimeoutMs } from "./agents/timeout.js";
 export { ensureAgentWorkspace } from "./agents/workspace.js";
-export {
-  resolveStorePath,
-  loadSessionStore,
-  saveSessionStore,
-  updateSessionStore,
-  updateSessionStoreEntry,
-  resolveSessionFilePath,
-} from "./config/sessions.js";
+export { resolveSessionFilePathCore as resolveSessionFilePath } from "./config/sessions.js";
+export { loadSessionStore } from "./config/sessions/store-load.js";

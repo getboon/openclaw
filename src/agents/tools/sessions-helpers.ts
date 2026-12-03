@@ -14,11 +14,8 @@ import type { FastModeSource } from "../../shared/fast-mode.js";
  */
 import {
   createAgentToAgentPolicy,
-  createSessionVisibilityRowChecker,
-  isSessionToolsVisibilityClampedToTree,
   resolveEffectiveSessionToolsVisibility,
   resolveSandboxedSessionToolContext,
-  resolveSessionVisibilityContext,
 } from "./sessions-access.js";
 export {
   createSessionVisibilityRowChecker,
@@ -26,6 +23,7 @@ export {
   recordSessionToolActionFact,
   resolveEffectiveSessionToolsVisibility,
   resolveSandboxedSessionToolContext,
+  resolveSessionVisibilityContext,
   resolveSessionToolAccess,
 } from "./sessions-access.js";
 export {

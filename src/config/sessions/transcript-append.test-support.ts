@@ -504,23 +504,6 @@ export async function appendSessionTranscriptEvent(
   );
 }
 
-async function withSessionTranscriptWriteLock<T>(
-  params: Pick<AppendSessionTranscriptMessageParams, "transcriptPath" | "config">,
-  run: () => Promise<T> | T,
-): Promise<T> {
-  const lock = await acquireSessionWriteLock({
-    sessionFile: params.transcriptPath,
-    ...resolveSessionWriteLockOptions(params.config),
-    // Join this process's current holder (the enclosing operation) or contend with a fresh owner.
-    joinInProcessHolder: true,
-  });
-  try {
-    return await run();
-  } finally {
-    await lock.release();
-  }
-}
-
 async function appendSessionTranscriptEventLocked(
   params: AppendSessionTranscriptEventParams,
 ): Promise<{ serializedEntry: string }> {

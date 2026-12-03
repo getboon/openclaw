@@ -69,7 +69,7 @@ type AgentHarnessDeprecatedAttemptTerminalFields = {
     | import("../agent-run-terminal-outcome.js").AgentRunAttemptFailureSource
     | null;
 };
-type AgentHarnessCanonicalAttemptResult = Omit<
+export type AgentHarnessCanonicalAttemptResult = Omit<
   import("../embedded-agent-runner/run/types.js").EmbeddedRunAttemptResult,
   "contextEngineTerminalAnchor"
 > &

@@ -226,7 +226,8 @@ function formatPageRanges(pages: readonly number[]): string {
     return "none";
   }
   const ranges: string[] = [];
-  let start = sorted[0];
+  // `sorted.length === 0` already returned above, so index 0 is always present.
+  let start = sorted[0]!;
   let end = start;
   for (const page of sorted.slice(1)) {
     if (page === end + 1) {

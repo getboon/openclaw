@@ -5,13 +5,30 @@ import type { PluginLoadOptions } from "./loader-types.js";
 import type { PluginManifestRecord } from "./manifest-registry.js";
 import type { PluginRecord, PluginRegistry } from "./registry-types.js";
 import {
+  getActivePluginChannelRegistry,
+  getActivePluginHttpRouteRegistry,
   getActivePluginRegistry,
   getActivePluginRegistryKey,
   getActivePluginRegistryWorkspaceDir,
 } from "./runtime.js";
 
+export type ActiveRuntimePluginRegistrySurface = "active" | "channel" | "http-route";
+
 export function getActiveRuntimePluginRegistry(): PluginRegistry | null {
   return getActivePluginRegistry();
+}
+
+function resolveSurfaceRegistry(
+  surface: ActiveRuntimePluginRegistrySurface,
+): PluginRegistry | null {
+  switch (surface) {
+    case "active":
+      return getActivePluginRegistry();
+    case "channel":
+      return getActivePluginChannelRegistry();
+    case "http-route":
+      return getActivePluginHttpRouteRegistry();
+  }
 }
 
 /** Return the exact active registry without triggering a fresh load on cache miss. */
@@ -129,12 +146,14 @@ export function getLoadedRuntimePluginRegistry(
     loadOptions?: PluginLoadOptions;
     workspaceDir?: string;
     requiredPluginIds?: readonly string[];
+    surface?: ActiveRuntimePluginRegistrySurface;
   } = {},
 ): PluginRegistry | undefined {
+  const surface = params.surface ?? "active";
   const requiredPluginIds = normalizeRequiredPluginIds(
     params.requiredPluginIds ?? params.loadOptions?.onlyPluginIds,
   );
-  if (params.loadOptions && requiredPluginIds?.length !== 0) {
+  if (surface === "active" && params.loadOptions && requiredPluginIds?.length !== 0) {
     const compatible = resolveCompatibleRuntimePluginRegistry(params.loadOptions);
     if (compatible && registryContainsRuntimePluginIds(compatible, requiredPluginIds)) {
       return compatible;
@@ -155,7 +174,7 @@ export function getLoadedRuntimePluginRegistry(
   if (requestedWorkspaceDir !== undefined && activeWorkspaceDir !== requestedWorkspaceDir) {
     return undefined;
   }
-  const registry = getActivePluginRegistry();
+  const registry = resolveSurfaceRegistry(surface);
   if (!registry) {
     return undefined;
   }

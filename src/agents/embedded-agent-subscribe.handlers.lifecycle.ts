@@ -11,11 +11,9 @@ import {
   buildTextObservationFields,
   shouldSuppressRawErrorConsoleSuffix,
 } from "./embedded-agent-error-observation.js";
-import {
-  classifyAssistantFailoverReason,
-  formatUserFacingAssistantErrorText,
-  GENERIC_ASSISTANT_ERROR_TEXT,
-} from "./embedded-agent-helpers.js";
+import { GENERIC_ASSISTANT_ERROR_TEXT } from "./embedded-agent-helpers.js";
+import { classifyAssistantFailoverReason } from "./embedded-agent-helpers/assistant-message-failures.js";
+import { formatUserFacingAssistantErrorText } from "./embedded-agent-helpers/error-text.js";
 import { hasCommittedMessagingToolDeliveryEvidence } from "./embedded-agent-runner/delivery-evidence.js";
 import { hasAttemptTerminalState } from "./embedded-agent-runner/run/attempt-terminal-evidence.js";
 import { resolveFinalAssistantVisibleText } from "./embedded-agent-runner/run/helpers.js";

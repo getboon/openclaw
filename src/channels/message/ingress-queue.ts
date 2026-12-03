@@ -73,7 +73,7 @@ export type ChannelIngressQueueCorruptClaim = {
 };
 
 /** Completed ingress event tombstone retained for duplicate detection. */
-type ChannelIngressQueueCompletedRecord<TCompletedMetadata = unknown> = {
+export type ChannelIngressQueueCompletedRecord<TCompletedMetadata = unknown> = {
   id: string;
   channelId: string;
   accountId: string;
@@ -83,7 +83,7 @@ type ChannelIngressQueueCompletedRecord<TCompletedMetadata = unknown> = {
 };
 
 /** Failed ingress event tombstone retained for duplicate detection. */
-type ChannelIngressQueueFailedRecord = {
+export type ChannelIngressQueueFailedRecord = {
   id: string;
   channelId: string;
   accountId: string;
@@ -142,7 +142,7 @@ export type ChannelIngressQueuePruneOptions = {
 };
 
 /** Result of enqueueing a possibly duplicate ingress event id. */
-type ChannelIngressQueueEnqueueResult<TPayload, TMetadata, TCompletedMetadata> =
+export type ChannelIngressQueueEnqueueResult<TPayload, TMetadata, TCompletedMetadata> =
   | {
       kind: "accepted";
       duplicate: false;

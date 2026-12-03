@@ -39,37 +39,6 @@ type CandidateDir = {
 };
 
 const PLUGIN_MANIFEST_FILENAME = "openclaw.plugin.json";
-let manifestMetadataCache:
-  | {
-      key: string;
-      records: PluginManifestMetadataRecord[];
-    }
-  | undefined;
-
-function resolveUserPath(value: string, env: NodeJS.ProcessEnv): string {
-  if (value === "~" || value.startsWith("~/")) {
-    const home =
-      normalizeTrimmedString(env.OPENCLAW_HOME) ??
-      normalizeTrimmedString(env.HOME) ??
-      normalizeTrimmedString(env.USERPROFILE) ??
-      os.homedir();
-    return path.join(home, value.slice(2));
-  }
-  return path.resolve(value);
-}
-
-function resolveStateDir(env: NodeJS.ProcessEnv): string {
-  const override = normalizeTrimmedString(env.OPENCLAW_STATE_DIR);
-  if (override) {
-    return resolveUserPath(override, env);
-  }
-  const home =
-    normalizeTrimmedString(env.OPENCLAW_HOME) ??
-    normalizeTrimmedString(env.HOME) ??
-    normalizeTrimmedString(env.USERPROFILE) ??
-    os.homedir();
-  return path.join(home, ".openclaw");
-}
 
 function listChildPluginDirs(
   root: string | undefined,

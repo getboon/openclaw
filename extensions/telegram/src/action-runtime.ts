@@ -56,13 +56,13 @@ import { rejectTelegramNativeButtonParams } from "./native-button-params.js";
 import { getTelegramPeerBotTurn } from "./peer-bot-turn.js";
 import { resolveTelegramPollVisibility } from "./poll-visibility.js";
 import { resolveTelegramReactionLevel } from "./reaction-level.js";
+import { getTelegramAllowedReactions } from "./send-actions.js";
 import {
   createForumTopicTelegram,
   deleteMessageTelegram,
   editForumTopicTelegram,
   editMessageReplyMarkupTelegram,
   editMessageTelegram,
-  getTelegramAllowedReactions,
   pinMessageTelegram,
   reactMessageTelegram,
   sendMessageTelegram,

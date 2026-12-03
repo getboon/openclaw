@@ -149,7 +149,6 @@ type ProcessGatewayAllowlistResult = {
   revalidateBeforeExecution?: () => Promise<AgentToolResult<ExecToolDetails> | undefined>;
   execCommandOverride?: string;
   allowWithoutEnforcedCommand?: boolean;
-  revalidateBeforeExecution?: () => Promise<AgentToolResult<ExecToolDetails> | undefined>;
   pendingResult?: AgentToolResult<ExecToolDetails>;
   deniedResult?: AgentToolResult<ExecToolDetails>;
 };

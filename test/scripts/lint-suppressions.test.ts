@@ -207,7 +207,6 @@ describe("production lint suppressions", () => {
         "src/agents/agent-tools.abort.ts|typescript/prefer-promise-reject-errors|1",
         "src/agents/embedded-agent-runner/run.ts|eslint/no-warning-comments|1",
         "src/agents/embedded-agent-runner/run/attempt.ts|eslint/no-warning-comments|1",
-        "src/agents/main-session-restart-recovery.ts|eslint/no-warning-comments|1",
         "src/agents/mcp-http-transport.ts|unicorn/prefer-add-event-listener|6",
         // JSON parser causes can quote reflected credentials from authenticated provider responses.
         "src/agents/provider-http-errors.ts|preserve-caught-error|1",

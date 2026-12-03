@@ -15,15 +15,15 @@ import {
 } from "../reply-parameters.js";
 import { TELEGRAM_OUTBOUND_RETRY_AFTER_CAP_MS } from "../retry-after.js";
 import {
-  buildTelegramRichMessagePlan,
+  buildTelegramRichMarkdownPlan,
   getTelegramRichRawApi,
   removeTelegramRichNativeQuoteParam,
   toTelegramRichMessageContextParams,
 } from "../rich-message.js";
 import {
-  buildTelegramPlainFallbackPlan,
   isTelegramHtmlParseError,
-  warnTelegramRichHtmlDegradations,
+  warnTelegramRichBlocksDegradations,
+  withTelegramPlainFallback,
 } from "../rich-plain-fallback.js";
 import { buildInlineKeyboard } from "../send.js";
 import type { TelegramThreadSpec } from "./helpers.js";
@@ -141,17 +141,14 @@ export async function sendTelegramText(
     return res.message_id;
   };
 
-  if (opts?.richMessages === true && !opts.standardMessage) {
-    const richPlan = buildTelegramRichMessagePlan(text, textMode, {
+  // Rich wire path is blocks-only: caller-authored HTML stays on the legacy
+  // parse_mode HTML funnel even for rich accounts (see rich-message.ts).
+  if (opts?.richMessages === true && !opts.standardMessage && textMode !== "html") {
+    const richPlan = buildTelegramRichMarkdownPlan(text, {
       skipEntityDetection: opts.linkPreview === false,
       tableMode: opts.tableMode,
     });
-    warnTelegramRichHtmlDegradations({
-      context: "sendRichMessage",
-      reasons: richPlan.degradationReasons,
-      warn: (message) => runtime.log?.(message),
-    });
-    if (!richPlan.richMessage.html?.trim()) {
+    if (richPlan.richMessage.blocks.length === 0) {
       if (!hasFallbackText) {
         throw new Error(
           "telegram sendRichMessage failed: empty rich text and empty plain fallback",
@@ -160,35 +157,43 @@ export async function sendTelegramText(
       runtime.log?.("telegram sendRichMessage rendered empty; falling back to plain text");
       return await sendPlainFallback();
     }
-    try {
-      const res = await sendTelegramWithThreadFallback({
-        operation: "sendRichMessage",
-        runtime,
-        thread: opts.thread,
-        requestParams: toTelegramRichMessageContextParams(baseParams),
-        removeNativeQuoteParam: removeTelegramRichNativeQuoteParam,
-        send: (effectiveParams) =>
-          getTelegramRichRawApi(bot.api).sendRichMessage({
-            chat_id: chatId,
-            rich_message: richPlan.richMessage,
-            ...(opts.replyMarkup ? { reply_markup: opts.replyMarkup } : {}),
-            ...effectiveParams,
-          }),
-      });
-      runtime.log?.(`telegram sendRichMessage ok chat=${chatId} message=${res.message_id}`);
-      return res.message_id;
-    } catch (err) {
-      const fallbackPlan = buildTelegramPlainFallbackPlan({
-        html: richPlan.richMessage.html,
-        err,
-        context: "sendRichMessage",
-        warn: (message) => runtime.log?.(message),
-      });
-      if (!fallbackPlan || !hasFallbackText) {
-        throw err;
-      }
-      return await sendPlainFallback(fallbackPlan.plainText);
-    }
+    return await withTelegramPlainFallback<number>({
+      kind: "rich",
+      context: "sendRichMessage",
+      plainText: richPlan.plainText,
+      warn: (message) => runtime.log?.(message),
+      sendFormatted: async () => {
+        warnTelegramRichBlocksDegradations({
+          context: "sendRichMessage",
+          reasons: richPlan.degradationReasons,
+          warn: (message) => runtime.log?.(message),
+        });
+        const res = await sendTelegramWithThreadFallback({
+          operation: "sendRichMessage",
+          runtime,
+          thread: opts.thread,
+          requestParams: toTelegramRichMessageContextParams(baseParams),
+          removeNativeQuoteParam: removeTelegramRichNativeQuoteParam,
+          send: (effectiveParams) =>
+            getTelegramRichRawApi(bot.api).sendRichMessage({
+              chat_id: chatId,
+              rich_message: richPlan.richMessage,
+              ...(opts.replyMarkup ? { reply_markup: opts.replyMarkup } : {}),
+              ...effectiveParams,
+            }),
+        });
+        runtime.log?.(`telegram sendRichMessage ok chat=${chatId} message=${res.message_id}`);
+        return res.message_id;
+      },
+      sendPlain: async (plan) => {
+        if (!hasFallbackText) {
+          throw new Error(
+            "telegram sendRichMessage failed: rich send rejected and plain fallback is empty",
+          );
+        }
+        return await sendPlainFallback(plan.plainText);
+      },
+    });
   }
 
   // Markdown can render to empty HTML for syntax-only chunks; recover with plain text.

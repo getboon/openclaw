@@ -635,11 +635,6 @@ function isGemini3FlashModel<T extends GoogleApiType>(model: Model<T>): boolean 
   return /gemini-(?:3(?:\.\d+)?-flash|flash(?:-lite)?-latest)/.test(model.id.toLowerCase());
 }
 
-function googleFlashSupportsMinimalThinking(modelId: string): boolean {
-  const match = modelId.toLowerCase().match(/(?:^|\/)gemini-3\.(\d+)-flash(?:-|$)/);
-  return !match || Number.parseInt(match[1] ?? "0", 10) < 7;
-}
-
 function getGoogleThinkingLevel<T extends GoogleApiType>(
   effort: ClampedGoogleThinkingLevel,
   model: Model<T>,

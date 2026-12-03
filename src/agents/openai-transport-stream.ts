@@ -1,5 +1,4 @@
 import "./ai-transport-runtime-host.js";
-import type { OpenAICompletionsOptions, OpenAIModeModel } from "@openclaw/ai/transports";
 /**
  * Public OpenAI transport surface.
  *
@@ -80,7 +79,7 @@ import type {
   ResponseReasoningItem,
 } from "openai/resources/responses/responses.js";
 import type { ModelCompatConfig } from "../config/types.models.js";
-import { sha256Hex, sha256HexPrefix } from "../infra/crypto-digest.js";
+import { sha256Hex, sha256HexPrefixCore } from "../infra/crypto-digest.js";
 import type { Api, Context, Model, Usage } from "../llm/types.js";
 import "../llm/ai-transport-host.js";
 import { createAssistantMessageEventStream } from "../llm/utils/event-stream.js";
@@ -1047,7 +1046,7 @@ export function resolveAzureOpenAIApiVersion(env = process.env): string {
 }
 
 function shortHash(value: string): string {
-  return sha256HexPrefix(value, 16);
+  return sha256HexPrefixCore(value, 16);
 }
 
 function normalizeResponsesReplayItemId(
@@ -1157,7 +1156,8 @@ function convertResponsesMessages(
     if (!id.includes("|")) {
       return normalizeIdPart(id);
     }
-    const [callId, itemId] = id.split("|");
+    // The `id.includes("|")` check above guarantees split("|") returns 2+ parts.
+    const [callId = "", itemId = ""] = id.split("|");
     const normalizedCallId = normalizeIdPart(callId);
     const isForeignToolCall = source.provider !== model.provider || source.api !== model.api;
     let normalizedItemId = isForeignToolCall
@@ -1288,7 +1288,8 @@ function convertResponsesMessages(
           output.push(messageItem as ResponseInputItem);
           previousReplayItemWasReasoning = false;
         } else if (block.type === "toolCall") {
-          const [callId, itemIdRaw] = block.id.split("|");
+          // split("|")'s first element always exists regardless of separator presence.
+          const [callId = "", itemIdRaw] = block.id.split("|");
           const itemId =
             shouldReplayResponsesItemIds && !(isDifferentModel && itemIdRaw?.startsWith("fc_"))
               ? itemIdRaw
@@ -1315,7 +1316,7 @@ function convertResponsesMessages(
       const hasText = sanitizedTextResult.trim().length > 0;
       const mediaPlaceholder = describeToolResultMediaPlaceholder(msg.content);
       const hasImages = msg.content.some((item) => item.type === "image");
-      const [callId] = msg.toolCallId.split("|");
+      const [callId = ""] = msg.toolCallId.split("|");
       messages.push({
         type: "function_call_output",
         call_id: callId,
@@ -1441,7 +1442,7 @@ function shouldLogOpenAIStrictToolDowngradeDiagnostic(
   return true;
 }
 
-async function processResponsesStream(
+async function processOpenAIResponsesStreamLocal(
   openaiStream: AsyncIterable<unknown>,
   output: MutableAssistantOutput,
   stream: { push(event: unknown): void },
@@ -2113,7 +2114,7 @@ export function createOpenAIResponsesTransportStreamFn(): StreamFn {
             `elapsedMs=${Date.now() - requestStartedAt}`,
         );
         stream.push({ type: "start", partial: output as never });
-        await processResponsesStream(responseStream, output, stream, model, {
+        await processOpenAIResponsesStreamLocal(responseStream, output, stream, model, {
           serviceTier: responsesOptions?.serviceTier,
           applyServiceTierPricing,
           firstEventTimeoutMs: getFirstStreamEventTimeoutMs(options),
@@ -2567,7 +2568,7 @@ export function createAzureOpenAIResponsesTransportStreamFn(): StreamFn {
             `elapsedMs=${Date.now() - requestStartedAt}`,
         );
         stream.push({ type: "start", partial: output as never });
-        await processResponsesStream(responseStream, output, stream, model, {
+        await processOpenAIResponsesStreamLocal(responseStream, output, stream, model, {
           firstEventTimeoutMs:
             getFirstStreamEventTimeoutMs(options) ?? AZURE_RESPONSES_FIRST_EVENT_TIMEOUT_MS,
           abortFirstEventStream: firstEventAbort.abort,
@@ -4579,7 +4580,7 @@ export const testing = {
   sanitizeOpenAICodexResponsesParams,
   buildOpenAICompletionsClientConfig,
   processOpenAICompletionsStream,
-  processResponsesStream,
+  processOpenAIResponsesStreamLocal,
   shouldEmitOpenAICompletionsReasoningForModel,
   formatModelTransportDebugBaseUrl,
   buildResponsesFailedNoDetailsObservation,

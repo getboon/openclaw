@@ -114,8 +114,8 @@ function resolveStatusChannelFeatureLine(params: {
 const loadStatusMessageRuntime = createLazyPromise(() =>
   import("./status-message.runtime.js").then((module) => module.loadStatusMessageRuntimeModule()),
 );
-const loadAgentHarnessSelectionRuntime = createLazyPromise(() =>
-  import("../agents/harness/selection.js"),
+const loadAgentHarnessSelectionRuntime = createLazyPromise(
+  () => import("../agents/harness/selection.js"),
 );
 const loadThinkingLevelRuntime = createLazyPromise(() => import("../auto-reply/thinking.js"));
 const loadStatusSubagentsRuntime = createLazyPromise(() => import("./status-subagents.runtime.js"));
@@ -168,7 +168,11 @@ function resolveCodexSyntheticUsageAuthProfileId(params: {
     if (!credential) {
       return undefined;
     }
-    return normalizeOptionalLowercaseString(credential.provider) === "openai"
+    const credentialProvider = normalizeOptionalLowercaseString(credential.provider);
+    const resolvedProvider = resolveProviderIdForAuth(credential.provider, { config: params.cfg });
+    return resolvedProvider === "openai" ||
+      credentialProvider === "openai-codex" ||
+      credentialProvider === "codex-cli"
       ? normalizedProfileId
       : undefined;
   } catch {

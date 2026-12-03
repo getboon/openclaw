@@ -23,9 +23,11 @@ import {
   isSilentReplyPayloadText,
   SILENT_REPLY_TOKEN,
 } from "../../../auto-reply/tokens.js";
+import { formatToolAggregate } from "../../../auto-reply/tool-meta.js";
 import type { OpenClawConfig } from "../../../config/types.openclaw.js";
 import { hasReplyPayloadContent } from "../../../interactive/payload.js";
 import type { AssistantMessage } from "../../../llm/types.js";
+import { formatRawAssistantErrorForUi } from "../../../shared/assistant-error-format.js";
 import {
   extractAssistantTextForPhase,
   parseAssistantTextSignature,
@@ -34,6 +36,7 @@ import {
   sanitizeAssistantFinalAnswerText,
   sanitizeAssistantVisibleText,
 } from "../../../shared/text/assistant-visible-text.js";
+import { parseInlineDirectives } from "../../../utils/directive-tags.js";
 import { classifyOAuthRefreshFailure } from "../../auth-profiles/oauth-refresh-failure.js";
 import {
   buildTokenExhaustedPresentation,
@@ -41,16 +44,11 @@ import {
   formatUserFacingAssistantErrorText,
   normalizeTextForComparison,
 } from "../../embedded-agent-helpers.js";
+import { SYNTHESIZED_TIMEOUT_ERROR_TEXT } from "../../embedded-agent-helpers/error-text.js";
 // Imported directly (not via the embedded-agent-helpers barrel) so this Boon-flavored
 // billing copy can never be shadowed by the generic upstream billing text re-exported
 // from failover/user-copy.js under the same names.
 import { BILLING_ERROR_USER_MESSAGE } from "../../embedded-agent-helpers/sanitize-user-facing-text.js";
-import { formatRawAssistantErrorForUi } from "../../../shared/assistant-error-format.js";
-import {
-  getApiErrorPayloadFingerprint,
-  isRawApiErrorPayload,
-} from "../../failover/user-copy.js";
-import { SYNTHESIZED_TIMEOUT_ERROR_TEXT } from "../../embedded-agent-helpers/error-text.js";
 import type {
   MessagingToolSend,
   MessagingToolSourceReplyPayload,
@@ -63,6 +61,7 @@ import {
 } from "../../embedded-agent-utils.js";
 import { isTimeoutErrorMessage } from "../../failover/classify.js";
 import type { PreparedProviderFailoverOwner } from "../../failover/provider-patterns.js";
+import { getApiErrorPayloadFingerprint, isRawApiErrorPayload } from "../../failover/user-copy.js";
 import type { ToolErrorSummary } from "../../tool-error-summary.js";
 import { buildSourceReplyPayloadState } from "./source-reply-payloads.js";
 import {
@@ -158,6 +157,8 @@ export function buildEmbeddedRunPayloads(params: {
   reasoningLevel?: ReasoningLevel;
   thinkingLevel?: ThinkLevel;
   toolResultFormat?: ToolResultFormat;
+  /** Whether this attempt's verbose tool-result text may be inlined into the final reply payloads. */
+  inlineToolResultsAllowed?: boolean;
   suppressToolErrorWarnings?: boolean;
   didSendViaMessagingTool?: boolean;
   didDeliverSourceReplyViaMessageTool?: boolean;
@@ -555,9 +556,7 @@ export function buildEmbeddedRunPayloads(params: {
                   blocks: [
                     {
                       type: "buttons",
-                      buttons: [
-                        { label: "Retry", action: { type: "command", command: "/retry" } },
-                      ],
+                      buttons: [{ label: "Retry", action: { type: "command", command: "/retry" } }],
                     },
                   ],
                 },
@@ -568,6 +567,31 @@ export function buildEmbeddedRunPayloads(params: {
                 deliverDespiteSourceSuppression: true,
               }
             : {}),
+        });
+      }
+    }
+  }
+  const inlineToolResults =
+    params.inlineToolResultsAllowed &&
+    params.verboseLevel !== "off" &&
+    (params.toolMetas ?? []).length > 0;
+  if (inlineToolResults) {
+    for (const { toolName, meta } of params.toolMetas ?? []) {
+      const agg = formatToolAggregate(toolName, meta ? [meta] : [], {
+        markdown: useMarkdown,
+      });
+      const parsedAggregate = parseInlineDirectives(agg, {
+        stripAudioTag: true,
+        stripReplyTags: true,
+      });
+      const cleanedText = parsedAggregate.text;
+      if (cleanedText) {
+        replyItems.push({
+          text: cleanedText,
+          audioAsVoice: parsedAggregate.audioAsVoice,
+          replyToId: parsedAggregate.replyToId,
+          replyToTag: parsedAggregate.hasReplyTag,
+          replyToCurrent: parsedAggregate.replyToCurrent,
         });
       }
     }

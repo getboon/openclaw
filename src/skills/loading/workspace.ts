@@ -1227,7 +1227,12 @@ function loadSkillEntries(
   // behaves like getArchivedSkillFiles()'s own documented fail-open path. The
   // `includeArchived` option stays wired for its public tool-schema contract
   // (message-tool-schema.ts) pending the broader skills/ module reconciliation.
-  const archivedSkillFiles: ReadonlySet<string> | null = null;
+  // Cast (not a plain literal) keeps the declared `ReadonlySet<string> | null`
+  // union live for tsgo's control-flow narrowing; a bare `= null` literal here
+  // narrows the binding to `null` for the rest of this scope and turns the
+  // `?.has(...)` call below into a tsgo-only false-positive "does not exist on
+  // type 'never'" error once the non-nullish branch is isolated.
+  const archivedSkillFiles = null as ReadonlySet<string> | null;
   const mergeRecord = (record: LoadedSkillRecord) => {
     if (archivedSkillFiles?.has(canonicalizePath(record.skill.filePath))) {
       return;

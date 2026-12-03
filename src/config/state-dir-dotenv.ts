@@ -66,7 +66,6 @@ type ParsedStateDirDotEnv = {
 };
 
 function parseStateDirDotEnvContent(content: string | Buffer): ParsedStateDirDotEnv {
-  const parsed = dotenv.parse(content);
   const entries: Record<string, string> = {};
   const skippedShellReferenceKeys: string[] = [];
   for (const [rawKey, value] of Object.entries(parseDotEnv(content))) {

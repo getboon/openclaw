@@ -80,7 +80,11 @@ export function splitTelegramPlainTextChunks(text: string, limit: number): strin
   return chunkTextForOutbound(text, normalizedLimit, { preserveWhitespace: true });
 }
 
-function splitTelegramPlainTextFallback(text: string, chunkCount: number, limit: number): string[] {
+export function splitTelegramPlainTextFallback(
+  text: string,
+  chunkCount: number,
+  limit: number,
+): string[] {
   if (!text) {
     return [];
   }

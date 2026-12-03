@@ -175,6 +175,8 @@ export type DeliverOutboundPayloadsCoreParams = {
   reply?: OutboundReplyFacts;
   formatting?: OutboundDeliveryFormattingOptions;
   threadId?: string | number | null;
+  /** Tri-state top-level intent; channels that thread (MS Teams) map it to a per-send override. */
+  threadSuppressed?: boolean;
   identity?: OutboundIdentity;
   deps?: OutboundSendDeps;
   mediaAccess?: OutboundMediaAccess;

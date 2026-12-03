@@ -6,7 +6,6 @@ import { resolveControlUiSessionLinkBase } from "../config/control-ui-link-base.
 import { isEmbeddedMode } from "../infra/embedded-mode.js";
 import { getActiveSecretsRuntimeConfigSnapshot } from "../secrets/runtime-state.js";
 import { getActiveRuntimeWebToolsMetadataFromState } from "../secrets/runtime-web-tools-state.js";
-import type { InputProvenance } from "../sessions/input-provenance.js";
 import { isCronRunSessionKey } from "../sessions/session-key-utils.js";
 import { resolveAgentWorkspaceDir, resolveSessionAgentIds } from "./agent-scope.js";
 import { bindAssembledAgentToolActionDescriptor } from "./agent-tool-metadata.js";
@@ -87,7 +86,6 @@ import { createTerminalTool } from "./tools/terminal-tool.js";
 import { createTtsTool } from "./tools/tts-tool.js";
 import { createVideoGenerateTool } from "./tools/video-generate-tool.js";
 import { createWebFetchTool, createWebSearchTool } from "./tools/web-tools.js";
-import type { UsageAttribution } from "./usage-attribution.js";
 import { resolveWorkspaceRoot } from "./workspace-dir.js";
 
 export { filterToolsByClientCaps } from "./openclaw-tools.client-caps.js";
@@ -585,7 +583,6 @@ export function createOpenClawTools(options?: OpenClawToolsOptions): AnyAgentToo
             inheritedToolAllowlist: options?.inheritedToolAllowlist,
             inheritedToolDenylist: options?.inheritedToolDenylist,
             requesterInputProvenanceKind: options?.inputProvenanceKind,
-            requesterTurnRunId: options?.runId,
             requesterUsageAttribution: options?.requesterUsageAttribution,
             requesterOboToken: options?.requesterOboToken,
           }),

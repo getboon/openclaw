@@ -23,7 +23,6 @@ import { resolveTextChunksWithFallback } from "openclaw/plugin-sdk/reply-payload
 import { logVerbose } from "openclaw/plugin-sdk/runtime-env";
 import { safeEqualSecret } from "openclaw/plugin-sdk/security-runtime";
 import {
-  normalizeLowercaseStringOrEmpty,
   normalizeOptionalString,
   normalizeOptionalString as normalizeSlackApiString,
   normalizeTrimmedStringList,
@@ -56,7 +55,7 @@ import {
   resolveSlackQuestionActionIds,
   SLACK_QUESTION_FINALIZATION_BLOCKS,
 } from "./reply-action-ids.js";
-import { loadOutboundMediaFromUrl, type OutboundMediaAccess } from "./runtime-api.js";
+import type { OutboundMediaAccess } from "./runtime-api.js";
 import { recordSlackThreadParticipation } from "./sent-thread-cache.js";
 import { canonicalizeSlackApiTargetId, parseSlackTarget } from "./target-parsing.js";
 import { normalizeSlackThreadTsCandidate, resolveSlackThreadTsValue } from "./thread-ts.js";
@@ -213,18 +212,6 @@ function getSlackWebApiErrorData(err: unknown): SlackWebApiErrorData | undefined
   return data;
 }
 
-// Slack rejected the post's thread_ts: the anchor was deleted/edited or is a
-// non-root reply ts. Unlike a streaming finalize (chat.startStream),
-// chat.postMessage is USUALLY lenient and drops the thread silently — but not
-// always (e.g. thread_not_found), so the caller retries WITHOUT the thread to
-// guarantee the reply still lands in the channel rather than failing.
-const INVALID_THREAD_SEND_ERROR_CODES = new Set<string>(["invalid_thread_ts", "thread_not_found"]);
-
-function isSlackInvalidThreadError(err: unknown): boolean {
-  const code = getSlackWebApiErrorData(err)?.error;
-  return typeof code === "string" && INVALID_THREAD_SEND_ERROR_CODES.has(code);
-}
-
 function formatSlackWebApiErrorMessage(err: unknown): string | undefined {
   if (!(err instanceof Error)) {
     return undefined;
@@ -269,207 +256,6 @@ function readSlackRequestErrorMessage(value: unknown): string {
     return value.message;
   }
   return typeof value === "string" ? value : "";
-}
-
-function hasSlackDnsRequestSignal(err: unknown): boolean {
-  let current: unknown = err;
-  const seen = new Set<unknown>();
-  for (let depth = 0; current && typeof current === "object" && depth < 6; depth += 1) {
-    if (seen.has(current)) {
-      return false;
-    }
-    seen.add(current);
-    const code = readSlackRequestErrorCode(current);
-    if (code && SLACK_DNS_RETRY_CODES.has(code)) {
-      return true;
-    }
-    const message = readSlackRequestErrorMessage(current);
-    if (/\b(EAI_AGAIN|ENOTFOUND|UND_ERR_DNS_RESOLVE_FAILED)\b/i.test(message)) {
-      return true;
-    }
-    current =
-      (current as { original?: unknown; cause?: unknown }).original ??
-      (current as { cause?: unknown }).cause;
-  }
-  return false;
-}
-
-function delaySlackDnsRetry(attempt: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, SLACK_DNS_RETRY_BASE_DELAY_MS * Math.max(1, attempt));
-  });
-}
-
-async function withSlackDnsRequestRetry<T>(operation: string, fn: () => Promise<T>): Promise<T> {
-  for (const attempt of Array.from({ length: SLACK_DNS_RETRY_ATTEMPTS + 1 }, (_, index) => index)) {
-    try {
-      return await fn();
-    } catch (err) {
-      if (attempt >= SLACK_DNS_RETRY_ATTEMPTS || !hasSlackDnsRequestSignal(err)) {
-        throw err;
-      }
-      logVerbose(
-        `slack send: retrying ${operation} after transient DNS request error (${attempt + 1}/${SLACK_DNS_RETRY_ATTEMPTS})`,
-      );
-      await delaySlackDnsRetry(attempt + 1);
-    }
-  }
-  throw new Error("unreachable Slack DNS retry loop exit");
-}
-
-function isSlackCustomizeScopeError(err: unknown): boolean {
-  const data = getSlackWebApiErrorData(err);
-  const code = normalizeLowercaseStringOrEmpty(normalizeSlackApiString(data?.error));
-  if (code !== "missing_scope") {
-    return false;
-  }
-  const needed = normalizeLowercaseStringOrEmpty(normalizeSlackApiString(data?.needed));
-  if (needed?.includes("chat:write.customize")) {
-    return true;
-  }
-  const scopes = [
-    ...normalizeTrimmedStringList(data?.response_metadata?.scopes),
-    ...normalizeTrimmedStringList(data?.response_metadata?.acceptedScopes),
-  ].map((scope) => normalizeLowercaseStringOrEmpty(scope));
-  return scopes.includes("chat:write.customize");
-}
-
-function isSlackCustomIdentityRejectedError(err: unknown): boolean {
-  if (isSlackCustomizeScopeError(err)) {
-    return true;
-  }
-  const data = getSlackWebApiErrorData(err);
-  const code = normalizeLowercaseStringOrEmpty(normalizeSlackApiString(data?.error));
-  return code === "invalid_arguments" || code === "invalid_arg_name";
-}
-
-async function postSlackMessageBestEffort(params: {
-  client: WebClient;
-  channelId: string;
-  text: string;
-  threadTs?: string;
-  replyBroadcast?: boolean;
-  identity?: SlackSendIdentity;
-  blocks?: (Block | KnownBlock)[];
-  metadata?: MessageMetadata;
-  unfurl?: SlackUnfurlOptions;
-}) {
-  const postChatMessage = params.client.chat.postMessage.bind(params.client.chat);
-  const post = async (payload: ChatPostMessageArguments, identity?: SlackSendIdentity) => ({
-    response: await withSlackDnsRequestRetry("chat.postMessage", () => postChatMessage(payload)),
-    identity,
-  });
-  // Post a payload with the custom identity overlay (Slack types icon_url/
-  // icon_emoji as mutually exclusive), falling back to username-only if the
-  // custom icon itself is rejected, and to no-identity if the token lacks
-  // chat:write.customize. Both the primary post AND the invalid-thread retry
-  // go through here, so this fallback chain applies to the retry too —
-  // otherwise a rejected identity on the no-thread retry would break the
-  // channel-delivery guarantee for a custom-identity host.
-  const postWithIdentity = async (payload: SlackBasePostMessagePayload) => {
-    const identity = params.identity;
-    try {
-      if (identity?.iconUrl) {
-        return await post(
-          {
-            ...payload,
-            ...(identity.username ? { username: identity.username } : {}),
-            icon_url: identity.iconUrl,
-          },
-          identity,
-        );
-      }
-      if (identity?.iconEmoji) {
-        return await post(
-          {
-            ...payload,
-            ...(identity.username ? { username: identity.username } : {}),
-            icon_emoji: identity.iconEmoji,
-          },
-          identity,
-        );
-      }
-      return await post(
-        {
-          ...payload,
-          ...(identity?.username ? { username: identity.username } : {}),
-        },
-        identity,
-      );
-    } catch (err) {
-      if (!identity || !hasCustomIdentity(identity) || !isSlackCustomIdentityRejectedError(err)) {
-        throw err;
-      }
-      if (
-        !isSlackCustomizeScopeError(err) &&
-        identity.username &&
-        (identity.iconUrl || identity.iconEmoji)
-      ) {
-        logVerbose("slack send: custom icon rejected, retrying with username only");
-        try {
-          return await post(
-            { ...payload, username: identity.username },
-            { username: identity.username },
-          );
-        } catch (retryError) {
-          if (!isSlackCustomIdentityRejectedError(retryError)) {
-            throw retryError;
-          }
-        }
-      }
-      logVerbose("slack send: custom identity rejected, retrying without custom identity");
-      return await post(payload);
-    }
-  };
-  const basePayload = buildSlackPostMessagePayload(params);
-  try {
-    return await postWithIdentity(basePayload);
-  } catch (err) {
-    // Slack rejected the thread anchor (deleted/edited mid-turn, or a non-root
-    // reply ts). Retry ONCE without thread_ts so the reply still lands in the
-    // channel instead of failing — the last-resort degrade behind the dispatch
-    // thread-anchor recovery, and the belt for a recovered anchor that was
-    // itself deleted.
-    if (params.threadTs && isSlackInvalidThreadError(err)) {
-      logVerbose(
-        `slack send: thread_ts ${params.threadTs} rejected as invalid; retrying to channel`,
-      );
-      const posted = await postWithIdentity(
-        buildSlackPostMessagePayload({ ...params, threadTs: undefined }),
-      );
-      // Mark the delivery as thread-dropped so the caller does NOT fall back to
-      // the (rejected) opts.threadTs when recording/returning the thread state —
-      // the reply landed in the channel, not the dead thread.
-      markSlackThreadDropped(posted.response);
-      return posted;
-    }
-    throw err;
-  }
-}
-
-// Non-enumerable marker set on a chat.postMessage response when the send degraded
-// to a channel post because the thread anchor was rejected. The
-// caller reads it via `wasSlackThreadDropped` so a degraded reply is recorded
-// with NO thread rather than the rejected anchor (which would let downstream
-// routing reintroduce the deleted thread).
-const SLACK_THREAD_DROPPED = Symbol("openclawSlackThreadDropped");
-
-function markSlackThreadDropped(response: unknown): void {
-  if (response && typeof response === "object") {
-    Object.defineProperty(response, SLACK_THREAD_DROPPED, {
-      value: true,
-      enumerable: false,
-      configurable: true,
-    });
-  }
-}
-
-function wasSlackThreadDropped(response: unknown): boolean {
-  return Boolean(
-    response &&
-    typeof response === "object" &&
-    (response as Record<symbol, unknown>)[SLACK_THREAD_DROPPED] === true,
-  );
 }
 
 function resolvePostedMessageThreadTs(response: {
@@ -1270,81 +1056,6 @@ export async function reconcileSlackUnknownSend(
   }
 }
 
-async function uploadSlackFile(params: {
-  client: WebClient;
-  channelId: string;
-  mediaUrl: string;
-  mediaAccess?: OutboundMediaAccess;
-  uploadFileName?: string;
-  uploadTitle?: string;
-  mediaLocalRoots?: readonly string[];
-  mediaReadFile?: (filePath: string) => Promise<Buffer>;
-  caption?: string;
-  threadTs?: string;
-  maxBytes?: number;
-  onPlatformSendDispatch?: () => Promise<void>;
-}): Promise<string> {
-  const { buffer, contentType, fileName } = await loadOutboundMediaFromUrl(params.mediaUrl, {
-    maxBytes: params.maxBytes,
-    mediaAccess: params.mediaAccess,
-    mediaLocalRoots: params.mediaLocalRoots,
-    mediaReadFile: params.mediaReadFile,
-  });
-  const uploadFileName = params.uploadFileName ?? fileName ?? "upload";
-  const uploadTitle = params.uploadTitle ?? uploadFileName;
-  // Use the 3-step upload flow (getUploadURLExternal -> POST -> completeUploadExternal)
-  // instead of files.uploadV2 which relies on the deprecated files.upload endpoint
-  // and can fail with missing_scope even when files:write is granted.
-  const uploadUrlResp = await withSlackDnsRequestRetry("files.getUploadURLExternal", () =>
-    params.client.files.getUploadURLExternal({
-      filename: uploadFileName,
-      length: buffer.length,
-    }),
-  );
-  if (!uploadUrlResp.ok || !uploadUrlResp.upload_url || !uploadUrlResp.file_id) {
-    throw new Error(`Failed to get upload URL: ${uploadUrlResp.error ?? "unknown error"}`);
-  }
-  const uploadFileId = uploadUrlResp.file_id;
-
-  // Upload the file content to the presigned URL
-  const uploadBody = new Uint8Array(buffer) as BodyInit;
-  const { response: uploadResp, release } = await fetchWithSsrFGuard(
-    withTrustedEnvProxyGuardedFetchMode({
-      url: uploadUrlResp.upload_url,
-      init: {
-        method: "POST",
-        ...(contentType ? { headers: { "Content-Type": contentType } } : {}),
-        body: uploadBody,
-      },
-      policy: SLACK_UPLOAD_SSRF_POLICY,
-      auditContext: "slack-upload-file",
-    }),
-  );
-  try {
-    if (!uploadResp.ok) {
-      throw new Error(`Failed to upload file: HTTP ${uploadResp.status}`);
-    }
-  } finally {
-    await release();
-  }
-
-  // Complete the upload and share to channel/thread
-  await params.onPlatformSendDispatch?.();
-  const completeResp = await withSlackDnsRequestRetry("files.completeUploadExternal", () =>
-    params.client.files.completeUploadExternal({
-      files: [{ id: uploadFileId, title: uploadTitle }],
-      channel_id: params.channelId,
-      ...(params.caption ? { initial_comment: params.caption } : {}),
-      ...(params.threadTs ? { thread_ts: params.threadTs } : {}),
-    }),
-  );
-  if (!completeResp.ok) {
-    throw new Error(`Failed to complete upload: ${completeResp.error ?? "unknown error"}`);
-  }
-
-  return uploadFileId;
-}
-
 export async function sendMessageSlack(
   to: string,
   message: string,
@@ -1410,6 +1121,297 @@ async function sendMessageSlackQueued(params: {
   }
 }
 
+async function sendMessageSlackQueuedInner(params: {
+  trimmedMessage: string;
+  opts: SlackSendOpts;
+  cfg: OpenClawConfig;
+  account: ReturnType<typeof resolveSlackAccount>;
+  blocks?: (Block | KnownBlock)[];
+  delivery: SlackResolvedDelivery;
+}): Promise<SlackSendResult> {
+  const { opts, cfg, account, blocks, trimmedMessage, delivery } = params;
+  const { client, identity, recipient, unfurl } = delivery;
+  if (opts.replyBroadcast && opts.mediaUrl) {
+    throw new Error("Slack replyBroadcast is only supported for text or block thread replies.");
+  }
+  // Durable signatures bind the concrete provider channel, so user-targeted
+  // sends must resolve U... to the resulting D... conversation first.
+  const directUserPostChannelId = opts.deliveryQueueId
+    ? undefined
+    : resolveDirectUserPostChannelId({
+        recipient,
+        hasMedia: Boolean(opts.mediaUrl),
+        ...(opts.threadTs ? { threadTs: opts.threadTs } : {}),
+      });
+  const { channelId } = directUserPostChannelId
+    ? { channelId: directUserPostChannelId }
+    : await resolveChannelId(client, recipient, {
+        accountId: account.accountId,
+        token: delivery.credential,
+      });
+  const deliveredResults: SlackSendResult[] = [];
+  const reportDelivery = async (
+    result: SlackSendResult,
+    deliveredBlocks?: (Block | KnownBlock)[],
+  ) => {
+    // Fallback can split blocks across several sends; identify controls on the
+    // actual posted card so uploads and text chunks cannot steal finalization.
+    // Preserve only accepted display blocks; actions contain private callback data.
+    const slackQuestionActionIds = resolveSlackQuestionActionIds(deliveredBlocks);
+    const deliveryResult = slackQuestionActionIds.length
+      ? {
+          ...result,
+          meta: {
+            ...result.meta,
+            slackQuestionActionIds,
+            [SLACK_QUESTION_FINALIZATION_BLOCKS]: deliveredBlocks!.filter(
+              (block) => block.type !== "actions",
+            ),
+          },
+        }
+      : result;
+    deliveredResults.push(deliveryResult);
+    await opts.onDeliveryResult?.(deliveryResult);
+    return deliveryResult;
+  };
+  let didDispatch = false;
+  const dispatchOnce = async () => {
+    if (didDispatch) {
+      return;
+    }
+    didDispatch = true;
+    await opts.onPlatformSendDispatch?.();
+  };
+  const explicitNativeDataFallbackBase = Object.hasOwn(opts, "nativeDataFallbackBaseText")
+    ? (opts.nativeDataFallbackBaseText?.trim() ?? "")
+    : undefined;
+  const authoredTextPlacement = opts.authoredTextPlacement ?? "outside-blocks";
+  const nativeDataFallbackBase =
+    blocks && authoredTextPlacement === "outside-blocks"
+      ? (explicitNativeDataFallbackBase ?? trimmedMessage)
+      : "";
+  const hasNativeData = Boolean(blocks && hasSlackNativeDataBlock(blocks));
+  const textChunkLimit = resolveSlackTextChunkLimit({
+    cfg,
+    accountId: account.accountId,
+    ...(opts.textLimit !== undefined ? { textLimit: opts.textLimit } : {}),
+  });
+  const usesOrderedBlockAccessibility = Boolean(
+    blocks && (hasNativeData || opts.authoredTextPlacement !== undefined),
+  );
+  // Slack may auto-split over-limit text while returning only one timestamp.
+  // Plan explicit chunks so every delivered part remains in the receipt.
+  const orderedBlockDeliveryPlan =
+    blocks && usesOrderedBlockAccessibility
+      ? buildSlackNativeDataDeliveryPlan({
+          baseText: nativeDataFallbackBase,
+          blocks,
+          textLimit: textChunkLimit,
+        })
+      : undefined;
+  const orderedBlockAccessibilityText =
+    blocks && usesOrderedBlockAccessibility
+      ? (orderedBlockDeliveryPlan?.accessibilityText ??
+        (buildSlackNativeDataAccessibilityText(nativeDataFallbackBase, blocks) ||
+          "Slack could not render this Block Kit message."))
+      : undefined;
+  const completeBlockFallbackText = blocks ? buildSlackCompleteBlocksFallbackText(blocks) : "";
+  const rawBlockAccessibilityText = trimmedMessage
+    ? [
+        trimmedMessage,
+        ...(completeBlockFallbackText.includes(trimmedMessage) ? [] : [completeBlockFallbackText]),
+      ].join("\n\n")
+    : completeBlockFallbackText;
+  const blockAccessibilityText = blocks
+    ? (orderedBlockAccessibilityText ?? rawBlockAccessibilityText)
+    : undefined;
+  let pendingBlockFallback =
+    (hasNativeData || opts.authoredTextPlacement !== undefined) &&
+    orderedBlockDeliveryPlan?.skipOriginalBlocks
+      ? orderedBlockDeliveryPlan
+      : undefined;
+  let lastMessageId = "";
+  let deliveredChannelId = channelId;
+  let canonicalDeliveredThreadTs: string | undefined;
+  let sendIdentity = identity;
+  if (blocks && opts.mediaUrl) {
+    throw new Error("Slack send does not support blocks with mediaUrl");
+  }
+  if (blocks) {
+    if (pendingBlockFallback) {
+      // A truncated top-level fallback makes block content inaccessible to screen readers.
+      // Deliver controls plus complete text instead of attempting the native blocks.
+      logVerbose("slack send: native data accessibility exceeds hard limit, using text fallback");
+    } else {
+      const accessibilityText = hasNativeData
+        ? (blockAccessibilityText ?? "Slack could not render this Block Kit message.")
+        : usesOrderedBlockAccessibility
+          ? (blockAccessibilityText ?? "Slack could not render this Block Kit message.")
+          : truncateSlackText(blockAccessibilityText ?? "", SLACK_TEXT_LIMIT);
+      const initialBlockMetadata = withSlackDeliveryMetadata(opts.metadata, {
+        queueId: opts.deliveryQueueId,
+        channelId,
+        threadTs: opts.threadTs,
+        partIndex: 0,
+        partCount: 1,
+      });
+      await dispatchOnce();
+      try {
+        const { response } = await postSlackMessageBestEffort({
+          client,
+          channelId,
+          text: accessibilityText,
+          threadTs: opts.threadTs,
+          replyBroadcast: opts.replyBroadcast,
+          identity,
+          blocks,
+          metadata: initialBlockMetadata,
+          ...(usesOrderedBlockAccessibility ? { mrkdwn: false } : {}),
+          unfurl,
+        });
+        const messageId = response.ts;
+        deliveredChannelId = resolvePostedMessageChannelId(response, channelId);
+        const deliveredThreadTs =
+          resolvePostedMessageThreadTs(response) ?? normalizeSlackThreadTsCandidate(opts.threadTs);
+        return await reportDelivery(
+          {
+            messageId,
+            channelId: deliveredChannelId,
+            threadTs: deliveredThreadTs,
+            receipt: createSlackSendReceipt({
+              platformMessageIds: [messageId],
+              channelId: deliveredChannelId,
+              kind: "card",
+              threadTs: deliveredThreadTs,
+            }),
+          },
+          blocks,
+        );
+      } catch (error) {
+        if (!hasNativeData || !isSlackInvalidBlocksError(error)) {
+          throw error;
+        }
+        logVerbose("slack send: native data rejected, delivering complete text fallback");
+        pendingBlockFallback = orderedBlockDeliveryPlan;
+      }
+    }
+    if (pendingBlockFallback) {
+      const fallbackMessages = pendingBlockFallback.fallbackMessages;
+      let questionDelivery: SlackSendResult | undefined;
+      for (const [partIndex, fallback] of fallbackMessages.entries()) {
+        const metadata = withSlackDeliveryMetadata(partIndex === 0 ? opts.metadata : undefined, {
+          queueId: opts.deliveryQueueId,
+          channelId,
+          threadTs: opts.threadTs,
+          partIndex,
+          partCount: fallbackMessages.length,
+        });
+        if (partIndex === 0) {
+          await dispatchOnce();
+        }
+        const posted = await postSlackMessageBestEffort({
+          client,
+          channelId,
+          text: fallback.text,
+          threadTs: opts.threadTs,
+          replyBroadcast: partIndex === 0 ? opts.replyBroadcast : undefined,
+          identity: sendIdentity,
+          ...(fallback.blocks ? { blocks: fallback.blocks } : {}),
+          metadata,
+          mrkdwn: false,
+          unfurl,
+        });
+        const response = posted.response;
+        sendIdentity = posted.identity;
+        lastMessageId = response.ts;
+        deliveredChannelId = resolvePostedMessageChannelId(response, deliveredChannelId);
+        canonicalDeliveredThreadTs ??= resolvePostedMessageThreadTs(response);
+        const deliveredThreadTs =
+          resolvePostedMessageThreadTs(response) ?? normalizeSlackThreadTsCandidate(opts.threadTs);
+        const fallbackDelivery = await reportDelivery(
+          {
+            messageId: response.ts,
+            channelId: deliveredChannelId,
+            threadTs: deliveredThreadTs,
+            receipt: createSlackSendReceipt({
+              platformMessageIds: [response.ts],
+              channelId: deliveredChannelId,
+              kind: fallback.blocks ? "card" : "text",
+              threadTs: deliveredThreadTs,
+            }),
+          },
+          fallback.blocks,
+        );
+        if (fallbackDelivery.meta?.slackQuestionActionIds.length) {
+          questionDelivery = fallbackDelivery;
+        }
+      }
+      const deliveredThreadTs =
+        canonicalDeliveredThreadTs ?? normalizeSlackThreadTsCandidate(opts.threadTs);
+      return {
+        messageId: lastMessageId,
+        channelId: deliveredChannelId,
+        threadTs: deliveredThreadTs,
+        // Core replaces per-card progress with this aggregate; retain the
+        // actual question-card identity even when a later fallback part wins.
+        ...(questionDelivery?.meta
+          ? {
+              meta: {
+                ...questionDelivery.meta,
+                slackQuestionMessageId: questionDelivery.messageId,
+              },
+            }
+          : {}),
+        receipt: createSlackSendReceiptFromResults(deliveredResults, deliveredThreadTs),
+      };
+    }
+  }
+  const resolvedChunks = resolveSlackTextChunks({
+    cfg,
+    accountId: account.accountId,
+    text: trimmedMessage,
+    textLimit: textChunkLimit,
+    ...(opts.textIsSlackMrkdwn ? { textIsSlackMrkdwn: true } : {}),
+    ...(opts.textIsSlackPlainText ? { preservePlainText: true } : {}),
+  });
+  const mediaMaxBytes =
+    opts.mediaMaxBytes ??
+    (typeof account.config.mediaMaxMb === "number"
+      ? account.config.mediaMaxMb * 1024 * 1024
+      : undefined);
+
+  let chunksToPost: string[];
+  if (opts.mediaUrl) {
+    const [firstChunk, ...rest] = resolvedChunks;
+    lastMessageId = await uploadSlackFile({
+      client,
+      ...(delivery.upload ? { completionClient: delivery.upload.completionClient } : {}),
+      channelId,
+      mediaUrl: opts.mediaUrl,
+      mediaAccess: opts.mediaAccess,
+      uploadFileName: opts.uploadFileName,
+      uploadTitle: opts.uploadTitle,
+      mediaLocalRoots: opts.mediaLocalRoots,
+      mediaReadFile: opts.mediaReadFile,
+      caption: firstChunk,
+      threadTs: opts.threadTs,
+      maxBytes: mediaMaxBytes,
+      ...(opts.forceDocument ? { optimizeImages: false } : {}),
+      onPlatformSendDispatch: dispatchOnce,
+      ...(delivery.upload ? { auditContext: delivery.upload.auditContext } : {}),
+    });
+    await reportDelivery({
+      messageId: lastMessageId,
+      channelId,
+      threadTs: normalizeSlackThreadTsCandidate(opts.threadTs),
+      receipt: createSlackSendReceipt({
+        platformMessageIds: [lastMessageId],
+        channelId,
+        kind: "media",
+        threadTs: normalizeSlackThreadTsCandidate(opts.threadTs),
+      }),
+    });
+    chunksToPost = rest;
   } else {
     chunksToPost = resolvedChunks.length ? resolvedChunks : [""];
   }

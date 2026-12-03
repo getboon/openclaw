@@ -22,6 +22,7 @@ const ASSISTANT_REQUEST_FAILURE_REASON = {
   session_expired: "provider session expired",
   empty_response: "",
   no_error_details: "",
+  edge_blocked: "request blocked by a security filter",
   unclassified: "",
   unknown: "",
 } satisfies Record<FailoverReason, string>;

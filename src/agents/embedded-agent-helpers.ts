@@ -11,51 +11,68 @@ export {
   stripThoughtSignatures,
 } from "./embedded-agent-helpers/bootstrap.js";
 export {
-  BILLING_ERROR_USER_MESSAGE,
   classifyAssistantFailoverReason,
-  classifyProviderRuntimeFailureKind,
-  formatBillingErrorMessage,
-  formatRateLimitOrOverloadedErrorCopy,
-  classifyFailoverReason,
-  classifyFailoverReasonFromHttpStatus,
-  formatRawAssistantErrorForUi,
+  isAuthAssistantError,
+  isBillingAssistantError,
+  isFailoverAssistantError,
+  isRateLimitAssistantError,
+} from "./embedded-agent-helpers/assistant-message-failures.js";
+export {
+  extractObservedOverflowTokenCount,
+  isCompactionFailureError,
+} from "./embedded-agent-helpers/context-overflow-observation.js";
+export {
   formatAssistantErrorText,
   formatUserFacingAssistantErrorText,
-  buildTokenExhaustedPresentation,
-  isAllocationExhaustedErrorMessage,
-  isTrialBudgetExhaustedErrorMessage,
-  isTokenExhaustedErrorMessage,
   GENERIC_ASSISTANT_ERROR_TEXT,
-  getApiErrorPayloadFingerprint,
-  isAuthAssistantError,
-  isAuthErrorMessage,
-  isAuthPermanentErrorMessage,
-  isBillingAssistantError,
-  extractObservedOverflowTokenCount,
-  parseApiErrorInfo,
-  isBillingErrorMessage,
-  isCloudflareOrHtmlErrorPage,
-  isEdgeBlockErrorBody,
-  isCloudCodeAssistFormatError,
-  isCompactionFailureError,
-  isContextOverflowError,
-  isLikelyContextOverflowError,
-  isFailoverAssistantError,
-  isFailoverErrorMessage,
-  isGenericUnknownStreamErrorMessage,
+} from "./embedded-agent-helpers/error-text.js";
+export {
   isImageDimensionErrorMessage,
   isImageSizeError,
-  isOverloadedErrorMessage,
-  isRawApiErrorPayload,
-  isRawAssistantErrorPassthrough,
-  isRateLimitAssistantError,
-  isRateLimitErrorMessage,
-  isTransientHttpError,
-  isTimeoutErrorMessage,
   parseImageDimensionError,
   parseImageSizeError,
+} from "./embedded-agent-helpers/image-errors.js";
+export { classifyProviderRuntimeFailureKind } from "./embedded-agent-helpers/provider-runtime-failure.js";
+export type { ProviderRuntimeFailureKind } from "./embedded-agent-helpers/provider-runtime-failure.js";
+export { formatBillingErrorMessage, getApiErrorPayloadFingerprint } from "./failover/user-copy.js";
+export {
+  formatRawAssistantErrorForUi,
+  isCloudflareOrHtmlErrorPage,
+  parseApiErrorInfo,
+} from "../shared/assistant-error-format.js";
+export {
+  classifyFailoverReason,
+  isAuthErrorMessage,
+  isCloudCodeAssistFormatError,
+  isContextOverflowError,
+  isFailoverErrorMessage,
+  isGenericUnknownStreamErrorMessage,
+  isLikelyContextOverflowError,
+  isProviderRequestSizeCeilingError,
+  isTransientHttpError,
+  isTimeoutErrorMessage,
+} from "./failover/classify.js";
+export {
+  isBillingErrorMessage,
+  isAuthPermanentErrorMessage,
+  isOverloadedErrorMessage,
+  isRateLimitErrorMessage,
+} from "./failover/message-patterns.js";
+export {
+  BILLING_ERROR_USER_MESSAGE,
+  formatRateLimitOrOverloadedErrorCopy,
+  isRawApiErrorPayload,
+} from "./embedded-agent-helpers/sanitize-user-facing-text.js";
+// Boon-only additions with no upstream equivalent file after the error-text split.
+export {
+  buildTokenExhaustedPresentation,
+  classifyFailoverReasonFromHttpStatus,
+  isAllocationExhaustedErrorMessage,
+  isEdgeBlockErrorBody,
+  isRawAssistantErrorPassthrough,
+  isTokenExhaustedErrorMessage,
+  isTrialBudgetExhaustedErrorMessage,
 } from "./embedded-agent-helpers/errors.js";
-export type { ProviderRuntimeFailureKind } from "./embedded-agent-helpers/errors.js";
 export { sanitizeUserFacingText } from "./embedded-agent-helpers/sanitize-user-facing-text.js";
 export { isGoogleModelApi, sanitizeGoogleTurnOrdering } from "./embedded-agent-helpers/google.js";
 

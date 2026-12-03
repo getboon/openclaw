@@ -47,8 +47,8 @@ import {
   parseAgentSessionKey,
 } from "../../routing/session-key.js";
 import { annotateInterSessionPromptText } from "../../sessions/input-provenance.js";
-import { resolveExplicitSkillForRun } from "../../skills/loading/workspace.js";
 import { resolveSkillsPrompt } from "../../skills/loading/workspace-skill-prompt.js";
+import { resolveExplicitSkillForRun } from "../../skills/loading/workspace.js";
 import { resolveEmbeddedRunSkillEntries } from "../../skills/runtime/embedded-run-entries.js";
 import { resolveUserPath } from "../../utils.js";
 import { normalizeMessageChannel } from "../../utils/message-channel.js";
@@ -368,15 +368,16 @@ async function resolveCliSkillsPrompt(params: {
     skillRuntimeInputs;
   const skillsSnapshotForRun =
     skillRuntimeInputs.skillsSnapshot === undefined ? undefined : params.skillsSnapshot;
-  const { shouldLoadSkillEntries, skillEntries, preserveEntryOrder } = resolveEmbeddedRunSkillEntries({
-    workspaceDir: skillsWorkspaceDir,
-    config: params.config,
-    agentId: params.agentId,
-    eligibility: skillsEligibility,
-    skillsSnapshot: skillsSnapshotForRun,
-    explicitSkillName: params.explicitSkillName,
-    workspaceOnly,
-  });
+  const { shouldLoadSkillEntries, skillEntries, preserveEntryOrder } =
+    resolveEmbeddedRunSkillEntries({
+      workspaceDir: skillsWorkspaceDir,
+      config: params.config,
+      agentId: params.agentId,
+      eligibility: skillsEligibility,
+      skillsSnapshot: skillsSnapshotForRun,
+      explicitSkillName: params.explicitSkillName,
+      workspaceOnly,
+    });
   const promptSkillEntries = mapSandboxSkillEntriesForPrompt({
     entries: shouldLoadSkillEntries ? skillEntries : undefined,
     skillsWorkspaceDir,
@@ -1013,7 +1014,7 @@ export async function prepareCliRunContext(
         })
       : resolveSandboxSkillRuntimeInputs({
           sandbox: null,
-          effectiveWorkspace: workspaceDir,
+          skillsAnchorWorkspace: workspaceDir,
           skillsSnapshot: params.skillsSnapshot,
         });
   const skillsSnapshotForRun = resolveCliSkillSnapshotForRun({

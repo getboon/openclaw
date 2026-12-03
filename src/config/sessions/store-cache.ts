@@ -249,7 +249,11 @@ export function cloneSessionStoreSnapshot(
 }
 
 export function cloneSessionStoreSnapshotEntry(entry: SessionEntry): SessionStoreSnapshotEntry {
-  return deepFreeze(cloneSessionStoreRecord({ entry }).entry);
+  // cloneSessionStoreRecord's param type only carries an index signature, so
+  // noUncheckedIndexedAccess widens `.entry` to `| undefined` even though the
+  // single-key record constructed here always has it.
+  const cloned = cloneSessionStoreRecord({ entry }).entry as SessionEntry;
+  return deepFreeze(cloned);
 }
 
 function getSessionStoreTtl(): number {

@@ -1,6 +1,7 @@
 import { isRecord } from "@openclaw/normalization-core/record-coerce";
 import { readNonBlankString as readNonEmptyString } from "@openclaw/normalization-core/string-coerce";
 import { redactTranscriptMessage } from "../agents/transcript-redact.js";
+import { resolveSessionFilePathCore } from "../config/sessions/paths.js";
 import {
   appendTranscriptMessage,
   appendTranscriptMessages,
@@ -134,6 +135,11 @@ export type SessionTranscriptTarget = SessionTranscriptIdentity & {
   targetKind: "runtime-session";
 };
 
+export type SessionTranscriptLegacyFileTarget = SessionTranscriptTarget & {
+  /** Deprecated transitional locator for legacy plugin command callers that still require sessionFile. */
+  sessionFile: string;
+};
+
 export type SessionTranscriptAppendMessageParams<TMessage> = SessionTranscriptTargetParams &
   TranscriptMessageAppendOptions<TMessage>;
 
@@ -208,6 +214,23 @@ export async function resolveSessionTranscriptTarget(
     ...target,
     targetKind: "runtime-session",
   });
+}
+
+/**
+ * @deprecated Use resolveSessionTranscriptTarget with `{ agentId, sessionKey,
+ * sessionId }`. Resolves a legacy transcript file locator only for plugin
+ * command callers that still require `sessionFile`.
+ */
+export async function resolveSessionTranscriptLegacyFileTarget(
+  params: SessionTranscriptTargetParams,
+): Promise<SessionTranscriptLegacyFileTarget> {
+  const target = await resolveSessionTranscriptTarget(params);
+  return {
+    ...target,
+    sessionFile: resolveSessionFilePathCore(target.sessionId, undefined, {
+      agentId: target.agentId,
+    }),
+  };
 }
 
 /**

@@ -1078,7 +1078,7 @@ export function createImageTool(options?: {
           if (isImageTooLargeToDecodeError(err)) {
             // A data: URL reference is the full base64 payload; never echo
             // that back into a text/details field the model or logs can see.
-            const imageReference = isDataUrl ? "the provided data URL image" : imageRawInput;
+            const imageReference = isDataUrl ? "the provided data URL image" : pathRawInput;
             return {
               content: [
                 {
@@ -1099,7 +1099,7 @@ export function createImageTool(options?: {
           // of paging (details.denied is reserved for inline gateway exec
           // approval denials, where `status` is already overloaded).
           if (isLocalMediaPathNotAllowedError(err)) {
-            const imageReference = isDataUrl ? "the provided data URL image" : imageRawInput;
+            const imageReference = isDataUrl ? "the provided data URL image" : pathRawInput;
             return {
               content: [
                 {

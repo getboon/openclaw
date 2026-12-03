@@ -155,7 +155,6 @@ export function createApplyPatchTool(
         root,
         sandbox,
         workspaceOnly,
-        memoryWriteProvenance: options.memoryWriteProvenance,
         signal: executionSignal,
       });
 

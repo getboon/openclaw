@@ -40,6 +40,7 @@ import {
   isBinaryContent,
   joinTelegramTextParts,
   normalizeForwardedContext,
+  resolveTelegramMediaPlaceholder,
   resolveTelegramPrimaryMedia,
   resolveTelegramRichMessageBody,
   resolveTelegramTextContent,
@@ -64,6 +65,7 @@ export {
   isBinaryContent,
   joinTelegramTextParts,
   normalizeForwardedContext,
+  resolveTelegramMediaPlaceholder,
   resolveTelegramPrimaryMedia,
 };
 
@@ -351,7 +353,7 @@ export class TelegramPairingStoreReadError extends Error {
 }
 
 // Could add bounded retries to absorb short FD-pressure spikes; deferred. See #85555.
-async function loadTelegramPairingStoreIfNeeded(params: {
+export async function loadTelegramPairingStoreIfNeeded(params: {
   cfg?: OpenClawConfig;
   allowFrom?: Array<string | number>;
   groupAllowOverride?: Array<string | number>;

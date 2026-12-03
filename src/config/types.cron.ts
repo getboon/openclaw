@@ -37,4 +37,5 @@ export type CronConfig = {
    */
   sessionRetention?: string | false;
   failureAlert?: CronFailureAlertConfig;
+  failureDestination?: CronFailureDestinationConfig;
 };

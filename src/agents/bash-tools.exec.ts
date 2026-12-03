@@ -49,7 +49,7 @@ import {
   resolveAgentIdFromSessionKey,
 } from "../routing/session-key.js";
 import { createLazyImportLoader } from "../shared/lazy-promise.js";
-import { normalizeDeliveryContext } from "../utils/delivery-context.js";
+import { normalizeDeliveryContext } from "../utils/delivery-context.shared.js";
 import { safeJsonStringify } from "../utils/safe-json.js";
 import { splitShellArgs } from "../utils/shell-argv.js";
 import type { HookContext } from "./agent-tools.before-tool-call.js";
@@ -380,8 +380,8 @@ async function readLiteralTildePreflightScript(params: {
   }
 }
 
-function isShellEnvAssignmentToken(token: string): boolean {
-  return /^[A-Za-z_][A-Za-z0-9_]*=.*$/u.test(token);
+function isShellEnvAssignmentToken(token: string | undefined): boolean {
+  return /^[A-Za-z_][A-Za-z0-9_]*=.*$/u.test(token ?? "");
 }
 
 function isEnvExecutableToken(token: string | undefined): boolean {
@@ -406,7 +406,8 @@ function stripPreflightEnvPrefix(argv: string[]): string[] {
   }
   idx += 1;
   while (idx < argv.length) {
-    const token = argv[idx];
+    // Bounded by the loop condition above; always defined.
+    const token = argv[idx]!;
     if (token === "--") {
       idx += 1;
       break;
@@ -419,7 +420,8 @@ function stripPreflightEnvPrefix(argv: string[]): string[] {
       break;
     }
     idx += 1;
-    const option = token.split("=", 1)[0];
+    // String#split always returns at least one element.
+    const option = token.split("=", 1)[0]!;
     if (
       PREFLIGHT_ENV_OPTIONS_WITH_VALUES.has(option) &&
       !token.includes("=") &&
@@ -434,10 +436,13 @@ function stripPreflightEnvPrefix(argv: string[]): string[] {
 function findFirstPythonScriptArg(tokens: string[]): string | null {
   const optionsWithSeparateValue = new Set(["-W", "-X", "-Q", "--check-hash-based-pycs"]);
   for (let i = 0; i < tokens.length; i += 1) {
-    const token = tokens[i];
+    // Bounded by the loop condition above; always defined.
+    const token = tokens[i]!;
     if (token === "--") {
       const next = tokens[i + 1];
-      return normalizeLowercaseStringOrEmpty(next).endsWith(".py") ? next : null;
+      return next !== undefined && normalizeLowercaseStringOrEmpty(next).endsWith(".py")
+        ? next
+        : null;
     }
     if (token === "-") {
       return null;
@@ -466,11 +471,12 @@ function findNodeScriptArgs(tokens: string[]): string[] {
   let entryScript: string | null = null;
   let hasInlineEvalOrPrint = false;
   for (let i = 0; i < tokens.length; i += 1) {
-    const token = tokens[i];
+    // Bounded by the loop condition above; always defined.
+    const token = tokens[i]!;
     if (token === "--") {
       if (!hasInlineEvalOrPrint && !entryScript) {
         const next = tokens[i + 1];
-        if (normalizeLowercaseStringOrEmpty(next).endsWith(".js")) {
+        if (next !== undefined && normalizeLowercaseStringOrEmpty(next).endsWith(".js")) {
           entryScript = next;
         }
       }
@@ -493,7 +499,7 @@ function findNodeScriptArgs(tokens: string[]): string[] {
     }
     if (optionsWithSeparateValue.has(token)) {
       const next = tokens[i + 1];
-      if (normalizeLowercaseStringOrEmpty(next).endsWith(".js")) {
+      if (next !== undefined && normalizeLowercaseStringOrEmpty(next).endsWith(".js")) {
         preloadScripts.push(next);
       }
       i += 1;
@@ -538,7 +544,8 @@ function extractInterpreterScriptTargetFromArgv(
     return null;
   }
   let commandIdx = 0;
-  while (commandIdx < argv.length && /^[A-Za-z_][A-Za-z0-9_]*=.*$/u.test(argv[commandIdx])) {
+  // Bounded by the loop condition above; always defined.
+  while (commandIdx < argv.length && /^[A-Za-z_][A-Za-z0-9_]*=.*$/u.test(argv[commandIdx]!)) {
     commandIdx += 1;
   }
   const executable = normalizeOptionalLowercaseString(argv[commandIdx]);
@@ -957,7 +964,8 @@ function extractShellWrappedCommandPayload(
   }
   const shortOptionsWithSeparateValue = new Set(["-O", "-o"]);
   for (let i = 0; i < args.length; i += 1) {
-    const arg = args[i];
+    // Bounded by the loop condition above; always defined.
+    const arg = args[i]!;
     if (arg === "--") {
       return null;
     }

@@ -22,10 +22,10 @@ import {
   createLaneQueue,
   dequeueLaneQueue,
   enqueueLaneQueue,
-  type CommandLaneTaskMarker,
-  getQueueState,
-  type LaneState,
+  getQueueState as getCanonicalQueueState,
   normalizeLane,
+  type CommandLaneTaskMarker,
+  type LaneState,
   type QueueEntry,
   type QueuePriority,
 } from "./command-queue.state.js";
@@ -97,57 +97,10 @@ export function isCommandLaneTaskTimeoutError(err: unknown, lane?: string): bool
   return lane === undefined || err.message.includes(`Command lane "${lane}" task timed out`);
 }
 
-/**
- * Dedicated error type thrown when a new command is rejected because the
- * gateway is currently draining for restart.
- */
-export class GatewayDrainingError extends Error {
-  constructor() {
-    super("Gateway is draining for restart; new tasks are not accepted");
-    this.name = "GatewayDrainingError";
-  }
-}
-
 // Minimal in-process queue to serialize command executions.
 // Default lane ("main") preserves the existing behavior. Additional lanes allow
 // low-risk parallelism (e.g. cron jobs) without interleaving stdin / logs for
 // the main auto-reply workflow.
-
-type QueueEntry = {
-  task: (marker: CommandLaneTaskMarker) => Promise<unknown>;
-  resolve: (value: unknown) => void;
-  reject: (reason?: unknown) => void;
-  enqueuedAt: number;
-  sequence: number;
-  priority: number;
-  warnAfterMs: number;
-  queuedAheadAtEnqueue: number;
-  activeAheadAtEnqueue: number;
-  taskTimeoutMs?: number;
-  taskTimeoutProgressAtMs?: () => number | undefined;
-  taskTimeoutAbortSignal?: AbortSignal;
-  taskTimeoutAbortGraceMs?: number;
-  taskTimeoutReleaseSignal?: AbortSignal;
-  onWait?: (waitMs: number, queuedAhead: number) => void;
-};
-
-type LaneState = {
-  lane: string;
-  queue: QueueEntry[];
-  activeTaskIds: Set<number>;
-  maxConcurrent: number;
-  draining: boolean;
-  generation: number;
-};
-
-export type CommandLaneSnapshot = {
-  lane: string;
-  queuedCount: number;
-  activeCount: number;
-  maxConcurrent: number;
-  draining: boolean;
-  generation: number;
-};
 
 type ActiveTaskWaiter = {
   activeTaskIds: Set<number>;
@@ -159,70 +112,24 @@ function isExpectedNonErrorLaneFailure(err: unknown): boolean {
   return err instanceof Error && err.name === "LiveSessionModelSwitchError";
 }
 
-/**
- * Keep queue runtime state on globalThis so every bundled entry/chunk shares
- * the same lanes, counters, and draining flag in production builds.
- */
-const COMMAND_QUEUE_STATE_KEY = Symbol.for("openclaw.commandQueueState");
+type CommandQueueGatewayState = ReturnType<typeof getCanonicalQueueState> & {
+  gatewayClosing?: boolean;
+  activeTaskWaiters: Set<ActiveTaskWaiter>;
+};
 
-function getQueueState() {
-  const state = resolveGlobalSingleton(COMMAND_QUEUE_STATE_KEY, () => ({
-    gatewayDraining: false,
-    // A singleton from an older in-process restart generation lacks this field.
-    gatewayClosing: false as boolean | undefined,
-    lanes: new Map<string, LaneState>(),
-    activeTaskWaiters: new Set<ActiveTaskWaiter>(),
-    nextTaskId: 1,
-    nextQueueSequence: 1,
-  }));
-  // Schema migration: the singleton may have been created by an older code
-  // version (e.g. v2026.4.2) that did not include `activeTaskWaiters`.  After
-  // a SIGUSR1 in-process restart the new code inherits the stale object via
-  // `resolveGlobalSingleton` because the Symbol key already exists on
-  // globalThis.  Patch the missing field so all downstream consumers see a
-  // valid Set instead of `undefined`.
+/**
+ * Augment the shared command-queue singleton with the gateway-closing flag
+ * and active-task waiters this module owns, mirroring how `getGroupRegistry`
+ * lazily adds its own fields to this same shared object: a singleton
+ * inherited via globalThis after a SIGUSR1 in-process restart from an older
+ * code version lacks them.
+ */
+function getQueueState(): CommandQueueGatewayState {
+  const state = getCanonicalQueueState() as CommandQueueGatewayState;
   if (!state.activeTaskWaiters) {
     state.activeTaskWaiters = new Set<ActiveTaskWaiter>();
   }
-  if (!state.nextQueueSequence) {
-    state.nextQueueSequence = 1;
-  }
-  let maxQueueSequence = state.nextQueueSequence - 1;
-  for (const lane of state.lanes.values()) {
-    for (const [index, entry] of (
-      lane.queue as Array<
-        QueueEntry & {
-          activeAheadAtEnqueue?: number;
-          priority?: number;
-          queuedAheadAtEnqueue?: number;
-          sequence?: number;
-        }
-      >
-    ).entries()) {
-      if (typeof entry.priority !== "number") {
-        entry.priority = 0;
-      }
-      if (typeof entry.sequence !== "number") {
-        entry.sequence = state.nextQueueSequence++;
-      } else {
-        maxQueueSequence = Math.max(maxQueueSequence, entry.sequence);
-      }
-      if (typeof entry.queuedAheadAtEnqueue !== "number") {
-        entry.queuedAheadAtEnqueue = index;
-      }
-      if (typeof entry.activeAheadAtEnqueue !== "number") {
-        entry.activeAheadAtEnqueue = lane.activeTaskIds.size;
-      }
-    }
-  }
-  if (state.nextQueueSequence <= maxQueueSequence) {
-    state.nextQueueSequence = maxQueueSequence + 1;
-  }
   return state;
-}
-
-function normalizeLane(lane: string): string {
-  return lane.trim() || CommandLane.Main;
 }
 
 function isQuietProbeLane(lane: string): boolean {
@@ -303,12 +210,18 @@ function resolveActiveTaskWaiter(waiter: ActiveTaskWaiter, result: { drained: bo
   if (!queueState.activeTaskWaiters.delete(waiter)) {
     return;
   }
+  if (waiter.timeout) {
+    clearTimeout(waiter.timeout);
+  }
+  waiter.resolve(result);
+}
 
-  const lanes = getQueueState().lanes;
-  // A completed generation may race a recreated lane. Only retire the exact
-  // idle scoped state after its pump has released the draining guard.
-  if (lanes.get(state.lane) === state) {
-    lanes.delete(state.lane);
+function notifyActiveTaskWaiters(): void {
+  const queueState = getQueueState();
+  for (const waiter of Array.from(queueState.activeTaskWaiters)) {
+    if (waiter.activeTaskIds.size === 0 || !hasPendingActiveTasks(waiter.activeTaskIds)) {
+      resolveActiveTaskWaiter(waiter, { drained: true });
+    }
   }
 }
 
@@ -518,6 +431,7 @@ function drainLane(
           });
           const completedCurrentGeneration = completeTask(state, taskId, taskGeneration);
           if (completedCurrentGeneration) {
+            notifyActiveTaskWaiters();
             diag.debug(
               `lane task done: lane=${lane} durationMs=${Date.now() - startTime} active=${state.activeTaskIds.size} queued=${state.queue.length}`,
             );
@@ -538,6 +452,7 @@ function drainLane(
             );
           }
           if (completedCurrentGeneration) {
+            notifyActiveTaskWaiters();
             drainReadyCommandLane(lane, state);
           }
           entry.reject(err);
@@ -812,6 +727,7 @@ export function resetCommandLane(lane: string = CommandLane.Main): number {
   // Clearing activeTaskIds may release multiple shared slots. Re-arbitrate the
   // whole group so the reset lane cannot reclaim them ahead of older siblings.
   drainReadyCommandLane(cleaned);
+  notifyActiveTaskWaiters();
   return released;
 }
 
@@ -822,7 +738,6 @@ export function resetCommandLane(lane: string = CommandLane.Main): number {
  */
 export function resetCommandQueueStateForTest(): void {
   const queueState = getQueueState();
-  queueState.gatewayDraining = false;
   queueState.gatewayClosing = false;
   queueState.lanes.clear();
   for (const waiter of Array.from(queueState.activeTaskWaiters)) {
@@ -848,7 +763,6 @@ export function resetCommandQueueStateForTest(): void {
  */
 export function resetAllLanes(): void {
   const queueState = getQueueState();
-  queueState.gatewayDraining = false;
   queueState.gatewayClosing = false;
   resetGatewayWorkAdmission();
   const lanesToDrain: string[] = [];
@@ -864,4 +778,58 @@ export function resetAllLanes(): void {
   for (const lane of lanesToDrain) {
     drainReadyCommandLane(lane);
   }
+  notifyActiveTaskWaiters();
+}
+
+/**
+ * Returns the total number of actively executing tasks across all lanes
+ * (excludes queued-but-not-started entries).
+ */
+export function getActiveTaskCount(): number {
+  const queueState = getQueueState();
+  let total = 0;
+  for (const s of queueState.lanes.values()) {
+    total += s.activeTaskIds.size;
+  }
+  return total;
+}
+
+/**
+ * Wait for all currently active tasks across all lanes to finish.
+ * Polls at a short interval; resolves when no tasks are active or
+ * when `timeoutMs` elapses (whichever comes first). If no timeout is passed,
+ * waits indefinitely for the active set captured at call time.
+ *
+ * New tasks enqueued after this call are ignored — only tasks that are
+ * already executing are waited on.
+ */
+export function waitForActiveTasks(timeoutMs?: number): Promise<{ drained: boolean }> {
+  const queueState = getQueueState();
+  const activeAtStart = new Set<number>();
+  for (const state of queueState.lanes.values()) {
+    for (const taskId of state.activeTaskIds) {
+      activeAtStart.add(taskId);
+    }
+  }
+
+  if (activeAtStart.size === 0) {
+    return Promise.resolve({ drained: true });
+  }
+  if (timeoutMs !== undefined && timeoutMs <= 0) {
+    return Promise.resolve({ drained: false });
+  }
+
+  return new Promise((resolve) => {
+    const waiter: ActiveTaskWaiter = {
+      activeTaskIds: activeAtStart,
+      resolve,
+    };
+    if (timeoutMs !== undefined) {
+      waiter.timeout = setTimeout(() => {
+        resolveActiveTaskWaiter(waiter, { drained: false });
+      }, timeoutMs);
+    }
+    queueState.activeTaskWaiters.add(waiter);
+    notifyActiveTaskWaiters();
+  });
 }

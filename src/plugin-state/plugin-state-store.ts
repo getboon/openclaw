@@ -281,16 +281,6 @@ function createSyncKeyedStoreForPluginId<T>(
         ...(env ? { env } : {}),
       });
     },
-    deleteIf(key, predicate) {
-      const normalizedKey = validateKey(key, "delete");
-      return pluginStateDeleteIf({
-        pluginId,
-        namespace,
-        key: normalizedKey,
-        predicate: (current) => predicate(current as T),
-        ...(env ? { env } : {}),
-      });
-    },
     entries() {
       return pluginStateEntries({
         pluginId,

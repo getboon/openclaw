@@ -13,10 +13,7 @@ import {
   handleTelegramAction as handleTelegramActionRuntime,
   telegramActionRuntime,
 } from "./action-runtime.js";
-import {
-  beginTelegramInboundEventDeliveryCorrelation,
-  telegramInboundEventDelivery,
-} from "./inbound-event-delivery.js";
+import { telegramInboundEventDelivery } from "./inbound-event-delivery.js";
 import { runWithTelegramPeerBotTurn } from "./peer-bot-turn.js";
 import { setTelegramRuntime } from "./runtime.js";
 import {
@@ -1673,7 +1670,7 @@ describe("handleTelegramAction", () => {
     };
     telegramActionRuntime.sendDurableMessageBatch = vi.fn(async () => partialResult);
     let count = 0;
-    const end = beginTelegramInboundEventDeliveryCorrelation("telegram-session", {
+    const end = telegramInboundEventDelivery.begin("telegram-session", {
       outboundTo: "@testchannel",
       markInboundEventDelivered: () => {
         count += 1;

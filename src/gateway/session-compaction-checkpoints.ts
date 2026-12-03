@@ -599,7 +599,7 @@ export function createFileBackedCompactionCheckpointStore(): CompactionCheckpoin
  * Branch/restore uses the compacted successor transcript, while legacy
  * checkpoints that already have a snapshot file keep working.
  */
-async function captureCompactionCheckpointSnapshotAsync(params: {
+export async function captureCompactionCheckpointSnapshotAsync(params: {
   sessionManager?: SessionManagerCheckpointView;
   sessionFile: string;
   sessionTarget?: SessionTranscriptRuntimeTarget;
@@ -706,7 +706,7 @@ async function cleanupTrimmedCompactionCheckpointFiles(params: {
   }
 }
 
-async function persistSessionCompactionCheckpoint(
+export async function persistSessionCompactionCheckpoint(
   params: PersistSessionCompactionCheckpointParams,
 ): Promise<SessionCompactionCheckpoint | null> {
   const snapshotSessionFile = params.snapshot.sessionFile?.trim();

@@ -1,5 +1,6 @@
 import type {
   AssistantMessage,
+  AssistantMessageDiagnostic,
   AssistantMessageEvent,
   Context,
   ImageContent,
@@ -8,6 +9,7 @@ import type {
   StreamFn,
   TextContent,
   ToolCall,
+  Usage,
 } from "@openclaw/llm-core";
 import { toErrorObject } from "@openclaw/normalization-core/error-coercion";
 /**
@@ -202,6 +204,8 @@ type TransportContentBlock =
       partialJson?: string;
       index?: number;
     } & ToolCall);
+
+type ContextUsage = NonNullable<Usage["contextUsage"]>;
 
 type MutableAssistantOutput = Omit<AssistantMessage, "api" | "content"> & {
   content: Array<TransportContentBlock>;

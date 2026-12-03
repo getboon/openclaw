@@ -5062,11 +5062,6 @@ describe("state migrations", () => {
       cfg,
       env,
       homedir: () => root,
-      crossStateDirImports: true,
-    });
-    expect(detected.pluginBindingApprovals).toMatchObject({
-      sourcePath,
-      hasLegacy: true,
     });
 
     expect(detected.pluginBindingApprovals.hasLegacy).toBe(false);

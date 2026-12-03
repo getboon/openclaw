@@ -18,7 +18,10 @@ import { commitInboundDedupe, releaseInboundDedupe } from "./inbound-dedupe.js";
 import { REPLY_ADMISSION_TICKET, reserveReplyAdmissionTicket } from "./reply-admission-ticket.js";
 import "./dispatch-from-config.events.js";
 
-export type { DispatchFromConfigResult } from "./dispatch-from-config.types.js";
+export type {
+  DispatchFromConfigParams,
+  DispatchFromConfigResult,
+} from "./dispatch-from-config.types.js";
 
 /** Dispatches a reply from config, context, command handling, agent run, and delivery policy. */
 export async function dispatchReplyFromConfig(

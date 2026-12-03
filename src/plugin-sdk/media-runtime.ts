@@ -74,6 +74,7 @@ export type { PollInput } from "../polls.js";
 
 export { buildOutboundMediaLoadOptions } from "../media/load-options.js";
 export type { OutboundMediaAccess, OutboundMediaReadFile } from "../media/load-options.js";
+export { resolveAgentScopedOutboundMediaAccess } from "../media/read-capability.js";
 export { fetchRemoteMedia, saveRemoteMedia } from "../media/fetch.js";
 export { getAgentScopedMediaLocalRoots } from "../media/local-roots.js";
 export { getMediaDir, saveMediaBuffer } from "../media/store.js";

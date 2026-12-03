@@ -144,7 +144,10 @@ export function workspaceFilesShareSourceIdentity(left: object, right: object): 
 async function hasSymlinkAlias(filePath: string, workspaceDir: string): Promise<boolean> {
   const resolvedWorkspaceDir = path.resolve(workspaceDir);
   let current = path.resolve(filePath);
-  while (current !== resolvedWorkspaceDir && current.startsWith(`${resolvedWorkspaceDir}${path.sep}`)) {
+  while (
+    current !== resolvedWorkspaceDir &&
+    current.startsWith(`${resolvedWorkspaceDir}${path.sep}`)
+  ) {
     try {
       if ((await fs.lstat(current)).isSymbolicLink()) {
         return true;
@@ -1199,7 +1202,7 @@ export function sanitizeIdentityPathSegment(senderId: string): string | undefine
   }
   let encoded = "";
   for (let i = 0; i < trimmed.length; i++) {
-    const ch = trimmed[i];
+    const ch = trimmed.charAt(i);
     encoded += SAFE_IDENTITY_PATH_CHAR.test(ch)
       ? ch
       : `%${trimmed.charCodeAt(i).toString(16).padStart(4, "0")}`;

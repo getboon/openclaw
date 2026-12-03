@@ -10,6 +10,7 @@ import type {
 import type { ContextEngine, ContextEnginePromptCacheInfo } from "../../../context-engine/types.js";
 import type { DiagnosticTraceContext } from "../../../infra/diagnostic-trace-context.js";
 import type { AssistantMessage, Model } from "../../../llm/types.js";
+import type { PluginHookBeforeAgentStartResult } from "../../../plugins/hook-before-agent-start.types.js";
 import type { AgentHarnessTaskRuntimeScope } from "../../../tasks/agent-harness-task-runtime-scope.js";
 import type { AcceptedSessionSpawn } from "../../accepted-session-spawn.js";
 import type { AgentRunAttemptTerminal } from "../../agent-run-terminal-outcome.js";
@@ -213,6 +214,7 @@ export type EmbeddedRunAttemptParams = EmbeddedRunAttemptBase & {
   fastMode?: EmbeddedRunFastModeParam;
   /** True when this attempt is running the auto fast-mode policy. */
   fastModeAuto?: boolean;
+  beforeAgentStartResult?: PluginHookBeforeAgentStartResult;
   beforeAgentFinalizeRevisionAttempts?: number;
   maxBeforeAgentFinalizeRevisions?: number;
 };
@@ -221,19 +223,24 @@ export type EmbeddedRunAttemptResult = {
   terminal: AgentRunAttemptTerminal;
   /** True when the runtime made the authoritative final-assistant transcript decision. */
   assistantTranscriptOwned?: boolean;
-  /** True when the abort originated from the caller-provided abortSignal. */
-  externalAbort: boolean;
-  timedOut: boolean;
+  /**
+   * True when the abort originated from the caller-provided abortSignal.
+   * Optional: derivable from `terminal` via `projectAgentRunAttemptTerminal`;
+   * producers that only set `terminal` legitimately omit it.
+   */
+  externalAbort?: boolean;
+  timedOut?: boolean;
   /** True when the attempt's own run deadline timer aborted the attempt. */
   timedOutByRunDeadline?: boolean;
   /** True when the no-response LLM idle watchdog caused the timeout. */
-  idleTimedOut: boolean;
+  idleTimedOut?: boolean;
   /** True if the timeout occurred while compaction was in progress or pending. */
-  timedOutDuringCompaction: boolean;
+  timedOutDuringCompaction?: boolean;
   /** Optional because this type is re-exported as `AgentHarnessAttemptResult`. */
   timedOutDuringToolExecution?: boolean;
   timedOutByRunBudget?: boolean;
-  promptError: unknown;
+  /** Optional: derivable from `terminal`; see `externalAbort`. */
+  promptError?: unknown;
   /**
    * Identifies which phase produced the promptError.
    * - "prompt": the LLM call itself failed and may be eligible for retry/fallback.
@@ -243,8 +250,9 @@ export type EmbeddedRunAttemptResult = {
    *   outer run loop can recover via compaction/truncation before any model call is made.
    * - "hook:before_agent_run": a lifecycle hook blocked the run before the prompt was sent.
    * - null: no promptError.
+   * Optional: derivable from `terminal`; see `externalAbort`.
    */
-  promptErrorSource: "prompt" | "compaction" | "precheck" | "hook:before_agent_run" | null;
+  promptErrorSource?: "prompt" | "compaction" | "precheck" | "hook:before_agent_run" | null;
   /** Exact idempotency key for the runtime-owned final-assistant transcript row. */
   assistantTranscriptIdempotencyKey?: string;
   /** Host-private terminal identity used to close the accepted transcript turn. */

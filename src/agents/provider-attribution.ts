@@ -154,44 +154,6 @@ const OPENAI_RESPONSES_APIS = new Set([
   "openai-chatgpt-responses",
 ]);
 const OPENAI_RESPONSES_PROVIDERS = new Set(["openai", "azure-openai", "azure-openai-responses"]);
-const MANIFEST_PROVIDER_ENDPOINT_CLASSES = new Set<ProviderEndpointClass>([
-  "anthropic-public",
-  "cerebras-native",
-  "chutes-native",
-  "deepseek-native",
-  "github-copilot-native",
-  "groq-native",
-  "meta-native",
-  "mistral-public",
-  "moonshot-native",
-  "modelstudio-native",
-  "nvidia-native",
-  "openai-public",
-  "openai",
-  "opencode-native",
-  "azure-openai",
-  "openrouter",
-  "xai-native",
-  "xiaomi-native",
-  "zai-native",
-  "google-generative-ai",
-  "google-vertex",
-]);
-type ManifestProviderEndpointCacheEntry = {
-  endpointClass: ProviderEndpointClass;
-  hosts: readonly string[];
-  hostSuffixes: readonly string[];
-  normalizedBaseUrls: readonly string[];
-  googleVertexRegion?: string;
-  googleVertexRegionHostSuffix?: string;
-};
-type ManifestProviderRequestCacheEntry = {
-  family?: string;
-  compatibilityFamily?: ProviderRequestCompatibilityFamily;
-  supportsOpenAICompletionsStreamingUsageCompat?: boolean;
-};
-let manifestProviderEndpointCache: ManifestProviderEndpointCacheEntry[] | null = null;
-let manifestProviderRequestCache: Map<string, ManifestProviderRequestCacheEntry> | null = null;
 
 function formatOpenClawUserAgent(version: string): string {
   return `${OPENCLAW_ATTRIBUTION_ORIGINATOR}/${version}`;

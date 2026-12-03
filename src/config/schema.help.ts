@@ -190,51 +190,6 @@ export const FIELD_HELP: Record<string, string> = {
   "gateway.remote.sshIdentity": "Optional SSH identity file path (passed to ssh -i).",
   "gateway.remote.sshHostKeyPolicy":
     'macOS SSH host-key verification policy. "strict" requires an already trusted host key; "openssh" explicitly delegates to effective OpenSSH configuration.',
-  "talk.provider": 'Active Talk provider id (for example "acme-speech").',
-  "talk.providers":
-    "Provider-specific Talk settings keyed by provider id. During migration, prefer this over legacy talk.* keys.",
-  "talk.providers.*": "Provider-owned Talk config fields for the matching provider id.",
-  "talk.providers.*.apiKey": "Provider API key for Talk mode.", // pragma: allowlist secret
-  "talk.realtime":
-    "Realtime Talk provider, model, voice, mode, transport, and brain strategy. Keep speech/TTS provider config in talk.provider and talk.providers.",
-  "talk.realtime.provider": "Active realtime voice provider id, such as openai or google.",
-  "talk.realtime.providers": "Provider-specific realtime voice settings keyed by provider id.",
-  "talk.realtime.providers.*": "Provider-owned realtime voice config for the matching provider id.",
-  "talk.realtime.providers.*.apiKey": "Provider API key for realtime Talk.", // pragma: allowlist secret
-  "talk.realtime.model":
-    "Realtime provider model id override for browser or Gateway-owned Talk sessions.",
-  "talk.realtime.speakerVoice":
-    "Realtime provider speaker voice name override for browser or Gateway-owned Talk sessions.",
-  "talk.realtime.speakerVoiceId":
-    "Realtime provider speaker voice id override for browser or Gateway-owned Talk sessions.",
-  "talk.realtime.voice":
-    "Deprecated realtime provider voice override. Use talk.realtime.speakerVoice.",
-  "talk.realtime.instructions":
-    "Additional system instructions appended to OpenClaw's built-in realtime Talk prompt. Use this for voice style, tone, and other provider-facing realtime behavior while keeping agent-consult guidance intact.",
-  "talk.realtime.mode": "Talk execution mode: realtime, stt-tts, or transcription.",
-  "talk.realtime.transport":
-    "Talk byte/session transport: webrtc, provider-websocket, gateway-relay, or managed-room.",
-  "talk.realtime.vadThreshold":
-    "Realtime voice activity detection threshold from 0 (most sensitive) to 1 (least sensitive).",
-  "talk.realtime.silenceDurationMs":
-    "Milliseconds of silence before a realtime Talk user turn is committed.",
-  "talk.realtime.prefixPaddingMs":
-    "Milliseconds of audio retained before realtime voice activity is detected.",
-  "talk.realtime.reasoningEffort":
-    "Provider-specific reasoning effort for realtime Talk sessions, such as minimal, low, medium, or high.",
-  "talk.realtime.brain":
-    "Talk reasoning strategy: agent-consult for Gateway-mediated agent help, direct-tools for local tool calls, or none.",
-  "talk.realtime.consultRouting":
-    "Gateway relay fallback for final user transcripts when the realtime provider skips openclaw_agent_consult. provider-direct preserves provider replies; force-agent-consult routes through OpenClaw.",
-  "talk.consultThinkingLevel":
-    "Use this to override the thinking level for the regular agent run behind Talk realtime consults.",
-  "talk.consultFastMode":
-    "Use this to set true or false fast mode for the regular agent run behind Talk realtime consults.",
-  "talk.speechLocale":
-    'BCP 47 locale id for Talk speech recognition on device nodes, for example "ru-RU". Leave unset to use each device default.',
-  "talk.interruptOnSpeech":
-    "If true (default), stop assistant speech when the user starts speaking in Talk mode. Keep enabled for conversational turn-taking.",
-  "talk.silenceTimeoutMs": `Milliseconds of user silence before Talk mode finalizes and sends the current transcript. Leave unset to keep the platform default pause window (${describeTalkSilenceTimeoutDefaults()}).`,
   acp: "ACP runtime controls for enabling dispatch, selecting backends, constraining allowed agent targets, and tuning streamed turn projection behavior.",
   "acp.enabled":
     "Global ACP feature gate. Keep disabled unless ACP runtime + policy are configured.",
@@ -861,7 +816,6 @@ export const FIELD_HELP: Record<string, string> = {
     "Ordered model preferences specifically for image understanding when you want to override shared media models. Put the most reliable multimodal model first to reduce fallback attempts.",
   "tools.media.image.scope":
     "Scope selector for when image understanding is attempted (for example only explicit requests versus broader auto-detection). Keep narrow scope in busy channels to control token and API spend.",
-  ...MEDIA_AUDIO_FIELD_HELP,
   "tools.media.video.enabled":
     "Enable video understanding so clips can be summarized into text for downstream reasoning and responses. Disable when processing video is out of policy or too expensive for your deployment.",
   "tools.media.video.maxBytes":

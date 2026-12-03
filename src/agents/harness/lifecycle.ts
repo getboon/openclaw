@@ -29,7 +29,6 @@ import {
   normalizeAgentRunAttemptTerminal,
   projectAgentRunAttemptTerminal,
 } from "../agent-run-terminal-outcome.js";
-import type { EmbeddedRunAttemptResult } from "../embedded-agent-runner/run/types.js";
 import { copyCoreTtsAttemptResultProvenance } from "../tools/tts-tool-result-provenance.js";
 import { recordAgentHarnessPreflightOwner } from "./errors.js";
 import { applyAgentHarnessResultClassification } from "./result-classification.js";
@@ -40,11 +39,10 @@ import type {
   AgentHarnessAttemptParams,
   AgentHarnessAttemptParamsV2,
   AgentHarnessAttemptResult,
+  AgentHarnessCanonicalAttemptResult,
   AgentHarnessSettledTurnFinalizationAttemptParams,
   AgentHarnessSettledTurnFinalizationResult,
 } from "./types.js";
-
-type AgentHarnessCanonicalAttemptResult = EmbeddedRunAttemptResult;
 
 type AgentHarnessLifecycleFinalizationOutcome =
   | { outcome: "answered"; result: AgentHarnessSettledTurnFinalizationResult }

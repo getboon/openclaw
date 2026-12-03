@@ -25,11 +25,13 @@ const OBSERVATION_EXTRA_REDACT_PATTERNS = [
   String.raw`"(?:api[-_]?key|api_key)"\s*:\s*"([^"]+)"`,
   String.raw`(?:\bCookie\b\s*[:=]\s*[^;=\s]+=|;\s*[^;=\s]+=)([^;\s\r\n]+)`,
 ];
+// `edge_blocked` is not produced by this module's classifier (embedded-agent-helpers/
+// provider-runtime-failure.js) — it's an `embedded-agent-helpers/errors.js`-only kind
+// — so it is intentionally absent here.
 const RAW_ERROR_CONSOLE_SUPPRESSED_FAILURE_KINDS = new Set<ProviderRuntimeFailureKind>([
   "auth_html",
   "auth_refresh",
   "auth_scope",
-  "edge_blocked",
   "upstream_html",
 ]);
 

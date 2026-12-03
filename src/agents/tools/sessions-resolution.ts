@@ -471,13 +471,16 @@ export async function resolveSessionReference(params: {
       mainKey: params.mainKey,
       requesterInternalKey: params.requesterInternalKey,
       restrictToSpawned: params.restrictToSpawned,
-      allowUnresolvedSessionId: true,
       allowMissing: true,
       skipKeyLookup: params.restrictToSpawned,
       forceSessionIdLookup: true,
+      callGateway: gatewayCall,
     });
-    if (resolvedCurrent) {
-      return resolvedCurrent;
+    if (!resolvedCurrent.ok) {
+      return failedLookup(resolvedCurrent.error);
+    }
+    if (resolvedCurrent.value) {
+      return resolvedCurrent.value;
     }
   }
   const currentTargetKey = params.runSessionKey ?? params.requesterInternalKey;
