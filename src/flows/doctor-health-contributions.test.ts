@@ -228,6 +228,7 @@ const mocks = vi.hoisted(() => ({
   ),
   resolveSystemdUserServiceAccount: vi.fn(() => "alice" as string | null),
   gatewayServiceIsLoaded: vi.fn(async () => true),
+  gatewayServiceReadCommand: vi.fn(async () => null),
   resolveGatewayService: vi.fn(),
 }));
 
@@ -762,8 +763,6 @@ describe("doctor health contributions", () => {
       { id: "core/example/internal", kind: "core" },
       { id: "plugin/example/unrelated", kind: "plugin" },
     ]);
-    mocks.getHealthCheck.mockReset().mockReturnValue(undefined);
-    mocks.registerHealthCheck.mockReset();
     mocks.noteChromeMcpBrowserReadiness.mockReset().mockResolvedValue(undefined);
     mocks.detectLegacyStateMigrations
       .mockReset()
@@ -822,10 +821,12 @@ describe("doctor health contributions", () => {
     mocks.gatherDaemonStatus.mockReset().mockResolvedValue({});
     vi.mocked(fetchNpmPackageTargetStatus).mockReset();
     mocks.noteWorkspaceStatus.mockReset();
-    mocks.resolveGatewayService
-      .mockReset()
-      .mockReturnValue({ isLoaded: mocks.gatewayServiceIsLoaded });
+    mocks.resolveGatewayService.mockReset().mockReturnValue({
+      isLoaded: mocks.gatewayServiceIsLoaded,
+      readCommand: mocks.gatewayServiceReadCommand,
+    });
     mocks.gatewayServiceIsLoaded.mockReset().mockResolvedValue(true);
+    mocks.gatewayServiceReadCommand.mockReset().mockResolvedValue(null);
     mocks.collectWorkspaceStatusHealthFindings.mockReset().mockResolvedValue([]);
     mocks.collectDiskSpaceHealthFindings.mockReset().mockReturnValue([]);
     mocks.collectHeartbeatCadenceMigrationFindings.mockReset().mockResolvedValue([]);

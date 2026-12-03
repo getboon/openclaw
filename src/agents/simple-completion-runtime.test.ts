@@ -82,6 +82,7 @@ vi.mock("../plugins/provider-runtime.runtime.js", () => ({
 }));
 
 import {
+  completeWithPreparedSimpleCompletionModel,
   prepareSimpleCompletionModel,
   prepareSimpleCompletionModelForAgent,
   resolveSimpleCompletionSelectionForAgent,

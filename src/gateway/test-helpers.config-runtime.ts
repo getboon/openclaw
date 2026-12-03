@@ -163,10 +163,17 @@ export function createGatewayConfigOverrides(actual: GatewayConfigRuntime): Gate
     }
     const cron = Object.keys(fileCron).length > 0 ? fileCron : undefined;
 
+    const fileLogging =
+      baseConfig.logging &&
+      typeof baseConfig.logging === "object" &&
+      !Array.isArray(baseConfig.logging)
+        ? ({ ...(baseConfig.logging as Record<string, unknown>) } as Record<string, unknown>)
+        : {};
     // Most gateway integration tests exercise request and lifecycle behavior,
     // not the audit ledger. Avoid starting a worker thread for every test
     // server unless the fixture explicitly enables or configures auditing.
-    const audit = baseConfig.audit ?? { enabled: false };
+    fileLogging.audit = fileLogging.audit ?? { enabled: false };
+    const logging = fileLogging;
 
     const composed = {
       ...baseConfig,
@@ -177,7 +184,7 @@ export function createGatewayConfigOverrides(actual: GatewayConfigRuntime): Gate
       gateway,
       hooks,
       cron,
-      audit,
+      logging,
     } as OpenClawConfig;
     return migratePersistedImplicitMainRoster(composed).config as OpenClawConfig;
   };

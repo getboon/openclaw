@@ -1030,8 +1030,16 @@ describe("heartbeat-wake", () => {
     const handlerB = vi.fn().mockResolvedValue({ status: "ran", durationMs: 1 });
     setHeartbeatWakeHandler(handlerB);
     await vi.advanceTimersByTimeAsync(250);
-    expect(handlerB).toHaveBeenCalledTimes(1);
-    expectWakeCall(handlerB, 0, wake("exec-event", { sessionKey: "agent:main:dm" }));
+    // The replacement handler inherits unfinished work: the interrupted
+    // "interval" wake is handed off for retry alongside the already-queued
+    // "exec-event" wake, instead of being silently dropped.
+    expect(handlerB).toHaveBeenCalledTimes(2);
+    expect(handlerB.mock.calls.map(([request]) => request)).toEqual(
+      expect.arrayContaining([
+        wake("interval"),
+        wake("exec-event", { sessionKey: "agent:main:dm" }),
+      ]),
+    );
   });
 
   it("clears stale retry cooldown when a new handler is registered", async () => {

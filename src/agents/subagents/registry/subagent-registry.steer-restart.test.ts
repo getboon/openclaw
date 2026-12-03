@@ -5,7 +5,8 @@ import { expectDefined } from "@openclaw/normalization-core";
 import { createRequireRecord } from "openclaw/plugin-sdk/test-fixtures";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ContextEngine } from "../../../context-engine/types.js";
-import { listTaskRecords, resetTaskRegistryForTests } from "../../../tasks/runtime-internal.js";
+import { listTaskRecords } from "../../../tasks/runtime-internal.js";
+import { resetTaskRegistryForTests } from "../../../tasks/task-registry.test-support.js";
 import { SUBAGENT_ENDED_REASON_KILLED } from "./subagent-lifecycle-events.js";
 
 const noop = () => {};
@@ -609,7 +610,7 @@ describe("subagent registry steer restarts", () => {
     expect(liveTaskRunIds()).toEqual(["run-task-old"]);
 
     expect(
-      mod.replaceSubagentRunAfterSteer({
+      mod.replaceSubagentRunAfterSteerCore({
         previousRunId: "run-task-old",
         nextRunId: "run-task-new",
       }),
@@ -1071,7 +1072,7 @@ describe("subagent registry steer restarts", () => {
     expect(
       mod.markSubagentRunTerminated({ runId: "run-kill-late-failure", reason: "killed" }),
     ).toBe(1);
-    const killedAt = listMainRuns()[0]?.endedAt;
+    const killedAt = listMainRuns()[0]?.execution.endedAt;
     expect(killedAt).toBeTypeOf("number");
     await flushAnnounce();
 
@@ -1082,9 +1083,9 @@ describe("subagent registry steer restarts", () => {
     await flushAnnounce();
 
     const run = listMainRuns()[0];
-    expect(run?.outcome?.status).toBe("error");
+    expect(run?.execution.outcome?.status).toBe("error");
     expect(run?.endedReason).toBe(SUBAGENT_ENDED_REASON_KILLED);
-    expect(run?.endedAt).toBe(killedAt);
+    expect(run?.execution.endedAt).toBe(killedAt);
     expect(run?.suppressAnnounceReason).toBe("killed");
     expect(announceSpy).not.toHaveBeenCalled();
     expect(runSubagentEndedHookMock).toHaveBeenCalledTimes(1);

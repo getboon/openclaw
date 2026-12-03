@@ -8,11 +8,13 @@ import { setDiagnosticsEnabledForProcess } from "../../infra/diagnostic-events.j
 import {
   getDiagnosticSessionActivitySnapshot,
   markDiagnosticEmbeddedRunStarted,
-  markDiagnosticRunProgressForTest,
   resetDiagnosticRunActivityForTest,
   RUN_STALE_TAKEOVER_MS,
 } from "../../logging/diagnostic-run-activity.js";
-import { markDiagnosticModelStartedForTest } from "../../logging/diagnostic-run-activity.test-support.js";
+import {
+  markDiagnosticModelStartedForTest,
+  markDiagnosticRunProgressForTest,
+} from "../../logging/diagnostic-run-activity.test-support.js";
 import { diagnosticLogger } from "../../logging/diagnostic-runtime.js";
 import { enqueueCommandInLane, setCommandLaneConcurrency } from "../../process/command-queue.js";
 import { resetCommandQueueStateForTest } from "../../process/command-queue.test-support.js";

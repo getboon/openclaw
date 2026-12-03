@@ -4,9 +4,9 @@
 import { expectDefined } from "@openclaw/normalization-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as loggingConfigModule from "../logging/config.js";
+import { classifyToolCallErrorKind } from "./embedded-agent-subscribe.tools.js";
 import {
   buildToolLifecycleErrorResult,
-  classifyToolCallErrorKind,
   extractToolResultText,
   extractToolErrorCode,
   extractToolErrorMessage,

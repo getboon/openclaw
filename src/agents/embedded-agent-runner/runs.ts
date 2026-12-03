@@ -8,6 +8,7 @@ import { normalizeOptionalString } from "@openclaw/normalization-core/string-coe
 import {
   abortActiveReplyRuns,
   abortReplyRunBySessionId,
+  beginReplyMessageInjectionTarget,
   expireStaleReplyRunBySessionId,
   forceClearReplyOperation,
   hasReplyOperationExecutionStarted,
@@ -17,6 +18,7 @@ import {
   listActiveReplyRunSessionIds,
   resolveActiveReplyOperationForSessionId,
   resolveActiveReplyRunSessionId,
+  resolveMessageInjectionTargetBySessionId,
   resolveReplyBackendQueueMessageMismatch,
   supersedeReplyRunByRunId,
   type ReplyOperation,
@@ -33,6 +35,7 @@ import {
   isAgentEventLifecycleGenerationCurrent,
 } from "../../infra/agent-events.js";
 import { getActiveAgentRunDelegatedAuthority } from "../../infra/agent-run-registry.js";
+import { areDiagnosticsEnabledForProcess } from "../../infra/diagnostic-events.js";
 import { formatErrorMessage } from "../../infra/errors.js";
 import {
   getDiagnosticSessionActivitySnapshot,
@@ -43,7 +46,11 @@ import {
   resolveRunStaleThresholdMs,
 } from "../../logging/diagnostic-run-activity.js";
 import { logMessageQueuedWithBacklogPolicy } from "../../logging/diagnostic-runtime.js";
-import { diagnosticLogger as diag, logSessionStateChange } from "../../logging/diagnostic.js";
+import {
+  diagnosticLogger as diag,
+  logSessionStateChange,
+  updateDiagnosticSessionFile,
+} from "../../logging/diagnostic.js";
 import { hasPromptImageInput } from "../../media/prompt-image-input.js";
 import { resolveSessionAgentId } from "../agent-scope.js";
 import { resolveSessionPlacementForcedTerminalSettlement } from "../session-placement-admission.js";
@@ -116,6 +123,7 @@ type PreparedEmbeddedAgentQueueMessage =
     }
   | {
       kind: "embedded_run";
+      target: "embedded_run" | "reply_run";
       queueMessage: EmbeddedAgentQueueHandle["queueMessage"];
     };
 
@@ -368,7 +376,7 @@ export function queueEmbeddedAgentMessageWithOutcome(
   return {
     queued: true,
     sessionId,
-    target: "embedded_run",
+    target: prepared.target,
     gatewayHealth: "live",
     enqueuedAtMs: Date.now(),
   };
@@ -549,7 +557,7 @@ export async function queueEmbeddedAgentMessageWithOutcomeAsync(
       return {
         queued: true,
         sessionId,
-        target: "embedded_run",
+        target: prepared.target,
         gatewayHealth: "live",
         transcriptCommit: "unconfirmed",
         errorMessage: queueResult.errorMessage,
@@ -561,7 +569,7 @@ export async function queueEmbeddedAgentMessageWithOutcomeAsync(
     return {
       queued: true,
       sessionId,
-      target: "embedded_run",
+      target: prepared.target,
       gatewayHealth: "live",
       ...(deliveredAtMs !== undefined ? { deliveredAtMs } : {}),
       enqueuedAtMs,
@@ -595,6 +603,22 @@ function prepareEmbeddedAgentQueueMessage(
         outcome: createQueueFailureOutcome(sessionId, "transcript_commit_wait_unsupported"),
       };
     }
+    const replyInjectionTarget = resolveMessageInjectionTargetBySessionId(sessionId);
+    if (replyInjectionTarget) {
+      return {
+        kind: "embedded_run",
+        target: "reply_run",
+        queueMessage: (text, queueOptions) =>
+          beginReplyMessageInjectionTarget(replyInjectionTarget, text, queueOptions).outcome.then(
+            (outcome) => {
+              if (outcome.status === "rejected") {
+                throw new Error(outcome.reason);
+              }
+              return outcome.result;
+            },
+          ),
+      };
+    }
     return { kind: "complete", outcome: createQueueFailureOutcome(sessionId, "no_active_run") };
   }
   const queueMessage = resolveEmbeddedQueueMessage(sessionId, handle);
@@ -608,6 +632,7 @@ function prepareEmbeddedAgentQueueMessage(
   }
   const activity = getDiagnosticSessionActivitySnapshot({ sessionId });
   if (
+    areDiagnosticsEnabledForProcess() &&
     typeof activity.lastProgressAgeMs === "number" &&
     activity.lastProgressAgeMs > resolveRunStaleThresholdMs(activity) &&
     recoveryBlocker !== "human_input_wait"
@@ -641,7 +666,7 @@ function prepareEmbeddedAgentQueueMessage(
       outcome: createQueueFailureOutcome(sessionId, deliveryModeMismatch),
     };
   }
-  return { kind: "embedded_run", queueMessage };
+  return { kind: "embedded_run", target: "embedded_run", queueMessage };
 }
 
 function resolveStaleOwnerSettleMs(deliveryTimeoutMs: number | undefined): number {
@@ -993,8 +1018,12 @@ export function updateActiveEmbeddedRunSessionFile(
   sessionId: string,
   sessionFile: string | undefined,
 ): void {
+  if (!ACTIVE_EMBEDDED_RUNS.has(sessionId)) {
+    return;
+  }
   clearActiveRunSessionFiles(sessionId);
   setActiveRunSessionFile(sessionFile, sessionId);
+  updateDiagnosticSessionFile({ sessionId, sessionFile });
 }
 
 export function getActiveEmbeddedRunSnapshot(
@@ -1462,6 +1491,8 @@ async function forceClearEmbeddedAgentRun(
 }
 
 const testing = {
+  clearEmbeddedRunAbandonment,
+  markEmbeddedRunAbandoned,
   persistForceClearedEmbeddedRunTerminalState,
   resetActiveEmbeddedRuns() {
     for (const handle of ACTIVE_EMBEDDED_RUNS.values()) {

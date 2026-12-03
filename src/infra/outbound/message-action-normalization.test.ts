@@ -168,6 +168,7 @@ describe("normalizeMessageActionInput", () => {
         to: "chat_guid:iMessage;+;chat0000",
         messageId: "msg_123",
       },
+      expectedTargetSource: "tool-context",
     },
     {
       input: {
@@ -186,6 +187,7 @@ describe("normalizeMessageActionInput", () => {
         to: "chat_guid:iMessage;+;chat0000",
         messageId: "msg_123",
       },
+      expectedTargetSource: "tool-context",
     },
     {
       input: {
@@ -204,6 +206,7 @@ describe("normalizeMessageActionInput", () => {
         to: "chat_guid:iMessage;+;chat0000",
         messageId: "msg_123",
       },
+      expectedTargetSource: "tool-context",
     },
     {
       input: {
@@ -222,6 +225,7 @@ describe("normalizeMessageActionInput", () => {
         to: "chat_guid:iMessage;+;chat0000",
         pollId: "poll_123",
       },
+      expectedTargetSource: "tool-context",
     },
     {
       input: {
@@ -352,7 +356,7 @@ describe("normalizeMessageActionInput", () => {
   });
 
   it("still infers a real ambient route when not the heartbeat sentinel", () => {
-    const normalized = normalizeMessageActionInput({
+    const { args: normalized } = normalizeMessageActionInput({
       action: "send",
       args: {},
       toolContext: {
@@ -391,7 +395,7 @@ describe("normalizeMessageActionInput", () => {
           currentMessagingTarget: "channel:123456789012345678",
           currentChannelProvider: "discord",
         },
-      }),
+      }).args,
     ).toMatchObject({
       channel: "discord",
       target: "channel:123456789012345678",
@@ -407,7 +411,7 @@ describe("normalizeMessageActionInput", () => {
           channel: "discord",
           target: "agent:main:subagent:worker",
         },
-      }),
+      }).args,
     ).toMatchObject({
       channel: "discord",
       target: "agent:main:subagent:worker",
@@ -447,7 +451,7 @@ describe("normalizeMessageActionInput", () => {
             aliases: ["messageId"],
             deliveryTargetAliases: [],
           },
-        }),
+        }).args,
       ).toMatchObject({
         channel: "forum",
         messageId: "901",
@@ -495,7 +499,7 @@ describe("normalizeMessageActionInput", () => {
           deliveryTargetAliases: ["chatId"],
         },
         allowResourceOnly: true,
-      }),
+      }).args,
     ).toEqual({ channel: "pinboard", messageId: "om_123" });
   });
 
@@ -504,7 +508,7 @@ describe("normalizeMessageActionInput", () => {
     { to: "channel:parent" },
     { channelId: "channel:parent" },
   ])("preserves a parent target when a thread alias defers to it", (args) => {
-    const normalized = normalizeMessageActionInput({
+    const { args: normalized } = normalizeMessageActionInput({
       action: "thread-reply",
       args: {
         channel: "forum",

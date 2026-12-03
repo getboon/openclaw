@@ -12,6 +12,7 @@ import type { OpenClawConfig } from "../../config/config.js";
 import type { SessionEntry } from "../../config/sessions/types.js";
 import { resetPluginRuntimeStateForTest, setActivePluginRegistry } from "../../plugins/runtime.js";
 import { createOutboundTestPlugin, createTestRegistry } from "../../test-utils/channel-plugins.js";
+import { normalizeSessionDeliveryState } from "../../utils/delivery-context.shared.js";
 
 const { extractDeliveryInfoMock } = vi.hoisted(() => ({
   extractDeliveryInfoMock: vi.fn(),
@@ -27,11 +28,11 @@ vi.mock("../../config/sessions/delivery-info.js", () => ({
 }));
 
 vi.mock("../../config/sessions/paths.js", () => ({
-  resolveStorePath: vi.fn().mockReturnValue("/tmp/test-store.json"),
+  resolveSessionStorePathCore: vi.fn().mockReturnValue("/tmp/test-store.json"),
 }));
 
 vi.mock("../../config/sessions/session-accessor.js", () => ({
-  loadSessionEntry: vi.fn(),
+  loadSessionEntryReadOnly: vi.fn(),
 }));
 
 vi.mock("../../infra/outbound/channel-selection.runtime.js", () => ({
@@ -58,7 +59,7 @@ const mockedModuleIds = [
   "../../infra/outbound/target-id-resolution.js",
 ];
 
-import { loadSessionEntry } from "../../config/sessions/session-accessor.js";
+import { loadSessionEntryReadOnly } from "../../config/sessions/session-accessor.js";
 import { resolveDeliveryTarget } from "./delivery-target.js";
 
 afterAll(() => {
@@ -136,7 +137,7 @@ const AGENT_ID = "agent-macc";
 type SessionStore = Record<string, SessionEntry>;
 
 function setSessionStore(store: SessionStore) {
-  vi.mocked(loadSessionEntry).mockImplementation(({ sessionKey }) => store[sessionKey]);
+  vi.mocked(loadSessionEntryReadOnly).mockImplementation(({ sessionKey }) => store[sessionKey]);
 }
 
 function setMainSessionEntry(entry?: SessionStore[string]) {
@@ -148,7 +149,7 @@ beforeEach(() => {
   resetPluginRuntimeStateForTest();
   extractDeliveryInfoMock.mockReset();
   extractDeliveryInfoMock.mockReturnValue({ deliveryContext: undefined, threadId: undefined });
-  vi.mocked(loadSessionEntry).mockReset().mockReturnValue(undefined);
+  vi.mocked(loadSessionEntryReadOnly).mockReset().mockReturnValue(undefined);
   registerBoonWebPlugin();
 });
 
@@ -198,8 +199,12 @@ describe("resolveDeliveryTarget against a directory-less channel (ENG-21405 repr
       "agent:test:thread:77": {
         sessionId: "boon-web-thread-77",
         updatedAt: 1000,
-        lastChannel: "anychat-boon-web",
-        lastTo: "francesca.dudley@4macc.com",
+        delivery: normalizeSessionDeliveryState({
+          context: {
+            channel: "anychat-boon-web",
+            to: "francesca.dudley@4macc.com",
+          },
+        }),
       },
     } as SessionStore);
 

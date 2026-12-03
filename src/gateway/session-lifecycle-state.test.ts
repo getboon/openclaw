@@ -439,9 +439,12 @@ describe("session lifecycle state", () => {
       deriveGatewaySessionLifecycleSnapshot({
         sessionKey: THREAD_SESSION_KEY,
         session: { updatedAt: 1_000, status: "running", startedAt: 1_050, abortedLastRun: true },
-        event: { ts: 2_000, data: { phase: "error", aborted: true, error: "aborted", endedAt: 1_800 } },
+        event: {
+          ts: 2_000,
+          data: { phase: "error", aborted: true, error: "aborted", endedAt: 1_800 },
+        },
       }),
-    ).toMatchObject({ status: "failed", abortedLastRun: true });
+    ).toMatchObject({ status: "killed", abortedLastRun: true });
   });
 
   it.each([

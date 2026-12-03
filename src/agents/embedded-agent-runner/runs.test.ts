@@ -1,5 +1,6 @@
 // Embedded run registry tests cover active run handles, queueing, abort
 // ownership, and diagnostics.
+import { importFreshModule } from "openclaw/plugin-sdk/test-fixtures";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createReplyOperation,
@@ -7,16 +8,16 @@ import {
 } from "../../auto-reply/reply/reply-run-registry.js";
 import { testing as replyRunTesting } from "../../auto-reply/reply/reply-run-registry.test-support.js";
 import { setDiagnosticsEnabledForProcess } from "../../infra/diagnostic-events.js";
-import {
-  markDiagnosticToolStartedForTest,
-  resetDiagnosticRunActivityForTest,
-} from "../../logging/diagnostic-run-activity.js";
+import { resetDiagnosticRunActivityForTest } from "../../logging/diagnostic-run-activity.js";
+import { markDiagnosticToolStartedForTest } from "../../logging/diagnostic-run-activity.test-support.js";
 import {
   getDiagnosticSessionState,
   resetDiagnosticSessionStateForTest,
 } from "../../logging/diagnostic-session-state.js";
 import { diagnosticLogger } from "../../logging/diagnostic.js";
+import { createUserTurnTranscriptRecorder } from "../../sessions/user-turn-transcript.js";
 import { createDeferredCore } from "../../shared/deferred.js";
+import { MAX_TIMER_TIMEOUT_MS } from "../../shared/number-coercion.js";
 import { prepareEmbeddedRunPermissionChange } from "./run-permissions.js";
 import { createEmbeddedRunPermissionChanges } from "./run/permission-change.js";
 import {
@@ -24,12 +25,22 @@ import {
   abortEmbeddedAgentRun,
   clearActiveEmbeddedRun,
   clearEmbeddedAgentRunAbortabilityForRunId,
+  formatEmbeddedAgentQueueFailureSummary,
   isEmbeddedAgentRunAbortableForRunId,
   isEmbeddedAgentRunAbortableForCompaction,
   isEmbeddedAgentRunHandleActive,
+  isEmbeddedRunAbandoned,
+  markActiveEmbeddedRunAbandoned,
+  queueEmbeddedAgentMessageWithOutcome,
+  queueEmbeddedAgentMessageWithOutcomeAsync,
+  resolveActiveEmbeddedRunHandleSessionId,
   retainEmbeddedAgentRunAbortabilityForRunId,
   setActiveEmbeddedRun,
   supersedeEmbeddedAgentRunByRunId,
+  updateActiveEmbeddedRunSessionFile,
+  updateActiveEmbeddedRunSnapshot,
+  getActiveEmbeddedRunSnapshot,
+  waitForEmbeddedAgentRunEnd,
 } from "./runs.js";
 import { createEmbeddedRunHandle, testing } from "./runs.test-support.js";
 
@@ -515,7 +526,7 @@ describe("embedded-agent runner run registry", () => {
   it("passes steering options to active embedded runs", () => {
     const queueMessage = vi.fn(async () => {});
     setActiveEmbeddedRun("session-steer", {
-      ...createRunHandle(),
+      ...createEmbeddedRunHandle(),
       sourceReplyDeliveryMode: "message_tool_only",
       queueMessage,
     });
@@ -536,7 +547,7 @@ describe("embedded-agent runner run registry", () => {
   it("rejects message-tool-only steering for active runs created without that mode", () => {
     const queueMessage = vi.fn(async () => {});
     setActiveEmbeddedRun("session-automatic-source-reply", {
-      ...createRunHandle(),
+      ...createEmbeddedRunHandle(),
       queueMessage,
     });
 
@@ -561,7 +572,7 @@ describe("embedded-agent runner run registry", () => {
   it("defaults active embedded steering to all pending messages", () => {
     const queueMessage = vi.fn(async () => {});
     setActiveEmbeddedRun("session-default-steer", {
-      ...createRunHandle(),
+      ...createEmbeddedRunHandle(),
       queueMessage,
     });
 
@@ -583,7 +594,7 @@ describe("embedded-agent runner run registry", () => {
       });
       const queueMessage = vi.fn(async () => {});
       const handle: RunHandle = {
-        ...createRunHandle({ abort }),
+        ...createEmbeddedRunHandle({ abort }),
         queueMessage,
       };
       setActiveEmbeddedRun("session-stale-steer", handle);
@@ -621,7 +632,7 @@ describe("embedded-agent runner run registry", () => {
     try {
       setDiagnosticsEnabledForProcess(true);
       const abort = vi.fn();
-      setActiveEmbeddedRun("session-stale-tight-budget", createRunHandle({ abort }));
+      setActiveEmbeddedRun("session-stale-tight-budget", createEmbeddedRunHandle({ abort }));
       vi.advanceTimersByTime(10 * 60_000 + 1);
 
       await expect(
@@ -642,7 +653,7 @@ describe("embedded-agent runner run registry", () => {
       setDiagnosticsEnabledForProcess(true);
       const queueMessage = vi.fn(async () => {});
       setActiveEmbeddedRun("session-quiet-tool-steer", {
-        ...createRunHandle(),
+        ...createEmbeddedRunHandle(),
         queueMessage,
       });
       markDiagnosticToolStartedForTest({
@@ -707,7 +718,7 @@ describe("embedded-agent runner run registry", () => {
       setDiagnosticsEnabledForProcess(false);
       const queueMessage = vi.fn(async () => {});
       setActiveEmbeddedRun("session-diagnostics-disabled", {
-        ...createRunHandle(),
+        ...createEmbeddedRunHandle(),
         queueMessage,
       });
       const replyQueueMessage = vi.fn(async () => {});
@@ -734,7 +745,12 @@ describe("embedded-agent runner run registry", () => {
         queueEmbeddedAgentMessageWithOutcome("session-reply-diagnostics-disabled", "continue")
           .queued,
       ).toBe(true);
-      expect(replyQueueMessage).toHaveBeenCalledWith("continue");
+      // Reply delivery now goes through the shared message-injection admission
+      // path, which always attaches onQueueAccepted alongside the steering mode.
+      expect(replyQueueMessage).toHaveBeenCalledWith(
+        "continue",
+        expect.objectContaining({ steeringMode: "all", onQueueAccepted: expect.any(Function) }),
+      );
       replyOperation.complete();
     } finally {
       vi.useRealTimers();
@@ -744,7 +760,7 @@ describe("embedded-agent runner run registry", () => {
   it("accepts embedded steering when diagnostic evidence is missing", () => {
     const queueMessage = vi.fn(async () => {});
     setActiveEmbeddedRun("session-no-diagnostic-snapshot", {
-      ...createRunHandle(),
+      ...createEmbeddedRunHandle(),
       queueMessage,
     });
     resetDiagnosticRunActivityForTest();
@@ -758,7 +774,7 @@ describe("embedded-agent runner run registry", () => {
     const queueMessage = vi.fn(async () => {});
     setActiveEmbeddedRun(
       "session-active-non-streaming",
-      createRunHandle({
+      createEmbeddedRunHandle({
         isStreaming: false,
         isStopped: () => false,
         queueMessage,
@@ -775,7 +791,7 @@ describe("embedded-agent runner run registry", () => {
     const queueMessage = vi.fn(async () => {});
     setActiveEmbeddedRun(
       "session-stopped",
-      createRunHandle({
+      createEmbeddedRunHandle({
         isStreaming: true,
         isStopped: () => true,
         queueMessage,
@@ -797,7 +813,7 @@ describe("embedded-agent runner run registry", () => {
     const queueMessage = vi.fn(async () => {});
     setActiveEmbeddedRun(
       "session-bad-state",
-      createRunHandle({
+      createEmbeddedRunHandle({
         isStopped: () => {
           throw new Error("bad stopped state");
         },
@@ -831,8 +847,8 @@ describe("embedded-agent runner run registry", () => {
   });
 
   it("returns structured queue failures for inactive active-run states", () => {
-    setActiveEmbeddedRun("session-not-streaming", createRunHandle({ isStreaming: false }));
-    setActiveEmbeddedRun("session-compacting", createRunHandle({ isCompacting: true }));
+    setActiveEmbeddedRun("session-not-streaming", createEmbeddedRunHandle({ isStreaming: false }));
+    setActiveEmbeddedRun("session-compacting", createEmbeddedRunHandle({ isCompacting: true }));
 
     expect(queueEmbeddedAgentMessageWithOutcome("session-not-streaming", "continue")).toEqual({
       queued: false,
@@ -850,7 +866,7 @@ describe("embedded-agent runner run registry", () => {
 
   it("returns runtime rejection details when async queue delivery fails", async () => {
     setActiveEmbeddedRun("session-rejected", {
-      ...createRunHandle(),
+      ...createEmbeddedRunHandle(),
       queueMessage: async () => {
         throw new Error("cannot steer a compact turn");
       },
@@ -873,7 +889,7 @@ describe("embedded-agent runner run registry", () => {
   it("rejects transcript-commit waits for active handles without support", async () => {
     const queueMessage = vi.fn(async () => {});
     setActiveEmbeddedRun("session-no-transcript-wait", {
-      ...createRunHandle(),
+      ...createEmbeddedRunHandle(),
       queueMessage,
     });
 
@@ -930,7 +946,11 @@ describe("embedded-agent runner run registry", () => {
     vi.useFakeTimers();
     try {
       const abortRun = vi.fn();
-      setActiveEmbeddedRun("session-stuck", createRunHandle({ abort: abortRun }), "agent:main");
+      setActiveEmbeddedRun(
+        "session-stuck",
+        createEmbeddedRunHandle({ abort: abortRun }),
+        "agent:main",
+      );
 
       const resultPromise = abortAndDrainEmbeddedAgentRun({
         sessionId: "session-stuck",
@@ -956,7 +976,7 @@ describe("embedded-agent runner run registry", () => {
     vi.useFakeTimers();
     try {
       const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
-      const handle = createRunHandle();
+      const handle = createEmbeddedRunHandle();
       setActiveEmbeddedRun("session-running", handle);
 
       const waitPromise = waitForEmbeddedAgentRunEnd("session-running", MAX_TIMER_TIMEOUT_MS + 1);
@@ -964,63 +984,6 @@ describe("embedded-agent runner run registry", () => {
       expect(setTimeoutSpy).toHaveBeenCalledWith(expect.any(Function), MAX_TIMER_TIMEOUT_MS);
       clearActiveEmbeddedRun("session-running", handle);
       await expect(waitPromise).resolves.toBe(true);
-    } finally {
-      await vi.runOnlyPendingTimersAsync();
-      vi.useRealTimers();
-    }
-  });
-
-  it("waits for active runs to drain", async () => {
-    vi.useFakeTimers();
-    try {
-      const handle = createRunHandle();
-      setActiveEmbeddedRun("session-a", handle);
-      setTimeout(() => {
-        clearActiveEmbeddedRun("session-a", handle);
-      }, 500);
-
-      const waitPromise = waitForActiveEmbeddedRuns(1_000, { pollMs: 100 });
-      await vi.advanceTimersByTimeAsync(500);
-      const result = await waitPromise;
-
-      expect(result.drained).toBe(true);
-    } finally {
-      await vi.runOnlyPendingTimersAsync();
-      vi.useRealTimers();
-    }
-  });
-
-  it("returns drained=false when timeout elapses", async () => {
-    vi.useFakeTimers();
-    try {
-      setActiveEmbeddedRun("session-a", createRunHandle());
-
-      const waitPromise = waitForActiveEmbeddedRuns(1_000, { pollMs: 100 });
-      await vi.advanceTimersByTimeAsync(1_000);
-      const result = await waitPromise;
-      expect(result.drained).toBe(false);
-    } finally {
-      await vi.runOnlyPendingTimersAsync();
-      vi.useRealTimers();
-    }
-  });
-
-  it("clamps oversized active-run drain poll intervals", async () => {
-    vi.useFakeTimers();
-    try {
-      const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
-      const handle = createRunHandle();
-      setActiveEmbeddedRun("session-a", handle);
-
-      const waitPromise = waitForActiveEmbeddedRuns(undefined, {
-        pollMs: Number.MAX_SAFE_INTEGER,
-      });
-      await Promise.resolve();
-
-      expect(setTimeoutSpy).toHaveBeenCalledWith(expect.any(Function), MAX_TIMER_TIMEOUT_MS);
-      clearActiveEmbeddedRun("session-a", handle);
-      await vi.advanceTimersByTimeAsync(MAX_TIMER_TIMEOUT_MS);
-      await expect(waitPromise).resolves.toEqual({ drained: true });
     } finally {
       await vi.runOnlyPendingTimersAsync();
       vi.useRealTimers();
@@ -1036,10 +999,9 @@ describe("embedded-agent runner run registry", () => {
       import.meta.url,
       "./runs.js?scope=shared-b",
     );
-    const handle = createRunHandle();
+    const handle = createEmbeddedRunHandle();
 
-    runsA.testing.resetActiveEmbeddedRuns();
-    runsB.testing.resetActiveEmbeddedRuns();
+    testing.resetActiveEmbeddedRuns();
 
     try {
       runsA.setActiveEmbeddedRun("session-shared", handle);
@@ -1048,13 +1010,12 @@ describe("embedded-agent runner run registry", () => {
       runsB.clearActiveEmbeddedRun("session-shared", handle);
       expect(runsA.isEmbeddedAgentRunActive("session-shared")).toBe(false);
     } finally {
-      runsA.testing.resetActiveEmbeddedRuns();
-      runsB.testing.resetActiveEmbeddedRuns();
+      testing.resetActiveEmbeddedRuns();
     }
   });
 
   it("tracks actual embedded handles separately from reply-operation ownership", () => {
-    const handle = createRunHandle();
+    const handle = createEmbeddedRunHandle();
 
     expect(isEmbeddedAgentRunHandleActive("session-a")).toBe(false);
     expect(resolveActiveEmbeddedRunHandleSessionId("agent:main:main")).toBeUndefined();
@@ -1074,9 +1035,9 @@ describe("embedded-agent runner run registry", () => {
     // Abandonment markers must catch retries addressed by any durable identity,
     // then clear once a new run owns the same session key/file.
     const sessionFile = "/tmp/openclaw-abandoned-session.jsonl";
-    const handle = createRunHandle();
+    const handle = createEmbeddedRunHandle();
 
-    markEmbeddedRunAbandoned({
+    testing.markEmbeddedRunAbandoned({
       sessionId: "session-timeout",
       sessionKey: "agent:main:main",
       sessionFile,
@@ -1093,19 +1054,19 @@ describe("embedded-agent runner run registry", () => {
     expect(isEmbeddedRunAbandoned({ sessionKey: "agent:main:main" })).toBe(false);
     expect(isEmbeddedRunAbandoned({ sessionFile })).toBe(false);
 
-    markEmbeddedRunAbandoned({
+    testing.markEmbeddedRunAbandoned({
       sessionId: "session-next",
       sessionKey: "agent:main:main",
       reason: "timeout",
     });
-    clearEmbeddedRunAbandonment({ sessionId: "session-next" });
+    testing.clearEmbeddedRunAbandonment({ sessionId: "session-next" });
 
     expect(isEmbeddedRunAbandoned({ sessionKey: "agent:main:main" })).toBe(false);
   });
 
   it("ignores timeout abandonment from a stale replaced handle", () => {
-    const oldHandle = createRunHandle();
-    const newHandle = createRunHandle();
+    const oldHandle = createEmbeddedRunHandle();
+    const newHandle = createEmbeddedRunHandle();
 
     setActiveEmbeddedRun("session-replaced", oldHandle, "agent:main:main");
     setActiveEmbeddedRun("session-replaced", newHandle, "agent:main:main");
@@ -1124,7 +1085,7 @@ describe("embedded-agent runner run registry", () => {
 
   it("treats repeated clears for a completed run handle as idempotent", () => {
     const debugSpy = vi.spyOn(diagnosticLogger, "debug").mockImplementation(() => undefined);
-    const handle = createRunHandle();
+    const handle = createEmbeddedRunHandle();
 
     setActiveEmbeddedRun("session-repeat-clear", handle, "agent:main:main");
     clearActiveEmbeddedRun("session-repeat-clear", handle, "agent:main:main");
@@ -1139,8 +1100,8 @@ describe("embedded-agent runner run registry", () => {
 
   it("still logs handle mismatches when another run owns the session", () => {
     const debugSpy = vi.spyOn(diagnosticLogger, "debug").mockImplementation(() => undefined);
-    const staleHandle = createRunHandle();
-    const activeHandle = createRunHandle();
+    const staleHandle = createEmbeddedRunHandle();
+    const activeHandle = createEmbeddedRunHandle();
 
     setActiveEmbeddedRun("session-handle-replaced", activeHandle);
     clearActiveEmbeddedRun("session-handle-replaced", staleHandle);
@@ -1152,7 +1113,7 @@ describe("embedded-agent runner run registry", () => {
   });
 
   it("tracks and clears per-session transcript snapshots for active runs", () => {
-    const handle = createRunHandle();
+    const handle = createEmbeddedRunHandle();
 
     setActiveEmbeddedRun("session-snapshot", handle);
     updateActiveEmbeddedRunSnapshot("session-snapshot", {

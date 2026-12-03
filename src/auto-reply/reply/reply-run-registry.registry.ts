@@ -5,11 +5,13 @@ import {
   isAgentEventLifecycleGenerationCurrent,
   registerAgentEventLifecycleRotationHandler,
 } from "../../infra/agent-events.js";
+import { areDiagnosticsEnabledForProcess } from "../../infra/diagnostic-events.js";
 import * as replyRunSettle from "./reply-run-finalization-lease.js";
 import {
   REPLY_RUN_IDLE_SETTLE_TIMEOUT_MS,
   replyMessageInjectionTargetOperation,
   replyRunInterruptTargetOperation,
+  type ReplyMessageInjectionTarget,
   type ReplyOperation,
   type ReplyRunInterruptTarget,
   type ReplyRunRegistry,
@@ -88,8 +90,47 @@ export function markReplyOperationGlobalLaneWaitProgress(operation: ReplyOperati
 }
 
 export function isReplyRunEvidenceStaleBySessionId(sessionId: string): boolean {
+  // This legacy sessionId-keyed entry point predates the shared message-
+  // injection admission path and keeps its own diagnostics gate: without
+  // diagnostic activity tracking there is no reliable progress signal, so
+  // treating the run as non-stale is the safer default for it specifically.
+  if (!areDiagnosticsEnabledForProcess()) {
+    return false;
+  }
   const operation = resolveReplyRunForCurrentSessionId(sessionId);
   return operation ? isReplyRunEvidenceStale(operation) : false;
+}
+
+/** sessionId-keyed sibling of replyRunRegistry.resolveCurrentMessageInjectionTarget. */
+export function resolveMessageInjectionTargetBySessionId(
+  sessionId: string,
+): ReplyMessageInjectionTarget | undefined {
+  const operation = resolveReplyRunForCurrentSessionId(sessionId);
+  if (!operation) {
+    return undefined;
+  }
+  let resolved = resolveReplyMessageInjectionRejection({ operation });
+  // Matches isReplyRunEvidenceStaleBySessionId's own diagnostics gate above:
+  // without diagnostic activity tracking there is no reliable progress signal,
+  // so a stale-only verdict doesn't prove the run is dead. Refresh the
+  // operation's own clock once so the shared admission check this target's
+  // caller (beginReplyMessageInjectionTarget) re-runs internally sees fresh
+  // evidence too, then let the real backend accept or reject on its merits.
+  if (
+    !("injection" in resolved) &&
+    resolved.reason === "stale_run" &&
+    !areDiagnosticsEnabledForProcess()
+  ) {
+    operation.recordActivity();
+    resolved = resolveReplyMessageInjectionRejection({ operation });
+  }
+  if (!("injection" in resolved)) {
+    return undefined;
+  }
+  return {
+    [replyMessageInjectionTargetOperation]: operation,
+    ...(resolved.backend.runId ? { runId: resolved.backend.runId } : {}),
+  };
 }
 
 export const replyRunRegistry: ReplyRunRegistry = {

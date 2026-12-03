@@ -399,8 +399,8 @@ describe("resolveGatewayScopedTools excludeToolNames", () => {
     expect(result.tools.map((tool) => tool.name)).toEqual(["read", "sessions_spawn"]);
     const args = readCreateToolsArgs();
     expect(args.sandboxed).toBe(true);
-    expect(args.pluginToolDenylist).toEqual(["cron"]);
-    expect(args.inheritedToolDenylist).toEqual(["cron"]);
+    expect(args.pluginToolDenylist).toEqual(["automations"]);
+    expect(args.inheritedToolDenylist).toEqual(["automations"]);
   });
 
   it("adds a synchronous node-forced exec tool to allowed owner loopback scopes", () => {

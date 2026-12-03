@@ -14,7 +14,7 @@ describe("incomplete Responses terminal output", () => {
     const model = createAzureResponsesModel();
     const output = createResponsesAssistantOutput(model);
 
-    await testing.processOpenAIResponsesStreamLocal(
+    await testing.processResponsesStream(
       streamChunks([
         {
           type: "response.incomplete",
@@ -66,7 +66,7 @@ describe("incomplete Responses terminal output", () => {
     const model = createAzureResponsesModel();
     const output = createResponsesAssistantOutput(model);
 
-    await testing.processOpenAIResponsesStreamLocal(
+    await testing.processResponsesStream(
       streamChunks([
         {
           type: "response.output_item.added",
@@ -113,7 +113,7 @@ describe("incomplete Responses terminal output", () => {
     const model = createAzureResponsesModel();
     const output = createResponsesAssistantOutput(model);
 
-    await testing.processOpenAIResponsesStreamLocal(
+    await testing.processResponsesStream(
       streamChunks([
         {
           type: "response.incomplete",

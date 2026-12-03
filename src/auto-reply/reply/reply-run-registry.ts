@@ -43,6 +43,7 @@ export {
   resolveActiveReplyRunSessionId,
   resolveActiveReplyRunStartedAt,
   resolveActiveReplyRunThreadId,
+  resolveMessageInjectionTargetBySessionId,
   supersedeReplyRunByRunId,
   waitForReplyOperationOwnerSettlement,
   waitForReplyRunEndBySessionId,

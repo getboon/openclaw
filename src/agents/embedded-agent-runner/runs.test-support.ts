@@ -37,6 +37,17 @@ export function createEmbeddedRunHandle(
 }
 
 type EmbeddedRunsTestApi = {
+  clearEmbeddedRunAbandonment(params: {
+    sessionId?: string;
+    sessionKey?: string;
+    sessionFile?: string;
+  }): void;
+  markEmbeddedRunAbandoned(params: {
+    sessionId: string;
+    sessionKey?: string;
+    sessionFile?: string;
+    reason: "timeout";
+  }): void;
   persistForceClearedEmbeddedRunTerminalState(params: {
     sessionId: string;
     sessionKey: string;

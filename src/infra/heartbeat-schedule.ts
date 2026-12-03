@@ -41,3 +41,27 @@ export function resolveHeartbeatPhaseMs(params: {
   const digest = createHash("sha256").update(`${params.schedulerSeed}:${params.agentId}`).digest();
   return digest.readUInt32BE(0) % intervalMs;
 }
+
+function normalizeModulo(value: number, divisor: number) {
+  return ((value % divisor) + divisor) % divisor;
+}
+
+/** Next phase-aligned instant strictly after `nowMs` (never returns `nowMs` itself). */
+export function computeNextHeartbeatPhaseDueMs(params: {
+  nowMs: number;
+  intervalMs: number;
+  phaseMs: number;
+}) {
+  const intervalMs = resolveIntegerOption(params.intervalMs, 1, { min: 1 });
+  const nowMs = Number.isFinite(params.nowMs) ? Math.floor(params.nowMs) : 0;
+  const phaseMs = normalizeModulo(
+    Number.isFinite(params.phaseMs) ? Math.floor(params.phaseMs) : 0,
+    intervalMs,
+  );
+  const cyclePositionMs = normalizeModulo(nowMs, intervalMs);
+  let deltaMs = normalizeModulo(phaseMs - cyclePositionMs, intervalMs);
+  if (deltaMs === 0) {
+    deltaMs = intervalMs;
+  }
+  return nowMs + deltaMs;
+}

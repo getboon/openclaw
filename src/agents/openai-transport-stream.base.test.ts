@@ -38,7 +38,7 @@ describe("openai transport stream", () => {
       const model = createAzureResponsesModel();
       const abortFirstEventStream = vi.fn();
       const onFirstEventTimeout = vi.fn();
-      const resultPromise = testing.processOpenAIResponsesStreamLocal(
+      const resultPromise = testing.processResponsesStream(
         neverYieldsStream(),
         createResponsesAssistantOutput(model),
         { push: vi.fn() },
@@ -150,7 +150,7 @@ describe("openai transport stream", () => {
     const output = createResponsesAssistantOutput(model);
 
     await expect(
-      testing.processOpenAIResponsesStreamLocal(
+      testing.processResponsesStream(
         streamChunks([
           {
             type: "response.failed",
@@ -175,7 +175,7 @@ describe("openai transport stream", () => {
     const output = createResponsesAssistantOutput(model);
 
     await expect(
-      testing.processOpenAIResponsesStreamLocal(
+      testing.processResponsesStream(
         streamChunks([
           {
             type: "response.failed",
@@ -208,7 +208,7 @@ describe("openai transport stream", () => {
     const output = createResponsesAssistantOutput(model);
 
     const failure = await testing
-      .processOpenAIResponsesStreamLocal(
+      .processResponsesStream(
         streamChunks([
           {
             type: "response.failed",
@@ -259,7 +259,7 @@ describe("openai transport stream", () => {
       timestamp: Date.now(),
     };
 
-    await testing.processOpenAIResponsesStreamLocal(
+    await testing.processResponsesStream(
       streamChunks([
         { type: "response.output_item.added", item: { type: "reasoning" } },
         {
@@ -309,7 +309,7 @@ describe("openai transport stream", () => {
     const model = createAzureResponsesModel();
     const output = createResponsesAssistantOutput(model);
 
-    await testing.processOpenAIResponsesStreamLocal(
+    await testing.processResponsesStream(
       streamChunks([
         {
           type: "response.completed",
@@ -350,7 +350,7 @@ describe("openai transport stream", () => {
     });
     const output = createResponsesAssistantOutput(model);
 
-    await testing.processOpenAIResponsesStreamLocal(
+    await testing.processResponsesStream(
       streamChunks([
         {
           type: "response.completed",
@@ -401,7 +401,7 @@ describe("openai transport stream", () => {
     });
     const output = createResponsesAssistantOutput(model);
 
-    await testing.processOpenAIResponsesStreamLocal(
+    await testing.processResponsesStream(
       streamChunks([
         {
           type: "response.incomplete",
@@ -442,7 +442,7 @@ describe("openai transport stream", () => {
     const model = makeResponsesModel(createAzureResponsesModel());
     const output = createResponsesAssistantOutput(model);
 
-    await testing.processOpenAIResponsesStreamLocal(
+    await testing.processResponsesStream(
       streamChunks([
         {
           type: "response.incomplete",
@@ -468,7 +468,7 @@ describe("openai transport stream", () => {
     const model = createAzureResponsesModel();
     const output = createResponsesAssistantOutput(model);
 
-    await testing.processOpenAIResponsesStreamLocal(
+    await testing.processResponsesStream(
       streamChunks([
         {
           type: "response.incomplete",
@@ -509,7 +509,7 @@ describe("openai transport stream", () => {
     const model = createAzureResponsesModel();
     const output = createResponsesAssistantOutput(model);
 
-    await testing.processOpenAIResponsesStreamLocal(
+    await testing.processResponsesStream(
       streamChunks([
         {
           type: "response.completed",
@@ -558,7 +558,7 @@ describe("openai transport stream", () => {
       content: [{ type: "output_text", text }],
     });
 
-    await testing.processOpenAIResponsesStreamLocal(
+    await testing.processResponsesStream(
       streamChunks([
         {
           type: "response.output_item.added",
@@ -641,7 +641,7 @@ describe("openai transport stream", () => {
       },
     });
 
-    await testing.processOpenAIResponsesStreamLocal(
+    await testing.processResponsesStream(
       streamChunks([
         {
           type: "response.output_item.added",
@@ -720,7 +720,7 @@ describe("openai transport stream", () => {
       },
     ];
 
-    await testing.processOpenAIResponsesStreamLocal(
+    await testing.processResponsesStream(
       streamChunks([
         ...messageEvents("msg_1", "Done."),
         {
@@ -763,7 +763,7 @@ describe("openai transport stream", () => {
     const model = createAzureResponsesModel();
     const output = createResponsesAssistantOutput(model);
 
-    await testing.processOpenAIResponsesStreamLocal(
+    await testing.processResponsesStream(
       streamChunks([
         {
           type: "response.completed",
@@ -818,7 +818,7 @@ describe("openai transport stream", () => {
     const model = createAzureResponsesModel();
     const output = createResponsesAssistantOutput(model);
 
-    await testing.processOpenAIResponsesStreamLocal(
+    await testing.processResponsesStream(
       streamChunks([
         {
           type: "response.completed",
@@ -860,7 +860,7 @@ describe("openai transport stream", () => {
     const model = createAzureResponsesModel();
     const output = createResponsesAssistantOutput(model);
 
-    await testing.processOpenAIResponsesStreamLocal(
+    await testing.processResponsesStream(
       streamChunks([
         {
           type: "response.completed",

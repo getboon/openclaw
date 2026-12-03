@@ -751,6 +751,28 @@ export function setHeartbeatWakeHandler(next: HeartbeatWakeHandler | null): () =
   };
 }
 
+/** Whether any wake is queued, actively dispatching, or timer-scheduled. */
+export function hasPendingHeartbeatWake() {
+  return pendingWakes.size > 0 || activeWakeTargets.size > 0 || Boolean(timer);
+}
+
+/** Test-only: wipes module-level wake state between cases (own lifecycle generation). */
+export function resetHeartbeatWakeStateForTests() {
+  for (const activeTarget of activeWakeTargets.values()) {
+    activeTarget.abortController.abort();
+  }
+  if (timer) {
+    clearTimeout(timer);
+  }
+  timer = null;
+  timerDueAt = null;
+  clearPendingWakeRetryState();
+  pendingWakes.clear();
+  activeWakeTargets.clear();
+  handlerGeneration += 1;
+  handler = null;
+}
+
 type HeartbeatRequestOptions = Omit<HeartbeatWakeRequest, "retainedWork"> & { coalesceMs?: number };
 
 function enqueueHeartbeatRequest(

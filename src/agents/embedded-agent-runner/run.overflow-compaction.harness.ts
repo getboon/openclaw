@@ -757,6 +757,7 @@ export async function loadRunOverflowCompactionHarness(): Promise<{
   vi.doMock("../../plugins/hook-runner-global.js", () => ({
     getGlobalHookRunner: vi.fn(() => mockedGlobalHookRunner),
     initializeGlobalHookRunner: vi.fn(),
+    getGlobalPluginRegistry: vi.fn(() => null),
   }));
 
   vi.doMock("../../context-engine/init.js", () => ({

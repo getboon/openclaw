@@ -97,7 +97,8 @@ vi.mock("../infra/session-maintenance-sweep-runner.js", () => ({
   startSessionMaintenanceSweepRunner: hoisted.startSessionMaintenanceSweepRunner,
 }));
 
-vi.mock("../infra/env.js", () => ({
+vi.mock("../infra/env.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../infra/env.js")>()),
   isVitestRuntimeEnv: hoisted.isVitestRuntimeEnv,
 }));
 
@@ -549,8 +550,16 @@ describe("server-runtime-services", () => {
     expect(firstStopped).toBe(false);
     expect(secondStopped).toBe(false);
     expect(getActiveGatewayRootWorkCount()).toBe(1);
-    expect(log.child.mock.results[0]?.value.warn).toHaveBeenCalledOnce();
-    expect(log.child.mock.results[0]?.value.warn).toHaveBeenCalledWith(
+    // Other recovery subsystems (followup, session-delivery) also child off
+    // params.log during activation, so find the delivery-recovery child by
+    // label rather than assuming it is the first log.child call.
+    const deliveryLogIdx = log.child.mock.calls.findIndex((call) => call[0] === "delivery-recovery");
+    const deliveryLog = log.child.mock.results[deliveryLogIdx]?.value;
+    if (!deliveryLog) {
+      throw new Error("Expected delivery-recovery log child");
+    }
+    expect(deliveryLog.warn).toHaveBeenCalledOnce();
+    expect(deliveryLog.warn).toHaveBeenCalledWith(
       "delivery recovery is still pending after 5000ms; waiting before runtime teardown",
     );
 
@@ -559,7 +568,7 @@ describe("server-runtime-services", () => {
     expect(hoisted.drainPendingDeliveries).toHaveBeenCalledOnce();
     expect(firstStopped).toBe(false);
     expect(secondStopped).toBe(false);
-    expect(log.child.mock.results[0]?.value.warn).toHaveBeenCalledOnce();
+    expect(deliveryLog.warn).toHaveBeenCalledOnce();
 
     if (!resolveDrain) {
       throw new Error("Expected outbound retry drain resolver to be initialized");

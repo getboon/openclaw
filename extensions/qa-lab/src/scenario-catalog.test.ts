@@ -456,15 +456,7 @@ describe("qa scenario catalog", () => {
       .toSorted();
 
     expect(notApplicable).toStrictEqual(
-      [
-        "auth-profile-codex-mixed-profiles",
-        "auth-profile-doctor-migration-safety",
-        "codex-plugin-cold-install",
-        "codex-plugin-install-race",
-        "codex-plugin-pinned-new",
-        "codex-plugin-pinned-old",
-        "plugin-manifest-contract-health",
-      ].toSorted(),
+      ["codex-plugin-cold-install", "codex-plugin-install-race"].toSorted(),
     );
     for (const scenarioId of notApplicable) {
       const scenario = readQaScenarioById(scenarioId);

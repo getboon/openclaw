@@ -90,10 +90,9 @@ export function notifyReplyRunEnded(sessionKey: string): void {
 }
 
 const REPLY_RUN_TERMINAL_LISTENERS_KEY = Symbol.for("openclaw.replyRunTerminalListeners");
-const replyRunTerminalListeners = resolveGlobalSingleton<Set<(event: ReplyRunTerminalEvent) => void>>(
-  REPLY_RUN_TERMINAL_LISTENERS_KEY,
-  () => new Set<(event: ReplyRunTerminalEvent) => void>(),
-);
+const replyRunTerminalListeners = resolveGlobalSingleton<
+  Set<(event: ReplyRunTerminalEvent) => void>
+>(REPLY_RUN_TERMINAL_LISTENERS_KEY, () => new Set<(event: ReplyRunTerminalEvent) => void>());
 
 /**
  * Subscribe to reply-run terminal events (fires once per operation when its
@@ -520,11 +519,18 @@ export function isReplyRunEvidenceStale(operation: ReplyOperation): boolean {
     sessionId: operation.sessionId,
     sessionKey: operation.key,
   });
+  // Diagnostic progress (e.g. stream progress) and the operation's own
+  // activity stamp are independent clocks; use whichever is fresher so a
+  // live diagnostic signal keeps an otherwise-quiet operation non-stale.
+  const replyActivityAgeMs = Date.now() - operation.lastActivityAtMs;
+  const evidenceAgeMs =
+    typeof activity.lastProgressAgeMs === "number"
+      ? Math.min(replyActivityAgeMs, activity.lastProgressAgeMs)
+      : replyActivityAgeMs;
   return (
     !operation.result &&
     operation.phase !== "waiting_for_global_lane" &&
-    Date.now() - operation.lastActivityAtMs >
-      resolveRunStaleThresholdMs(activity, Date.now() - operation.lastActivityAtMs) &&
+    evidenceAgeMs > resolveRunStaleThresholdMs(activity, evidenceAgeMs) &&
     !waitingForHumanInput
   );
 }

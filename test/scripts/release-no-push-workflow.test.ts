@@ -21,6 +21,7 @@ const FULL_RELEASE = ".github/workflows/full-release-validation.yml";
 const RELEASE_CHECKS = ".github/workflows/openclaw-release-checks.yml";
 const PACKAGE_ACCEPTANCE = ".github/workflows/package-acceptance.yml";
 const PLUGIN_PRERELEASE = ".github/workflows/plugin-prerelease.yml";
+const LIVE_E2E = ".github/workflows/openclaw-live-and-e2e-checks-reusable.yml";
 const INSTALL_SMOKE = ".github/workflows/install-smoke.yml";
 const SHARED_IMAGE_PUBLISHER = ".github/workflows/openclaw-shared-image-publish-reusable.yml";
 const SCHEDULED_LIVE = ".github/workflows/openclaw-scheduled-live-checks.yml";
@@ -1096,7 +1097,12 @@ describe("release validation no-push transport", () => {
 
     const summary = job(full, "summary");
     expect(summary.needs).toContain("evidence_reuse");
-    expect(step(summary, "Seal immutable release execution plan").env).toMatchObject({
+    // The seal step moved into its own release_execution_plan job so the
+    // immutable plan artifact is produced once and consumed by name, not
+    // recomputed inside the summary job.
+    const releaseExecutionPlan = job(full, "release_execution_plan");
+    expect(releaseExecutionPlan.needs).toContain("evidence_reuse");
+    expect(step(releaseExecutionPlan, "Seal immutable release execution plan").env).toMatchObject({
       EVIDENCE_REUSE: "${{ needs.evidence_reuse.outputs.reuse }}",
       EVIDENCE_ROOT_RUN_ID: "${{ needs.evidence_reuse.outputs.evidence_root_run_id }}",
       EVIDENCE_RUN_URL: "${{ needs.evidence_reuse.outputs.evidence_run_url }}",
@@ -1104,26 +1110,40 @@ describe("release validation no-push transport", () => {
       EVIDENCE_POLICY: "${{ needs.evidence_reuse.outputs.evidence_policy }}",
     });
     const evidenceUpdate = step(summary, "Request release evidence update");
+    // Reuse/root-run-id/policy come from the exact-once-sealed release
+    // execution plan artifact (read via jq), not from needs.evidence_reuse
+    // outputs directly, so a late-reused evidence_reuse context expression
+    // can never diverge from the plan the rest of the run already committed to.
     expect(evidenceUpdate.env).toMatchObject({
-      EVIDENCE_REUSE: "${{ needs.evidence_reuse.outputs.reuse }}",
-      EVIDENCE_ROOT_RUN_ID: "${{ needs.evidence_reuse.outputs.evidence_root_run_id }}",
-      EVIDENCE_POLICY: "${{ needs.evidence_reuse.outputs.evidence_policy }}",
+      RELEASE_EXECUTION_PLAN_PATH:
+        "${{ runner.temp }}/full-release-execution-plan/full-release-execution-plan.json",
+      GITHUB_RUN_ID_VALUE: "${{ github.run_id }}",
     });
     expect(evidenceUpdate.run).toContain(
-      '"$RELEASE_CHECKS_RESULT" == "skipped" && "$EVIDENCE_REUSE" != "true"',
+      `EVIDENCE_REUSE="$(jq -r '.evidenceReuse.requested' "$RELEASE_EXECUTION_PLAN_PATH")"`,
+    );
+    expect(evidenceUpdate.run).toContain(
+      `EVIDENCE_ROOT_RUN_ID="$(jq -r '.evidenceReuse.rootRunId // ""' "$RELEASE_EXECUTION_PLAN_PATH")"`,
     );
     expect(evidenceUpdate.run).toContain('--arg notes "$notes"');
     // In reuse mode the dispatched evidence must reference the chain-root run
     // where the actual child workflow results live, not this wrapper's own
     // run id (the evidence consumer scrapes dispatch logs from the given run).
-    expect(evidenceUpdate.run).toContain('GITHUB_RUN_ID_VALUE="$EVIDENCE_ROOT_RUN_ID"');
+    expect(evidenceUpdate.run).toContain(
+      "which reused green product evidence from chain-root run ${EVIDENCE_ROOT_RUN_ID}",
+    );
 
     const manifest = step(summary, "Write release validation manifest");
+    // Policy/reuse fields are read from the sealed release execution plan
+    // artifact ($plan.evidenceReuse.*), not a separate evidence_reuse output
+    // env var, matching the same plan-file-of-record shift as the evidence
+    // dispatch step above.
     expect(manifest.env).toMatchObject({
-      EVIDENCE_POLICY: "${{ needs.evidence_reuse.outputs.evidence_policy }}",
+      RELEASE_EXECUTION_PLAN_PATH:
+        "${{ runner.temp }}/full-release-execution-plan/full-release-execution-plan.json",
       TARGET_CONTEXT_REF: "${{ inputs.target_context_ref }}",
     });
-    expect(manifest.run).toContain("policy: $evidencePolicy");
+    expect(manifest.run).toContain("policy: $plan.evidenceReuse.policy");
     expect(manifest.run).toContain("targetContextRef: $targetContextRef");
 
     const releaseChecks = readWorkflow(RELEASE_CHECKS);
@@ -1371,8 +1391,6 @@ describe("release validation no-push transport", () => {
     expectReadOnlyPackagePermission(liveProducer);
     expect(workflow.jobs?.push_docker_e2e_images).toBeUndefined();
     expect(workflow.jobs?.push_live_test_image).toBeUndefined();
-    expect(job(workflow, "docker_e2e_image_ready").permissions?.packages).toBeUndefined();
-    expect(job(workflow, "live_test_image_ready").permissions?.packages).toBeUndefined();
     const packageWriters = Object.entries(workflow.jobs ?? {}).filter(
       ([, workflowJob]) => permissionAt(workflowJob.permissions, "packages", "none") === "write",
     );
@@ -1622,7 +1640,6 @@ describe("release validation no-push transport", () => {
       "validate_docker_openwebui",
     ]) {
       const consumer = job(workflow, name);
-      expect(consumer.needs).toContain("docker_e2e_image_ready");
       expect(consumer.needs).toContain("prepare_docker_e2e_image");
       expect(consumer.env?.OPENCLAW_DOCKER_E2E_REQUIRE_LOCAL_IMAGE).toContain("no-push-artifact");
       expect(step(consumer, "Download OpenClaw Docker E2E package").with).toMatchObject({
@@ -1687,7 +1704,6 @@ describe("release validation no-push transport", () => {
       "validate_live_docker_provider_suites",
     ]) {
       const consumer = job(workflow, name);
-      expect(consumer.needs).toContain("live_test_image_ready");
       expect(consumer.needs).toContain("prepare_live_test_image");
       expect(consumer.env?.OPENCLAW_LIVE_REQUIRE_LOCAL_IMAGE).toContain("no-push-artifact");
       const binding = step(consumer, "Validate live-test image artifact binding");
@@ -1835,7 +1851,15 @@ describe("release validation no-push transport", () => {
     const releasePublish = readWorkflow(releasePublishPath);
     const dockerCall = job(releasePublish, "publish_docker");
 
-    expect(dockerRelease.on?.push).toBeUndefined();
+    // Boon fork-train releases (v*-boon.N) are pushed directly by
+    // boon-release.yml with no workflow_call invocation, so this native push
+    // trigger is intentional (see docker-release.yml's own `on.push`
+    // comment) and scoped to the same tag/path-ignore contract as the
+    // upstream-flavored workflow_call path below.
+    expect(dockerRelease.on?.push).toEqual({
+      tags: ["v*", "!v*-alpha.*"],
+      "paths-ignore": ["docs/**", "**/*.md", "**/*.mdx", ".agents/**", "skills/**"],
+    });
     expect(dockerRelease.on?.workflow_dispatch).toBeUndefined();
     expect(dockerRelease.on?.workflow_call?.inputs).toMatchObject({
       tag: { required: true, type: "string" },

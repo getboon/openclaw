@@ -11,11 +11,9 @@ import {
 } from "../infra/diagnostic-events.js";
 import { createDiagnosticLogRecordCapture } from "../logging/test-helpers/diagnostic-log-capture.js";
 import type { AuthProfileStore } from "./auth-profiles.js";
-import {
-  markFallbackCandidateSkipped,
-  resetFallbackSkipCacheForTest,
-} from "./fallback-skip-cache.js";
 import type { FailoverReason } from "./failover/signal.js";
+import { markFallbackCandidateSkipped } from "./fallback-skip-cache.js";
+import { resetFallbackSkipCacheForTest } from "./fallback-skip-cache.test-support.js";
 import type { SessionSuspensionParams } from "./session-suspension.js";
 import { makeModelFallbackCfg } from "./test-helpers/model-fallback-config-fixture.js";
 
