@@ -406,51 +406,6 @@ on:
         required: false
         default: ""
         type: string
-      package_artifact_digest:
-        description: GitHub artifact service SHA-256 digest without the sha256 prefix
-        required: false
-        default: ""
-        type: string
-      package_artifact_run_id:
-        description: Producer run id containing package_artifact_name
-        required: false
-        default: ""
-        type: string
-      package_artifact_run_attempt:
-        description: Producer run attempt containing package_artifact_name
-        required: false
-        default: ""
-        type: string
-      package_file_name:
-        description: Exact package tarball filename inside package_artifact_name
-        required: false
-        default: ""
-        type: string
-      package_source_sha:
-        description: Exact source commit recorded in the package tarball
-        required: false
-        default: ""
-        type: string
-      package_sha256:
-        description: Exact root OpenClaw package SHA-256 for no-push image artifacts
-        required: false
-        default: ""
-        type: string
-      package_version:
-        description: Exact OpenClaw package version for no-push image artifacts
-        required: false
-        default: ""
-        type: string
-      shared_image_policy:
-        description: "Shared Docker image transport: existing-only or no-push-artifact"
-        required: false
-        default: no-push-artifact
-        type: string
-      shared_image_artifact_namespace:
-        description: Safe unique artifact namespace when shared_image_policy=no-push-artifact
-        required: false
-        default: direct
-        type: string
       docker_e2e_bare_image:
         description: Existing bare Docker E2E image to reuse; blank derives from package SHA/ref
         required: false
