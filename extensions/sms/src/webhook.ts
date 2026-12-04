@@ -200,14 +200,6 @@ export function createSmsWebhookHandler(params: SmsWebhookHandlerParams) {
       respondTwiml(res, 200);
       return true;
     }
-    if (replayDecision.kind === "saturated") {
-      const retryAfterSeconds = Math.max(1, Math.ceil(replayDecision.retryAfterMs / 1000));
-      params.log?.warn?.("SMS webhook replay cache is full of unexpired message SIDs");
-      res.setHeader("Retry-After", String(retryAfterSeconds));
-      respondTwiml(res, 429, "Replay cache saturated");
-      return true;
-    }
-
     // Twilio egress IPs are shared across unrelated senders: an address-keyed quota
     // would let one flooding sender 429 every sender behind that IP, so validated
     // callbacks meter on the canonical signature-covered From value (invalid or absent
