@@ -265,6 +265,7 @@
   "ingress-effect-once",
   "keyed-async-queue",
   "qa-runner-runtime",
+  "qa-live-transport-scenarios",
   "memory-core-host-embedding-registry",
   "memory-core-host-engine-embeddings",
   "memory-core-host-engine-curated",

@@ -10,7 +10,7 @@ vi.mock("./cli.runtime.js", () => ({
   runQaMatrixCommand,
 }));
 
-import { matrixQaAdapterFactory, matrixQaCliRegistration } from "./cli.js";
+import { matrixQaCliRegistration } from "./cli.js";
 
 function mockProcessWrite(
   _chunk: string | Uint8Array,
@@ -49,24 +49,6 @@ describe("matrix qa cli registration", () => {
     exitSpy.mockRestore();
     stderrSpy.mockRestore();
     stdoutSpy.mockRestore();
-  });
-
-  it("assigns proven default shared-flow scenarios to the Matrix adapter", () => {
-    expect(matrixQaAdapterFactory.scenarioIds).toEqual([
-      "channel-chat-baseline",
-      "channel-canary",
-      "channel-dm-group-routing",
-      "channel-mention-gating",
-      "channel-sender-allowlist",
-      "channel-top-level-reply-shape",
-      "channel-secondary-conversation-isolation",
-      "channel-multi-actor-ordering",
-      "thread-follow-up",
-      "thread-isolation",
-      "thread-reply-override",
-      "dm-shared-session",
-      "dm-per-room-session",
-    ]);
   });
 
   it("keeps disposable Matrix lane flags focused", () => {

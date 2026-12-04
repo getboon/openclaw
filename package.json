@@ -1259,6 +1259,10 @@
     "./plugin-sdk/qa-runner-runtime": {
       "default": "./dist/plugin-sdk/qa-runner-runtime.js"
     },
+    "./plugin-sdk/qa-live-transport-scenarios": {
+      "types": "./dist/plugin-sdk/qa-live-transport-scenarios.d.ts",
+      "default": "./dist/plugin-sdk/qa-live-transport-scenarios.js"
+    },
     "./plugin-sdk/memory-core-host-embedding-registry": {
       "default": "./dist/plugin-sdk/memory-core-host-embedding-registry.js"
     },

@@ -120,12 +120,14 @@ async function writeMatrixInboundDedupePluginStateEntry(params: {
         expires_at = excluded.expires_at
     `).run(
       "matrix",
-      "inbound-dedupe",
+      // The real namespace hashes the dedupe scope (extensions/matrix
+      // monitor/inbound-dedupe.ts); the probe matches any suffix under this
+      // prefix, so an arbitrary one here still proves the row is found.
+      "matrix.inbound-dedupe.test",
       matrixInboundDedupePluginStateKey(params),
       JSON.stringify({
-        roomId: params.roomId,
-        eventId: params.eventId,
-        ts: Date.now(),
+        key: `${params.accountId}\0${params.roomId}\0${params.eventId}`,
+        seenAt: Date.now(),
       }),
       Date.now(),
       null,
@@ -4140,9 +4142,9 @@ describe("matrix live qa scenarios", () => {
       audio: {
         enabled: true,
         echoTranscript: true,
-        models: [{ provider: "openai", model: "gpt-4o-transcribe" }],
         prompt: "MATRIX_QA_VOICE_PREFLIGHT_TRIGGER",
       },
+      mediaModels: [{ provider: "openai", model: "gpt-4o-transcribe", capabilities: ["audio"] }],
       groupMentionPatterns: [MATRIX_QA_VOICE_PREFLIGHT_MENTION],
       requiredPluginIds: ["openai"],
     });

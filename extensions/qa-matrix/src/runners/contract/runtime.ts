@@ -681,9 +681,9 @@ async function startMatrixQaLiveLaneGateway(params: {
   controlUiEnabled?: boolean;
   mutateConfig?: (cfg: OpenClawConfig) => OpenClawConfig;
 }): Promise<MatrixQaLiveLaneGatewayHarness> {
-  return (await loadQaRuntimeModule().startQaLiveLaneGateway(
-    params,
-  )) as MatrixQaLiveLaneGatewayHarness;
+  return (await loadQaRuntimeModule()
+    .createQaLiveLaneGateway()
+    .start(params)) as MatrixQaLiveLaneGatewayHarness;
 }
 
 export async function runMatrixQaLive(params: {

@@ -47,6 +47,10 @@ type MatrixQaAudioConfigOverrides = NonNullable<
   NonNullable<NonNullable<OpenClawConfig["tools"]>["media"]>["audio"]
 >;
 
+type MatrixQaMediaModelsConfigOverrides = NonNullable<
+  NonNullable<NonNullable<OpenClawConfig["tools"]>["media"]>["models"]
+>;
+
 type MatrixQaGroupConfigOverrides = {
   allowBots?: MatrixQaAllowBotsMode;
   enabled?: boolean;
@@ -110,6 +114,7 @@ export type MatrixQaConfigOverrides = {
   threadBindings?: MatrixQaThreadBindingsConfigOverrides;
   threadReplies?: MatrixQaThreadRepliesMode;
   audio?: MatrixQaAudioConfigOverrides;
+  mediaModels?: MatrixQaMediaModelsConfigOverrides;
   toolProfile?: "coding" | "messaging" | "minimal";
 };
 
@@ -634,7 +639,7 @@ export function buildMatrixQaConfig(
       : {};
 
   const toolsConfig =
-    params.overrides?.toolProfile || params.overrides?.audio
+    params.overrides?.toolProfile || params.overrides?.audio || params.overrides?.mediaModels
       ? {
           ...baseCfg.tools,
           ...(params.overrides?.toolProfile
@@ -642,14 +647,23 @@ export function buildMatrixQaConfig(
                 profile: params.overrides.toolProfile,
               }
             : {}),
-          ...(params.overrides?.audio
+          ...(params.overrides?.audio || params.overrides?.mediaModels
             ? {
                 media: {
                   ...baseCfg.tools?.media,
-                  audio: {
-                    ...baseCfg.tools?.media?.audio,
-                    ...params.overrides.audio,
-                  },
+                  ...(params.overrides?.mediaModels
+                    ? {
+                        models: params.overrides.mediaModels,
+                      }
+                    : {}),
+                  ...(params.overrides?.audio
+                    ? {
+                        audio: {
+                          ...baseCfg.tools?.media?.audio,
+                          ...params.overrides.audio,
+                        },
+                      }
+                    : {}),
                 },
               }
             : {}),
