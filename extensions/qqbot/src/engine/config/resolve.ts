@@ -121,8 +121,9 @@ export function resolveDefaultAccountId(cfg: Record<string, unknown>): string {
   }
   if (qqbot?.accounts) {
     const ids = Object.keys(qqbot.accounts);
-    if (ids.length > 0) {
-      return ids[0];
+    const first = ids[0];
+    if (first) {
+      return first;
     }
   }
   return DEFAULT_ACCOUNT_ID;

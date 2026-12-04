@@ -81,7 +81,12 @@ function tryParseDataUrl(value: string): { mime: string; data: string } | null {
   if (!m) {
     return null;
   }
-  return { mime: m[1], data: m[2] };
+  const mime = m[1];
+  const data = m[2];
+  if (!mime || !data) {
+    return null;
+  }
+  return { mime, data };
 }
 
 // ============ Local file safe open ============

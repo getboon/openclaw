@@ -1,5 +1,6 @@
 // Qqbot plugin module implements channel behavior.
 import { getExecApprovalReplyMetadata } from "openclaw/plugin-sdk/approval-runtime";
+import type { ChannelOutboundPayloadHint } from "openclaw/plugin-sdk/channel-contract";
 import { buildChannelOutboundSessionRoute } from "openclaw/plugin-sdk/channel-core";
 import {
   createMessageReceiptFromOutboundResults,
@@ -230,7 +231,7 @@ function shouldSuppressLocalQQBotApprovalPrompt(params: {
   cfg: OpenClawConfig;
   accountId?: string | null;
   payload: { text?: string; channelData?: unknown };
-  hint?: { kind: "approval-pending" | "approval-resolved"; approvalKind: "exec" | "plugin" };
+  hint?: ChannelOutboundPayloadHint;
 }): boolean {
   if (params.hint?.kind !== "approval-pending" || params.hint.approvalKind !== "exec") {
     return false;

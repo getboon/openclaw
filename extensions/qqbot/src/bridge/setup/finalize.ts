@@ -34,7 +34,11 @@ async function linkViaQrCode(params: {
     let next = params.cfg;
 
     for (let i = 0; i < accounts.length; i++) {
-      const { appId, appSecret } = accounts[i];
+      const account = accounts[i];
+      if (!account) {
+        continue;
+      }
+      const { appId, appSecret } = account;
       // use current account id for first account, and use app id for subsequent accounts
       const targetAccountId = i === 0 ? params.accountId : appId;
 
@@ -44,7 +48,7 @@ async function linkViaQrCode(params: {
       });
     }
 
-    if (accounts.length === 1) {
+    if (accounts.length === 1 && accounts[0]) {
       params.runtime.log(`✔ QQ Bot 绑定成功！(AppID: ${accounts[0].appId})`);
     } else {
       const idList = accounts.map((a) => a.appId).join(", ");

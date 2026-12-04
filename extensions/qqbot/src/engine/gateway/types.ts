@@ -33,8 +33,6 @@ export interface GatewayPluginRuntime {
         agentId?: string,
       ) => { responsePrefix?: string };
       finalizeInboundContext: (fields: Record<string, unknown>) => unknown;
-      formatInboundEnvelope: (params: unknown) => string;
-      resolveEnvelopeFormatOptions: (cfg: unknown) => unknown;
     };
     session: {
       resolveStorePath: (store: unknown, params: { agentId: string }) => string;
