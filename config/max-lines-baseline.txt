@@ -242,11 +242,8 @@ extensions/telegram/src/fetch.ts
 extensions/telegram/src/format.ts
 extensions/telegram/src/lane-delivery.test.ts
 extensions/telegram/src/message-cache.ts
-extensions/telegram/src/polling-session.test.ts
-extensions/telegram/src/polling-session.ts
 extensions/telegram/src/send.test.ts
 extensions/telegram/src/thread-bindings.ts
-extensions/telegram/src/webhook.test.ts
 extensions/tlon/src/monitor/index.ts
 extensions/voice-call/index.test.ts
 extensions/voice-call/src/media-stream.ts
@@ -352,7 +349,6 @@ src/agents/embedded-agent-runner/thinking.test.ts
 src/agents/embedded-agent-runner/tool-result-context-guard.test.ts
 src/agents/embedded-agent-runner/tool-result-truncation.test.ts
 src/agents/embedded-agent-runner/tool-result-truncation.ts
-src/agents/embedded-agent-runner/transcript-file-state.test.ts
 src/agents/embedded-agent-subscribe.handlers.lifecycle.test.ts
 src/agents/embedded-agent-subscribe.handlers.tools.test.ts
 src/agents/embedded-agent-subscribe.subscribe-embedded-agent-session.subscribeembeddedagentsession.test.ts

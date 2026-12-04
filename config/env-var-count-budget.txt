@@ -3,4 +3,7 @@
 # Worker bundle installation no longer injects OPENCLAW_STATE_DIR into a remote npm process.
 # The internal Node-version check no longer contributes a false OPENCLAW_* name.
 # The next-turn runtime-context preface constant no longer exists as an OPENCLAW_* name.
-499
+# v2026.8.35 upstream sync added session write-lock/TTL, QA-matrix timeout, ClawHub
+# config/token, plugin-registry migration, telemetry-endpoint, MCP session-key, and
+# doctor cross-state-dir-imports names (owner-approved raise, net +23 after 2 removed).
+524
