@@ -155,8 +155,13 @@ class DeviceIdentityStore private constructor(
       return
     }
 
-    save(legacy)
-    check(load() == legacy) { "Failed to migrate device identity to secure storage" }
+    // Only import the legacy value when secure storage has no valid identity yet.
+    // A stale plaintext file must never roll an existing identity back to an
+    // older gateway key.
+    if (load() == null) {
+      save(legacy)
+    }
+    check(load() != null) { "Failed to migrate device identity to secure storage" }
     // Delete plaintext after verified import so secure prefs remain the only identity owner.
     // A fallback would expose the key again and can restore stale identity, breaking gateway pairing.
     check(legacyIdentityFile.delete() || !legacyIdentityFile.exists()) {

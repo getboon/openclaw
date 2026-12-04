@@ -61,7 +61,11 @@ jobs:
           DRY_RUN: ${{ github.event_name == 'schedule' && 'false' || inputs.dry_run }}
         run: |
           set -euo pipefail
-          current="$(git tag --list 'v*' | node scripts/lib/docker-release-policy.mjs --current)"
+          # Exclude boon fork-train tags (v*-boon.N): docker-release.yml's
+          # validate_release_identity only accepts upstream-shaped tags, and
+          # the policy script ranks -boon.N as a correction above its base
+          # upstream version, so it would otherwise win "current" here.
+          current="$(git tag --list 'v*' | grep -v -- '-boon\.' | node scripts/lib/docker-release-policy.mjs --current)"
           stable_tag="$(jq -er '.stable.tag' <<< "${current}")"
           extended_stable_tag="$(jq -er '.extendedStable.tag' <<< "${current}")"
           stable_sha="$(git rev-parse "refs/tags/${stable_tag}^{commit}")"
