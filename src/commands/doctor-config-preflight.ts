@@ -112,8 +112,6 @@ export async function runDoctorConfigPreflight(
     /** Return false or reject on config drift; the preflight always unwinds owned resources. */
     beforeStateMigrations?: (snapshot?: ConfigFileSnapshot) => Promise<boolean>;
     requireStateMigrationCheckpoint?: boolean;
-    /** Explicit doctor repair may import approval state from the default state directory. */
-    crossStateDirImports?: boolean;
     requireStartupMigrationCheckpoint?: boolean;
     /** Load one authoritative plugin metadata snapshot for the caller's full lifecycle. */
     preparePluginMetadataSnapshot?: boolean;
@@ -521,7 +519,6 @@ export async function runDoctorConfigPreflight(
                 env: process.env,
                 recoverCorruptTargetStore: options.recoverCorruptTargetStore,
                 doctorOnlyStateMigrations: options.doctorOnlyStateMigrations,
-                crossStateDirImports: options.crossStateDirImports,
                 ...(gatewayStartupCheckpointRequired
                   ? { allowLegacyDeviceIdentityImport: true }
                   : {}),
@@ -573,7 +570,6 @@ export async function runDoctorConfigPreflight(
             await measurePreflightStep("task-sidecar-migrations", () =>
               autoMigrateLegacyTaskStateSidecars({
                 env: process.env,
-                crossStateDirImports: options.crossStateDirImports,
               }),
             ),
           );
@@ -583,7 +579,6 @@ export async function runDoctorConfigPreflight(
           await measurePreflightStep("task-sidecar-migrations", () =>
             autoMigrateLegacyTaskStateSidecars({
               env: process.env,
-              crossStateDirImports: options.crossStateDirImports,
             }),
           ),
         );

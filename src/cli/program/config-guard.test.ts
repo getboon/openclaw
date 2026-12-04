@@ -257,7 +257,6 @@ describe("ensureConfigReady", () => {
         migrateState: true,
         migrateLegacyConfig: false,
         invalidConfigNote: false,
-        crossStateDirImports: false,
         requireStateMigrationCheckpoint: true,
       });
     }
@@ -308,7 +307,6 @@ describe("ensureConfigReady", () => {
       migrateState: true,
       migrateLegacyConfig: false,
       invalidConfigNote: false,
-      crossStateDirImports: false,
       observe: false,
       requireStateMigrationCheckpoint: true,
     });
@@ -358,7 +356,6 @@ describe("ensureConfigReady", () => {
         migrateState: true,
         migrateLegacyConfig: false,
         invalidConfigNote: false,
-        crossStateDirImports: false,
         observe: false,
         requireStateMigrationCheckpoint: true,
       });
@@ -375,7 +372,6 @@ describe("ensureConfigReady", () => {
       migrateState: true,
       migrateLegacyConfig: false,
       invalidConfigNote: false,
-      crossStateDirImports: false,
       observe: false,
       requireStateMigrationCheckpoint: true,
     });
@@ -388,7 +384,6 @@ describe("ensureConfigReady", () => {
       migrateState: true,
       migrateLegacyConfig: false,
       invalidConfigNote: false,
-      crossStateDirImports: false,
       requireStartupMigrationCheckpoint: true,
     });
   });
@@ -421,7 +416,6 @@ describe("ensureConfigReady", () => {
       migrateState: true,
       migrateLegacyConfig: false,
       invalidConfigNote: false,
-      crossStateDirImports: false,
       requireStateMigrationCheckpoint: true,
     });
   });
@@ -446,7 +440,6 @@ describe("ensureConfigReady", () => {
       migrateState: true,
       migrateLegacyConfig: false,
       invalidConfigNote: false,
-      crossStateDirImports: false,
       requireStateMigrationCheckpoint: true,
     });
   });
@@ -461,7 +454,6 @@ describe("ensureConfigReady", () => {
       migrateState: true,
       migrateLegacyConfig: false,
       invalidConfigNote: false,
-      crossStateDirImports: false,
       requireStateMigrationCheckpoint: true,
     });
   });
@@ -487,7 +479,6 @@ describe("ensureConfigReady", () => {
       migrateState: true,
       migrateLegacyConfig: false,
       invalidConfigNote: false,
-      crossStateDirImports: false,
       requireStateMigrationCheckpoint: true,
     });
     expect(setRuntimeConfigSnapshotMock).toHaveBeenCalledWith(
@@ -518,7 +509,6 @@ describe("ensureConfigReady", () => {
       migrateState: true,
       migrateLegacyConfig: false,
       invalidConfigNote: false,
-      crossStateDirImports: false,
       requireStateMigrationCheckpoint: true,
     });
   });

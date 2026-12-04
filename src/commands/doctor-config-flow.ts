@@ -178,7 +178,6 @@ export async function loadAndMaybeMigrateDoctorConfig(params: {
       runDoctorConfigPreflight({
         repairPrefixedConfig: shouldRepair,
         recoverCorruptTargetStore: shouldRepair,
-        crossStateDirImports: shouldRepair && params.options.crossStateDirImports === true,
         doctorOnlyStateMigrations: shouldRepair,
         preparePluginMetadataSnapshot: true,
         measure: async (name, run) => {
@@ -532,8 +531,9 @@ export async function loadAndMaybeMigrateDoctorConfig(params: {
     }
   }
 
-  const missingDefaultAccountBindingWarnings =
-    collectMissingDefaultAccountBindingWarnings(state.candidate);
+  const missingDefaultAccountBindingWarnings = collectMissingDefaultAccountBindingWarnings(
+    state.candidate,
+  );
   if (missingDefaultAccountBindingWarnings.length > 0) {
     note(missingDefaultAccountBindingWarnings.join("\n"), "Doctor warnings");
   }
