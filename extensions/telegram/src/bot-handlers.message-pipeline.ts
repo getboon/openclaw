@@ -36,7 +36,6 @@ import {
   createTelegramSpooledReplayDeferredParticipant,
   createTelegramSpooledReplayParticipant,
   getTelegramSpooledReplayDeferredParticipant,
-  getTelegramSpooledReplayLifecycle,
   isTelegramSpooledReplayUpdate,
   recordTelegramMessageProcessingResult,
   type TelegramMessageProcessingResult,
@@ -60,6 +59,15 @@ import {
   resolveTelegramInboundMediaUri,
   resolveTelegramPromptMediaPath,
 } from "./prompt-media-path.js";
+
+// This module belongs to upstream's modular handler pipeline, which boon's
+// monolithic bot-core.ts/bot-handlers.runtime.ts does not call into (see
+// repo AGENTS.md telegram sync notes). bot-processing-outcome.ts never grew
+// the AsyncLocalStorage-backed replay lifecycle this symbol reads from, since
+// nothing on the live path needs it; stub it locally so this otherwise-ported
+// module still type-checks without inventing unused production surface.
+const getTelegramSpooledReplayLifecycle = (): { abortSignal?: AbortSignal } | undefined =>
+  undefined;
 
 const HOUR_MS = 60 * 60_000;
 

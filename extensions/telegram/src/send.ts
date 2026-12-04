@@ -75,10 +75,8 @@ import {
   kindFromMime,
   loadWebMedia,
   type MediaKind,
-  normalizePollInput,
   probeVideoDimensions,
   type OpenClawConfig,
-  type PollInput,
   requireRuntimeConfig,
   resolveMarkdownTableMode,
 } from "./send.runtime.js";
@@ -102,7 +100,6 @@ export { sendLocationTelegram } from "./send-location.js";
 type TelegramApi = Bot["api"];
 export type TelegramApiOverride = Partial<TelegramApi>;
 type TelegramSendMessageParams = Parameters<TelegramApi["sendMessage"]>[2];
-type TelegramSendPollParams = Parameters<TelegramApi["sendPoll"]>[3];
 type TelegramEditMessageTextParams = Parameters<TelegramApi["editMessageText"]>[3];
 type TelegramEditMessageCaptionParams = Parameters<TelegramApi["editMessageCaption"]>[2];
 type TelegramCreateForumTopicParams = NonNullable<Parameters<TelegramApi["createForumTopic"]>[2]>;
@@ -156,6 +153,10 @@ type TelegramSendOpts = {
   forceDocument?: boolean;
   /** Persist each concrete platform send before any later chunk can fail. */
   onDeliveryResult?: (result: TelegramSendResult) => Promise<void> | void;
+  /** Invoked immediately before each concrete platform API dispatch. */
+  onPlatformSendDispatch?: () => Promise<void>;
+  /** Throws if the caller is not authorized to dispatch a platform send. */
+  assertPlatformSendAuthorized?: () => void;
 };
 
 type TelegramSendResult = {
@@ -765,11 +766,19 @@ export async function sendMessageTelegram(
     retry: opts.retry,
     verbose: opts.verbose,
   });
-  const requestWithChatNotFound = createRequestWithChatNotFound({
+  const dispatchRequestWithChatNotFound = createRequestWithChatNotFound({
     requestWithDiag,
     chatId,
     input: to,
   });
+  // Every concrete platform dispatch for this send funnels through here, so the
+  // platform-send authorization gate and dispatch hook apply uniformly across
+  // the plain-text, rich-block, and media branches below.
+  const requestWithChatNotFound = async <T>(fn: () => Promise<T>, label: string) => {
+    opts.assertPlatformSendAuthorized?.();
+    await opts.onPlatformSendDispatch?.();
+    return dispatchRequestWithChatNotFound(fn, label);
+  };
 
   const textMode = opts.textMode ?? "markdown";
   // Rich wire path is blocks-only: caller-authored HTML stays on the legacy
@@ -2083,193 +2092,11 @@ function inferFilename(kind: MediaKind) {
   }
 }
 
-type TelegramStickerOpts = {
-  cfg: OpenClawConfig;
-  token?: string;
-  accountId?: string;
-  verbose?: boolean;
-  api?: TelegramApiOverride;
-  retry?: RetryConfig;
-  gatewayClientScopes?: readonly string[];
-  /** Message ID to reply to (for threading) */
-  replyToMessageId?: number;
-  /** Forum topic thread ID (for forum supergroups) */
-  messageThreadId?: number;
-};
-
-/**
- * Send a sticker to a Telegram chat by file_id.
- * @param to - Chat ID or username (e.g., "123456789" or "@username")
- * @param fileId - Telegram file_id of the sticker to send
- * @param opts - Optional configuration
- */
-export async function sendStickerTelegram(
-  to: string,
-  fileId: string,
-  opts: TelegramStickerOpts,
-): Promise<TelegramSendResult> {
-  if (!fileId?.trim()) {
-    throw new Error("Telegram sticker file_id is required");
-  }
-
-  const { cfg, account, api } = resolveTelegramApiContext(opts);
-  const target = parseTelegramTarget(to);
-  const chatId = await resolveAndPersistChatId({
-    cfg,
-    api,
-    lookupTarget: target.chatId,
-    persistTarget: to,
-    verbose: opts.verbose,
-    gatewayClientScopes: opts.gatewayClientScopes,
-  });
-
-  const threadParams = buildTelegramThreadReplyParams({
-    thread: resolveTelegramSendThreadSpec({
-      targetMessageThreadId: target.messageThreadId,
-      messageThreadId: opts.messageThreadId,
-      chatType: target.chatType,
-    }),
-    replyToMessageId: opts.replyToMessageId,
-  });
-  const hasThreadParams = Object.keys(threadParams).length > 0;
-
-  const requestWithDiag = createTelegramNonIdempotentRequestWithDiag({
-    cfg,
-    account,
-    retry: opts.retry,
-    verbose: opts.verbose,
-    useApiErrorLogging: false,
-  });
-  const requestWithChatNotFound = createRequestWithChatNotFound({
-    requestWithDiag,
-    chatId,
-    input: to,
-  });
-
-  const stickerParams = hasThreadParams ? threadParams : undefined;
-
-  const result = await requestWithChatNotFound(
-    () => api.sendSticker(chatId, fileId.trim(), stickerParams),
-    "sticker",
-  );
-
-  const messageId = resolveTelegramMessageIdOrThrow(result, "sticker send");
-  const resolvedChatId = String(result?.chat?.id ?? chatId);
-  recordSentMessage(chatId, messageId, opts.cfg);
-  recordChannelActivity({
-    channel: "telegram",
-    accountId: account.accountId,
-    direction: "outbound",
-  });
-
-  return { messageId: String(messageId), chatId: resolvedChatId };
-}
-
-type TelegramPollOpts = {
-  cfg: OpenClawConfig;
-  token?: string;
-  accountId?: string;
-  verbose?: boolean;
-  api?: TelegramApiOverride;
-  retry?: RetryConfig;
-  gatewayClientScopes?: readonly string[];
-  /** Message ID to reply to (for threading) */
-  replyToMessageId?: number;
-  /** Forum topic thread ID (for forum supergroups) */
-  messageThreadId?: number;
-  /** Send message silently (no notification). Defaults to false. */
-  silent?: boolean;
-  /** Whether votes are anonymous. Defaults to true (Telegram default). */
-  isAnonymous?: boolean;
-};
-
-/**
- * Send a poll to a Telegram chat.
- * @param to - Chat ID or username (e.g., "123456789" or "@username")
- * @param poll - Poll input with question, options, maxSelections, and optional durationHours
- * @param opts - Optional configuration
- */
-export async function sendPollTelegram(
-  to: string,
-  poll: PollInput,
-  opts: TelegramPollOpts,
-): Promise<{ messageId: string; chatId: string; pollId?: string }> {
-  const { cfg, account, api } = resolveTelegramApiContext(opts);
-  const target = parseTelegramTarget(to);
-  const chatId = await resolveAndPersistChatId({
-    cfg,
-    api,
-    lookupTarget: target.chatId,
-    persistTarget: to,
-    verbose: opts.verbose,
-    gatewayClientScopes: opts.gatewayClientScopes,
-  });
-
-  // Normalize the poll input (validates question, options, maxSelections)
-  const normalizedPoll = normalizePollInput(poll, { maxOptions: 10 });
-
-  const threadParams = buildTelegramThreadReplyParams({
-    thread: resolveTelegramSendThreadSpec({
-      targetMessageThreadId: target.messageThreadId,
-      messageThreadId: opts.messageThreadId,
-      chatType: target.chatType,
-    }),
-    replyToMessageId: opts.replyToMessageId,
-  });
-
-  // Build poll options as simple strings (Grammy accepts string[] or InputPollOption[])
-  const pollOptions = normalizedPoll.options;
-
-  const requestWithDiag = createTelegramNonIdempotentRequestWithDiag({
-    cfg,
-    account,
-    retry: opts.retry,
-    verbose: opts.verbose,
-  });
-  const requestWithChatNotFound = createRequestWithChatNotFound({
-    requestWithDiag,
-    chatId,
-    input: to,
-  });
-
-  const durationSeconds = normalizedPoll.durationSeconds;
-  if (durationSeconds === undefined && normalizedPoll.durationHours !== undefined) {
-    throw new Error(
-      "Telegram poll durationHours is not supported. Use durationSeconds (5-600) instead.",
-    );
-  }
-  if (durationSeconds !== undefined && (durationSeconds < 5 || durationSeconds > 600)) {
-    throw new Error("Telegram poll durationSeconds must be between 5 and 600");
-  }
-
-  // Build poll parameters following Grammy's api.sendPoll signature
-  // sendPoll(chat_id, question, options, other?, signal?)
-  const pollParams: TelegramSendPollParams = {
-    allows_multiple_answers: normalizedPoll.maxSelections > 1,
-    is_anonymous: opts.isAnonymous ?? true,
-    ...(durationSeconds !== undefined ? { open_period: durationSeconds } : {}),
-    ...(Object.keys(threadParams).length > 0 ? threadParams : {}),
-    ...(opts.silent === true ? { disable_notification: true } : {}),
-  };
-
-  const result = await requestWithChatNotFound(
-    () => api.sendPoll(chatId, normalizedPoll.question, pollOptions, pollParams),
-    "poll",
-  );
-
-  const messageId = resolveTelegramMessageIdOrThrow(result, "poll send");
-  const resolvedChatId = String(result?.chat?.id ?? chatId);
-  const pollId = result?.poll?.id;
-  recordSentMessage(chatId, messageId, opts.cfg);
-
-  recordChannelActivity({
-    channel: "telegram",
-    accountId: account.accountId,
-    direction: "outbound",
-  });
-
-  return { messageId: String(messageId), chatId: resolvedChatId, pollId };
-}
+// sendStickerTelegram and sendPollTelegram live in send-special.ts: it owns the
+// platform-send authorization hooks (onPlatformSendDispatch/assertPlatformSendAuthorized)
+// and poll-answer-routing registration that callers (action-runtime.ts,
+// outbound-adapter.ts) depend on; duplicating the request flow here would drift.
+export { sendStickerTelegram, sendPollTelegram } from "./send-special.js";
 
 // ---------------------------------------------------------------------------
 // Forum topic creation

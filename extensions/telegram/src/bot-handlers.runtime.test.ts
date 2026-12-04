@@ -4,7 +4,7 @@ import { getChildLogger } from "openclaw/plugin-sdk/runtime-env";
 import { describe, expect, it, vi } from "vitest";
 import { defaultTelegramBotDeps } from "./bot-deps.js";
 import { registerTelegramHandlers } from "./bot-handlers.runtime.js";
-import type { RegisterTelegramHandlerParams } from "./bot-handlers.types.js";
+import type { RegisterTelegramHandlerParams } from "./bot-native-commands.js";
 
 describe("registerTelegramHandlers", () => {
   it("registers middleware in transport order", () => {

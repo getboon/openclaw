@@ -109,6 +109,10 @@ export function createNativeCommandTestParams(
         counts: { block: 0, final: 0, tool: 0 },
       },
     })) as TelegramNativeCommandDeps["dispatchChannelInboundTurn"],
+    dispatchReplyWithBufferedBlockDispatcher: vi.fn(async () => ({
+      queuedFinal: false,
+      counts: { block: 0, final: 0, tool: 0 },
+    })) as TelegramNativeCommandDeps["dispatchReplyWithBufferedBlockDispatcher"],
     listSkillCommandsForAgents,
     syncTelegramMenuCommands: vi.fn(({ bot, commandsToRegister }) => {
       if (commandsToRegister.length === 0) {

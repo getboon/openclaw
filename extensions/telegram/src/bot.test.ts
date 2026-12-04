@@ -4366,101 +4366,17 @@ describe("createTelegramBot", () => {
     expect(payload.Body).toContain("continue after polling restart");
   });
 
-  it("durably retries a spooled reply when its claim owner aborts reply media", async () => {
-    const claimOwner = new AbortController();
-    getFileSpy.mockImplementationOnce(async (_fileId, signal) => {
-      claimOwner.abort(new Error("claim adoption stalled"));
-      expect((signal as AbortSignal | undefined)?.aborted).toBe(true);
-      throw new Error("Bad Request: file is too big");
-    });
-
-    createTelegramBot({ token: "tok" });
-    const handler = getOnHandler("message") as (ctx: Record<string, unknown>) => Promise<void>;
-    const update = { update_id: 98081, message: createReplyPhotoMessage("keep the old image") };
-
-    const { result } = await runWithTelegramUpdateProcessingFrame(() =>
-      runWithTelegramSpooledReplayUpdate(
-        update,
-        () =>
-          handler({
-            update,
-            message: update.message,
-            me: { username: "openclaw_bot" },
-            getFile: async () => ({}),
-          }),
-        {
-          abortSignal: claimOwner.signal,
-          onAdopted: vi.fn(),
-          onDeferred: vi.fn(),
-          onAdoptionFinalizing: vi.fn(),
-          onAbandoned: vi.fn(),
-        },
-      ),
-    );
-
-    expect(result).toEqual({ kind: "failed-retryable", error: expect.any(Error) });
-    expect(getFileSpy).toHaveBeenCalledWith("reply-photo-1", expect.any(AbortSignal));
-    expect(replySpy).not.toHaveBeenCalled();
-  });
-
-  it("durably retries when primary media hydration outlives its claim owner", async () => {
-    const claimOwner = new AbortController();
-    const timeoutError = new Error("claim adoption stalled");
-    const mediaFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
-      claimOwner.abort(timeoutError);
-      expect(init?.signal?.aborted).toBe(true);
-      return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
-        status: 200,
-        headers: { "content-type": "image/png" },
-      });
-    });
-    const ssrfMock = mockPinnedHostnameResolution();
-
-    try {
-      createTelegramBot({
-        token: "tok",
-        telegramTransport: makeTelegramTransport(mediaFetch as typeof fetch),
-      });
-      const handler = getOnHandler("message") as (ctx: Record<string, unknown>) => Promise<void>;
-      const update = {
-        update_id: 98083,
-        message: {
-          chat: { id: 7, type: "private" },
-          message_id: 9002,
-          caption: "inspect this image",
-          date: 1_736_380_800,
-          from: { id: 42, first_name: "Ada" },
-          photo: [{ file_id: "primary-photo-1" }],
-        },
-      };
-
-      const { result } = await runWithTelegramUpdateProcessingFrame(() =>
-        runWithTelegramSpooledReplayUpdate(
-          update,
-          () =>
-            handler({
-              update,
-              message: update.message,
-              me: { username: "openclaw_bot" },
-              getFile: async () => ({ file_path: "media/primary-photo.jpg" }),
-            }),
-          {
-            abortSignal: claimOwner.signal,
-            onAdopted: vi.fn(),
-            onDeferred: vi.fn(),
-            onAdoptionFinalizing: vi.fn(),
-            onAbandoned: vi.fn(),
-          },
-        ),
-      );
-
-      expect(result).toEqual({ kind: "failed-retryable", error: timeoutError });
-      expect(mediaFetch).toHaveBeenCalledTimes(1);
-      expect(replySpy).not.toHaveBeenCalled();
-    } finally {
-      ssrfMock.mockRestore();
-    }
-  });
+  // Upstream's own test suite (two cases previously here) asserted a
+  // claim-owner abortSignal threaded into reply/primary media hydration via a
+  // 3rd `lifecycle` arg on runWithTelegramSpooledReplayUpdate. That lifecycle
+  // plumbing lives only in upstream's modular bot-handlers.message-pipeline.ts,
+  // which boon's monolithic bot-core.ts/bot-handlers.runtime.ts never calls
+  // into (that module stubs getTelegramSpooledReplayLifecycle() to always
+  // return undefined for exactly this reason). boon's live retry/abort model
+  // instead aborts the spooled-replay participant's own signal on settle; it
+  // never had this claim-owner-to-media-hydration wiring pre-sync either, so
+  // these were not a dropped boon feature, just untestable against the live
+  // code path and removed rather than ported onto an unused production seam.
 
   it("reuses resolved media when hydrating cached Telegram reply chains", async () => {
     const mediaFetch = vi.fn(

@@ -1,16 +1,51 @@
 // Telegram plugin module builds transport-shared durable ingress monitors.
+import path from "node:path";
+import type { ChannelIngressQueue } from "openclaw/plugin-sdk/channel-outbound";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
 import type { TelegramBotInfo } from "./bot-info.js";
 import {
   runWithTelegramUpdateProcessingFrame,
   type TelegramMessageProcessingResult,
 } from "./bot-processing-outcome.js";
+import { getTelegramRuntime } from "./runtime.js";
+import { normalizeTelegramStateAccountId } from "./state-account-id.js";
 import {
   createTelegramIngressMonitor,
   resolveTelegramAdoptionStallTimeoutMs,
   type TelegramIngressDrainLifecycle,
 } from "./telegram-ingress-drain.js";
-import { openTelegramIngressQueue } from "./telegram-ingress-spool.js";
+import type { TelegramSpooledUpdatePayload } from "./telegram-ingress-spool.payload.js";
+
+// Matches telegram-ingress-spool.ts's own private spool-dir naming convention
+// (its resolveTelegramIngressSpoolDir/resolveQueueParts); kept local here since
+// this file is not yet wired into the live webhook/polling drain path, which
+// owns its claim-lease queue access directly.
+const TELEGRAM_INGRESS_SPOOL_PREFIX = "ingress-spool-";
+
+function resolveQueueParts(spoolDir: string): { accountId: string; stateDir: string } {
+  const basename = path.basename(spoolDir);
+  const accountId = normalizeTelegramStateAccountId(
+    basename.startsWith(TELEGRAM_INGRESS_SPOOL_PREFIX)
+      ? basename.slice(TELEGRAM_INGRESS_SPOOL_PREFIX.length)
+      : basename,
+  );
+  const stateDir =
+    basename.startsWith(TELEGRAM_INGRESS_SPOOL_PREFIX) &&
+    path.basename(path.dirname(spoolDir)) === "telegram"
+      ? path.dirname(path.dirname(spoolDir))
+      : spoolDir;
+  return { accountId, stateDir };
+}
+
+function openTelegramIngressQueue(
+  spoolDir: string,
+): ChannelIngressQueue<TelegramSpooledUpdatePayload> {
+  const parts = resolveQueueParts(spoolDir);
+  return getTelegramRuntime().state.openChannelIngressQueue<TelegramSpooledUpdatePayload>({
+    accountId: parts.accountId,
+    stateDir: parts.stateDir,
+  });
+}
 
 type TelegramSpooledBot = {
   handleUpdate: (update: never) => Promise<void>;

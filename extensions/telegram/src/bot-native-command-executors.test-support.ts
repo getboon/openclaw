@@ -249,12 +249,17 @@ vi.mock("openclaw/plugin-sdk/agent-runtime", async () => {
     resolveDefaultModelForAgent: agentRuntimeMocks.resolveDefaultModelForAgent,
   };
 });
-vi.mock("./bot-native-commands.runtime.js", () => {
+vi.mock("./bot-native-commands.runtime.js", async () => {
+  const actual = await vi.importActual<typeof import("./bot-native-commands.runtime.js")>(
+    "./bot-native-commands.runtime.js",
+  );
   return {
+    ...actual,
     ensureConfiguredBindingRouteReady: persistentBindingMocks.ensureConfiguredBindingRouteReady,
     finalizeInboundContext: vi.fn((ctx: unknown) => ctx),
     getAgentScopedMediaLocalRoots,
     getSessionEntry: sessionMocks.getSessionEntry,
+    recordInboundSessionMetaSafe: sessionMocks.recordSessionMetaFromInbound,
     resolveChunkMode,
     resolveThreadSessionKeys,
     dispatchChannelInboundTurn: dispatchChannelInboundTurnMock as unknown as NonNullable<
@@ -281,7 +286,6 @@ type TelegramLoginFlow = NonNullable<TelegramNativeCommandDeps["runModelsAuthLog
 
 export function registerAndResolveStatusHandler(params: {
   cfg: OpenClawConfig;
-  dispatchReplyFromConfig?: NativeCommandTestParams["opts"]["dispatchReplyFromConfig"];
   runtimeCfg?: OpenClawConfig;
   allowFrom?: string[];
   groupAllowFrom?: string[];
@@ -294,7 +298,6 @@ export function registerAndResolveStatusHandler(params: {
 } {
   const {
     cfg,
-    dispatchReplyFromConfig,
     runtimeCfg,
     allowFrom,
     groupAllowFrom,
@@ -305,7 +308,6 @@ export function registerAndResolveStatusHandler(params: {
   return registerAndResolveCommandHandlerBase({
     commandName: "status",
     cfg,
-    dispatchReplyFromConfig,
     runtimeCfg,
     allowFrom: allowFrom ?? ["*"],
     groupAllowFrom: groupAllowFrom ?? [],
@@ -318,7 +320,6 @@ export function registerAndResolveStatusHandler(params: {
 function registerAndResolveCommandHandlerBase(params: {
   commandName: string;
   cfg: OpenClawConfig;
-  dispatchReplyFromConfig?: NativeCommandTestParams["opts"]["dispatchReplyFromConfig"];
   runtimeCfg?: OpenClawConfig;
   allowFrom: string[];
   groupAllowFrom: string[];
@@ -334,7 +335,6 @@ function registerAndResolveCommandHandlerBase(params: {
   const {
     commandName,
     cfg,
-    dispatchReplyFromConfig,
     runtimeCfg,
     allowFrom,
     groupAllowFrom,
@@ -354,6 +354,7 @@ function registerAndResolveCommandHandlerBase(params: {
     dispatchChannelInboundTurn: dispatchChannelInboundTurnMock as unknown as NonNullable<
       TelegramNativeCommandDeps["dispatchChannelInboundTurn"]
     >,
+    dispatchReplyWithBufferedBlockDispatcher: replyMocks.dispatchReplyWithBufferedBlockDispatcher,
     listSkillCommandsForAgents: vi.fn(() => []),
     syncTelegramMenuCommands: vi.fn(),
     sendMessageTelegram: vi.fn(async (_to, text) => {
@@ -384,7 +385,7 @@ function registerAndResolveCommandHandlerBase(params: {
           }),
         } as unknown as NativeCommandTestParams["bot"],
         cfg,
-        opts: { token: "token", dispatchReplyFromConfig },
+        opts: { token: "token" },
         allowFrom,
         groupAllowFrom,
         telegramCfg,

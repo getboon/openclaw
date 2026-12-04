@@ -1,13 +1,15 @@
 // Telegram plugin module implements reasoning lane coordinator behavior.
 import { formatReasoningMessage } from "openclaw/plugin-sdk/agent-runtime";
-import type { ReplyPayload } from "openclaw/plugin-sdk/reply-payload";
 import { normalizeLowercaseStringOrEmpty } from "openclaw/plugin-sdk/string-coerce-runtime";
 import {
   findCodeRegions,
   isInsideCode,
   stripReasoningTagsFromText,
 } from "openclaw/plugin-sdk/text-chunking";
-import type { TelegramReasoningStepState } from "./bot-message-dispatch.types.js";
+import type {
+  TelegramBufferedFinalAnswer,
+  TelegramReasoningStepState,
+} from "./bot-message-dispatch.types.js";
 
 // A durable reasoning message already marked channel-side: 🧠 + italic body
 // (see markReasoningMessage). Detect it so a re-split passes it through
@@ -131,7 +133,7 @@ export function splitTelegramReasoningText(
 
 export function createTelegramReasoningStepState(): TelegramReasoningStepState {
   let reasoningStatus: "none" | "hinted" | "delivered" = "none";
-  let bufferedFinalAnswer: ReplyPayload | undefined;
+  let bufferedFinalAnswer: TelegramBufferedFinalAnswer | undefined;
 
   const noteReasoningHint = () => {
     if (reasoningStatus === "none") {
@@ -147,11 +149,23 @@ export function createTelegramReasoningStepState(): TelegramReasoningStepState {
     return reasoningStatus === "hinted" && !bufferedFinalAnswer;
   };
 
-  const bufferFinalAnswer = (value: ReplyPayload) => {
+  const bufferFinalAnswer = (value: TelegramBufferedFinalAnswer) => {
     bufferedFinalAnswer = value;
   };
 
-  const takeBufferedFinalAnswer = (): ReplyPayload | undefined => {
+  // A newer inbound message can supersede an older dispatch while a final answer
+  // is buffered; reject a buffered answer from a stale fence generation instead
+  // of delivering it into the new message's thread.
+  const takeBufferedFinalAnswer = (
+    currentGeneration?: number,
+  ): TelegramBufferedFinalAnswer | undefined => {
+    if (
+      currentGeneration !== undefined &&
+      bufferedFinalAnswer?.bufferedGeneration !== undefined &&
+      bufferedFinalAnswer.bufferedGeneration !== currentGeneration
+    ) {
+      return undefined;
+    }
     const value = bufferedFinalAnswer;
     bufferedFinalAnswer = undefined;
     return value;

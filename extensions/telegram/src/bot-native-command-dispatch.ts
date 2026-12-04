@@ -12,6 +12,7 @@ import type {
 } from "openclaw/plugin-sdk/config-contracts";
 import { createLazyRuntimeModule } from "openclaw/plugin-sdk/lazy-runtime";
 import { resolveMarkdownTableMode } from "openclaw/plugin-sdk/markdown-table-runtime";
+import { getAgentScopedMediaLocalRoots } from "openclaw/plugin-sdk/media-runtime";
 import { PLUGIN_COMMAND_DISPATCH } from "openclaw/plugin-sdk/plugin-command-runtime";
 import { danger, logVerbose, type RuntimeEnv } from "openclaw/plugin-sdk/runtime-env";
 import { resolveStorePath } from "openclaw/plugin-sdk/session-store-runtime";
@@ -423,10 +424,7 @@ export async function prepareTelegramCommandDispatch(
       return null;
     }
   }
-  const mediaLocalRoots = nativeCommandRuntime.getAgentScopedMediaLocalRoots(
-    runtimeCfg,
-    route.agentId,
-  );
+  const mediaLocalRoots = getAgentScopedMediaLocalRoots(runtimeCfg, route.agentId);
   const tableMode = resolveMarkdownTableMode({
     cfg: runtimeCfg,
     channel: "telegram",

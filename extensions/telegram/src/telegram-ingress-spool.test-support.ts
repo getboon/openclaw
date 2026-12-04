@@ -5,17 +5,53 @@ import path from "node:path";
 import {
   INGRESS_CLAIM_PROCESS_ID,
   processPidFromOwnerId,
+  type ChannelIngressQueue,
   type ChannelIngressQueueClaim,
   type ChannelIngressQueueCorruptClaim,
   type ChannelIngressQueueRecord,
 } from "openclaw/plugin-sdk/channel-outbound";
 import type { TelegramBotInfo } from "./bot-info.js";
+import { getTelegramRuntime } from "./runtime.js";
 import { getTelegramSequentialKey } from "./sequential-key.js";
-import { openTelegramIngressQueue, resolveTelegramUpdateId } from "./telegram-ingress-spool.js";
+import { normalizeTelegramStateAccountId } from "./state-account-id.js";
+import { resolveTelegramUpdateId } from "./telegram-ingress-spool.js";
 import {
   TELEGRAM_SPOOLED_UPDATE_PAYLOAD_VERSION,
   type TelegramSpooledUpdatePayload,
 } from "./telegram-ingress-spool.payload.js";
+
+// telegram-ingress-spool.ts moved to flat function exports and no longer
+// exposes a queue-object constructor; this module and telegram-ingress-drain*
+// are the only consumers still on the old queue-object shape (they test the
+// unwired modular-drain cluster, not the live polling/webhook ingress path).
+// Mirrors telegram-ingress-drain-factory.ts's own local, non-exported copy -
+// exported here since both dead-cluster test files need one queue opener.
+const TELEGRAM_INGRESS_SPOOL_PREFIX = "ingress-spool-";
+
+function resolveQueueParts(spoolDir: string): { accountId: string; stateDir: string } {
+  const basename = path.basename(spoolDir);
+  const accountId = normalizeTelegramStateAccountId(
+    basename.startsWith(TELEGRAM_INGRESS_SPOOL_PREFIX)
+      ? basename.slice(TELEGRAM_INGRESS_SPOOL_PREFIX.length)
+      : basename,
+  );
+  const stateDir =
+    basename.startsWith(TELEGRAM_INGRESS_SPOOL_PREFIX) &&
+    path.basename(path.dirname(spoolDir)) === "telegram"
+      ? path.dirname(path.dirname(spoolDir))
+      : spoolDir;
+  return { accountId, stateDir };
+}
+
+export function openTelegramIngressQueue(
+  spoolDir: string,
+): ChannelIngressQueue<TelegramSpooledUpdatePayload> {
+  const parts = resolveQueueParts(spoolDir);
+  return getTelegramRuntime().state.openChannelIngressQueue<TelegramSpooledUpdatePayload>({
+    accountId: parts.accountId,
+    stateDir: parts.stateDir,
+  });
+}
 
 type TelegramSpooledUpdateClaimOwner = {
   processId: string;

@@ -84,9 +84,12 @@ const { createTelegramTransportIngressMonitor } =
   await import("./telegram-ingress-drain-factory.js");
 const { setTelegramRuntime } = await import("./runtime.js");
 const { resetTelegramAccountThrottlersForTest } = await import("./runtime.test-support.js");
-const { openTelegramIngressQueue, telegramQueueEventId } =
-  await import("./telegram-ingress-spool.js");
-const { writeTelegramSpooledUpdate } = await import("./telegram-ingress-spool.test-support.js");
+// telegram-ingress-spool.ts no longer exposes a queue-object constructor
+// (flat function exports now own live polling/webhook access); this cluster
+// still exercises the unwired modular-drain path, so it uses the
+// queue-object opener kept in telegram-ingress-spool.test-support.ts.
+const { openTelegramIngressQueue, telegramQueueEventId, writeTelegramSpooledUpdate } =
+  await import("./telegram-ingress-spool.test-support.js");
 
 const cfg = {
   channels: { telegram: { dmPolicy: "open", allowFrom: ["*"] } },

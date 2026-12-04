@@ -1658,7 +1658,7 @@ describe("handleTelegramAction", () => {
     const partialError = new Error("second chunk failed");
     const partialResult: DurableMessageBatchSendResult = {
       status: "partial_failed",
-      results: [{ channel: "telegram", messageId: "789", chatId: "123" }],
+      results: [{ channel: "telegram", messageId: "789", target: { kind: "chat", id: "123" } }],
       receipt: {
         primaryPlatformMessageId: "789",
         platformMessageIds: ["789"],

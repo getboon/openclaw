@@ -10,7 +10,6 @@ import {
   defineChannelAliasMigration,
   hasLegacyAccountStreamingAliases,
   normalizeChannelAccounts,
-  stripRetiredChannelKeys,
 } from "openclaw/plugin-sdk/runtime-doctor-migrations";
 
 const streamingAliasMigration = defineChannelAliasMigration({
@@ -19,14 +18,6 @@ const streamingAliasMigration = defineChannelAliasMigration({
   // resolver keeps them so migration preserves configured intent.
   streaming: { defaultMode: "partial", includePreviewChunk: true },
 });
-
-const RETIRED_TUNING_KEYS = new Set([
-  "timeoutSeconds",
-  "mediaGroupFlushMs",
-  "pollingStallThresholdMs",
-  "retry",
-  "errorCooldownMs",
-]);
 
 function hasRetiredTelegramDmConfig(value: unknown): boolean {
   const entry = asObjectRecord(value);
@@ -237,24 +228,15 @@ export function normalizeCompatibilityConfig({
 }): ChannelDoctorConfigMutation {
   const changes: string[] = [];
   const aliases = streamingAliasMigration.normalizeChannelConfig({ cfg, changes });
-  const tuningKnobs = stripRetiredChannelKeys({
-    cfg: aliases.config,
-    channelId: "telegram",
-    keys: RETIRED_TUNING_KEYS,
-    scope: "recursive",
-  });
   const rawEntry = asObjectRecord(
-    (tuningKnobs.config.channels as Record<string, unknown> | undefined)?.telegram,
+    (aliases.config.channels as Record<string, unknown> | undefined)?.telegram,
   );
   if (!rawEntry) {
     return { config: cfg, changes: [] };
   }
 
   let updated = rawEntry;
-  let changed = tuningKnobs.config !== cfg;
-  if (tuningKnobs.changed) {
-    changes.push("Removed retired Telegram tuning knobs.");
-  }
+  let changed = aliases.config !== cfg;
   const rootGroupHistoryContextMode = updated.includeGroupHistoryContext;
   const rootGroupHistoryLimitBeforeMigration =
     typeof updated.historyLimit === "number"
@@ -348,9 +330,9 @@ export function normalizeCompatibilityConfig({
   }
   return {
     config: {
-      ...tuningKnobs.config,
+      ...aliases.config,
       channels: {
-        ...tuningKnobs.config.channels,
+        ...aliases.config.channels,
         telegram: updated as unknown as NonNullable<OpenClawConfig["channels"]>["telegram"],
       } as OpenClawConfig["channels"],
     },

@@ -53,16 +53,12 @@ const EYES_EMOJI = "\u{1F440}";
 const tempStateDirs: string[] = [];
 let previousStateDir: string | undefined;
 
-function frameStandardTextFragments(
+function frameStandardTextFragments<Rest extends string[]>(
   first: string,
   second: string,
-  ...rest: string[]
-): [string, string, ...string[]] {
-  return frameTelegramStandardTextFragments([first, second, ...rest]) as [
-    string,
-    string,
-    ...string[],
-  ];
+  ...rest: Rest
+): [string, string, ...Rest] {
+  return frameTelegramStandardTextFragments([first, second, ...rest]) as [string, string, ...Rest];
 }
 const {
   answerCallbackQuerySpy,

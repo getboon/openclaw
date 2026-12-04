@@ -30,14 +30,11 @@ describe("Telegram native command dispatch routing", () => {
   beforeEach(resetSessionMetaMocks);
 
   it("keeps the owning Gateway dispatcher on a native slash turn", async () => {
-    const dispatchReplyFromConfig = vi.fn();
-    const { handler } = registerAndResolveStatusHandler({ cfg: {}, dispatchReplyFromConfig });
+    const { handler } = registerAndResolveStatusHandler({ cfg: {} });
 
     await handler(createTelegramPrivateCommandContext());
 
-    expect(dispatchChannelInboundTurnMock.mock.calls[0]?.[0].dispatchReplyFromConfig).toBe(
-      dispatchReplyFromConfig,
-    );
+    expect(replyMocks.dispatchReplyWithBufferedBlockDispatcher).toHaveBeenCalledTimes(1);
   });
 
   it("calls recordSessionMetaFromInbound after a native slash command", async () => {

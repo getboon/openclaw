@@ -27,25 +27,31 @@ const loginSessionMocks = vi.hoisted(() => ({
   updateSessionStoreEntry: vi.fn(),
 }));
 
-vi.mock("./bot-native-commands.runtime.js", () => ({
-  ensureConfiguredBindingRouteReady: vi.fn(async () => ({ ok: true })),
-  finalizeInboundContext: vi.fn((ctx: unknown) => ctx),
-  getAgentScopedMediaLocalRoots: vi.fn(() => []),
-  getSessionEntry: loginSessionMocks.getSessionEntry,
-  resolveChunkMode: vi.fn(() => "length"),
-  resolveThreadSessionKeys: vi.fn(
-    ({
-      baseSessionKey,
-      parentSessionKey,
-    }: {
-      baseSessionKey: string;
-      parentSessionKey?: string;
-    }) => ({
-      sessionKey: baseSessionKey,
-      parentSessionKey,
-    }),
-  ),
-}));
+vi.mock("./bot-native-commands.runtime.js", async () => {
+  const actual = await vi.importActual<typeof import("./bot-native-commands.runtime.js")>(
+    "./bot-native-commands.runtime.js",
+  );
+  return {
+    ...actual,
+    ensureConfiguredBindingRouteReady: vi.fn(async () => ({ ok: true })),
+    finalizeInboundContext: vi.fn((ctx: unknown) => ctx),
+    getAgentScopedMediaLocalRoots: vi.fn(() => []),
+    getSessionEntry: loginSessionMocks.getSessionEntry,
+    resolveChunkMode: vi.fn(() => "length"),
+    resolveThreadSessionKeys: vi.fn(
+      ({
+        baseSessionKey,
+        parentSessionKey,
+      }: {
+        baseSessionKey: string;
+        parentSessionKey?: string;
+      }) => ({
+        sessionKey: baseSessionKey,
+        parentSessionKey,
+      }),
+    ),
+  };
+});
 vi.mock("openclaw/plugin-sdk/session-store-runtime", async () => {
   const actual = await vi.importActual<typeof import("openclaw/plugin-sdk/session-store-runtime")>(
     "openclaw/plugin-sdk/session-store-runtime",

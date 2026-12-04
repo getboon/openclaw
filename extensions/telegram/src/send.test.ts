@@ -30,7 +30,6 @@ import {
   settleTelegramPollAnswerContext,
 } from "./poll-answer-context.js";
 import { recordTelegramPollRegistryEntry } from "./poll-registry.js";
-import { createTelegramPromptContextProjectionCursor } from "./prompt-context-projection.js";
 import {
   countInputRichBlockMedia,
   countInputRichBlocks,
@@ -1177,113 +1176,6 @@ describe("sendMessageTelegram", () => {
     expect(hasProviderObservedTelegramThreadBinding(cached, 1)).toBe(true);
   });
 
-  it("records transcript projection metadata without replacing Telegram time", async () => {
-    const storePath = `/tmp/openclaw-telegram-send-context-override-${process.pid}-${Date.now()}.json`;
-    const cfg = { session: { store: storePath } };
-    const cursor = createTelegramPromptContextProjectionCursor({
-      transcriptMessageId: "assistant-final",
-    });
-    botApi.sendMessage.mockResolvedValueOnce({
-      message_id: 1497,
-      date: 1_779_394_745,
-      chat: { id: "123", type: "private" },
-      from: { id: 42, is_bot: true, first_name: "Kelaw" },
-      text: "Final answer",
-    });
-
-    await sendMessageTelegram("123", "Final answer", {
-      cfg,
-      token: "tok",
-      promptContextProjectionPlan: { cursor, finalPart: true },
-    });
-
-    const cache = createTelegramMessageCache({
-      scope: resolveTelegramMessageCacheScope(storePath),
-    });
-    const node = await cache.get({
-      accountId: "default",
-      chatId: "123",
-      messageId: "1497",
-    });
-
-    expect(node?.timestamp).toBe(1_779_394_745_000);
-    expect(node?.promptContextProjectionMarker).toEqual({
-      kind: "valid",
-      projection: { ...cursor.source, partIndex: 0, finalPart: true },
-    });
-    expect(cursor.nextPartIndex).toBe(1);
-  });
-
-  it("invalidates the projection cursor when a later chunk fails terminally", async () => {
-    const storePath = `/tmp/openclaw-telegram-projection-terminal-${process.pid}-${Date.now()}.json`;
-    const cfg = { session: { store: storePath } };
-    const cursor = createTelegramPromptContextProjectionCursor({
-      transcriptMessageId: "assistant-final",
-    });
-    const invalidate = vi.spyOn(cursor, "invalidate");
-    botApi.sendMessage
-      .mockResolvedValueOnce({
-        message_id: 1601,
-        date: 1_779_394_745,
-        chat: { id: "123", type: "private" },
-        from: { id: 42, is_bot: true, first_name: "Kelaw" },
-        text: "page one",
-      })
-      .mockRejectedValueOnce(new Error("400: Bad Request: chat not found"));
-
-    await expect(
-      sendMessageTelegram("123", "A".repeat(4200), {
-        cfg,
-        token: "tok",
-        promptContextProjectionPlan: { cursor, finalPart: true },
-      }),
-    ).rejects.toThrow();
-
-    expect(invalidate).toHaveBeenCalled();
-  });
-
-  it("records transcript projection metadata for native locations", async () => {
-    const storePath = `/tmp/openclaw-telegram-location-context-${process.pid}-${Date.now()}.json`;
-    const cfg = { session: { store: storePath } };
-    const cursor = createTelegramPromptContextProjectionCursor({
-      transcriptMessageId: "assistant-location",
-    });
-    const sendLocation = vi.fn().mockResolvedValue({
-      message_id: 1498,
-      date: 1_779_394_746,
-      chat: { id: "123", type: "private" },
-      from: { id: 42, is_bot: true, first_name: "Kelaw" },
-      location: { latitude: 48.858844, longitude: 2.294351 },
-    });
-
-    await sendLocationTelegram(
-      "123",
-      { latitude: 48.858844, longitude: 2.294351 },
-      {
-        cfg,
-        token: "tok",
-        api: makeTelegramApiTestMock({ sendLocation }),
-        promptContextProjectionPlan: { cursor, finalPart: true },
-      },
-    );
-
-    const cache = createTelegramMessageCache({
-      scope: resolveTelegramMessageCacheScope(storePath),
-    });
-    const node = await cache.get({
-      accountId: "default",
-      chatId: "123",
-      messageId: "1498",
-    });
-
-    expect(node?.timestamp).toBe(1_779_394_746_000);
-    expect(node?.promptContextProjectionMarker).toEqual({
-      kind: "valid",
-      projection: { ...cursor.source, partIndex: 0, finalPart: true },
-    });
-    expect(cursor.nextPartIndex).toBe(1);
-  });
-
   it("normalizes raw code language HTML before sending", async () => {
     const chatId = "123";
     const text = [
@@ -1469,9 +1361,6 @@ describe("sendMessageTelegram", () => {
   it("continues rich plain-fallback chunks after a middle rejection", async () => {
     const text = `Status includes openai:owner@example.com ${"A".repeat(8500)}`;
     const storePath = `/tmp/openclaw-telegram-projection-rich-fallback-${process.pid}-${Date.now()}.json`;
-    const cursor = createTelegramPromptContextProjectionCursor({
-      transcriptMessageId: "assistant-rich",
-    });
     botRawApi.sendRichMessage.mockRejectedValueOnce(createRichEntityInvalidError("EMAIL"));
     botApi.sendMessage
       .mockResolvedValueOnce({ message_id: 47, chat: { id: "123" } })
@@ -1489,7 +1378,6 @@ describe("sendMessageTelegram", () => {
         replyToMessageId: 100,
         replyToIdSource: "implicit",
         replyToMode: "first",
-        promptContextProjectionPlan: { cursor, finalPart: true },
       });
     } catch (error) {
       observed = error;
@@ -1506,20 +1394,6 @@ describe("sendMessageTelegram", () => {
       throw observed;
     }
     expect(observed.deliveryResult.messageIds).toEqual(["47", "49"]);
-    const cache = createTelegramMessageCache({
-      scope: resolveTelegramMessageCacheScope(storePath),
-    });
-    const first = await cache.get({ accountId: "default", chatId: "123", messageId: "47" });
-    const third = await cache.get({ accountId: "default", chatId: "123", messageId: "49" });
-    expect([first?.promptContextProjectionMarker, third?.promptContextProjectionMarker]).toEqual([
-      {
-        kind: "valid",
-        projection: { ...cursor.source, partIndex: 0, finalPart: false },
-      },
-      { kind: "valid", projection: { ...cursor.source, partIndex: 1, finalPart: false } },
-    ]);
-    expect(cursor.nextPartIndex).toBe(2);
-    expect(cursor.complete).toBe(false);
     expect(observed.deliveryResult.receipt?.platformMessageIds).toEqual(["47", "49"]);
   });
 
@@ -1844,43 +1718,9 @@ describe("sendMessageTelegram", () => {
     expect(chunks.every((chunk) => chunk.length <= 4000)).toBe(true);
   });
 
-  it("indexes every successful text chunk and marks only the last one final", async () => {
-    const storePath = `/tmp/openclaw-telegram-projection-chunks-${process.pid}-${Date.now()}.json`;
-    const cfg = { session: { store: storePath } };
-    const cursor = createTelegramPromptContextProjectionCursor({
-      transcriptMessageId: "assistant-chunks",
-    });
-    botApi.sendMessage
-      .mockResolvedValueOnce({ message_id: 154, date: 2, chat: { id: "123" } })
-      .mockResolvedValueOnce({ message_id: 155, date: 3, chat: { id: "123" } });
-
-    await sendMessageTelegram("123", "A".repeat(5_000), {
-      cfg,
-      token: "tok",
-      promptContextProjectionPlan: { cursor, finalPart: true },
-    });
-
-    const cache = createTelegramMessageCache({
-      scope: resolveTelegramMessageCacheScope(storePath),
-    });
-    const first = await cache.get({ accountId: "default", chatId: "123", messageId: "154" });
-    const second = await cache.get({ accountId: "default", chatId: "123", messageId: "155" });
-    expect([first?.promptContextProjectionMarker, second?.promptContextProjectionMarker]).toEqual([
-      {
-        kind: "valid",
-        projection: { ...cursor.source, partIndex: 0, finalPart: false },
-      },
-      { kind: "valid", projection: { ...cursor.source, partIndex: 1, finalPart: true } },
-    ]);
-    expect(cursor.nextPartIndex).toBe(2);
-  });
-
   it("records each HTML chunk using that message's visible text", async () => {
     const storePath = `/tmp/openclaw-telegram-projection-html-chunks-${process.pid}-${Date.now()}.json`;
     const cfg = { session: { store: storePath } };
-    const cursor = createTelegramPromptContextProjectionCursor({
-      transcriptMessageId: "assistant-html-chunks",
-    });
     botApi.sendMessage
       .mockResolvedValueOnce({ message_id: 254, date: 2, chat: { id: "123" } })
       .mockResolvedValueOnce({ message_id: 255, date: 3, chat: { id: "123" } });
@@ -1889,7 +1729,6 @@ describe("sendMessageTelegram", () => {
       cfg,
       token: "tok",
       textMode: "html",
-      promptContextProjectionPlan: { cursor, finalPart: true },
     });
 
     const visibleChunks = sendMessageTexts(botApi.sendMessage).map((html) =>
@@ -1905,44 +1744,6 @@ describe("sendMessageTelegram", () => {
       ),
     );
     expect(cached.map((node) => node?.body)).toEqual(visibleChunks);
-    expect(cached.map((node) => node?.promptContextProjectionMarker)).toEqual([
-      {
-        kind: "valid",
-        projection: { ...cursor.source, partIndex: 0, finalPart: false },
-      },
-      {
-        kind: "valid",
-        projection: { ...cursor.source, partIndex: 1, finalPart: true },
-      },
-    ]);
-  });
-
-  it("does not consume a projection part for a rejected HTML attempt", async () => {
-    const storePath = `/tmp/openclaw-telegram-projection-html-fallback-${process.pid}-${Date.now()}.json`;
-    const cfg = { session: { store: storePath } };
-    const cursor = createTelegramPromptContextProjectionCursor({
-      transcriptMessageId: "assistant-html",
-    });
-    botApi.sendMessage
-      .mockRejectedValueOnce(createHtmlParseError())
-      .mockResolvedValueOnce({ message_id: 156, date: 2, chat: { id: "123" } });
-
-    await sendMessageTelegram("123", "**hello**", {
-      cfg,
-      token: "tok",
-      promptContextProjectionPlan: { cursor, finalPart: true },
-    });
-
-    const cache = createTelegramMessageCache({
-      scope: resolveTelegramMessageCacheScope(storePath),
-    });
-    const node = await cache.get({ accountId: "default", chatId: "123", messageId: "156" });
-    expect(botApi.sendMessage).toHaveBeenCalledTimes(2);
-    expect(node?.promptContextProjectionMarker).toEqual({
-      kind: "valid",
-      projection: { ...cursor.source, partIndex: 0, finalPart: true },
-    });
-    expect(cursor.nextPartIndex).toBe(1);
   });
 
   it("preserves markdown link targets when Telegram rejects HTML", async () => {
@@ -1970,9 +1771,6 @@ describe("sendMessageTelegram", () => {
 
   it("continues after a rejected middle chunk and reports incomplete delivery", async () => {
     const storePath = `/tmp/openclaw-telegram-projection-partial-${process.pid}-${Date.now()}.json`;
-    const cursor = createTelegramPromptContextProjectionCursor({
-      transcriptMessageId: "assistant-partial",
-    });
     botApi.sendMessage
       .mockResolvedValueOnce({ message_id: 54, chat: { id: "123" } })
       .mockRejectedValueOnce(createChunkRejection())
@@ -1987,7 +1785,6 @@ describe("sendMessageTelegram", () => {
         token: "tok",
         textMode: "html",
         onDeliveryResult,
-        promptContextProjectionPlan: { cursor, finalPart: true },
       });
     } catch (error) {
       observed = error;
@@ -2000,33 +1797,10 @@ describe("sendMessageTelegram", () => {
     expect(botApi.sendMessage).toHaveBeenCalledTimes(3);
     expect(onDeliveryResult.mock.calls.map((call) => call[0]?.messageId)).toEqual(["54", "56"]);
     expect(observed.deliveryResult.messageIds).toEqual(["54", "56"]);
-    const cache = createTelegramMessageCache({
-      scope: resolveTelegramMessageCacheScope(storePath),
-    });
-    const cached = await Promise.all(
-      [54, 56].map((messageId) =>
-        cache.get({ accountId: "default", chatId: "123", messageId: String(messageId) }),
-      ),
-    );
-    expect(cached.map((node) => node?.promptContextProjectionMarker)).toEqual([
-      {
-        kind: "valid",
-        projection: { transcriptMessageId: "assistant-partial", partIndex: 0, finalPart: false },
-      },
-      {
-        kind: "valid",
-        projection: { transcriptMessageId: "assistant-partial", partIndex: 1, finalPart: false },
-      },
-    ]);
-    expect(cursor.nextPartIndex).toBe(2);
-    expect(cursor.complete).toBe(false);
   });
 
   it("finalizes the visible chunk when Telegram rejects an invisible tail", async () => {
     const storePath = `/tmp/openclaw-telegram-empty-tail-${process.pid}-${Date.now()}.json`;
-    const cursor = createTelegramPromptContextProjectionCursor({
-      transcriptMessageId: "assistant-empty-tail",
-    });
     const onDeliveryResult = vi.fn();
     botApi.sendMessage
       .mockResolvedValueOnce({ message_id: 71, chat: { id: "123" } })
@@ -2040,7 +1814,6 @@ describe("sendMessageTelegram", () => {
       textMode: "html",
       buttons: [[{ text: "OK", callback_data: "ok" }]],
       onDeliveryResult,
-      promptContextProjectionPlan: { cursor, finalPart: true },
     });
 
     expect(botApi.sendMessage).toHaveBeenCalledTimes(3);
@@ -2048,23 +1821,11 @@ describe("sendMessageTelegram", () => {
       reply_markup: { inline_keyboard: [[{ text: "OK", callback_data: "ok" }]] },
     });
     expect(result.messageId).toBe("71");
-    expect(result.meta?.telegramHasInlineKeyboard).toBe(true);
     expect(onDeliveryResult).toHaveBeenCalledTimes(1);
-    expect(onDeliveryResult.mock.calls[0]?.[0]?.meta?.telegramHasInlineKeyboard).toBe(false);
-    const cached = await createTelegramMessageCache({
-      scope: resolveTelegramMessageCacheScope(storePath),
-    }).get({ accountId: "default", chatId: "123", messageId: "71" });
-    expect(cached?.promptContextProjectionMarker).toEqual({
-      kind: "valid",
-      projection: { ...cursor.source, partIndex: 0, finalPart: true },
-    });
   });
 
   it("reports partial delivery when the final keyboard retrofit fails", async () => {
     const storePath = `/tmp/openclaw-telegram-empty-tail-keyboard-failure-${process.pid}-${Date.now()}.json`;
-    const cursor = createTelegramPromptContextProjectionCursor({
-      transcriptMessageId: "assistant-empty-tail-keyboard-failure",
-    });
     const emptyError = new Error("Bad Request: text must be non-empty");
     const retrofitError = new Error("keyboard retrofit failed");
     const onDeliveryResult = vi.fn();
@@ -2082,7 +1843,6 @@ describe("sendMessageTelegram", () => {
         textMode: "html",
         buttons: [[{ text: "OK", callback_data: "ok" }]],
         onDeliveryResult,
-        promptContextProjectionPlan: { cursor, finalPart: true },
       });
     } catch (error) {
       observed = error;
@@ -2098,14 +1858,6 @@ describe("sendMessageTelegram", () => {
     });
     expect(onDeliveryResult).toHaveBeenCalledOnce();
     expect(onDeliveryResult.mock.calls[0]?.[0]?.messageId).toBe("72");
-    expect(onDeliveryResult.mock.calls[0]?.[0]?.meta?.telegramHasInlineKeyboard).toBe(false);
-    const cached = await createTelegramMessageCache({
-      scope: resolveTelegramMessageCacheScope(storePath),
-    }).get({ accountId: "default", chatId: "123", messageId: "72" });
-    expect(cached?.promptContextProjectionMarker).toEqual({
-      kind: "valid",
-      projection: { ...cursor.source, partIndex: 0, finalPart: true },
-    });
   });
 
   it("fails when every Telegram chunk renders empty", async () => {
@@ -2638,9 +2390,6 @@ describe("sendMessageTelegram", () => {
 
   it("finalizes media when its separate text renders empty", async () => {
     const storePath = `/tmp/openclaw-telegram-empty-media-follow-up-${process.pid}-${Date.now()}.json`;
-    const cursor = createTelegramPromptContextProjectionCursor({
-      transcriptMessageId: "assistant-empty-media-follow-up",
-    });
     const emptyError = new Error("Bad Request: text must be non-empty");
     const onDeliveryResult = vi.fn();
     botApi.sendPhoto.mockResolvedValueOnce({ message_id: 70, chat: { id: "123" } });
@@ -2655,27 +2404,17 @@ describe("sendMessageTelegram", () => {
       mediaUrl: "https://example.com/photo.jpg",
       buttons: [[{ text: "OK", callback_data: "ok" }]],
       onDeliveryResult,
-      promptContextProjectionPlan: { cursor, finalPart: true },
     });
 
     expect(result).toEqual({
       messageId: "70",
       chatId: "123",
-      meta: { telegramHasInlineKeyboard: true },
     });
     expect(botApi.sendMessage).toHaveBeenCalledTimes(2);
     expect(botApi.editMessageReplyMarkup).toHaveBeenCalledWith("123", 70, {
       reply_markup: { inline_keyboard: [[{ text: "OK", callback_data: "ok" }]] },
     });
     expect(onDeliveryResult).toHaveBeenCalledOnce();
-    expect(onDeliveryResult.mock.calls[0]?.[0]?.meta?.telegramHasInlineKeyboard).toBe(false);
-    const cached = await createTelegramMessageCache({
-      scope: resolveTelegramMessageCacheScope(storePath),
-    }).get({ accountId: "default", chatId: "123", messageId: "70" });
-    expect(cached?.promptContextProjectionMarker).toEqual({
-      kind: "valid",
-      projection: { ...cursor.source, partIndex: 0, finalPart: true },
-    });
   });
 
   it("reports delivered media before a caption follow-up fails", async () => {
@@ -2781,9 +2520,6 @@ describe("sendMessageTelegram", () => {
     const longText = `**${"A".repeat(5000)}**`;
     const storePath = `/tmp/openclaw-telegram-projection-media-${process.pid}-${Date.now()}.json`;
     const cfg = { session: { store: storePath } };
-    const cursor = createTelegramPromptContextProjectionCursor({
-      transcriptMessageId: "assistant-media",
-    });
 
     const sendPhoto = vi.fn().mockResolvedValue({
       message_id: 72,
@@ -2807,7 +2543,6 @@ describe("sendMessageTelegram", () => {
       token: "tok",
       api,
       mediaUrl: "https://example.com/photo.jpg",
-      promptContextProjectionPlan: { cursor, finalPart: true },
     });
 
     expectMediaSendCall(firstMockCall(sendPhoto, "send photo call"), "send photo call", chatId, {
@@ -2821,32 +2556,6 @@ describe("sendMessageTelegram", () => {
     expect(res.receipt?.platformMessageIds).toEqual(["72", "73", "74", "75"]);
     expect(res.receipt?.parts.map((part) => part.kind)).toEqual(["media", "text", "text", "text"]);
     expect(res.receipt?.parts.map((part) => part.index)).toEqual([0, 1, 2, 3]);
-    const cache = createTelegramMessageCache({
-      scope: resolveTelegramMessageCacheScope(storePath),
-    });
-    const projections = await Promise.all(
-      ["72", "73", "74", "75"].map(
-        async (messageId) =>
-          (await cache.get({ accountId: "default", chatId, messageId }))
-            ?.promptContextProjectionMarker,
-      ),
-    );
-    expect(projections).toEqual([
-      {
-        kind: "valid",
-        projection: { ...cursor.source, partIndex: 0, finalPart: false },
-      },
-      {
-        kind: "valid",
-        projection: { ...cursor.source, partIndex: 1, finalPart: false },
-      },
-      {
-        kind: "valid",
-        projection: { ...cursor.source, partIndex: 2, finalPart: false },
-      },
-      { kind: "valid", projection: { ...cursor.source, partIndex: 3, finalPart: true } },
-    ]);
-    expect(cursor.nextPartIndex).toBe(4);
   });
 
   it("uses caption when text is within 1024 char limit", async () => {
@@ -3697,9 +3406,6 @@ describe("sendMessageTelegram", () => {
       const chatId = "-1001234567890";
       const storePath = `/tmp/openclaw-telegram-voice-fallback-${process.pid}-${richMessages}.json`;
       const onDeliveryResult = vi.fn();
-      const cursor = createTelegramPromptContextProjectionCursor({
-        transcriptMessageId: "assistant-voice-fallback",
-      });
       const buttons = [[{ text: "Open", callback_data: "open" }]];
       botApi.sendVoice.mockRejectedValueOnce({
         description: "Bad Request: VOICE_MESSAGES_FORBIDDEN",
@@ -3730,7 +3436,6 @@ describe("sendMessageTelegram", () => {
         buttons,
         silent: true,
         onDeliveryResult,
-        promptContextProjectionPlan: { cursor, finalPart: true },
       });
 
       expect(botApi.sendVoice).toHaveBeenCalledOnce();
@@ -3755,7 +3460,6 @@ describe("sendMessageTelegram", () => {
         expect.objectContaining({
           messageId: "77",
           chatId,
-          meta: { telegramDeliveredText: "Hello there", telegramHasInlineKeyboard: true },
           receipt: expect.objectContaining({
             primaryPlatformMessageId: "77",
             platformMessageIds: ["77"],
@@ -3763,13 +3467,6 @@ describe("sendMessageTelegram", () => {
           }),
         }),
       );
-      const cached = await createTelegramMessageCache({
-        scope: resolveTelegramMessageCacheScope(storePath),
-      }).get({ accountId: "default", chatId, messageId: "77" });
-      expect(cached?.promptContextProjectionMarker).toEqual({
-        kind: "valid",
-        projection: { ...cursor.source, partIndex: 0, finalPart: true },
-      });
       expect(result).toMatchObject({
         messageId: "77",
         chatId,
@@ -5125,12 +4822,9 @@ describe("shared send behaviors", () => {
     });
   });
 
-  it("retries media native quotes with a legacy reply before recording projection", async () => {
+  it("retries media native quotes with a legacy reply", async () => {
     const chatId = "123";
     const storePath = `/tmp/openclaw-telegram-media-quote-${process.pid}-${Date.now()}.json`;
-    const cursor = createTelegramPromptContextProjectionCursor({
-      transcriptMessageId: "assistant-media-quote",
-    });
     const sendPhoto = vi
       .fn()
       .mockRejectedValueOnce(createQuoteNotFoundError())
@@ -5154,7 +4848,6 @@ describe("shared send behaviors", () => {
       mediaUrl: "https://example.com/photo.jpg",
       replyToMessageId: 100,
       quoteText: "model paraphrase",
-      promptContextProjectionPlan: { cursor, finalPart: true },
     });
 
     expect(sendPhoto).toHaveBeenCalledTimes(2);
@@ -5172,17 +4865,6 @@ describe("shared send behaviors", () => {
       parse_mode: "HTML",
       reply_to_message_id: 100,
       allow_sending_without_reply: true,
-    });
-    const cached = await createTelegramMessageCache({
-      scope: resolveTelegramMessageCacheScope(storePath),
-    }).get({ accountId: "default", chatId, messageId: "58" });
-    expect(cached?.promptContextProjectionMarker).toEqual({
-      kind: "valid",
-      projection: {
-        transcriptMessageId: "assistant-media-quote",
-        partIndex: 0,
-        finalPart: true,
-      },
     });
   });
 

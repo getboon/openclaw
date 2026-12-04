@@ -155,7 +155,7 @@ async function flushBufferedFinalAnswer(turn: Turn, currentPayloadVisible = fals
     return;
   }
   try {
-    const controls = resolvePayloadTelegramControls(turn, buffered);
+    const controls = resolvePayloadTelegramControls(turn, buffered.payload);
     const result = await deliverFinalAnswerText(
       turn,
       controls.payload,
@@ -313,9 +313,10 @@ export async function deliverReply(
         resolve: resolveFinalization,
         reject: rejectFinalization,
       };
-      turn.reasoningStepState.bufferFinalAnswer(
-        applyTextToPayload(effectivePayload, segment.update.text),
-      );
+      turn.reasoningStepState.bufferFinalAnswer({
+        payload: applyTextToPayload(effectivePayload, segment.update.text),
+        text: segment.update.text,
+      });
       continue;
     }
     if (segment.lane === "reasoning") {

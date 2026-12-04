@@ -165,12 +165,22 @@ type TelegramProgressCompositor = {
   pushPatchEvent: (payload: CallbackPayload<"onPatchSummary">) => Promise<boolean>;
 };
 
+export type TelegramBufferedFinalAnswer = {
+  payload: ReplyPayload;
+  text: string;
+  /** Abort-fence generation that buffered this answer; see takeBufferedFinalAnswer. */
+  bufferedGeneration?: number;
+};
+
 export type TelegramReasoningStepState = {
   noteReasoningHint: () => void;
   noteReasoningDelivered: () => void;
   shouldBufferFinalAnswer: () => boolean;
-  bufferFinalAnswer: (value: ReplyPayload) => void;
-  takeBufferedFinalAnswer: () => ReplyPayload | undefined;
+  bufferFinalAnswer: (value: TelegramBufferedFinalAnswer) => void;
+  // A newer inbound message can supersede an older dispatch while a final answer
+  // is buffered; passing the dispatch's current fence generation drops a buffered
+  // answer from a stale generation instead of delivering it into the wrong thread.
+  takeBufferedFinalAnswer: (currentGeneration?: number) => TelegramBufferedFinalAnswer | undefined;
   resetForNextStep: () => void;
 };
 

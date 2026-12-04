@@ -34,13 +34,20 @@ import { hasTelegramQuestionCallbackPrefix } from "./question-callback-data.js";
 import { getTelegramSequentialKey } from "./sequential-key.js";
 import { normalizeTelegramStateAccountId } from "./state-account-id.js";
 import { resolveTelegramIngressNonRetryableFailure } from "./telegram-ingress-non-retryable.js";
-import { resolveTelegramUpdateId, telegramQueueEventId } from "./telegram-ingress-spool.js";
+import { resolveTelegramUpdateId } from "./telegram-ingress-spool.js";
 import {
   TelegramIngressPayloadError,
   TELEGRAM_SPOOLED_UPDATE_PAYLOAD_VERSION,
   type TelegramSpooledUpdatePayload,
 } from "./telegram-ingress-spool.payload.js";
 import { createShouldSupersedeTelegramSpooledPending } from "./telegram-ingress-supersede.js";
+
+// telegram-ingress-spool.ts keeps this padding private (its own queue rows
+// never leave that module); duplicated here since this module is not yet
+// wired into the live spool and must not grow that file's public surface.
+function telegramQueueEventId(updateId: number): string {
+  return String(updateId).padStart(16, "0");
+}
 
 const TELEGRAM_SPOOLED_HANDLER_TIMEOUT_ENV = "OPENCLAW_TELEGRAM_SPOOLED_HANDLER_TIMEOUT_MS";
 const TELEGRAM_SPOOLED_DRAIN_START_LIMIT = 100;
@@ -345,17 +352,13 @@ export function createTelegramIngressMonitor(params: CreateTelegramIngressMonito
       // structural compatibility for channel lifecycles that do not need them.
       const telegramLifecycle = lifecycle as TelegramIngressDrainLifecycle;
       try {
-        const result = await runWithTelegramSpooledReplayUpdate(
-          update as object,
-          async () => {
-            await settleTelegramPollAnswerContext({
-              update: update as object,
-              accountId: params.accountId,
-            });
-            return await params.dispatch(update, telegramLifecycle);
-          },
-          telegramLifecycle,
-        );
+        const result = await runWithTelegramSpooledReplayUpdate(update as object, async () => {
+          await settleTelegramPollAnswerContext({
+            update: update as object,
+            accountId: params.accountId,
+          });
+          return await params.dispatch(update, telegramLifecycle);
+        });
         const outcome = result.value;
         if (outcome && typeof outcome === "object" && "kind" in outcome) {
           if (outcome.kind === "failed-retryable") {
@@ -370,9 +373,18 @@ export function createTelegramIngressMonitor(params: CreateTelegramIngressMonito
         // result without retaining Telegram's ingress serialization lane.
         const participant = result.deferredWork;
         if (participant) {
-          let abortedWhilePending = participant.wasOwnerAbortedWhilePending();
+          // TelegramSpooledReplayDeferredParticipant (bot-processing-outcome.ts)
+          // exposes only task/settle on the live path; the richer isSettled/
+          // wasOwnerAbortedWhilePending accessors this drain wants belong to
+          // upstream's still-unwired ingress-drain feature, so track settlement
+          // locally instead of growing that live type for a dead consumer.
+          let participantSettled = false;
+          void participant.task.then(() => {
+            participantSettled = true;
+          });
+          let abortedWhilePending = telegramLifecycle.abortSignal.aborted && !participantSettled;
           const onAbort = () => {
-            if (!participant.isSettled()) {
+            if (!participantSettled) {
               abortedWhilePending = true;
             }
           };

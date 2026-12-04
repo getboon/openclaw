@@ -114,13 +114,19 @@ const dispatchChannelInboundTurnForTest: TelegramNativeCommandDeps["dispatchChan
     };
   };
 
-vi.mock("./bot-native-commands.runtime.js", () => ({
-  finalizeInboundContext: replyPipelineMocks.finalizeInboundContext,
-  resolveChunkMode: replyPipelineMocks.resolveChunkMode,
-  ensureConfiguredBindingRouteReady: replyPipelineMocks.ensureConfiguredBindingRouteReady,
-  resolveAgentScopedOutboundMediaAccess: replyPipelineMocks.resolveAgentScopedOutboundMediaAccess,
-  resolveThreadSessionKeys: replyPipelineMocks.resolveThreadSessionKeys,
-}));
+vi.mock("./bot-native-commands.runtime.js", async () => {
+  const actual = await vi.importActual<typeof import("./bot-native-commands.runtime.js")>(
+    "./bot-native-commands.runtime.js",
+  );
+  return {
+    ...actual,
+    finalizeInboundContext: replyPipelineMocks.finalizeInboundContext,
+    resolveChunkMode: replyPipelineMocks.resolveChunkMode,
+    ensureConfiguredBindingRouteReady: replyPipelineMocks.ensureConfiguredBindingRouteReady,
+    resolveAgentScopedOutboundMediaAccess: replyPipelineMocks.resolveAgentScopedOutboundMediaAccess,
+    resolveThreadSessionKeys: replyPipelineMocks.resolveThreadSessionKeys,
+  };
+});
 vi.mock("./bot-native-commands.delivery.runtime.js", () => ({
   deliverReplies: deliveryMocks.deliverReplies,
   emitTelegramMessageSentHooks: vi.fn(),
@@ -206,8 +212,14 @@ export function createNativeCommandsHarness(params?: {
     runtime: params?.runtime ?? ({ log } as unknown as RuntimeEnv),
     accountId: "default",
     telegramCfg: params?.telegramCfg ?? ({} as TelegramAccountConfig),
+    allowFrom: params?.allowFrom ?? [],
+    groupAllowFrom: params?.groupAllowFrom ?? [],
+    replyToMode: "off",
+    textLimit: 4000,
+    useAccessGroups: params?.useAccessGroups ?? false,
     nativeEnabled: params?.nativeEnabled ?? true,
     nativeSkillsEnabled: false,
+    nativeDisabledExplicit: false,
     telegramDeps,
     resolveGroupPolicy:
       params?.resolveGroupPolicy ??
@@ -221,12 +233,7 @@ export function createNativeCommandsHarness(params?: {
       topicConfig: params?.topicConfig,
     }),
     shouldSkipUpdate: () => false,
-    opts: {
-      token: "token",
-      allowFrom: params?.allowFrom ?? [],
-      groupAllowFrom: params?.groupAllowFrom ?? [],
-      replyToMode: "off",
-    },
+    opts: { token: "token" },
   });
 
   return {
