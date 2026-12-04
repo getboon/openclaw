@@ -365,7 +365,15 @@ export async function prepareReplyRunAdmission(context: PreparedReplyRunContext)
     ? embeddedAgentRuntime.resolveEmbeddedSessionLane(sessionKey ?? sessionIdFinal)
     : undefined;
   const laneSize = sessionLaneKey ? getQueueSize(sessionLaneKey) : 0;
-  const activeRunQueueMode = effectiveResetTriggered ? "interrupt" : resolvedQueue.mode;
+  // Wait for an already-active run instead of steering or queueing a followup
+  // onto it; forces the followup path so the turn is observed, not interrupted
+  // or merged into the active run's own steer/collect handling.
+  const shouldWaitForActiveRun = opts?.activeRunPolicy === "wait";
+  const activeRunQueueMode = shouldWaitForActiveRun
+    ? "followup"
+    : effectiveResetTriggered
+      ? "interrupt"
+      : resolvedQueue.mode;
   const rawActiveSessionIdForInterrupt = resolveActiveEmbeddedSessionId();
   const activeSessionIdForInterrupt = isOwnPreDispatchOperationSession(
     rawActiveSessionIdForInterrupt,
@@ -475,10 +483,10 @@ export async function prepareReplyRunAdmission(context: PreparedReplyRunContext)
     const activeSessionId =
       embeddedActiveSessionId ?? replyOperationActiveSessionId ?? preparedSessionState.sessionId;
     if (!activeSessionId || (!embeddedAgentRuntime && !replyOperationActiveSessionId)) {
-      return { activeSessionId: undefined, isActive: false };
+      return { activeSessionId: undefined, isActive: false, isStreaming: false };
     }
     if (isOwnPreDispatchOperationSession(activeSessionId)) {
-      return { activeSessionId, isActive: false };
+      return { activeSessionId, isActive: false, isStreaming: false };
     }
     const replyOperationActive =
       replyOperationActiveSessionId != null &&
@@ -489,6 +497,9 @@ export async function prepareReplyRunAdmission(context: PreparedReplyRunContext)
         (embeddedActiveSessionId != null &&
           (embeddedAgentRuntime?.isEmbeddedAgentRunActive(embeddedActiveSessionId) ?? false)) ||
         replyOperationActive,
+      isStreaming:
+        embeddedActiveSessionId != null &&
+        (embeddedAgentRuntime?.isEmbeddedAgentRunStreaming(embeddedActiveSessionId) ?? false),
     };
   };
   if (commandTurnContinuationTargetKey && providedReplyOperation) {
@@ -520,7 +531,7 @@ export async function prepareReplyRunAdmission(context: PreparedReplyRunContext)
       providedReplyOperation.updateSessionId(sessionId);
     }
   }
-  const { activeSessionId, isActive } = resolveQueueBusyState();
+  const { activeSessionId, isActive, isStreaming } = resolveQueueBusyState();
   const activeRunInterruptTarget =
     activeRunQueueMode === "interrupt" && sessionKey
       ? replyRunRegistry.resolveCurrentInterruptTarget(sessionKey)
@@ -535,6 +546,7 @@ export async function prepareReplyRunAdmission(context: PreparedReplyRunContext)
       : "steering";
   const activeRunAcceptsCurrentThread = resolveActiveRunAcceptsCurrentThread({ isActive });
   const shouldSteer =
+    !shouldWaitForActiveRun &&
     !isRoomEvent &&
     queueAdmissionState !== "ready" &&
     activeRunAcceptsCurrentThread &&
@@ -543,6 +555,7 @@ export async function prepareReplyRunAdmission(context: PreparedReplyRunContext)
     !visibleTurnPreemptsHeartbeat &&
     resolvedQueue.mode === "steer";
   const shouldFollowup =
+    !shouldWaitForActiveRun &&
     !effectiveResetTriggered &&
     !visibleTurnPreemptsHeartbeat &&
     ((isRoomEvent && isActive) ||
@@ -648,6 +661,7 @@ export async function prepareReplyRunAdmission(context: PreparedReplyRunContext)
     shouldFollowup,
     queueAdmissionState,
     isActive,
+    isStreaming,
     authProfileId,
     authProfileIdSource,
   } as const;

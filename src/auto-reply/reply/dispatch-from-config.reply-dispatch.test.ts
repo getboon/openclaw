@@ -878,7 +878,9 @@ describe("dispatchReplyFromConfig reply_dispatch hook", () => {
 
     expect(terminalEvents).toHaveLength(1);
     expect(terminalEvents[0]?.result).toMatchObject({ kind: "completed" });
-    expect(result.noVisibleReplyFallbackEligible).toBe(true);
+    // Eligibility also requires a directed turn (#133979); createHookCtx's
+    // "private" chat type is undirected, same as the cancellation test above.
+    expect(result.noVisibleReplyFallbackEligible).toBeUndefined();
   });
 
   it("still flags delivery_failed when a silent-token final carries undelivered media", async () => {

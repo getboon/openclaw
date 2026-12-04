@@ -15,6 +15,7 @@ import {
   isReplyPayloadStatusNotice,
   type ReplyPayload,
 } from "../reply-payload.js";
+import { normalizeReplyPayload, type NormalizeReplySkipReason } from "./normalize-reply.js";
 import { prepareReplyPayloadForDispatcher } from "./reply-dispatcher.js";
 import type { ReplyDispatchKind, ReplyDispatcher } from "./reply-dispatcher.types.js";
 import { beginReplyOperationFinalizationWork } from "./reply-run-finalization-lease.js";
@@ -66,6 +67,24 @@ export function requiresDurableToolResultDelivery(payload: ReplyPayload): boolea
     hasExecApprovalUnavailablePayload(payload) ||
     hasAskUserPayload(payload)
   );
+}
+
+/**
+ * A final whose only content is the silent token closes the turn by design:
+ * system-prompt.ts instructs the model to answer with ONLY NO_REPLY after
+ * delivering visible output through the `message` tool. The dispatcher refuses
+ * such a payload by contract, so it is not a failed delivery. Reuses the
+ * dispatcher's own `normalizeReplyPayload` silent-skip detection
+ * (mixed-content/leading/trailing token forms included) rather than a
+ * narrower re-check, so this can't drift from what the dispatcher actually
+ * refuses. Media alongside the token still ships (normalize-reply.ts), so it
+ * must not be treated as silent — only the "silent" skip reason counts, not
+ * "empty" (nothing to say at all) or "heartbeat".
+ */
+export function isIntentionallySilentFinalReply(payload: ReplyPayload): boolean {
+  let skipReason: NormalizeReplySkipReason | undefined;
+  normalizeReplyPayload(payload, { onSkip: (reason) => (skipReason = reason) });
+  return skipReason === "silent";
 }
 
 export function createFinalDispatchPayloadDedupeKey(payload: ReplyPayload): string {

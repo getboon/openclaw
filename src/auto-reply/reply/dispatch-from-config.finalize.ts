@@ -16,6 +16,7 @@ import type { executeDispatch } from "./dispatch-from-config.execute.js";
 import {
   createFinalDispatchPayloadDedupeKey,
   formatSuppressedReplyPayloadForLog,
+  isIntentionallySilentFinalReply,
   NO_VISIBLE_REPLY_FALLBACK_TEXT,
   QUEUE_CAP_REJECTION_TEXT,
   shouldDeliverDespiteSourceReplySuppression,
@@ -150,7 +151,8 @@ export async function finalizeDispatchAndAudit(state: ExecuteDispatchReadyState)
       await suppressPendingFinalDelivery(reply);
       continue;
     }
-    attemptedFinalDelivery = true;
+    const intentionallySilent = isIntentionallySilentFinalReply(reply);
+    attemptedFinalDelivery = attemptedFinalDelivery || !intentionallySilent;
     queuedFinal = finalReply.queuedFinal || queuedFinal;
     routedFinalCount += finalReply.routedFinalCount;
     if (finalReply.queuedFinal) {
@@ -160,7 +162,7 @@ export async function finalizeDispatchAndAudit(state: ExecuteDispatchReadyState)
         allQueuedFinalsObserved = false;
       }
     }
-    if (!finalReply.queuedFinal && finalReply.routedFinalCount === 0) {
+    if (!intentionallySilent && !finalReply.queuedFinal && finalReply.routedFinalCount === 0) {
       finalDeliveryFailed = true;
     }
   }
@@ -369,6 +371,19 @@ export async function finalizeDispatchAndAudit(state: ExecuteDispatchReadyState)
   counts.final += routedFinalCount;
   const agentRunTerminalOutcome = state.getAgentRunTerminalOutcome();
   state.commitInboundDedupeIfClaimed();
+  // A final payload that was neither queued for later delivery nor routed to
+  // any recipient never reached the user, even though the turn itself
+  // produced an answer — record the reply-operation outcome as failed so
+  // terminal-event listeners (e.g. the progress-nudge failure notice) don't
+  // treat this as a silent success (ENG-17107).
+  if (attemptedFinalDelivery && finalDeliveryFailed) {
+    state
+      .getDispatchReplyOperation()
+      ?.fail(
+        "delivery_failed",
+        new Error("final reply delivery failed: not queued, nothing routed"),
+      );
+  }
   const messageInjectionAborted = state.replyOperationRunState.messageInjectionAborted === true;
   const dispatchOutcome =
     agentRunTerminalOutcome === "failed"

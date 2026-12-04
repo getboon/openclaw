@@ -437,6 +437,7 @@ export type RunReplyAgentParams = {
   shouldFollowup: boolean;
   queueAdmissionState?: "empty" | "steering" | "ready";
   isActive: boolean;
+  isStreaming: boolean;
   isRunActive?: () => boolean;
   opts?: InternalGetReplyOptions;
   typing: TypingController;

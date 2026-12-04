@@ -17,6 +17,7 @@ import {
   attachToolAllowlistIntersection,
   readToolAllowlistIntersection,
 } from "../../agents/tool-policy.js";
+import { normalizeUsageAttribution } from "../../agents/usage-attribution.js";
 import { readChannelContextAdmissionEvidence } from "../../channels/message-access/admission-evidence.js";
 import { conversationIdentityFromMsgContext } from "../../config/sessions/conversation-identity.js";
 import { resolveGroupSessionKey } from "../../config/sessions/group.js";
@@ -80,6 +81,7 @@ export async function executePreparedReplyRun(state: PreparedReplyRunAdmission) 
     shouldFollowup,
     queueAdmissionState,
     isActive,
+    isStreaming,
     authProfileId,
     authProfileIdSource,
   } = state;
@@ -492,6 +494,9 @@ export async function executePreparedReplyRun(state: PreparedReplyRunAdmission) 
           ? { fullAccessBlockedReason: fullAccessState.blockedReason }
           : {}),
       },
+      usageAttribution:
+        normalizeUsageAttribution(ctx.UsageAttribution ?? sessionCtx.UsageAttribution) ??
+        preparedSessionState.sessionEntry?.usageAttribution,
       timeoutMs,
       runTimeoutOverrideMs: opts?.timeoutOverrideSeconds !== undefined ? timeoutMs : undefined,
       blockReplyBreak: resolvedBlockStreamingBreak,
@@ -576,6 +581,7 @@ export async function executePreparedReplyRun(state: PreparedReplyRunAdmission) 
       shouldFollowup,
       queueAdmissionState,
       isActive,
+      isStreaming,
       isRunActive: () => {
         const latestSessionState = resolvePreparedSessionState();
         const latestActiveSessionId =

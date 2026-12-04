@@ -3496,7 +3496,7 @@ describe("runPreparedReply media-only handling", () => {
 
   it("inherits the abort signal for queued user requests with a Gateway-owned lifecycle", async () => {
     // Unlike the plain case above, a chat.send call that's still queued keeps
-    // a Gateway-owned queuedFollowupLifecycle (registered in chat-queued-turns.ts)
+    // a Gateway-owned turnAdoptionLifecycle (registered in chat-queued-turns.ts)
     // so an explicit Esc/chat.abort can cancel it before it ever reaches the
     // model. Detaching this signal would let that queued request through.
     const queueSettings = await import("./queue/settings-runtime.js");
@@ -3519,7 +3519,7 @@ describe("runPreparedReply media-only handling", () => {
       baseParams({
         opts: {
           abortSignal: abortController.signal,
-          queuedFollowupLifecycle: { onComplete: vi.fn(), onEnqueued: vi.fn() },
+          turnAdoptionLifecycle: { onAdopted: vi.fn() },
         },
         ctx: {
           Body: "@bot keep this",
