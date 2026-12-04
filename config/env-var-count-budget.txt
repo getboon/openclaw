@@ -4,6 +4,7 @@
 # The internal Node-version check no longer contributes a false OPENCLAW_* name.
 # The next-turn runtime-context preface constant no longer exists as an OPENCLAW_* name.
 # v2026.8.35 upstream sync added session write-lock/TTL, QA-matrix timeout, ClawHub
-# config/token, plugin-registry migration, telemetry-endpoint, MCP session-key, and
-# doctor cross-state-dir-imports names (owner-approved raise, net +23 after 2 removed).
-524
+# config/token, plugin-registry migration, telemetry-endpoint, and MCP session-key
+# names (owner-approved raise). Dropping the orphaned doctor cross-state-dir-imports
+# option removed its OPENCLAW_DOCTOR_DISABLE_CROSS_STATE_DIR_IMPORTS name again.
+523
