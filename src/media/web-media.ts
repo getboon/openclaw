@@ -194,6 +194,8 @@ const HOST_READ_ALLOWED_DOCUMENT_MIMES = new Set([
   "application/x-7z-compressed",
   "application/x-tar",
   "application/zip",
+  // Sniffed only from an `<?xml` declaration, so the bytes are verified like other documents.
+  "application/xml",
   "text/csv",
   "text/markdown",
   "text/plain",

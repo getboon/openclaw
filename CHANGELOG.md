@@ -6,6 +6,16 @@ Docs: https://docs.openclaw.ai
 2026.8.33 release notes: https://docs.openclaw.ai/releases/2026.8.33
 2026.8.2 release notes: https://docs.openclaw.ai/releases/2026.8.2
 
+## 2026.7.35-boon.6
+
+Ships the prompt-cache fix after long tool loops, plugin API floor enforcement for fork corrections, Discord slash-command reply media, and XML document attachments such as Microsoft Project XML.
+
+- **#346 (ENG-22649):** a new user message after a reply that used more than about 10 tools wrote the whole conversation into the prompt cache again. Anthropic caching looks back at most 20 content blocks from a breakpoint. On the first model call of a new user turn, openclaw now also marks the last stable block of the previous user message, so the read reaches the previous turn's cache entry. The marker is only added when one of the 4 breakpoints is free. Runtime-context carrier blocks never get one, and no message text changes. Calls inside a tool loop keep their markers. In a local Boon Web run, the next message's first call after a 27-block tool loop wrote about 1.6k tokens instead of 6.3k.
+- **#347 (ENG-23072):** a host older than a plugin's `compat.pluginApi` floor that names a `-boon.N` correction now fails that floor: plugin install refuses the plugin, and plugin discovery and load skip it. The host's suffix used to be stripped before the comparison, so `2026.7.35-boon.2` passed `>=2026.7.35-boon.3`. Correction-pinned floors now use the fork release ordering. Other floors and the caret upper bound are unchanged. Bundled plugins are not checked against the floor. Practical effect: separately installed plugin packages bumped to `2026.7.35-boon.6` in lockstep need a `2026.7.35-boon.6` host or newer. This includes the `@openclaw/msteams`, `@openclaw/slack` and `@openclaw/diagnostics-prometheus` npm packages.
+- **#348 (ENG-21758):** a Discord slash-command reply with a relative local attachment path failed with "Local media path is not under an allowed directory". It affected `/status` direct replies, direct plugin-command replies and agent-reply dispatch. These replies now pass the agent workspace to the media loader.
+- **#353 (ENG-23330):** host-local media sends now accept XML documents (`application/xml`), such as Microsoft Project XML, so the agent can attach a schedule it edited or built. The type matches only when the file bytes start with an `<?xml` declaration. A file with only an `.xml` name is still refused.
+- Base unchanged at `2026.7.35`. Fork gateway and every bundled plugin bumped to `2026.7.35-boon.6` in lockstep. Plugin changes beyond the version: `discord` carries the #348 fix; the #346, #347 and #353 fixes live in core (`src/agents/anthropic-payload-policy.ts`, `src/infra/clawhub.ts`, `src/media/web-media.ts`).
+
 ## 2026.7.35-boon.5
 
 Fixes background command results that the agent sent with the `message` tool never showing in Boon Web chats.
