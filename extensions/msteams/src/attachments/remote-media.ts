@@ -2,7 +2,7 @@
 import { saveResponseMedia, type SavedRemoteMedia } from "openclaw/plugin-sdk/media-runtime";
 import type { SsrFPolicy } from "../../runtime-api.js";
 import { getMSTeamsRuntime } from "../runtime.js";
-import { resolveMSTeamsMediaKind } from "./shared.js";
+import { inferPlaceholder, resolveMSTeamsMediaKind } from "./shared.js";
 import type { MSTeamsInboundMedia } from "./types.js";
 
 type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -44,6 +44,8 @@ export async function downloadAndStoreMSTeamsRemoteMedia(params: {
   ssrfPolicy?: SsrFPolicy;
   contentTypeHint?: string;
   kind?: MSTeamsInboundMedia["kind"];
+  /** Precomputed placeholder; inferred from the saved content type/filename if omitted. */
+  placeholder?: string;
   preserveFilenames?: boolean;
   /**
    * Opt into the Teams-specific guarded fetch path. Only safe when the
@@ -82,5 +84,8 @@ export async function downloadAndStoreMSTeamsRemoteMedia(params: {
         contentType: saved.contentType,
         fileName: params.filePathHint,
       }),
+    placeholder:
+      params.placeholder ??
+      inferPlaceholder({ contentType: saved.contentType, fileName: params.filePathHint }),
   };
 }

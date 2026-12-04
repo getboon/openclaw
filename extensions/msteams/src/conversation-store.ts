@@ -49,6 +49,11 @@ export type StoredConversationReference = {
   locale?: string;
   /** IANA timezone from Teams clientInfo entity (e.g. "America/New_York") */
   timezone?: string;
+  /**
+   * Graph API chat ID, resolved opportunistically for DM media downloads
+   * (Graph needs the chat ID, not the Bot Framework conversation ID).
+   */
+  graphChatId?: string | null;
 };
 
 export type MSTeamsConversationStoreEntry = {

@@ -14,12 +14,19 @@ export type MSTeamsAccessTokenProvider = {
   getAccessToken: (scope: string) => Promise<string>;
 };
 
+/** Back-compat diagnostic logger shape used by older Graph-media tests/callers. */
+export type MSTeamsGraphMediaLogger = {
+  debug?: (message: string, meta?: Record<string, unknown>) => void;
+};
+
 export type MSTeamsInboundMedia = {
   path?: string;
   contentType?: string;
   kind: Extract<import("openclaw/plugin-sdk/media-runtime").MediaKind, "image" | "document">;
   /** Transport resource identity used only to align fallback downloads. */
   sourceId?: string;
+  /** Inline text shown in place of the media while the agent processes it. */
+  placeholder?: string;
 };
 
 /**
