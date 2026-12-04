@@ -103,20 +103,6 @@ function hasBundledChannelLegacyStateMigrationInputs(stateDir: string, oauthDir:
   return dirHasFile(oauthDir, isLegacyWhatsAppAuthFile);
 }
 
-function hasLegacyExecApprovalsMigrationInput(stateDir: string): boolean {
-  if (!process.env.OPENCLAW_STATE_DIR?.trim()) {
-    return false;
-  }
-  const homeDir = resolveRequiredHomeDir(process.env, os.homedir);
-  const sourcePath = path.join(homeDir, ".openclaw", "exec-approvals.json");
-  const targetPath = path.join(stateDir, "exec-approvals.json");
-  return (
-    path.resolve(sourcePath) !== path.resolve(targetPath) &&
-    fileOrDirExists(sourcePath) &&
-    !fileOrDirExists(targetPath)
-  );
-}
-
 function hasPendingSqliteSidecarArchive(sourcePath: string): boolean {
   return (
     fileOrDirExists(`${sourcePath}.migrated`) &&
@@ -124,7 +110,7 @@ function hasPendingSqliteSidecarArchive(sourcePath: string): boolean {
   );
 }
 
-function hasLegacyStateMigrationInputs(commandName: string | undefined): boolean {
+function hasLegacyStateMigrationInputs(): boolean {
   // Only run migration prompts when old state actually exists in known legacy locations.
   const stateDir = resolveStateDir(process.env, os.homedir);
   const oauthDir = resolveOAuthDir(process.env, stateDir);
@@ -157,11 +143,11 @@ function hasLegacyStateMigrationInputs(commandName: string | undefined): boolean
     sqliteSidecarPaths.some(
       (sourcePath) => fileOrDirExists(sourcePath) || hasPendingSqliteSidecarArchive(sourcePath),
     ) ||
-    hasBundledChannelLegacyStateMigrationInputs(stateDir, oauthDir) ||
-    // Cross-state-dir exec-approvals imports are doctor-owned; a lightweight
-    // status check must not trigger (or silently archive) default-dir files
-    // that belong to doctor's explicit migration flow.
-    (commandName !== "status" && hasLegacyExecApprovalsMigrationInput(stateDir))
+    hasBundledChannelLegacyStateMigrationInputs(stateDir, oauthDir)
+    // Cross-state-dir exec-approvals imports are doctor-owned; this function only
+    // runs for the lightweight commands in shouldRunStateMigrationOnlyWithLegacyInputs
+    // (status, agent, plugins list, tasks list), none of which may trigger (or
+    // silently archive) default-dir files that belong to doctor's explicit migration flow.
   );
 }
 
@@ -303,7 +289,7 @@ export async function ensureConfigReady(
   if (
     !didRunDoctorConfigFlow &&
     shouldConsiderStateMigration &&
-    (!requiresLegacyStateInput || hasLegacyStateMigrationInputs(commandPath[0]))
+    (!requiresLegacyStateInput || hasLegacyStateMigrationInputs())
   ) {
     preflightSnapshot = await runStateMigrationPreflight();
   }
