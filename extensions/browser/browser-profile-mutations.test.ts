@@ -3,10 +3,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const createBrowserProfileConfigMock = vi.hoisted(() => vi.fn());
 const deleteBrowserProfileConfigMock = vi.hoisted(() => vi.fn());
+const getRuntimeConfigMock = vi.hoisted(() => vi.fn(() => ({})));
+const getRuntimeConfigSourceSnapshotMock = vi.hoisted(() => vi.fn(() => undefined));
 
 vi.mock("./src/browser/config-mutations.js", () => ({
   createBrowserProfileConfig: createBrowserProfileConfigMock,
   deleteBrowserProfileConfig: deleteBrowserProfileConfigMock,
+}));
+
+vi.mock("./src/config/config.js", () => ({
+  getRuntimeConfig: getRuntimeConfigMock,
+  getRuntimeConfigSourceSnapshot: getRuntimeConfigSourceSnapshotMock,
 }));
 
 import {
@@ -60,9 +67,29 @@ describe("registerRemoteCdpBrowserProfile", () => {
 });
 
 describe("unregisterRemoteCdpBrowserProfile", () => {
-  it("delegates to deleteBrowserProfileConfig", async () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getRuntimeConfigMock.mockReturnValue({});
+    getRuntimeConfigSourceSnapshotMock.mockReturnValue(undefined);
+  });
+
+  it("delegates to deleteBrowserProfileConfig with the persisted profile as expected", async () => {
+    const persisted = { cdpUrl: "wss://proxy.example/cdp" };
+    getRuntimeConfigSourceSnapshotMock.mockReturnValue({
+      browser: { profiles: { "handoff-example.com": persisted } },
+    });
+
     await unregisterRemoteCdpBrowserProfile("handoff-example.com");
-    expect(deleteBrowserProfileConfigMock).toHaveBeenCalledWith("handoff-example.com");
+
+    expect(deleteBrowserProfileConfigMock).toHaveBeenCalledWith({
+      name: "handoff-example.com",
+      expected: persisted,
+    });
+  });
+
+  it("is a no-op when no persisted profile exists under that name", async () => {
+    await unregisterRemoteCdpBrowserProfile("handoff-example.com");
+    expect(deleteBrowserProfileConfigMock).not.toHaveBeenCalled();
   });
 
   it("drives the remote browser with Playwright over CDP, attach-only, not through the Chrome MCP existing-session bridge", async () => {

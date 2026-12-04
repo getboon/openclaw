@@ -674,7 +674,7 @@ export function createCodexDynamicToolBridge(params: {
         didStartExecution ||= didDispatchExecution;
         executionPrevented =
           executionPrevented ||
-          consumePreExecutionBlockedToolCall(call.callId, toolResultHookContext.runId);
+          consumePreExecutionBlockedToolCall(call.callId, toolResultHookContext.runId).blocked;
         const adjustedExecutedArgs = consumeAdjustedParamsForToolCall(
           call.callId,
           toolResultHookContext.runId,

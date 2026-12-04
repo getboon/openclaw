@@ -28,6 +28,24 @@ export type EmbeddedAgentExecutionContract = "default" | "strict-agentic";
 export type SubagentDelegationMode = "suggest" | "prefer";
 /** Image compression/detail preference used before sending image inputs to models. */
 export type AgentImageQualityPreference = "auto" | "efficient" | "balanced" | "high";
+
+export type Gpt5PromptOverlayConfig = {
+  /** Friendly interaction-style layer for GPT-5-family models (default: friendly). */
+  personality?: "friendly" | "on" | "off";
+};
+
+export type ClaudePromptOverlayConfig = {
+  /** Concise, guided-choice interaction-style layer for Claude-family models (default: concise). */
+  personality?: "concise" | "on" | "off";
+};
+
+export type PromptOverlaysConfig = {
+  /** Shared GPT-5-family prompt overlay used across providers. */
+  gpt5?: Gpt5PromptOverlayConfig;
+  /** Concise chat overlay used by Claude-family providers. */
+  claude?: ClaudePromptOverlayConfig;
+};
+
 /** Audience that user-facing operational/error copy is written for. */
 export type MessageAudience = "operator" | "consumer";
 
@@ -137,7 +155,7 @@ export type AgentDefaultsConfig = {
   /** @deprecated Doctor-only legacy input. */
   timeFormat?: "auto" | "12" | "24";
   /** @deprecated Doctor-only legacy input. */
-  promptOverlays?: { gpt5?: { personality?: "friendly" | "on" | "off" } };
+  promptOverlays?: PromptOverlaysConfig;
   /** Global default provider params applied to all models before per-model and per-agent overrides. */
   params?: Record<string, unknown>;
   /** Primary model and fallbacks (provider/model). Accepts string or {primary,fallbacks}. */

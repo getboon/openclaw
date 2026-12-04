@@ -186,7 +186,7 @@ export const matrixMessageActions: ChannelMessageActionAdapter = {
   },
   handleAction: async (ctx: ChannelMessageActionContext) => {
     const { handleMatrixAction } = await import("./tool-actions.runtime.js");
-    const { action, params, cfg, accountId, mediaAccess, mediaLocalRoots } = ctx;
+    const { action, params, cfg, accountId, mediaLocalRoots } = ctx;
     const dispatch = async (actionParams: Record<string, unknown>) =>
       await handleMatrixAction(
         {

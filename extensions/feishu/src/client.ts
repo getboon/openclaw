@@ -312,19 +312,21 @@ function createFeishuHttpInstance(
   type WrapperResponse = Promise<any>;
 
   return {
-    request: async (opts) =>
+    request: async (opts): WrapperResponse =>
       base.request(await injectRequestOptions(normalizeMultipartUploadData(opts))),
-    get: async (url, opts) => base.get(resolveRequestUrl(url), await injectRequestOptions(opts)),
-    post: async (url, data, opts) =>
+    get: async (url, opts): WrapperResponse =>
+      base.get(resolveRequestUrl(url), await injectRequestOptions(opts)),
+    post: async (url, data, opts): WrapperResponse =>
       base.post(resolveRequestUrl(url), data, await injectRequestOptions(opts)),
-    put: async (url, data, opts) =>
+    put: async (url, data, opts): WrapperResponse =>
       base.put(resolveRequestUrl(url), data, await injectRequestOptions(opts)),
-    patch: async (url, data, opts) =>
+    patch: async (url, data, opts): WrapperResponse =>
       base.patch(resolveRequestUrl(url), data, await injectRequestOptions(opts)),
-    delete: async (url, opts) =>
+    delete: async (url, opts): WrapperResponse =>
       base.delete(resolveRequestUrl(url), await injectRequestOptions(opts)),
-    head: async (url, opts) => base.head(resolveRequestUrl(url), await injectRequestOptions(opts)),
-    options: async (url, opts) =>
+    head: async (url, opts): WrapperResponse =>
+      base.head(resolveRequestUrl(url), await injectRequestOptions(opts)),
+    options: async (url, opts): WrapperResponse =>
       base.options(resolveRequestUrl(url), await injectRequestOptions(opts)),
   };
 }
