@@ -2,9 +2,18 @@
  * Public SDK type barrel for plugin hook contracts.
  */
 export type {
+  PluginHookAfterToolCallEvent,
+  PluginHookAgentContext,
+  PluginHookAgentEndEvent,
   PluginHookAgentTrigger,
   PluginHookBeforeToolCallEvent,
+  PluginHookBeforeToolCallFailedEvent,
   PluginHookBeforeToolCallResult,
+  PluginHookCronChangedEvent,
+  PluginHookDeliveryRecoveryExhaustedEvent,
+  PluginHookMessageSentEvent,
+  PluginHookModelCallEndedEvent,
+  PluginHookSessionEndEvent,
   PluginHookSkillArtifact,
   PluginHookSkillBundleFile,
   PluginHookSkillBundleSnapshot,
@@ -16,6 +25,7 @@ export type {
   PluginHookSkillProposalEvaluateResult,
   PluginHookSkillProposalEvaluationOutcome,
   PluginHookSkillProposalKind,
+  PluginHookSubagentEndedEvent,
   PluginHookToolContext,
   PluginHookToolResultPersistEvent,
   PluginHookToolResultPersistResult,

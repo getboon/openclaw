@@ -80,6 +80,7 @@ export type {
   PluginHookMessageReceivedEvent,
   PluginHookMessageSendingEvent,
   PluginHookMessageSendingResult,
+  PluginHookMessageSentEvent,
   PluginHookProviderUpdate,
 } from "./hook-message.types.js";
 export {
@@ -976,7 +977,7 @@ type PluginHookSubagentProgressEvent =
       requester?: PluginHookSubagentRequester;
     };
 
-type PluginHookSubagentEndedEvent = {
+export type PluginHookSubagentEndedEvent = {
   targetSessionKey: string;
   targetKind: PluginHookSubagentTargetKind;
   reason: string;
