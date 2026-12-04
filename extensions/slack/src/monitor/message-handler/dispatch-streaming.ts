@@ -7,6 +7,7 @@ import { emitSlackMessageSentHooks } from "../../message-sent-hook.js";
 import { resolveSlackReplyRenderPlan } from "../../reply-blocks.js";
 import {
   appendSlackStream,
+  isInvalidThreadSlackError,
   markSlackStreamFallbackDelivered,
   SlackStreamNotDeliveredError,
   startSlackStream,
@@ -19,6 +20,7 @@ import {
   readSlackReplyBlocks,
   resolveDeliveredSlackReplyThreadTs,
 } from "../replies.js";
+import { resolveThreadTsFromHistory } from "../thread-resolution.js";
 import {
   createSlackEventDeliveryTracker,
   resolveSlackStreamRecipientTeamId,
@@ -45,11 +47,22 @@ export function createSlackStreamingDeliveryRuntime(setup: SlackDispatchSetup) {
     slackMessageMetadata,
     slackStreamFallbackTeamId,
   } = setup;
+  // Turn-level thread-anchor recovery state. Once Slack rejects the reply's
+  // thread_ts as invalid, resolveDeliveryThreadTs must NOT recompute the
+  // rejected anchor for later payloads in the same turn (replyPlan derives its
+  // anchor from the inbound message, independent of the stream session — so
+  // clearing session.threadTs alone doesn't stop a subsequent deliverNormally
+  // from reintroducing it). threadAnchorDegraded forces channel delivery for
+  // the rest of the turn; recoveredThreadAnchor, when set, is the real thread
+  // root to use instead. Both are sticky across payloads.
+  const incomingThreadTs = message.thread_ts;
   const state = {
     streamSession: null as SlackStreamSession | null,
     nativeProgressStreamStartPromise: null as Promise<SlackStreamSession | null> | null,
     nativeProgressStreamThreadTs: undefined as string | undefined,
     streamFailed: false,
+    threadAnchorDegraded: false,
+    recoveredThreadAnchor: undefined as string | undefined,
     usedReplyThreadTs: undefined as string | undefined,
     usedBlockReplyThreadTs: undefined as string | undefined,
     observedReplyDelivery: false,
@@ -164,6 +177,9 @@ export function createSlackStreamingDeliveryRuntime(setup: SlackDispatchSetup) {
     kind: ReplyDispatchKind;
     forcedThreadTs?: string;
   }): string | undefined => {
+    if (state.threadAnchorDegraded) {
+      return state.recoveredThreadAnchor;
+    }
     const plannedThreadTs = params.forcedThreadTs ? undefined : replyPlan.nextThreadTs();
     return (
       params.forcedThreadTs ??
@@ -183,6 +199,60 @@ export function createSlackStreamingDeliveryRuntime(setup: SlackDispatchSetup) {
       state.usedBlockReplyThreadTs = deliveredThreadTs;
     }
   };
+  // When Slack rejects a reply's thread_ts as invalid_thread_ts/thread_not_found
+  // (the anchoring message was deleted/edited mid-turn, or the anchor was a
+  // non-root reply ts), re-resolve the real thread root before the fallback
+  // re-posts, so it threads correctly instead of silently orphaning the reply to
+  // the channel top level. Recovery order:
+  //   1. `incomingThreadTs` (message.thread_ts) — for a reply-in-thread, Slack
+  //      already gave us the durable ROOT on the inbound event. This is the only
+  //      source that recovers a *reply* anchor: conversations.history does NOT
+  //      return thread replies, so a lookup by the rejected reply ts finds
+  //      nothing. Prefer the captured root; only fall to history when there's no
+  //      inbound root (e.g. a top-level anchor whose message was deleted).
+  //   2. conversations.history(rejected ts) — maps a rejected ROOT ts to itself
+  //      when the message still exists; returns undefined when truly gone.
+  // Then set sticky turn-level state so EVERY subsequent payload delivers into
+  // the recovered root (or the channel), never recomputing the rejected anchor
+  // via replyPlan. Works with or without a stream session (the start-time
+  // startSlackStream-throws path has no session yet).
+  const recoverThreadTsIfInvalid = async (
+    rejectedThreadTs: string | undefined,
+    err: unknown,
+    session?: SlackStreamSession | null,
+  ): Promise<void> => {
+    if (!rejectedThreadTs || !isInvalidThreadSlackError(err)) {
+      return;
+    }
+    let recovered: string | undefined;
+    if (incomingThreadTs && incomingThreadTs !== rejectedThreadTs) {
+      recovered = incomingThreadTs;
+    } else {
+      recovered = await resolveThreadTsFromHistory({
+        client: slackClient,
+        channelId: message.channel,
+        messageTs: rejectedThreadTs,
+      });
+    }
+    state.threadAnchorDegraded = true;
+    if (recovered && recovered !== rejectedThreadTs) {
+      logVerbose(
+        `slack-stream: recovered thread anchor after invalid_thread_ts ${rejectedThreadTs} -> ${recovered}`,
+      );
+      state.recoveredThreadAnchor = recovered;
+    } else {
+      logVerbose(
+        `slack-stream: could not recover thread anchor after invalid_thread_ts ${rejectedThreadTs}; delivering to channel`,
+      );
+      state.recoveredThreadAnchor = undefined;
+    }
+    // Keep the session anchor consistent for the fallback helpers that read it
+    // directly (deliverPendingStreamFallback uses session.threadTs).
+    if (session) {
+      session.threadTs = state.recoveredThreadAnchor;
+    }
+  };
+
   const deliverPendingStreamFallback = async (
     session: SlackStreamSession,
     err: SlackStreamNotDeliveredError,
@@ -534,6 +604,17 @@ export function createSlackStreamingDeliveryRuntime(setup: SlackDispatchSetup) {
         danger(`slack-stream: streaming API call failed: ${formatSlackError(err)}, falling back`),
       );
       state.streamFailed = true;
+      // Recover the anchor whether or not a session was established: an append
+      // failure carries the session anchor, but an initial startSlackStream
+      // rejection throws BEFORE `streamSession` is assigned — its anchor is
+      // `plannedThreadTs`. Without covering the latter, a start-time
+      // invalid_thread_ts would fall straight to deliverNormally with the
+      // rejected anchor and produce the orphaned top-level reply.
+      await recoverThreadTsIfInvalid(
+        state.streamSession?.threadTs ?? plannedThreadTs,
+        err,
+        state.streamSession,
+      );
       // Non-benign streaming errors leave `pendingText` populated with every
       // buffered chunk since the last flush (appendSlackStream accumulates
       // into pendingText BEFORE the SDK call, so the failing chunk is
@@ -576,6 +657,7 @@ export function createSlackStreamingDeliveryRuntime(setup: SlackDispatchSetup) {
     hasDelivered: (params: SlackEventDeliveryAttempt) => deliveryTracker.hasDelivered(params),
     isStreamingEligible,
     markPreviewPayloadDelivered,
+    recoverThreadTsIfInvalid,
     rememberDeliveredThreadTs,
     resetDeliveryTracker: () => {
       deliveryTracker = createSlackEventDeliveryTracker();

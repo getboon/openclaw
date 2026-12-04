@@ -34,16 +34,12 @@ import {
   recordSlackThreadParticipation,
 } from "../../sent-thread-cache.js";
 import {
-  appendSlackStream,
   isInvalidThreadSlackError,
-  markSlackStreamFallbackDelivered,
   SlackStreamNotDeliveredError,
   stopSlackStream,
   type SlackStreamSession,
 } from "../../streaming.js";
 import { countSlackTextUtf8Bytes } from "../../truncate.js";
-import { deliverReplies } from "../replies.js";
-import { resolveThreadTsFromHistory } from "../thread-resolution.js";
 import { resolveSlackBotLoopProtection } from "./dispatch-helpers.js";
 import { createSlackProgressRuntime } from "./dispatch-progress.js";
 import { createSlackDispatchSetup } from "./dispatch-setup.js";
@@ -584,6 +580,20 @@ export async function dispatchPreparedSlackMessage(prepared: PreparedSlackMessag
     } catch (err) {
       if (err instanceof SlackStreamNotDeliveredError) {
         streamFallbackDelivered = await delivery.deliverPendingStreamFallback(finalStream, err);
+        if (!streamFallbackDelivered) {
+          dispatchError ??= err;
+        }
+      } else if (isInvalidThreadSlackError(err) && finalStream.pendingText) {
+        // The finalize was rejected because the thread anchor is invalid
+        // (message deleted/edited mid-turn). Recover the real thread root, then
+        // route the SDK-buffered text through the fallback so it still lands —
+        // threaded if we recovered a root, else in the channel — instead of
+        // being lost with the rejected stream.
+        await delivery.recoverThreadTsIfInvalid(finalStream.threadTs, err, finalStream);
+        streamFallbackDelivered = await delivery.deliverPendingStreamFallback(
+          finalStream,
+          new SlackStreamNotDeliveredError(finalStream.pendingText, "unknown"),
+        );
         if (!streamFallbackDelivered) {
           dispatchError ??= err;
         }

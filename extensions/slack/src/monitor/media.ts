@@ -453,20 +453,6 @@ function resolveForwardedAttachmentImageUrl(
 }
 
 /**
- * Best-effort display name for a forwarded image that failed before a local
- * filename was ever known (saveSlackMedia threw) — falls back to the URL's
- * basename so the failure names something more specific than "file 1".
- */
-function resolveForwardedImageUrlBasename(imageUrl: string): string {
-  try {
-    const basename = new URL(imageUrl).pathname.split("/").at(-1);
-    return basename ? decodeURIComponent(basename) : "forwarded image";
-  } catch {
-    return "forwarded image";
-  }
-}
-
-/**
  * Downloads all files attached to a Slack message. Never silently drops a
  * failed file — every attachment that didn't download successfully is
  * recorded into the caller-supplied `unavailableFiles` map instead of
