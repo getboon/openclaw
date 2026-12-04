@@ -59,6 +59,7 @@ import { escapeSlackMrkdwn } from "../mrkdwn.js";
 type InteractionMessageBlock = {
   type?: string;
   block_id?: string;
+  elements?: Array<{ action_id?: string }>;
 };
 
 type SelectOption = {

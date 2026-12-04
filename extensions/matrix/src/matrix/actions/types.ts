@@ -33,7 +33,6 @@ export type MatrixActionClientOpts = {
   cfg?: CoreConfig;
   mediaAccess?: OutboundMediaAccess;
   mediaLocalRoots?: readonly string[];
-  mediaAccess?: OutboundMediaAccess;
   timeoutMs?: number;
   accountId?: string | null;
   readiness?: "none" | "prepared" | "started";
