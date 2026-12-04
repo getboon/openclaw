@@ -2,7 +2,7 @@ import os
 import re
 import subprocess
 
-from ci_git_owner import FetchTimeout, GitFailure, run_git
+from ci_git_owner import FetchTimeout, GitFailure, git_auth_environment, run_git
 
 
 def quiet_git(*arguments):
@@ -11,6 +11,19 @@ def quiet_git(*arguments):
         return True
     except GitFailure:
         return False
+
+
+def fetch_auth_environment():
+    # --policy dispatch runs inside owner.py's main() --policy branch, which
+    # returns before the --git/--checkout-git branch's auth setup
+    # (checkout_environment.update(git_auth_environment(...))) ever runs, so
+    # origin fetches below are unauthenticated unless this policy builds its
+    # own header from the action's own CHECKOUT_REPO/CHECKOUT_TOKEN inputs.
+    repo = os.environ.get("CHECKOUT_REPO", "")
+    token = os.environ.get("CHECKOUT_TOKEN", "")
+    if not repo or not token:
+        return None
+    return git_auth_environment(f"https://github.com/{repo}.git", token)
 
 
 def ensure_base():
@@ -49,11 +62,12 @@ def ensure_base():
             "full ref fetch",
         ),
     ]
+    fetch_env = fetch_auth_environment()
     for arguments, message, warning, resolution in attempts:
         print(message, flush=True)
         try:
             run_git(os.getcwd(), "-c", "protocol.version=2", "fetch", *arguments,
-                    timeout=30, reclaim_locks=True)
+                    timeout=30, reclaim_locks=True, env=fetch_env)
         except (GitFailure, FetchTimeout):
             # A failed fetch can still supply the base. Lifecycle failures and
             # cancellation escape this policy before any availability probe.
