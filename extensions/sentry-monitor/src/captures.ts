@@ -197,10 +197,11 @@ const SHELL_LOOKUP_FAILURE_COMMAND_RE =
 
 function shellLookupFailureBinaryName(error: string): string | undefined {
   const match = SHELL_LOOKUP_FAILURE_COMMAND_RE.exec(error);
-  if (!match) {
+  const token = match?.[1];
+  if (!token) {
     return undefined;
   }
-  const segments = match[1].split("/");
+  const segments = token.split("/");
   return segments[segments.length - 1];
 }
 

@@ -4,7 +4,6 @@
 import crypto from "node:crypto";
 import { isRecord } from "@openclaw/normalization-core/record-coerce";
 import type { ReplyBackendHandle } from "../../auto-reply/reply/reply-run-registry.js";
-import type { CliBackendConfig } from "../../config/types.js";
 import { createAbortError as createNamedAbortError } from "../../infra/abort-signal.js";
 import {
   emitTrustedDiagnosticEvent,
@@ -22,12 +21,9 @@ import {
   type ExecAsk,
   type ExecSecurity,
 } from "../../infra/exec-approvals.js";
+import type { CliBackendConfig } from "../../plugins/cli-backend.types.js";
 import { resolveAgentIdFromSessionKey } from "../../routing/session-key.js";
 import {
-  CLI_STREAM_JSON_DEFAULT_MAX_TURN_RAW_CHARS,
-  createCliJsonlStreamingParser,
-  extractCliErrorMessage,
-  parseCliOutput,
   type CliOutput,
   type CliStreamJsonOutputLimits,
   type CliStreamingDelta,
@@ -35,13 +31,17 @@ import {
   type CliThinkingProgress,
   type CliToolResultDelta,
   type CliToolUseStartDelta,
-  resolveCliStreamJsonOutputLimits,
-} from "../cli-output.js";
+} from "../cli-output-contracts.js";
+import {
+  CLI_STREAM_JSON_OUTPUT_LIMITS,
+  createCliJsonlStreamingParser,
+} from "../cli-output-stream.js";
+import { extractCliErrorMessage, parseCliOutput } from "../cli-output.js";
 import { classifyFailoverReason } from "../embedded-agent-helpers.js";
 import { FailoverError, isTimeoutError, resolveFailoverStatus } from "../failover-error.js";
 import { prepareCliBundleMcpCaptureAttempt } from "./bundle-mcp.js";
 import { selectClaudePluginSkills } from "./claude-skills-plugin.js";
-import { buildClaudeOwnerKey } from "./helpers.js";
+import { buildCliLiveOwnerKey } from "./cli-live-session-registry.js";
 import { cliBackendLog, formatCliBackendOutputDigest } from "./log.js";
 import type { PreparedCliRunContext } from "./types.js";
 
@@ -226,7 +226,7 @@ function stripLiveProcessArgs(
 ): string[] {
   const liveProcessFlags = new Set(
     [
-      backend.sessionArg,
+      ...(backend.sessionArgs ?? []),
       "--session-id",
       stripSystemPrompt ? backend.systemPromptArg : undefined,
       stripSystemPrompt ? backend.systemPromptFileArg : undefined,
@@ -283,7 +283,7 @@ export function buildClaudeLiveArgs(params: {
 }
 
 function buildClaudeLiveKey(context: PreparedCliRunContext): string {
-  return `${context.backendResolved.id}:${buildClaudeOwnerKey({
+  return `${context.backendResolved.id}:${buildCliLiveOwnerKey({
     agentAccountId: context.params.agentAccountId,
     agentId: context.params.agentId,
     authProfileId: context.effectiveAuthProfileId,
@@ -329,7 +329,7 @@ function buildClaudeLiveFingerprint(params: {
   );
   const unstableValueFlags = new Set(
     [
-      params.context.preparedBackend.backend.sessionArg,
+      ...(params.context.preparedBackend.backend.sessionArgs ?? []),
       "--session-id",
       normalizeMcpConfigPath ? "--mcp-config" : undefined,
       normalizePluginDir ? "--plugin-dir" : undefined,
@@ -836,7 +836,7 @@ function parseClaudeLiveJsonLine(
 ): Record<string, unknown> | null {
   const maxPendingLineChars =
     session.currentTurn?.outputLimits.maxPendingLineChars ??
-    CLI_STREAM_JSON_DEFAULT_MAX_TURN_RAW_CHARS;
+    CLI_STREAM_JSON_OUTPUT_LIMITS.maxPendingLineChars;
   if (trimmed.length > maxPendingLineChars) {
     closeLiveSession(
       session,
@@ -985,7 +985,7 @@ function handleClaudeStdout(session: ClaudeLiveSession, chunk: string) {
   session.stdoutBuffer += chunk;
   const maxPendingLineChars =
     session.currentTurn?.outputLimits.maxPendingLineChars ??
-    CLI_STREAM_JSON_DEFAULT_MAX_TURN_RAW_CHARS;
+    CLI_STREAM_JSON_OUTPUT_LIMITS.maxPendingLineChars;
   if (session.stdoutBuffer.length > maxPendingLineChars) {
     closeLiveSession(
       session,
@@ -1209,7 +1209,7 @@ function createTurn(params: {
       ...(params.context.params.sessionKey ? { sessionKey: params.context.params.sessionKey } : {}),
       ...(params.context.params.agentId ? { agentId: params.context.params.agentId } : {}),
     },
-    outputLimits: resolveCliStreamJsonOutputLimits(params.context.preparedBackend.backend),
+    outputLimits: CLI_STREAM_JSON_OUTPUT_LIMITS,
     startedAtMs: Date.now(),
     rawLines: [],
     rawChars: 0,

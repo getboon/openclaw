@@ -1,11 +1,11 @@
 // Coverage for subagent runs that were stopped before their attempt became active.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { SUBAGENT_ENDED_REASON_KILLED } from "../../subagent-lifecycle-events.js";
-import { markSubagentRunTerminated } from "../../subagent-registry.js";
+import { SUBAGENT_ENDED_REASON_KILLED } from "../../subagents/registry/subagent-lifecycle-events.js";
+import { markSubagentRunTerminated } from "../../subagents/registry/subagent-registry.js";
 import {
   addSubagentRunForTests,
   resetSubagentRegistryForTests,
-} from "../../subagent-registry.test-helpers.js";
+} from "../../subagents/registry/subagent-registry.test-helpers.js";
 import {
   cleanupTempPaths,
   createContextEngineBootstrapAndAssemble,

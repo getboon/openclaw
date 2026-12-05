@@ -1,0 +1,7 @@
+<resources>
+    <string-array name="ask_openclaw_query_patterns">
+        <item>"zapytaj OpenClaw $prompt"</item>
+        <item>"powiedz OpenClaw, aby $prompt"</item>
+        <item>"otwórz OpenClaw i zapytaj $prompt"</item>
+    </string-array>
+</resources>

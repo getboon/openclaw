@@ -9,7 +9,8 @@ vi.mock("./pdf-extract.js", () => ({
   extractPdfContent: (...args: unknown[]) => extractPdfContentMock(...args),
 }));
 
-vi.mock("@openclaw/media-core/mime", () => ({
+vi.mock("@openclaw/media-core/mime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@openclaw/media-core/mime")>()),
   detectMime: (...args: unknown[]) => detectMimeMock(...args),
 }));
 

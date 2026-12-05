@@ -5,7 +5,8 @@ const detectMimeMock = vi.fn();
 const convertHeicToJpegMock = vi.fn();
 const readImageMetadataFromHeaderMock = vi.fn();
 
-vi.mock("@openclaw/media-core/mime", () => ({
+vi.mock("@openclaw/media-core/mime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@openclaw/media-core/mime")>()),
   detectMime: (...args: unknown[]) => detectMimeMock(...args),
 }));
 
@@ -42,7 +43,11 @@ describe("extractImageContentFromSource HEIC pixel guard", () => {
 
     await expect(
       extractImageContentFromSource(
-        { type: "base64", data: Buffer.from("heic-bytes").toString("base64"), mediaType: "image/heic" },
+        {
+          type: "base64",
+          data: Buffer.from("heic-bytes").toString("base64"),
+          mediaType: "image/heic",
+        },
         limits(),
       ),
     ).rejects.toThrow("Image dimensions exceed the 25,000,000 pixel limit: 9000x6000");
@@ -55,7 +60,11 @@ describe("extractImageContentFromSource HEIC pixel guard", () => {
     convertHeicToJpegMock.mockResolvedValueOnce(Buffer.from("jpeg-bytes"));
 
     const result = await extractImageContentFromSource(
-      { type: "base64", data: Buffer.from("heic-bytes").toString("base64"), mediaType: "image/heic" },
+      {
+        type: "base64",
+        data: Buffer.from("heic-bytes").toString("base64"),
+        mediaType: "image/heic",
+      },
       limits(),
     );
 
@@ -72,7 +81,11 @@ describe("extractImageContentFromSource HEIC pixel guard", () => {
     convertHeicToJpegMock.mockResolvedValueOnce(Buffer.from("jpeg-bytes"));
 
     await extractImageContentFromSource(
-      { type: "base64", data: Buffer.from("heic-bytes").toString("base64"), mediaType: "image/heic" },
+      {
+        type: "base64",
+        data: Buffer.from("heic-bytes").toString("base64"),
+        mediaType: "image/heic",
+      },
       limits(),
     );
 

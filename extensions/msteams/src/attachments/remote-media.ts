@@ -2,7 +2,7 @@
 import { saveResponseMedia, type SavedRemoteMedia } from "openclaw/plugin-sdk/media-runtime";
 import type { SsrFPolicy } from "../../runtime-api.js";
 import { getMSTeamsRuntime } from "../runtime.js";
-import { inferPlaceholder } from "./shared.js";
+import { inferPlaceholder, resolveMSTeamsMediaKind } from "./shared.js";
 import type { MSTeamsInboundMedia } from "./types.js";
 
 type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -21,13 +21,19 @@ async function saveRemoteMediaDirect(params: {
   originalFilename?: string;
 }): Promise<SavedRemoteMedia> {
   const response = await params.fetchImpl(params.url, { redirect: "follow" });
-  return await saveResponseMedia(response, {
-    sourceUrl: params.url,
-    filePathHint: params.filePathHint,
-    maxBytes: params.maxBytes,
-    fallbackContentType: params.contentTypeHint,
-    originalFilename: params.originalFilename,
-  });
+  try {
+    return await saveResponseMedia(response, {
+      sourceUrl: params.url,
+      filePathHint: params.filePathHint,
+      maxBytes: params.maxBytes,
+      fallbackContentType: params.contentTypeHint,
+      originalFilename: params.originalFilename,
+    });
+  } finally {
+    // Guarded responses release their pinned dispatcher on EOF or cancel. A
+    // storage failure can happen before the body is read, so always cancel it.
+    await response.body?.cancel().catch(() => undefined);
+  }
 }
 
 export async function downloadAndStoreMSTeamsRemoteMedia(params: {
@@ -37,6 +43,8 @@ export async function downloadAndStoreMSTeamsRemoteMedia(params: {
   fetchImpl?: FetchLike;
   ssrfPolicy?: SsrFPolicy;
   contentTypeHint?: string;
+  kind?: MSTeamsInboundMedia["kind"];
+  /** Precomputed placeholder; inferred from the saved content type/filename if omitted. */
   placeholder?: string;
   preserveFilenames?: boolean;
   /**
@@ -70,6 +78,12 @@ export async function downloadAndStoreMSTeamsRemoteMedia(params: {
   return {
     path: saved.path,
     contentType: saved.contentType,
+    kind:
+      params.kind ??
+      resolveMSTeamsMediaKind({
+        contentType: saved.contentType,
+        fileName: params.filePathHint,
+      }),
     placeholder:
       params.placeholder ??
       inferPlaceholder({ contentType: saved.contentType, fileName: params.filePathHint }),

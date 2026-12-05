@@ -1,7 +1,8 @@
+import { PLUGIN_REGISTRY_STATE } from "./runtime-state-key.js";
 // Stores plugin runtime registry state for the current process lifecycle.
-import { getActivePluginRegistryWorkspaceDirFromState as getPinnedWorkspaceDirFromState } from "./runtime-workspace-state.js";
+import { getActivePluginRegistryWorkspaceDirFromStateCore } from "./runtime-workspace-state.js";
 
-export const PLUGIN_REGISTRY_STATE = Symbol.for("openclaw.pluginRegistryState");
+export { PLUGIN_REGISTRY_STATE };
 
 type PluginRegistry = import("./registry-types.js").PluginRegistry;
 type PluginRegistryHostServices =
@@ -33,6 +34,9 @@ export type RegistryState = {
    * so durable side-effect APIs fall back to this instead of failing outright.
    */
   hostServices?: PluginRegistryHostServices;
+  registrationContext?: { registry: PluginRegistry; pluginId: string };
+  commandRegistryClearTail?: Promise<void>;
+  commandRegistryClearRegistries?: Map<PluginRegistry, number>;
 };
 
 type GlobalRegistryState = typeof globalThis & {
@@ -43,11 +47,6 @@ export function getPluginRegistryState(): RegistryState | undefined {
   return (globalThis as GlobalRegistryState)[PLUGIN_REGISTRY_STATE];
 }
 
-export function getActivePluginChannelRegistryFromState(): RuntimeTrackedPluginRegistry | null {
-  const state = getPluginRegistryState();
-  return state?.channel.registry ?? state?.activeRegistry ?? null;
-}
-
 export function getActivePluginRegistryWorkspaceDirFromState(): string | undefined {
-  return getPinnedWorkspaceDirFromState();
+  return getActivePluginRegistryWorkspaceDirFromStateCore();
 }

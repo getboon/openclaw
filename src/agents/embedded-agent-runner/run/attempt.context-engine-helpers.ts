@@ -3,11 +3,7 @@
  */
 import type { ContextEngine } from "../../../context-engine/types.js";
 import type { AssistantMessage } from "../../../llm/types.js";
-import {
-  isHeartbeatLifecycleRunKind,
-  type BootstrapContextRunKind,
-  type BootstrapMode,
-} from "../../bootstrap-mode.js";
+import type { BootstrapMode } from "../../bootstrap-mode.js";
 import type { AgentMessage } from "../../runtime/index.js";
 import { normalizeUsage, type NormalizedUsage } from "../../usage.js";
 import type { PromptCacheChange } from "../prompt-cache-observability.js";
@@ -34,7 +30,7 @@ type AttemptBootstrapContext<TBootstrapFile = unknown, TContextFile = unknown> =
 export async function resolveAttemptBootstrapContext<TBootstrapFile, TContextFile>(params: {
   contextInjectionMode: "always" | "continuation-skip" | "never";
   bootstrapContextMode?: string;
-  bootstrapContextRunKind?: BootstrapContextRunKind;
+  bootstrapContextRunKind?: string;
   bootstrapMode?: BootstrapMode;
   sessionFile: string;
   hasCompletedBootstrapTurn: (sessionFile: string) => Promise<boolean>;
@@ -47,11 +43,10 @@ export async function resolveAttemptBootstrapContext<TBootstrapFile, TContextFil
     shouldRecordCompletedBootstrapTurn: boolean;
   }
 > {
-  const isHeartbeatLifecycleRun = isHeartbeatLifecycleRunKind(params.bootstrapContextRunKind);
   const isContinuationTurn =
     params.bootstrapMode !== "full" &&
     params.contextInjectionMode === "continuation-skip" &&
-    !isHeartbeatLifecycleRun &&
+    params.bootstrapContextRunKind !== "heartbeat" &&
     (await params.hasCompletedBootstrapTurn(params.sessionFile));
   // Continuation-skip and explicit never both produce an empty injection set,
   // but only a clean full bootstrap later records a durable completion marker.
@@ -60,7 +55,7 @@ export async function resolveAttemptBootstrapContext<TBootstrapFile, TContextFil
   const shouldRecordCompletedBootstrapTurn =
     !shouldSkipBootstrapInjection &&
     params.bootstrapContextMode !== "lightweight" &&
-    !isHeartbeatLifecycleRun &&
+    params.bootstrapContextRunKind !== "heartbeat" &&
     params.bootstrapMode === "full";
 
   const context = shouldSkipBootstrapInjection

@@ -8,6 +8,7 @@ import {
   imageFileExtensionForMimeType,
   toImageDataUrl,
 } from "openclaw/plugin-sdk/image-generation";
+import { resolveGeneratedMediaMaxBytes } from "openclaw/plugin-sdk/media-generation-runtime";
 import { isProviderApiKeyConfigured } from "openclaw/plugin-sdk/provider-auth";
 import {
   assertOkOrThrowHttpError,
@@ -81,13 +82,6 @@ const FAL_SUPPORTED_ASPECT_RATIOS = [
   "8:1",
   "1:8",
 ] as const;
-const GPT_IMAGE_25_SUPPORTED_ASPECT_RATIOS = FAL_SUPPORTED_ASPECT_RATIOS.filter(
-  (aspectRatio) =>
-    aspectRatio !== "4:1" &&
-    aspectRatio !== "1:4" &&
-    aspectRatio !== "8:1" &&
-    aspectRatio !== "1:8",
-);
 const KREA_SUPPORTED_ASPECT_RATIOS = [
   "1:1",
   "4:3",
@@ -169,12 +163,6 @@ type FalNetworkPolicy = {
   trustedDownloadHostSuffix?: string;
   trustedDownloadPolicy?: SsrFPolicy;
 };
-
-let falFetchGuard = fetchWithSsrFGuard;
-
-export function setFalFetchGuardForTesting(impl: typeof fetchWithSsrFGuard | null): void {
-  falFetchGuard = impl ?? fetchWithSsrFGuard;
-}
 
 function matchesTrustedHostSuffix(hostname: string, trustedSuffix: string): boolean {
   const normalizedHost = normalizeLowercaseStringOrEmpty(hostname);
@@ -478,6 +466,8 @@ function resolveFalImageSize(params: {
 }
 
 function resolveFalGptImage25AspectRatioSize(aspectRatio: string): FalImageSize {
+  // A 1536px long edge keeps every supported ratio through 3:1 above the
+  // minimum pixel count. Round the short edge to the API's 16px grid.
   const { width, height } = aspectRatioToDimensions(aspectRatio, 1536);
   return {
     width: Math.round(width / 16) * 16,
@@ -650,16 +640,6 @@ function formatFalReferenceLimitError(
   return `${schema.referenceLimitLabel} supports at most ${limit} ${noun} (requested ${inputImageCount})`;
 }
 
-function resolveGeneratedImageMaxBytes(req: {
-  cfg: { agents?: { defaults?: { mediaMaxMb?: number } } };
-}): number {
-  const configured = req.cfg.agents?.defaults?.mediaMaxMb;
-  if (typeof configured === "number" && Number.isFinite(configured) && configured > 0) {
-    return Math.floor(configured * 1024 * 1024);
-  }
-  return DEFAULT_GENERATED_IMAGE_MAX_BYTES;
-}
-
 async function fetchImageBuffer(
   url: string,
   deadline: ProviderOperationDeadline,
@@ -679,7 +659,7 @@ async function fetchImageBuffer(
       return undefined;
     }
   })();
-  const { response, release } = await falFetchGuard({
+  const { response, release } = await fetchWithSsrFGuard({
     url,
     timeoutMs: resolveProviderOperationTimeoutMs({
       deadline,
@@ -715,11 +695,7 @@ export function buildFalImageGenerationProvider(): ImageGenerationProvider {
       FAL_KREA_2_LARGE_MODEL,
       ...FAL_GPT_IMAGE_25_MODELS,
     ],
-    isConfigured: ({ agentDir }) =>
-      isProviderApiKeyConfigured({
-        provider: "fal",
-        agentDir,
-      }),
+    isConfigured: (ctx) => isProviderApiKeyConfigured({ provider: "fal", ...ctx }),
     capabilities: {
       generate: {
         maxCount: 4,
@@ -757,22 +733,25 @@ export function buildFalImageGenerationProvider(): ImageGenerationProvider {
           [FAL_KREA_2_LARGE_MODEL]: [],
         },
         aspectRatios: [...FAL_SUPPORTED_ASPECT_RATIOS],
-        aspectRatiosByModel: {
-          ...Object.fromEntries(
-            FAL_GPT_IMAGE_25_MODELS.map((model) => [
-              model,
-              [...GPT_IMAGE_25_SUPPORTED_ASPECT_RATIOS],
-            ]),
-          ),
-          [FAL_NANO_BANANA_MODEL]: [...NANO_BANANA_LEGACY_SUPPORTED_ASPECT_RATIOS],
-          [`${FAL_NANO_BANANA_MODEL}/edit`]: [...NANO_BANANA_LEGACY_SUPPORTED_ASPECT_RATIOS],
-          [FAL_NANO_BANANA_2_LITE_MODEL]: [...NANO_BANANA_SUPPORTED_ASPECT_RATIOS],
-          [`${FAL_NANO_BANANA_2_LITE_MODEL}/edit`]: [...NANO_BANANA_SUPPORTED_ASPECT_RATIOS],
-          [FAL_GROK_IMAGINE_MODEL]: [...GROK_IMAGINE_SUPPORTED_ASPECT_RATIOS],
-          [`${FAL_GROK_IMAGINE_MODEL}/edit`]: [...GROK_IMAGINE_SUPPORTED_ASPECT_RATIOS],
-          [`${FAL_GROK_IMAGINE_MODEL}/quality`]: [...GROK_IMAGINE_SUPPORTED_ASPECT_RATIOS],
-          [`${FAL_GROK_IMAGINE_MODEL}/quality/edit`]: [...GROK_IMAGINE_SUPPORTED_ASPECT_RATIOS],
-        },
+        aspectRatiosByModel: Object.fromEntries(
+          [
+            FAL_NANO_BANANA_MODEL,
+            `${FAL_NANO_BANANA_MODEL}/edit`,
+            FAL_NANO_BANANA_2_LITE_MODEL,
+            `${FAL_NANO_BANANA_2_LITE_MODEL}/edit`,
+            FAL_GROK_IMAGINE_MODEL,
+            `${FAL_GROK_IMAGINE_MODEL}/edit`,
+            `${FAL_GROK_IMAGINE_MODEL}/quality`,
+            `${FAL_GROK_IMAGINE_MODEL}/quality/edit`,
+            FAL_KREA_2_MEDIUM_MODEL,
+            FAL_KREA_2_LARGE_MODEL,
+            `${FAL_NANO_BANANA_MODEL}-2`,
+            `${FAL_NANO_BANANA_MODEL}-2/edit`,
+          ].flatMap((model) => {
+            const aspectRatios = resolveFalImageModelSchema(model).aspectRatios;
+            return aspectRatios ? [[model, [...aspectRatios]] as const] : [];
+          }),
+        ),
         resolutions: ["1K", "2K", "4K"],
         resolutionsByModel: {
           ...Object.fromEntries(FAL_GPT_IMAGE_25_MODELS.map((model) => [model, []])),
@@ -854,7 +833,7 @@ export function buildFalImageGenerationProvider(): ImageGenerationProvider {
       const { baseUrl, allowPrivateNetwork, headers, dispatcherPolicy } =
         await resolveFalHttpRequestConfig({ req, capability: "image" });
       const networkPolicy = resolveFalNetworkPolicy({ baseUrl, allowPrivateNetwork });
-      const maxImageBytes = resolveGeneratedImageMaxBytes(req);
+      const maxImageBytes = resolveGeneratedMediaMaxBytes(req.cfg, "image");
       const requestBody: Record<string, unknown> = {
         prompt: req.prompt,
         ...(schema.supportsCount ? { num_images: req.count ?? 1 } : {}),
@@ -887,7 +866,7 @@ export function buildFalImageGenerationProvider(): ImageGenerationProvider {
           inputImages: req.inputImages ?? [],
         });
       }
-      const { response, release } = await falFetchGuard({
+      const { response, release } = await fetchWithSsrFGuard({
         url: `${baseUrl}/${model}`,
         init: {
           method: "POST",
@@ -944,3 +923,4 @@ export function buildFalImageGenerationProvider(): ImageGenerationProvider {
     },
   };
 }
+/* oxlint-disable max-lines -- TODO: split this grandfathered oversized file. */

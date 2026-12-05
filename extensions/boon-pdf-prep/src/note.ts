@@ -38,9 +38,13 @@ function isPdfRef(ref: string): boolean {
 export function parsePdfRefs(prompt: string): string[] {
   const refs = new Set<string>();
   for (const [, body] of prompt.matchAll(MEDIA_LINE_RE)) {
+    if (body === undefined) {
+      continue;
+    }
     const match = MEDIA_BODY_RE.exec(body);
-    if (match && isPdfRef(match[1]) && isPdfMedia(match[1], match[2])) {
-      refs.add(match[1]);
+    const ref = match?.[1];
+    if (ref && isPdfRef(ref) && isPdfMedia(ref, match?.[2])) {
+      refs.add(ref);
     }
   }
   return [...refs];

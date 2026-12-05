@@ -121,8 +121,8 @@ export async function persistInlineDirectives(params: {
   });
   const touchedSessionFields = resolveDirectiveTouchedSessionFields({
     directives,
-    allowInternalExecPersistence,
-    allowInternalVerbosePersistence,
+    // Both internal-persistence gates above are computed from identical inputs.
+    allowPrivilegedPersistence: allowInternalExecPersistence,
   });
   const thinkingCatalog =
     params.thinkingCatalog && params.thinkingCatalog.length > 0
@@ -483,7 +483,6 @@ export async function persistInlineDirectives(params: {
     sessionChangesApplied,
     contextTokens: resolveContextTokens({
       cfg,
-      agentCfg,
       provider: resolveContextConfigProviderForRuntime({
         provider,
         runtimeId: resolveAgentHarnessPolicy({

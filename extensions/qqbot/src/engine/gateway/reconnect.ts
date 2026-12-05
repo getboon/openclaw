@@ -17,6 +17,10 @@ import {
   GatewayCloseCode,
 } from "./constants.js";
 
+// RECONNECT_DELAYS is a non-empty tuple; this mirrors its last (longest) entry
+// as a typed literal so indexed access into it never needs a bare assertion.
+const MAX_RECONNECT_DELAY_MS = RECONNECT_DELAYS[RECONNECT_DELAYS.length - 1] ?? 60_000;
+
 /** Actions the caller should take after processing a close event. */
 interface CloseAction {
   /** Whether to schedule a reconnect. */
@@ -77,8 +81,13 @@ export class ReconnectState {
    * @returns Delay in milliseconds.
    */
   getNextDelay(customDelay?: number): number {
+    // RECONNECT_DELAYS is a fixed non-empty tuple; the clamped index is always
+    // in range, but noUncheckedIndexedAccess can't see that, so fall back to
+    // its last (longest) entry to keep the type honest.
     const delay =
-      customDelay ?? RECONNECT_DELAYS[Math.min(this.attempts, RECONNECT_DELAYS.length - 1)];
+      customDelay ??
+      RECONNECT_DELAYS[Math.min(this.attempts, RECONNECT_DELAYS.length - 1)] ??
+      MAX_RECONNECT_DELAY_MS;
     this.attempts++;
     this.log?.debug?.(`Reconnecting ${this.accountId} in ${delay}ms (attempt ${this.attempts})`);
     return delay;
@@ -141,13 +150,14 @@ export class ReconnectState {
         [GatewayCloseCode.SEQ_OUT_OF_RANGE]: "invalid seq on resume",
         [GatewayCloseCode.SESSION_TIMEOUT]: "session timed out",
       };
-      this.log?.info(`Error ${code} (${codeDesc[code]}), will re-identify`);
+      const reason = codeDesc[code] ?? `session issue (${code})`;
+      this.log?.info(`Error ${code} (${reason}), will re-identify`);
       return {
         shouldReconnect: !isAborted,
         clearSession: true,
         refreshToken: true,
         fatal: false,
-        reason: codeDesc[code],
+        reason,
       };
     }
 

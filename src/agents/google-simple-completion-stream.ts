@@ -4,7 +4,9 @@
  * This registers a patched Google stream API that keeps the normal Google
  * backend but sanitizes unsupported thinking payload options for simple models.
  */
+import type { ApiRegistry } from "@openclaw/ai";
 import { clampThinkingLevel } from "@openclaw/ai/internal/runtime";
+import { getModelLlmRuntime } from "../llm/model-runtime-binding.js";
 import { streamSimple } from "../llm/stream.js";
 import type { Api, Model, ModelThinkingLevel } from "../llm/types.js";
 import {
@@ -63,10 +65,20 @@ function buildGoogleSimpleCompletionStreamFn(): StreamFn {
 }
 
 /** Rewrites Google generative-ai models to the simple-completion adapter when needed. */
-export function prepareGoogleSimpleCompletionModel<TApi extends Api>(model: Model<TApi>): Model {
+export function prepareGoogleSimpleCompletionModel<TApi extends Api>(
+  model: Model<TApi>,
+  apiRegistry?: ApiRegistry,
+): Model {
   if (model.api !== SOURCE_API) {
     return model;
   }
-  ensureCustomApiRegistered(GOOGLE_SIMPLE_COMPLETION_API, buildGoogleSimpleCompletionStreamFn());
+  const registry = apiRegistry ?? getModelLlmRuntime(model)?.registry;
+  if (registry) {
+    ensureCustomApiRegistered(
+      registry,
+      GOOGLE_SIMPLE_COMPLETION_API,
+      buildGoogleSimpleCompletionStreamFn(),
+    );
+  }
   return { ...model, api: GOOGLE_SIMPLE_COMPLETION_API };
 }

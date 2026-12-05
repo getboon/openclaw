@@ -125,7 +125,7 @@ export {
 } from "./native-command-callback-data.js";
 
 const EMPTY_RESPONSE_FALLBACK = "No response generated. Please try again.";
-const activeTelegramCodexLoginFlows = new Map<string, { expiresAt: number }>();
+const activeTelegramCodexLoginFlows = codexChannelLoginRuntime.createFlowRegistry();
 
 type TelegramNativeCommandContext = Context & { match?: string };
 type TelegramChunkMode = ReturnType<
@@ -610,6 +610,8 @@ async function resolveTelegramNativeCommandThreadContext(params: {
 export type RegisterTelegramHandlerParams = {
   cfg: OpenClawConfig;
   accountId: string;
+  /** Agent that owns account-scoped Telegram runtime state. */
+  ownerAgentId: string;
   bot: Bot;
   mediaMaxBytes: number;
   opts: TelegramBotOptions;
@@ -621,10 +623,9 @@ export type RegisterTelegramHandlerParams = {
   groupAllowFrom?: Array<string | number>;
   resolveGroupPolicy: (chatId: string | number) => ChannelGroupPolicy;
   resolveGroupActivation: (params: {
-    chatId: string | number;
     agentId?: string;
-    messageThreadId?: number;
-    sessionKey?: string;
+    sessionKey: string;
+    cfg: OpenClawConfig;
   }) => boolean | undefined;
   resolveGroupRequireMention: (chatId: string | number) => boolean;
   resolveTelegramGroupConfig: (
@@ -675,7 +676,7 @@ export type RegisterTelegramNativeCommandsParams = {
   ) => TelegramResolvedGroupConfig;
   shouldSkipUpdate: (ctx: TelegramUpdateKeyContext) => boolean;
   telegramDeps?: TelegramNativeCommandDeps;
-  opts: Pick<TelegramBotOptions, "token" | "replyToMode">;
+  opts: Pick<TelegramBotOptions, "token" | "replyToMode" | "accountAbortSignal">;
   peerBotAdmission?: TelegramPeerBotAdmissionCoordinator;
 };
 
@@ -714,7 +715,7 @@ async function resolveTelegramCommandAuth(params: {
     requireAuth,
     shouldSuppressRejection,
   } = params;
-  const { chatId, isGroup, isForum, messageThreadId, threadParams } =
+  const { chatId, isGroup, isForum, messageThreadId, threadSpec, threadParams } =
     await resolveTelegramNativeCommandThreadContext({ msg, bot });
   const senderId = msg.from?.id ? String(msg.from.id) : "";
   const senderUsername = msg.from?.username ?? "";
@@ -730,6 +731,7 @@ async function resolveTelegramCommandAuth(params: {
         accountId,
         chatId,
         isGroup,
+        threadSpec,
         senderId,
         senderUsername,
       })
@@ -778,7 +780,7 @@ async function resolveTelegramCommandAuth(params: {
         accountId,
         chatId,
         isGroup,
-        resolvedThreadId,
+        threadSpec,
         senderId,
         senderUsername,
       })
@@ -788,7 +790,7 @@ async function resolveTelegramCommandAuth(params: {
     accountId,
     chatId,
     isGroup,
-    resolvedThreadId,
+    threadSpec,
     senderId,
     senderUsername,
   });
@@ -851,7 +853,6 @@ async function resolveTelegramCommandAuth(params: {
     senderUsername,
     resolveGroupPolicy,
     enforcePolicy: useAccessGroups,
-    useTopicAndGroupOverrides: false,
     enforceAllowlistAuthorization: requireAuth && !commandsAllowFromConfigured,
     allowEmptyAllowlistEntries: true,
     requireSenderForAllowlistAuthorization: true,
@@ -1159,7 +1160,7 @@ export const registerTelegramNativeCommands = ({
     runtime,
     commandsToRegister,
     accountId,
-    botIdentity: opts.token,
+    botToken: opts.token,
   });
 
   const resolveCommandRuntimeContext = async (params: {
@@ -1191,8 +1192,7 @@ export const registerTelegramNativeCommands = ({
       accountId,
       chatId,
       isGroup,
-      resolvedThreadId,
-      replyThreadId: threadSpec.id,
+      threadSpec,
       senderId,
       topicAgentId,
     });
@@ -1490,6 +1490,7 @@ export const registerTelegramNativeCommands = ({
               sendMessage: sendLoginMessage,
               unsupportedPromptMessage:
                 "Telegram /login supports only fixed Codex device-code auth.",
+              signal: opts.accountAbortSignal,
             });
             const nextProfileId = loginResult.profiles.find(
               (profile) => profile.provider === loginProvider,

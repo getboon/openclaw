@@ -73,6 +73,9 @@ updates:
     cooldown:
       default-days: 5
       semver-major-days: 14
+      exclude:
+        - "@openai/codex"
+        - "@openai/codex-*"
     open-pull-requests-limit: 7
     groups:
       npm-production-minor-patch:

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   _teamGroupIdCacheForTest,
   fetchChannelMessage,
+  fetchChatMessageText,
   fetchThreadReplies,
   formatThreadContext,
   resolveTeamGroupId,
@@ -31,10 +32,10 @@ describe("stripHtmlFromTeamsMessage", () => {
     expect(stripHtmlFromTeamsMessage("<p>Hello <b>world</b></p>")).toBe("Hello world");
   });
 
-  it("decodes common HTML entities", () => {
-    expect(stripHtmlFromTeamsMessage("&amp; &lt;b&gt; &quot;x&quot; &#39;y&#39; &nbsp;z")).toBe(
-      "& <b> \"x\" 'y' z",
-    );
+  it("decodes HTML5 entities", () => {
+    expect(
+      stripHtmlFromTeamsMessage("&amp; &lt;b&gt; &quot;x&quot; &#39;y&#39; &nbsp;z &copy;"),
+    ).toBe("& <b> \"x\" 'y' z ©");
   });
 
   it("does not double-decode escaped entities (decodes &amp; last)", () => {
@@ -169,7 +170,7 @@ describe("fetchChannelMessage", () => {
     expect(result).toEqual(mockMsg);
     expect(fetchGraphJson).toHaveBeenCalledWith({
       token: "tok",
-      path: "/teams/group-1/channels/channel-1/messages/msg-1?$select=id,from,body,createdDateTime",
+      path: "/teams/group-1/channels/channel-1/messages/msg-1",
     });
   });
 
@@ -187,7 +188,71 @@ describe("fetchChannelMessage", () => {
 
     expect(fetchGraphJson).toHaveBeenCalledWith({
       token: "tok",
-      path: "/teams/g%2F1/channels/c%2F2/messages/m%2F3?$select=id,from,body,createdDateTime",
+      path: "/teams/g%2F1/channels/c%2F2/messages/m%2F3",
+    });
+  });
+});
+
+describe("fetchChatMessageText", () => {
+  beforeEach(() => {
+    vi.mocked(fetchGraphJson).mockReset();
+  });
+
+  it("fetches the chat message and strips HTML body to plain text", async () => {
+    vi.mocked(fetchGraphJson).mockResolvedValueOnce({
+      id: "1783379480258",
+      body: {
+        content: "<p>San Francisco right now: <at>Bot</at> full text</p>",
+        contentType: "html",
+      },
+    } as never);
+
+    const result = await fetchChatMessageText("tok", "19:chat@thread.v2", "1783379480258");
+
+    expect(result).toBe("San Francisco right now: @Bot full text");
+    expect(fetchGraphJson).toHaveBeenCalledWith({
+      token: "tok",
+      path: "/chats/19%3Achat%40thread.v2/messages/1783379480258",
+    });
+  });
+
+  it("returns trimmed plain text when body is not HTML", async () => {
+    vi.mocked(fetchGraphJson).mockResolvedValueOnce({
+      body: { content: "  plain body  ", contentType: "text" },
+    } as never);
+
+    const result = await fetchChatMessageText("tok", "19:chat", "m-1");
+    expect(result).toBe("plain body");
+  });
+
+  it("returns undefined on fetch error", async () => {
+    vi.mocked(fetchGraphJson).mockRejectedValueOnce(new Error("not found") as never);
+
+    const result = await fetchChatMessageText("tok", "19:chat", "m-1");
+    expect(result).toBeUndefined();
+  });
+
+  it("returns undefined when the message has no body", async () => {
+    vi.mocked(fetchGraphJson).mockResolvedValueOnce({} as never);
+
+    const result = await fetchChatMessageText("tok", "19:chat", "m-1");
+    expect(result).toBeUndefined();
+  });
+
+  it("forwards a shared deadline to the Graph request", async () => {
+    vi.mocked(fetchGraphJson).mockResolvedValueOnce({} as never);
+    const deadline = {
+      label: "MS Teams inbound preprocessing",
+      timeoutMs: 10_000,
+      deadlineAtMs: Date.now() + 10_000,
+    };
+
+    await fetchChatMessageText("tok", "19:chat", "m-1", deadline);
+
+    expect(fetchGraphJson).toHaveBeenCalledWith({
+      token: "tok",
+      path: "/chats/19%3Achat/messages/m-1",
+      deadline,
     });
   });
 });
@@ -207,7 +272,7 @@ describe("fetchThreadReplies", () => {
     expect(result).toHaveLength(2);
     expect(fetchGraphJson).toHaveBeenCalledWith({
       token: "tok",
-      path: "/teams/group-1/channels/channel-1/messages/msg-1/replies?$top=50&$select=id,from,body,createdDateTime",
+      path: "/teams/group-1/channels/channel-1/messages/msg-1/replies?$top=50",
     });
   });
 

@@ -13,7 +13,7 @@ import { formatUncaughtError } from "openclaw/plugin-sdk/error-runtime";
 import { redactSensitiveText } from "openclaw/plugin-sdk/logging-core";
 import type { OutboundMediaAccess } from "openclaw/plugin-sdk/media-runtime";
 import { parseStrictInteger } from "openclaw/plugin-sdk/number-runtime";
-import { resolveChunkMode, resolveTextChunkLimit } from "openclaw/plugin-sdk/reply-chunking";
+import { resolveTextChunkLimit } from "openclaw/plugin-sdk/reply-chunking";
 import { isSingleUseReplyToMode } from "openclaw/plugin-sdk/reply-reference";
 import { createTelegramRetryRunner, type RetryConfig } from "openclaw/plugin-sdk/retry-runtime";
 import { createSubsystemLogger, logVerbose } from "openclaw/plugin-sdk/runtime-env";
@@ -52,22 +52,21 @@ import {
 } from "./reply-parameters.js";
 import { TELEGRAM_OUTBOUND_RETRY_AFTER_CAP_MS } from "./retry-after.js";
 import {
-  buildTelegramRichMessagePlan,
+  buildTelegramRichMarkdownPlan,
   getTelegramRichRawApi,
   removeTelegramRichNativeQuoteParam,
   splitTelegramRichMessageTextChunks,
   TELEGRAM_RICH_TEXT_LIMIT,
   toTelegramRichMessageContextParams,
-  type TelegramEditRichMessageTextParams,
   type TelegramRichMessageContextParams,
   type TelegramRichTextChunk,
 } from "./rich-message.js";
 import {
-  buildTelegramPlainFallbackPlan,
   isTelegramHtmlParseError,
   splitTelegramPlainTextChunks,
   splitTelegramPlainTextFallback,
-  warnTelegramRichHtmlDegradations,
+  warnTelegramRichBlocksDegradations,
+  withTelegramPlainFallback,
 } from "./rich-plain-fallback.js";
 import {
   buildOutboundMediaLoadOptions,
@@ -76,10 +75,8 @@ import {
   kindFromMime,
   loadWebMedia,
   type MediaKind,
-  normalizePollInput,
   probeVideoDimensions,
   type OpenClawConfig,
-  type PollInput,
   requireRuntimeConfig,
   resolveMarkdownTableMode,
 } from "./send.runtime.js";
@@ -98,11 +95,11 @@ import {
 import { resolveTelegramVoiceSend } from "./voice.js";
 
 export { buildInlineKeyboard } from "./inline-keyboard.js";
+export { sendLocationTelegram } from "./send-location.js";
 
 type TelegramApi = Bot["api"];
 export type TelegramApiOverride = Partial<TelegramApi>;
 type TelegramSendMessageParams = Parameters<TelegramApi["sendMessage"]>[2];
-type TelegramSendPollParams = Parameters<TelegramApi["sendPoll"]>[3];
 type TelegramEditMessageTextParams = Parameters<TelegramApi["editMessageText"]>[3];
 type TelegramEditMessageCaptionParams = Parameters<TelegramApi["editMessageCaption"]>[2];
 type TelegramCreateForumTopicParams = NonNullable<Parameters<TelegramApi["createForumTopic"]>[2]>;
@@ -156,6 +153,10 @@ type TelegramSendOpts = {
   forceDocument?: boolean;
   /** Persist each concrete platform send before any later chunk can fail. */
   onDeliveryResult?: (result: TelegramSendResult) => Promise<void> | void;
+  /** Invoked immediately before each concrete platform API dispatch. */
+  onPlatformSendDispatch?: () => Promise<void>;
+  /** Throws if the caller is not authorized to dispatch a platform send. */
+  assertPlatformSendAuthorized?: () => void;
 };
 
 type TelegramSendResult = {
@@ -765,14 +766,25 @@ export async function sendMessageTelegram(
     retry: opts.retry,
     verbose: opts.verbose,
   });
-  const requestWithChatNotFound = createRequestWithChatNotFound({
+  const dispatchRequestWithChatNotFound = createRequestWithChatNotFound({
     requestWithDiag,
     chatId,
     input: to,
   });
+  // Every concrete platform dispatch for this send funnels through here, so the
+  // platform-send authorization gate and dispatch hook apply uniformly across
+  // the plain-text, rich-block, and media branches below.
+  const requestWithChatNotFound = async <T>(fn: () => Promise<T>, label: string) => {
+    opts.assertPlatformSendAuthorized?.();
+    await opts.onPlatformSendDispatch?.();
+    return dispatchRequestWithChatNotFound(fn, label);
+  };
 
   const textMode = opts.textMode ?? "markdown";
-  const useRichMessages = account.config.richMessages === true && opts.standardMessage !== true;
+  // Rich wire path is blocks-only: caller-authored HTML stays on the legacy
+  // parse_mode HTML funnel even for rich accounts (see rich-message.ts).
+  const useRichMessages =
+    account.config.richMessages === true && opts.standardMessage !== true && textMode !== "html";
   const tableMode =
     opts.tableMode ??
     resolveMarkdownTableMode({
@@ -1068,8 +1080,6 @@ export async function sendMessageTelegram(
     return splitTelegramRichMessageTextChunks({
       text: rawText,
       textLimit,
-      textMode,
-      chunkMode: resolveChunkMode(cfg, "telegram", account.accountId),
       tableMode,
       skipEntityDetection: account.config.linkPreview === false,
     });
@@ -1101,110 +1111,105 @@ export async function sendMessageTelegram(
         index === chunks.length - 1,
         options.replyToAlreadyUsed === true,
       );
-      let result: TelegramMessageLike;
-      let recordedParams: TelegramThreadScopedParams | TelegramRichMessageContextParams | undefined;
-      if (!chunk.text?.trim()) {
-        // plainText derives from text via telegramHtmlToPlainTextFallback, so
-        // an empty rich render has no sendable fallback.
-        sendLogger.warn("telegram richMessage chunk rendered empty HTML; skipping");
+      if (!chunk.plainText?.trim()) {
+        // plainText derives from the rendered blocks, so an empty rich render
+        // has no sendable fallback.
+        sendLogger.warn("telegram richMessage chunk rendered no content; skipping");
         continue;
       }
-      try {
-        warnTelegramRichHtmlDegradations({
-          context: "richMessage",
-          reasons: chunk.degradationReasons,
-          warn: (message) => sendLogger.warn(message),
-        });
-        const richResult = await withTelegramNativeQuoteFallback<TelegramMessageLike>({
-          label: "richMessage",
-          requestParams: acceptedParams ?? {},
-          removeNativeQuoteParam: removeTelegramRichNativeQuoteParam,
-          request: (effectiveParams, retryLabel) =>
-            requestWithChatNotFound(
-              () =>
-                richRawApi.sendRichMessage({
-                  chat_id: chatId,
-                  rich_message: chunk.skipEntityDetection
-                    ? { html: chunk.text, skip_entity_detection: true }
-                    : { html: chunk.text },
-                  ...effectiveParams,
-                  ...(opts.silent === true ? { disable_notification: true } : {}),
-                }),
-              retryLabel,
-            ),
-        });
-        result = richResult.result;
-        recordedParams = toTelegramRichMessageContextParams(richResult.acceptedParams);
-      } catch (err) {
-        const fallbackPlan = buildTelegramPlainFallbackPlan({
-          html: chunk.text,
-          err,
-          context: "richMessage",
-          warn: (message) => sendLogger.warn(message),
-        });
-        if (!fallbackPlan) {
-          throw err;
-        }
-        const fallbackChunks = fallbackPlan.chunks;
-        const fallbackReplyChunkCount = Math.max(chunks.length, fallbackChunks.length);
-        for (let fallbackIndex = 0; fallbackIndex < fallbackChunks.length; fallbackIndex += 1) {
-          const fallbackText = fallbackChunks[fallbackIndex] ?? "";
-          const fallbackReplyIndex = chunks.length === 1 ? fallbackIndex : index;
-          const fallbackParams = buildTextParams(
-            fallbackReplyIndex,
-            fallbackReplyChunkCount,
-            index === chunks.length - 1 && fallbackIndex === fallbackChunks.length - 1,
-            options.replyToAlreadyUsed === true,
-          );
-          const plainResult = await sendTelegramTextChunk(
-            { text: fallbackText, plainText: fallbackText },
-            fallbackParams,
-          );
-          const fallbackMessageId = resolveTelegramMessageIdOrThrow(plainResult.result, context);
-          recordSentMessage(chatId, fallbackMessageId, cfg);
-          await reportDelivery(fallbackMessageId, plainResult.result?.chat?.id ?? chatId);
+      await withTelegramPlainFallback<void>({
+        kind: "rich",
+        context: "richMessage",
+        plainText: chunk.plainText,
+        warn: (message) => sendLogger.warn(message),
+        sendFormatted: async () => {
+          warnTelegramRichBlocksDegradations({
+            context: "richMessage",
+            reasons: chunk.degradationReasons,
+            warn: (message) => sendLogger.warn(message),
+          });
+          const richResult = await withTelegramNativeQuoteFallback<TelegramMessageLike>({
+            label: "richMessage",
+            requestParams: acceptedParams ?? {},
+            removeNativeQuoteParam: removeTelegramRichNativeQuoteParam,
+            request: (effectiveParams, retryLabel) =>
+              requestWithChatNotFound(
+                () =>
+                  richRawApi.sendRichMessage({
+                    chat_id: chatId,
+                    rich_message: chunk.richMessage,
+                    ...effectiveParams,
+                    ...(opts.silent === true ? { disable_notification: true } : {}),
+                  }),
+                retryLabel,
+              ),
+          });
+          const result = richResult.result;
+          const recordedParams = toTelegramRichMessageContextParams(richResult.acceptedParams);
+          const messageId = resolveTelegramMessageIdOrThrow(result, context);
+          recordSentMessage(chatId, messageId, cfg);
+          await reportDelivery(messageId, result?.chat?.id ?? chatId);
           await recordOutboundMessageForPromptContext({
             cfg,
             account,
             chatId,
-            message: plainResult.result,
-            messageId: fallbackMessageId,
-            text: fallbackText,
+            message: result,
+            messageId,
+            text: chunk.plainText,
             promptContextTimestampMs: opts.promptContextTimestampMs,
-            ...(plainResult.acceptedParams?.message_thread_id !== undefined
-              ? { messageThreadId: plainResult.acceptedParams.message_thread_id }
+            ...(recordedParams?.message_thread_id !== undefined
+              ? { messageThreadId: recordedParams.message_thread_id }
               : {}),
           });
-          lastMessageId = String(fallbackMessageId);
-          lastChatId = String(plainResult.result?.chat?.id ?? chatId);
-          lastAcceptedParams = plainResult.acceptedParams;
-          acceptedReplyToMessageId ??= resolveAcceptedReplyToMessageId(plainResult.acceptedParams);
+          lastMessageId = String(messageId);
+          lastChatId = String(result?.chat?.id ?? chatId);
+          lastAcceptedParams = recordedParams;
+          acceptedReplyToMessageId ??= resolveAcceptedReplyToMessageId(recordedParams);
           messageIds.push(lastMessageId);
           sentChunkCount += 1;
-        }
-        continue;
-      }
-      const messageId = resolveTelegramMessageIdOrThrow(result, context);
-      recordSentMessage(chatId, messageId, cfg);
-      await reportDelivery(messageId, result?.chat?.id ?? chatId);
-      await recordOutboundMessageForPromptContext({
-        cfg,
-        account,
-        chatId,
-        message: result,
-        messageId,
-        text: chunk.plainText,
-        promptContextTimestampMs: opts.promptContextTimestampMs,
-        ...(recordedParams?.message_thread_id !== undefined
-          ? { messageThreadId: recordedParams.message_thread_id }
-          : {}),
+        },
+        sendPlain: async (plan) => {
+          const fallbackChunks = plan.chunks;
+          const fallbackReplyChunkCount = Math.max(chunks.length, fallbackChunks.length);
+          for (let fallbackIndex = 0; fallbackIndex < fallbackChunks.length; fallbackIndex += 1) {
+            const fallbackText = fallbackChunks[fallbackIndex] ?? "";
+            const fallbackReplyIndex = chunks.length === 1 ? fallbackIndex : index;
+            const fallbackParams = buildTextParams(
+              fallbackReplyIndex,
+              fallbackReplyChunkCount,
+              index === chunks.length - 1 && fallbackIndex === fallbackChunks.length - 1,
+              options.replyToAlreadyUsed === true,
+            );
+            const plainResult = await sendTelegramTextChunk(
+              { text: fallbackText, plainText: fallbackText },
+              fallbackParams,
+            );
+            const fallbackMessageId = resolveTelegramMessageIdOrThrow(plainResult.result, context);
+            recordSentMessage(chatId, fallbackMessageId, cfg);
+            await reportDelivery(fallbackMessageId, plainResult.result?.chat?.id ?? chatId);
+            await recordOutboundMessageForPromptContext({
+              cfg,
+              account,
+              chatId,
+              message: plainResult.result,
+              messageId: fallbackMessageId,
+              text: fallbackText,
+              promptContextTimestampMs: opts.promptContextTimestampMs,
+              ...(plainResult.acceptedParams?.message_thread_id !== undefined
+                ? { messageThreadId: plainResult.acceptedParams.message_thread_id }
+                : {}),
+            });
+            lastMessageId = String(fallbackMessageId);
+            lastChatId = String(plainResult.result?.chat?.id ?? chatId);
+            lastAcceptedParams = plainResult.acceptedParams;
+            acceptedReplyToMessageId ??= resolveAcceptedReplyToMessageId(
+              plainResult.acceptedParams,
+            );
+            messageIds.push(lastMessageId);
+            sentChunkCount += 1;
+          }
+        },
       });
-      lastMessageId = String(messageId);
-      lastChatId = String(result?.chat?.id ?? chatId);
-      lastAcceptedParams = recordedParams;
-      acceptedReplyToMessageId ??= resolveAcceptedReplyToMessageId(recordedParams);
-      messageIds.push(lastMessageId);
-      sentChunkCount += 1;
     }
     if (lastMessageId) {
       logTelegramOutboundSendOk({
@@ -1903,7 +1908,9 @@ export async function editMessageTelegram(
   ) => requestWithDiag(fn, label, shouldLog ? { shouldLog } : undefined);
 
   const textMode = opts.textMode ?? "markdown";
-  const useRichMessages = account.config.richMessages === true;
+  // Rich wire path is blocks-only: caller-authored HTML stays on the legacy
+  // parse_mode HTML funnel even for rich accounts (see rich-message.ts).
+  const useRichMessages = account.config.richMessages === true && textMode !== "html";
   const tableMode = resolveMarkdownTableMode({
     cfg,
     channel: "telegram",
@@ -1914,11 +1921,16 @@ export async function editMessageTelegram(
   const plainText = textMode === "html" ? telegramHtmlToPlainTextFallback(htmlText) : text;
   const richRawApi = useRichMessages ? getTelegramRichRawApi(api) : undefined;
   const richMessagePlan = useRichMessages
-    ? buildTelegramRichMessagePlan(text, textMode, {
+    ? buildTelegramRichMarkdownPlan(text, {
         skipEntityDetection: opts.linkPreview === false,
         tableMode,
       })
     : undefined;
+  // buildTelegramRichMarkdownPlan has no chunking safety net (unlike the send
+  // path's splitTelegramRichMessageTextChunks), so link-definition-only
+  // markdown that renders zero blocks must fall through to a plain edit
+  // instead of sending an empty rich message.
+  const hasRichBlocks = (richMessagePlan?.richMessage.blocks.length ?? 0) > 0;
 
   // Reply markup semantics:
   // - buttons === undefined → don't send reply_markup (keep existing)
@@ -1958,43 +1970,47 @@ export async function editMessageTelegram(
     plainCaptionParams.reply_markup = replyMarkup;
   }
 
+  const performPlainTextEdit = (editText: string) =>
+    requestWithEditShouldLog(
+      () =>
+        Object.keys(plainTextParams).length > 0
+          ? api.editMessageText(chatId, messageId, editText, plainTextParams)
+          : api.editMessageText(chatId, messageId, editText),
+      "editMessage-plain",
+      (err) => !isTelegramMessageNotModifiedError(err),
+    );
+
   const performTextEdit = () => {
     if (richRawApi && richMessagePlan) {
-      const richEditParams: Pick<TelegramEditRichMessageTextParams, "reply_markup"> =
+      if (!hasRichBlocks) {
+        return performPlainTextEdit(plainText);
+      }
+      const richEditParams: { reply_markup?: typeof replyMarkup } =
         replyMarkup === undefined ? {} : { reply_markup: replyMarkup };
-      warnTelegramRichHtmlDegradations({
+      return withTelegramPlainFallback({
+        kind: "rich",
         context: "editMessage",
-        reasons: richMessagePlan.degradationReasons,
+        plainText: richMessagePlan.plainText,
         warn: (message) => sendLogger.warn(message),
-      });
-      return requestWithEditShouldLog(
-        () =>
-          richRawApi.editMessageText({
-            chat_id: chatId,
-            message_id: messageId,
-            rich_message: richMessagePlan.richMessage,
-            ...richEditParams,
-          }),
-        "editMessage",
-        (err) => !isTelegramMessageNotModifiedError(err),
-      ).catch((err: unknown) => {
-        const fallbackPlan = buildTelegramPlainFallbackPlan({
-          html: richMessagePlan.richMessage.html,
-          err,
-          context: "editMessage",
-          warn: (message) => sendLogger.warn(message),
-        });
-        if (!fallbackPlan) {
-          throw err;
-        }
-        return requestWithEditShouldLog(
-          () =>
-            Object.keys(plainTextParams).length > 0
-              ? api.editMessageText(chatId, messageId, fallbackPlan.plainText, plainTextParams)
-              : api.editMessageText(chatId, messageId, fallbackPlan.plainText),
-          "editMessage-plain",
-          (plainErr) => !isTelegramMessageNotModifiedError(plainErr),
-        );
+        sendFormatted: () => {
+          warnTelegramRichBlocksDegradations({
+            context: "editMessage",
+            reasons: richMessagePlan.degradationReasons,
+            warn: (message) => sendLogger.warn(message),
+          });
+          return requestWithEditShouldLog(
+            () =>
+              richRawApi.editMessageText({
+                chat_id: chatId,
+                message_id: messageId,
+                rich_message: richMessagePlan.richMessage,
+                ...richEditParams,
+              }),
+            "editMessage",
+            (err) => !isTelegramMessageNotModifiedError(err),
+          );
+        },
+        sendPlain: (plan) => performPlainTextEdit(plan.plainText),
       });
     }
     return withTelegramHtmlParseFallback({
@@ -2076,193 +2092,11 @@ function inferFilename(kind: MediaKind) {
   }
 }
 
-type TelegramStickerOpts = {
-  cfg: OpenClawConfig;
-  token?: string;
-  accountId?: string;
-  verbose?: boolean;
-  api?: TelegramApiOverride;
-  retry?: RetryConfig;
-  gatewayClientScopes?: readonly string[];
-  /** Message ID to reply to (for threading) */
-  replyToMessageId?: number;
-  /** Forum topic thread ID (for forum supergroups) */
-  messageThreadId?: number;
-};
-
-/**
- * Send a sticker to a Telegram chat by file_id.
- * @param to - Chat ID or username (e.g., "123456789" or "@username")
- * @param fileId - Telegram file_id of the sticker to send
- * @param opts - Optional configuration
- */
-export async function sendStickerTelegram(
-  to: string,
-  fileId: string,
-  opts: TelegramStickerOpts,
-): Promise<TelegramSendResult> {
-  if (!fileId?.trim()) {
-    throw new Error("Telegram sticker file_id is required");
-  }
-
-  const { cfg, account, api } = resolveTelegramApiContext(opts);
-  const target = parseTelegramTarget(to);
-  const chatId = await resolveAndPersistChatId({
-    cfg,
-    api,
-    lookupTarget: target.chatId,
-    persistTarget: to,
-    verbose: opts.verbose,
-    gatewayClientScopes: opts.gatewayClientScopes,
-  });
-
-  const threadParams = buildTelegramThreadReplyParams({
-    thread: resolveTelegramSendThreadSpec({
-      targetMessageThreadId: target.messageThreadId,
-      messageThreadId: opts.messageThreadId,
-      chatType: target.chatType,
-    }),
-    replyToMessageId: opts.replyToMessageId,
-  });
-  const hasThreadParams = Object.keys(threadParams).length > 0;
-
-  const requestWithDiag = createTelegramNonIdempotentRequestWithDiag({
-    cfg,
-    account,
-    retry: opts.retry,
-    verbose: opts.verbose,
-    useApiErrorLogging: false,
-  });
-  const requestWithChatNotFound = createRequestWithChatNotFound({
-    requestWithDiag,
-    chatId,
-    input: to,
-  });
-
-  const stickerParams = hasThreadParams ? threadParams : undefined;
-
-  const result = await requestWithChatNotFound(
-    () => api.sendSticker(chatId, fileId.trim(), stickerParams),
-    "sticker",
-  );
-
-  const messageId = resolveTelegramMessageIdOrThrow(result, "sticker send");
-  const resolvedChatId = String(result?.chat?.id ?? chatId);
-  recordSentMessage(chatId, messageId, opts.cfg);
-  recordChannelActivity({
-    channel: "telegram",
-    accountId: account.accountId,
-    direction: "outbound",
-  });
-
-  return { messageId: String(messageId), chatId: resolvedChatId };
-}
-
-type TelegramPollOpts = {
-  cfg: OpenClawConfig;
-  token?: string;
-  accountId?: string;
-  verbose?: boolean;
-  api?: TelegramApiOverride;
-  retry?: RetryConfig;
-  gatewayClientScopes?: readonly string[];
-  /** Message ID to reply to (for threading) */
-  replyToMessageId?: number;
-  /** Forum topic thread ID (for forum supergroups) */
-  messageThreadId?: number;
-  /** Send message silently (no notification). Defaults to false. */
-  silent?: boolean;
-  /** Whether votes are anonymous. Defaults to true (Telegram default). */
-  isAnonymous?: boolean;
-};
-
-/**
- * Send a poll to a Telegram chat.
- * @param to - Chat ID or username (e.g., "123456789" or "@username")
- * @param poll - Poll input with question, options, maxSelections, and optional durationHours
- * @param opts - Optional configuration
- */
-export async function sendPollTelegram(
-  to: string,
-  poll: PollInput,
-  opts: TelegramPollOpts,
-): Promise<{ messageId: string; chatId: string; pollId?: string }> {
-  const { cfg, account, api } = resolveTelegramApiContext(opts);
-  const target = parseTelegramTarget(to);
-  const chatId = await resolveAndPersistChatId({
-    cfg,
-    api,
-    lookupTarget: target.chatId,
-    persistTarget: to,
-    verbose: opts.verbose,
-    gatewayClientScopes: opts.gatewayClientScopes,
-  });
-
-  // Normalize the poll input (validates question, options, maxSelections)
-  const normalizedPoll = normalizePollInput(poll, { maxOptions: 10 });
-
-  const threadParams = buildTelegramThreadReplyParams({
-    thread: resolveTelegramSendThreadSpec({
-      targetMessageThreadId: target.messageThreadId,
-      messageThreadId: opts.messageThreadId,
-      chatType: target.chatType,
-    }),
-    replyToMessageId: opts.replyToMessageId,
-  });
-
-  // Build poll options as simple strings (Grammy accepts string[] or InputPollOption[])
-  const pollOptions = normalizedPoll.options;
-
-  const requestWithDiag = createTelegramNonIdempotentRequestWithDiag({
-    cfg,
-    account,
-    retry: opts.retry,
-    verbose: opts.verbose,
-  });
-  const requestWithChatNotFound = createRequestWithChatNotFound({
-    requestWithDiag,
-    chatId,
-    input: to,
-  });
-
-  const durationSeconds = normalizedPoll.durationSeconds;
-  if (durationSeconds === undefined && normalizedPoll.durationHours !== undefined) {
-    throw new Error(
-      "Telegram poll durationHours is not supported. Use durationSeconds (5-600) instead.",
-    );
-  }
-  if (durationSeconds !== undefined && (durationSeconds < 5 || durationSeconds > 600)) {
-    throw new Error("Telegram poll durationSeconds must be between 5 and 600");
-  }
-
-  // Build poll parameters following Grammy's api.sendPoll signature
-  // sendPoll(chat_id, question, options, other?, signal?)
-  const pollParams: TelegramSendPollParams = {
-    allows_multiple_answers: normalizedPoll.maxSelections > 1,
-    is_anonymous: opts.isAnonymous ?? true,
-    ...(durationSeconds !== undefined ? { open_period: durationSeconds } : {}),
-    ...(Object.keys(threadParams).length > 0 ? threadParams : {}),
-    ...(opts.silent === true ? { disable_notification: true } : {}),
-  };
-
-  const result = await requestWithChatNotFound(
-    () => api.sendPoll(chatId, normalizedPoll.question, pollOptions, pollParams),
-    "poll",
-  );
-
-  const messageId = resolveTelegramMessageIdOrThrow(result, "poll send");
-  const resolvedChatId = String(result?.chat?.id ?? chatId);
-  const pollId = result?.poll?.id;
-  recordSentMessage(chatId, messageId, opts.cfg);
-
-  recordChannelActivity({
-    channel: "telegram",
-    accountId: account.accountId,
-    direction: "outbound",
-  });
-
-  return { messageId: String(messageId), chatId: resolvedChatId, pollId };
-}
+// sendStickerTelegram and sendPollTelegram live in send-special.ts: it owns the
+// platform-send authorization hooks (onPlatformSendDispatch/assertPlatformSendAuthorized)
+// and poll-answer-routing registration that callers (action-runtime.ts,
+// outbound-adapter.ts) depend on; duplicating the request flow here would drift.
+export { sendStickerTelegram, sendPollTelegram } from "./send-special.js";
 
 // ---------------------------------------------------------------------------
 // Forum topic creation

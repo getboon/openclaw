@@ -5,6 +5,7 @@ import type { OpenClawConfig } from "../../../config/config.js";
 import {
   resolveSessionLockMaxHoldFromTimeout,
   resolveSessionWriteLockOptions,
+  type SessionWriteLockAcquireTimeoutConfig,
 } from "../../session-write-lock.js";
 import { UNKNOWN_TOOL_THRESHOLD } from "../../tool-loop-detection.js";
 import type { EmbeddedRunAttemptParams } from "./types.js";
@@ -22,7 +23,10 @@ export function resolveEmbeddedAttemptSessionWriteLockOptions(params: {
   // Bound embedded-attempt lock holds to the compaction window, not the full run timeout.
   // With defaults this permits roughly 180s compaction time plus the shared 120s
   // timeout grace before the watchdog releases a stuck live-process lock.
-  return resolveSessionWriteLockOptions(params.config, {
+  // `session.writeLock` is retired from the typed config schema (doctor-migrated
+  // legacy config, not a runtime config contract; docs/refactor/database-first.md)
+  // but a raw config object may still carry it until that migration runs.
+  return resolveSessionWriteLockOptions(params.config as SessionWriteLockAcquireTimeoutConfig, {
     env: params.env,
     maxHoldMsFallback: resolveSessionLockMaxHoldFromTimeout({
       timeoutMs: params.compactionTimeoutMs,

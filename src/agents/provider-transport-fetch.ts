@@ -3,9 +3,12 @@
  *
  * Applies request timeouts, proxy/TLS overrides, SSRF policy, local-service leases, retry hints, and SSE normalization.
  */
+import { parseRetryAfterHttpDateMs } from "@openclaw/ai/internal/retry-after";
+import { emitModelTransportDebug, formatModelTransportDebugUrl } from "@openclaw/ai/transports";
 import {
   isCloudMetadataIpAddress,
   isLinkLocalIpAddress,
+  isRfc8215LocalUseNat64Ipv6Address,
   parseCanonicalIpAddress,
 } from "@openclaw/net-policy/ip";
 import {
@@ -24,18 +27,18 @@ import {
   mergeSsrFPolicies,
   ssrfPolicyFromHttpBaseUrlFakeIpHostnameAllowlist,
   ssrfPolicyFromHttpBaseUrlAllowedOrigin,
+  SsrFBlockedError,
   type SsrFPolicy,
 } from "../infra/net/ssrf.js";
 import type { Model } from "../llm/types.js";
 import { createSubsystemLogger } from "../logging/subsystem.js";
 import { resolveDebugProxySettings } from "../proxy-capture/env.js";
 import {
+  containsSecretSentinel,
   resolveSecretSentinel,
   SECRET_SENTINEL_PATTERN,
   swapSecretSentinelsInText,
 } from "../secrets/sentinel.js";
-import { emitModelTransportDebug } from "./model-transport-debug.js";
-import { formatModelTransportDebugUrl } from "./model-transport-url.js";
 import { ProviderHttpError, readResponseTextLimited } from "./provider-http-errors.js";
 import {
   ensureModelProviderLocalService,
@@ -43,10 +46,12 @@ import {
 } from "./provider-local-service.js";
 import {
   buildProviderRequestDispatcherPolicy,
+  getModelProviderRequestRouteFacts,
   getModelProviderRequestTransport,
   mergeModelProviderRequestOverrides,
   resolveProviderRequestPolicyConfig,
 } from "./provider-request-config.js";
+import { getProviderTransportDispatcherPool } from "./provider-transport-dispatcher-pool.js";
 
 const DEFAULT_MAX_SDK_RETRY_WAIT_SECONDS = 60;
 const OPENAI_SDK_STREAM_CONTENT_SNIFF_BYTES = 2 * 1024;
@@ -65,35 +70,6 @@ const SSE_SANITIZE_BUFFER_MAX_CHARS = 16 * 1024 * 1024;
 
 const BLOCKED_EXACT_ORIGIN_TRUST_HOSTNAME_LABELS = new Set(["instance-data"]);
 const PLAIN_DECIMAL_NUMBER_RE = /^\d+(?:\.\d+)?$/;
-const HTTP_DATE_MONTH_INDEX = new Map(
-  ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].map(
-    (month, index) => [month, index],
-  ),
-);
-const HTTP_DATE_SHORT_WEEKDAY_INDEX = new Map(
-  ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((weekday, index) => [weekday, index]),
-);
-const HTTP_DATE_LONG_WEEKDAY_INDEX = new Map(
-  ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map(
-    (weekday, index) => [weekday, index],
-  ),
-);
-const IMF_FIXDATE_RE =
-  /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
-const OBSOLETE_RFC850_DATE_RE =
-  /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
-const OBSOLETE_ASCTIME_DATE_RE =
-  /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{2}| \d) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/;
-
-type HttpDateComponents = {
-  weekday: number | undefined;
-  year: number;
-  month: number | undefined;
-  day: number;
-  hours: number;
-  minutes: number;
-  seconds: number;
-};
 
 function hasReadableSseData(block: string): boolean {
   const dataLines = block
@@ -123,6 +99,15 @@ function findSseEventBoundary(buffer: string): { index: number; length: number }
   return best;
 }
 
+async function cancelReaderBestEffort(
+  reader: ReadableStreamDefaultReader<Uint8Array> | undefined,
+  reason?: unknown,
+): Promise<void> {
+  // Reader cancellation is cleanup. An upstream cancel failure must not replace
+  // the wrapper's authoritative stream error or downstream cancellation.
+  await reader?.cancel(reason).catch(() => undefined);
+}
+
 function capNonOkResponseBodyLazily(response: Response, maxBytes: number): Response {
   const source = response.body;
   if (!source) {
@@ -150,18 +135,18 @@ function capNonOkResponseBodyLazily(response: Response, maxBytes: number): Respo
           }
           total = maxBytes;
           controller.close();
-          void reader?.cancel().catch(() => undefined);
+          void cancelReaderBestEffort(reader);
           return;
         }
         total += chunk.value.byteLength;
         controller.enqueue(chunk.value);
       } catch (error) {
         controller.error(error);
-        void reader?.cancel(error).catch(() => undefined);
+        void cancelReaderBestEffort(reader, error);
       }
     },
     async cancel(reason) {
-      await reader?.cancel(reason).catch(() => undefined);
+      await cancelReaderBestEffort(reader, reason);
     },
   });
   return new Response(capped, response);
@@ -216,12 +201,12 @@ function sanitizeOpenAISdkSseResponse(
             buffer += decoder.decode(chunk.value, { stream: true });
           }
         } catch (error) {
-          await reader?.cancel(error).catch(() => {});
+          await cancelReaderBestEffort(reader, error);
           controller.error(error);
         }
       },
       async cancel(reason) {
-        await reader?.cancel(reason);
+        await cancelReaderBestEffort(reader, reason);
       },
     });
     const headers = new Headers(response.headers);
@@ -304,12 +289,12 @@ function sanitizeOpenAISdkSseResponse(
           }
         }
       } catch (error) {
-        await reader?.cancel(error).catch(() => {});
+        await cancelReaderBestEffort(reader, error);
         controller.error(error);
       }
     },
     async cancel(reason) {
-      await reader?.cancel(reason);
+      await cancelReaderBestEffort(reader, reason);
     },
   });
 
@@ -388,7 +373,7 @@ async function classifyOpenAISdkStreamBody(response: Response): Promise<OpenAISd
     text += decoder.decode();
     return classifyOpenAISdkStreamBodyPrefix(text);
   } finally {
-    void reader.cancel().catch(() => undefined);
+    void cancelReaderBestEffort(reader);
   }
 }
 
@@ -451,10 +436,10 @@ async function normalizeOpenAISdkStreamContentType(params: {
   });
 }
 
-async function requestBodyHasStreamTrue(
+function requestBodyHasStreamTrue(
   request: Request | undefined,
   init: RequestInit | undefined,
-): Promise<boolean> {
+): boolean {
   const method = request?.method ?? init?.method;
   if (method && method.toUpperCase() !== "POST") {
     return false;
@@ -507,114 +492,6 @@ function parseRetryAfterSeconds(headers: Headers): number | undefined {
     return undefined;
   }
   return Math.max(0, (retryAt - Date.now()) / 1000);
-}
-
-function parseRetryAfterHttpDateMs(value: string, nowMs = Date.now()): number | undefined {
-  const imfFixdate = IMF_FIXDATE_RE.exec(value);
-  if (imfFixdate) {
-    return parseHttpDateComponentsMs({
-      weekday: HTTP_DATE_SHORT_WEEKDAY_INDEX.get(imfFixdate[1] ?? ""),
-      year: Number.parseInt(imfFixdate[4] ?? "", 10),
-      month: HTTP_DATE_MONTH_INDEX.get(imfFixdate[3] ?? ""),
-      day: Number.parseInt(imfFixdate[2] ?? "", 10),
-      hours: Number.parseInt(imfFixdate[5] ?? "", 10),
-      minutes: Number.parseInt(imfFixdate[6] ?? "", 10),
-      seconds: Number.parseInt(imfFixdate[7] ?? "", 10),
-    });
-  }
-  const rfc850Date = OBSOLETE_RFC850_DATE_RE.exec(value);
-  if (rfc850Date) {
-    const now = new Date(nowMs);
-    if (Number.isNaN(now.getTime())) {
-      return undefined;
-    }
-    const candidateYear =
-      Math.floor(now.getUTCFullYear() / 100) * 100 + Number.parseInt(rfc850Date[4] ?? "", 10);
-    const components = {
-      weekday: HTTP_DATE_LONG_WEEKDAY_INDEX.get(rfc850Date[1] ?? ""),
-      month: HTTP_DATE_MONTH_INDEX.get(rfc850Date[3] ?? ""),
-      day: Number.parseInt(rfc850Date[2] ?? "", 10),
-      hours: Number.parseInt(rfc850Date[5] ?? "", 10),
-      minutes: Number.parseInt(rfc850Date[6] ?? "", 10),
-      seconds: Number.parseInt(rfc850Date[7] ?? "", 10),
-    };
-    const candidate = parseHttpDateCalendarMs({ year: candidateYear, ...components });
-    if (candidate === undefined) {
-      return undefined;
-    }
-    const fiftyYearsFromNow = Date.UTC(
-      now.getUTCFullYear() + 50,
-      now.getUTCMonth(),
-      now.getUTCDate(),
-      now.getUTCHours(),
-      now.getUTCMinutes(),
-      now.getUTCSeconds(),
-      now.getUTCMilliseconds(),
-    );
-    const resolvedYear = candidate > fiftyYearsFromNow ? candidateYear - 100 : candidateYear;
-    return parseHttpDateComponentsMs({ year: resolvedYear, ...components });
-  }
-  const asctimeDate = OBSOLETE_ASCTIME_DATE_RE.exec(value);
-  if (!asctimeDate) {
-    return undefined;
-  }
-  return parseHttpDateComponentsMs({
-    weekday: HTTP_DATE_SHORT_WEEKDAY_INDEX.get(asctimeDate[1] ?? ""),
-    year: Number.parseInt(asctimeDate[7] ?? "", 10),
-    month: HTTP_DATE_MONTH_INDEX.get(asctimeDate[2] ?? ""),
-    day: Number.parseInt((asctimeDate[3] ?? "").trim(), 10),
-    hours: Number.parseInt(asctimeDate[4] ?? "", 10),
-    minutes: Number.parseInt(asctimeDate[5] ?? "", 10),
-    seconds: Number.parseInt(asctimeDate[6] ?? "", 10),
-  });
-}
-
-function parseHttpDateComponentsMs(components: HttpDateComponents): number | undefined {
-  const timestamp = parseHttpDateCalendarMs(components);
-  if (timestamp === undefined) {
-    return undefined;
-  }
-  const weekdayTimestamp = components.seconds === 60 ? timestamp - 1_000 : timestamp;
-  return new Date(weekdayTimestamp).getUTCDay() === components.weekday ? timestamp : undefined;
-}
-
-function parseHttpDateCalendarMs(
-  components: Omit<HttpDateComponents, "weekday">,
-): number | undefined {
-  const { year, month, day, hours, minutes, seconds } = components;
-  if (
-    month === undefined ||
-    !Number.isInteger(year) ||
-    year < 1900 ||
-    !Number.isInteger(day) ||
-    day < 1 ||
-    day > 31 ||
-    !Number.isInteger(hours) ||
-    hours < 0 ||
-    hours > 23 ||
-    !Number.isInteger(minutes) ||
-    minutes < 0 ||
-    minutes > 59 ||
-    !Number.isInteger(seconds) ||
-    seconds < 0 ||
-    seconds > 60
-  ) {
-    return undefined;
-  }
-  const calendarSecond = Math.min(seconds, 59);
-  const timestamp = Date.UTC(year, month, day, hours, minutes, calendarSecond);
-  const parsedDate = new Date(timestamp);
-  if (
-    parsedDate.getUTCFullYear() !== year ||
-    parsedDate.getUTCMonth() !== month ||
-    parsedDate.getUTCDate() !== day ||
-    parsedDate.getUTCHours() !== hours ||
-    parsedDate.getUTCMinutes() !== minutes ||
-    parsedDate.getUTCSeconds() !== calendarSecond
-  ) {
-    return undefined;
-  }
-  return seconds === 60 ? timestamp + 1_000 : timestamp;
 }
 
 function resolveMaxSdkRetryWaitSeconds(): number | undefined {
@@ -715,10 +592,12 @@ function resolveModelRequestPolicy(model: Model) {
         }
       : undefined,
   });
+  const routeFacts = getModelProviderRequestRouteFacts(model);
   return resolveProviderRequestPolicyConfig({
     provider: model.provider,
     api: model.api,
     baseUrl: model.baseUrl,
+    ...(routeFacts ? { routeFacts } : {}),
     capability: "llm",
     transport: "stream",
     request,
@@ -798,7 +677,8 @@ function canImplicitlyTrustConfiguredBaseUrlOrigin(value: unknown): value is str
         label.includes("metadata") || BLOCKED_EXACT_ORIGIN_TRUST_HOSTNAME_LABELS.has(label),
     ) &&
     !isLinkLocalIpAddress(hostname) &&
-    !isCloudMetadataIpAddress(hostname)
+    !isCloudMetadataIpAddress(hostname) &&
+    !isRfc8215LocalUseNat64Ipv6Address(hostname)
   );
 }
 
@@ -846,12 +726,41 @@ export function resolveProviderTransportSsrFPolicy(params: {
   );
 }
 
+function withModelProviderNetworkRemediation(
+  error: unknown,
+  params: {
+    baseUrl?: string;
+    providerId: string;
+    url: string;
+  },
+): unknown {
+  const baseOrigin = resolveHttpOrigin(params.baseUrl);
+  const requestOrigin = resolveHttpOrigin(params.url);
+  const hostname = normalizeProviderOriginHostname(params.baseUrl);
+  if (
+    !(error instanceof SsrFBlockedError) ||
+    !baseOrigin ||
+    requestOrigin !== baseOrigin ||
+    !hostname ||
+    !isRfc8215LocalUseNat64Ipv6Address(hostname)
+  ) {
+    return error;
+  }
+  return new SsrFBlockedError(
+    `Configured model provider ${params.providerId} uses local-use NAT64 origin ` +
+      `${baseOrigin}, which OpenClaw blocks by default. Move the provider to a ` +
+      `loopback, LAN, or tailnet address, or set ` +
+      `models.providers.${params.providerId}.request.allowPrivateNetwork=true only for an ` +
+      `operator-controlled endpoint. Original block: ${error.message}`,
+  );
+}
+
 function headersContainSecretSentinel(headers: HeadersInit | undefined): boolean {
   if (!headers) {
     return false;
   }
   for (const value of new Headers(headers).values()) {
-    if (value.includes("oc-sent-v1-")) {
+    if (containsSecretSentinel(value)) {
       return true;
     }
   }
@@ -859,7 +768,7 @@ function headersContainSecretSentinel(headers: HeadersInit | undefined): boolean
 }
 
 function swapSecretSentinelsInUrl(url: string): { text: string; unknown: string[] } {
-  if (!url.includes("oc-sent-v1-")) {
+  if (!containsSecretSentinel(url)) {
     return { text: url, unknown: [] };
   }
   const unknown = new Set<string>();
@@ -879,7 +788,7 @@ function swapSecretSentinelsForEgress(params: { url: string; headers?: HeadersIn
   url: string;
   headers?: Headers;
 } {
-  if (!params.url.includes("oc-sent-v1-") && !headersContainSecretSentinel(params.headers)) {
+  if (!containsSecretSentinel(params.url) && !headersContainSecretSentinel(params.headers)) {
     return { url: params.url };
   }
   const urlSwap = swapSecretSentinelsInUrl(params.url);
@@ -953,10 +862,7 @@ export function buildGuardedModelFetch(
       allowPrivateNetwork: requestConfig.allowPrivateNetwork,
       // Only operator-configured custom/local endpoints get exact-origin trust;
       // known public/native providers keep the default rebinding checks.
-      trustConfiguredBaseUrlOrigin:
-        !requestConfig.privateNetworkExplicitlyDenied &&
-        (requestConfig.policy?.endpointClass === "custom" ||
-          requestConfig.policy?.endpointClass === "local"),
+      trustConfiguredBaseUrlOrigin: requestConfig.trustConfiguredBaseUrlOrigin,
     });
     const requestInit =
       request &&
@@ -971,7 +877,6 @@ export function buildGuardedModelFetch(
     const baseInit =
       requestInit ??
       (swappedEgress.headers && init ? { ...init, headers: swappedEgress.headers } : init);
-    const synthesizeJsonAsSse = await requestBodyHasStreamTrue(request, baseInit);
     const baseSignal = baseInit?.signal ?? undefined;
     const localServiceSignal = buildModelRequestSignal(baseSignal, requestTimeoutMs);
     const guardedFetchOptions = {
@@ -985,6 +890,7 @@ export function buildGuardedModelFetch(
         },
       },
       dispatcherPolicy,
+      dispatcherPool: getProviderTransportDispatcherPool(),
       timeoutMs: requestTimeoutMs,
       ...(baseSignal ? { signal: baseSignal } : {}),
       // Provider transport intentionally keeps the secure default and never
@@ -1015,18 +921,24 @@ export function buildGuardedModelFetch(
           : guardedFetchOptions,
       );
     } catch (error) {
+      const remediatedError = withModelProviderNetworkRemediation(error, {
+        baseUrl: model.baseUrl,
+        providerId: model.provider,
+        url,
+      });
       log.warn(
         `[model-fetch] error provider=${model.provider} api=${model.api} model=${model.id} ` +
-          `elapsedMs=${Date.now() - fetchStartedAt} ${summarizeError(error)}`,
+          `elapsedMs=${Date.now() - fetchStartedAt} ${summarizeError(remediatedError)}`,
       );
       localServiceLease?.release();
-      throw error;
+      throw remediatedError;
     }
     let response = result.response;
     emitModelTransportDebug(
       log,
       `[model-fetch] response provider=${model.provider} api=${model.api} model=${model.id} ` +
         `status=${response.status} elapsedMs=${Date.now() - fetchStartedAt} ` +
+        `dispatcher=${result.dispatcherReused ? "reused" : "new"} ` +
         `contentType=${response.headers.get("content-type") ?? ""}`,
     );
     if (shouldBypassLongSdkRetry(response)) {
@@ -1038,7 +950,11 @@ export function buildGuardedModelFetch(
         headers,
       });
     }
-    if (synthesizeJsonAsSse && options?.sanitizeSse !== false) {
+    const synthesizeJsonAsSse =
+      options?.sanitizeSse !== false &&
+      !/\btext\/event-stream\b/i.test(response.headers.get("content-type") ?? "") &&
+      requestBodyHasStreamTrue(request, baseInit);
+    if (synthesizeJsonAsSse) {
       response = await normalizeOpenAISdkStreamContentType({
         response,
         model,
@@ -1057,3 +973,4 @@ export function buildGuardedModelFetch(
       : sanitizeOpenAISdkSseResponse(response, { synthesizeJsonAsSse });
   };
 }
+/* oxlint-disable max-lines -- TODO: split this grandfathered oversized file. */

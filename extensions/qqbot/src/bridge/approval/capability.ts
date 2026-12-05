@@ -109,8 +109,18 @@ function resolveNativeDeliveryState(params: {
 
 function createQQBotApprovalCapability(): ChannelApprovalCapability {
   return createChannelApprovalCapability({
-    authorizeActorAction: ({ cfg, accountId, senderId, approvalKind }) =>
-      authorizeQQBotApprovalAction({ cfg, accountId, senderId, approvalKind }),
+    authorizeActorAction: ({ cfg, accountId, senderId, approvalKind }) => {
+      // QQBot's native runtime adapter only registers "exec"/"plugin" event
+      // kinds (see nativeRuntime.eventKinds below); system-agent approvals
+      // have no QQBot-native authorization surface, so decline explicitly.
+      if (approvalKind !== "exec" && approvalKind !== "plugin") {
+        return {
+          authorized: false,
+          reason: "QQBot does not support system-agent approvals natively.",
+        };
+      }
+      return authorizeQQBotApprovalAction({ cfg, accountId, senderId, approvalKind });
+    },
 
     getActionAvailabilityState: resolveNativeDeliveryState,
 

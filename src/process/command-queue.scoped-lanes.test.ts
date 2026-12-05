@@ -1,14 +1,14 @@
 // Regression coverage for lifecycle-owned cleanup of ephemeral command lanes.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createDeferred } from "../test-utils/deferred.js";
+import { createDeferred } from "../../test/helpers/promise.js";
 import {
   enqueueCommandInLane,
-  getActiveTaskCount,
   getCommandLaneSnapshot,
+  getTotalQueueSize,
   resetCommandLane,
-  resetCommandQueueStateForTest,
   setCommandLaneConcurrency,
 } from "./command-queue.js";
+import { resetCommandQueueStateForTest } from "./command-queue.test-support.js";
 import { CommandLane } from "./lanes.js";
 
 vi.mock("../logging/diagnostic-runtime.js", () => ({
@@ -75,7 +75,7 @@ describe("scoped command lane lifecycle", () => {
       expect(results).toEqual(Array.from({ length: 10 }, (_, index) => index));
       expect(peakActiveRuns).toBe(10);
       expect(activeRuns).toBe(0);
-      expect(getActiveTaskCount()).toBe(0);
+      expect(getTotalQueueSize()).toBe(0);
       expect(lanes.size).toBe(baselineSize);
       for (const lane of laneNames) {
         expect(lanes.has(lane)).toBe(false);
@@ -179,8 +179,10 @@ describe("scoped command lane lifecycle", () => {
     const lanes = getCommandLaneRegistryForTest();
     const fixedLanes = [
       CommandLane.Main,
+      CommandLane.SystemAgent,
       CommandLane.Cron,
       CommandLane.CronNested,
+      CommandLane.SkillWorkshopReview,
       CommandLane.Subagent,
       CommandLane.Nested,
     ];

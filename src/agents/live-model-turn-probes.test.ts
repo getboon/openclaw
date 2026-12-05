@@ -13,7 +13,22 @@ import {
   shouldSkipLiveModelExtraProbes,
   shouldSkipLiveModelFileProbe,
   shouldSkipLiveModelImageProbe,
-} from "./live-model-turn-probes.js";
+} from "./test-helpers/live-model-turn-probes.js";
+
+function createImageProbeRunner(responses: string[]) {
+  const attempts: Array<1 | 2> = [];
+  return {
+    attempts,
+    run: async (attempt: 1 | 2) => {
+      attempts.push(attempt);
+      const response = responses[attempt - 1];
+      if (response === undefined) {
+        throw new Error(`Unexpected image probe attempt ${attempt}`);
+      }
+      return response;
+    },
+  };
+}
 
 function createImageProbeRunner(responses: string[]) {
   const attempts: Array<1 | 2> = [];
@@ -103,16 +118,9 @@ describe("live model turn probes", () => {
     expect(shouldSkipLiveModelFileProbe({ provider: "google", id: "gemini-3.1-pro-preview" })).toBe(
       true,
     );
-    expect(shouldSkipLiveModelFileProbe({ provider: "opencode-go", id: "mimo-v2-omni" })).toBe(
-      true,
-    );
-    expect(shouldSkipLiveModelFileProbe({ provider: "opencode-go", id: "mimo-v2-pro" })).toBe(true);
     expect(shouldSkipLiveModelFileProbe({ provider: "opencode-go", id: "minimax-m2.5" })).toBe(
       true,
     );
-    expect(
-      shouldSkipLiveModelFileProbe({ provider: "openrouter", id: "arcee-ai/trinity-mini" }),
-    ).toBe(true);
     expect(
       shouldSkipLiveModelFileProbe({
         provider: "openrouter",
@@ -165,9 +173,6 @@ describe("live model turn probes", () => {
         id: "accounts/fireworks/models/kimi-k2p6",
       }),
     ).toBe(true);
-    expect(shouldSkipLiveModelImageProbe({ provider: "opencode-go", id: "mimo-v2-omni" })).toBe(
-      true,
-    );
     expect(shouldSkipLiveModelImageProbe({ provider: "opencode-go", id: "kimi-k2.5" })).toBe(true);
     expect(
       shouldSkipLiveModelImageProbe({

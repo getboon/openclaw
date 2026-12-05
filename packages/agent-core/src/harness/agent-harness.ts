@@ -553,6 +553,9 @@ export class CoreAgentHarness<
   private async flushPendingSessionWrites(): Promise<void> {
     while (this.pendingSessionWrites.length > 0) {
       const write = this.pendingSessionWrites[0];
+      if (!write) {
+        break;
+      }
       if (write.type === "message") {
         await this.session.appendMessage(write.message);
       } else if (write.type === "model_change") {
@@ -633,7 +636,8 @@ export class CoreAgentHarness<
     options?: { images?: ImageContent[] },
   ): Promise<AssistantMessage> {
     let activeTurnState = turnState;
-    let messages: AgentMessage[] = [createUserMessage(text, options?.images)];
+    const userMessage = createUserMessage(text, options?.images);
+    let messages: AgentMessage[] = [userMessage];
     if (this.nextTurnQueue.length > 0) {
       const queuedMessages = this.nextTurnQueue.splice(0);
       try {
@@ -642,7 +646,7 @@ export class CoreAgentHarness<
         this.nextTurnQueue.unshift(...queuedMessages);
         throw normalizeHookError(error);
       }
-      messages = [...queuedMessages, messages[0]];
+      messages = [...queuedMessages, userMessage];
     }
     const beforeResult = await this.emitHook({
       type: "before_agent_start",
@@ -692,7 +696,7 @@ export class CoreAgentHarness<
       const newMessages = await runResultPromise;
       for (let i = newMessages.length - 1; i >= 0; i--) {
         const message = newMessages[i];
-        if (message.role === "assistant") {
+        if (message && message.role === "assistant") {
           return message;
         }
       }

@@ -324,6 +324,20 @@ function expectNoJsonRequestUrlContaining(expectedFragment: string) {
 }
 
 describe("openai image generation provider", () => {
+  const sharedProvider = buildOpenAIImageGenerationProvider();
+  type OpenAIImageRequest = Parameters<typeof sharedProvider.generateImage>[0];
+  const generateOpenAIImage = (
+    prompt: string,
+    request: Omit<Partial<OpenAIImageRequest>, "prompt" | "provider"> = {},
+  ) =>
+    sharedProvider.generateImage({
+      provider: "openai",
+      model: "gpt-image-2",
+      prompt,
+      cfg: {},
+      ...request,
+    });
+
   afterEach(() => {
     ensureAuthProfileStoreMock.mockReset();
     ensureAuthProfileStoreMock.mockReturnValue({ version: 1, profiles: {} });
@@ -357,8 +371,10 @@ describe("openai image generation provider", () => {
     expect(provider.capabilities.geometry?.sizes).toContain("3840x2160");
     expect(provider.capabilities.geometry?.sizes).toContain("2160x3840");
     expect(provider.capabilities.geometry?.sizesByModel).toEqual({
+      "gpt-image-2": [],
       "gpt-image-2.5-flare": [],
       "gpt-image-2.5-sunburst": [],
+      "gpt-image-2-2026-04-21": [],
     });
     expect(provider.capabilities.output).toEqual({
       formats: ["png", "jpeg", "webp"],
@@ -687,6 +703,108 @@ describe("openai image generation provider", () => {
     expect(result.images).toHaveLength(1);
   });
 
+  it.each([
+    { model: "gpt-image-2", size: "1536x864" },
+    { model: "gpt-image-2", size: "1024x640" },
+    { model: "gpt-image-2", size: "2304x2304" },
+    { model: "gpt-image-2", size: "2560x2560" },
+    { model: "gpt-image-2", size: "2880x2880" },
+    { model: "gpt-image-2", size: "3072x2176" },
+    { model: "gpt-image-2-2026-04-21", size: "864x1536" },
+    { model: "gpt-image-2.5-flare", size: "1536x864" },
+    { model: "gpt-image-2.5-sunburst", size: "1024x640" },
+    { model: "gpt-image-2.5-flare", size: "auto" },
+    { model: "gpt-image-2.5-sunburst", size: "auto" },
+  ])("preserves flexible $model generation dimensions $size", async ({ model, size }) => {
+    mockGeneratedPngResponse();
+
+    const provider = buildOpenAIImageGenerationProvider();
+    const result = await provider.generateImage({
+      provider: "openai",
+      model,
+      prompt: "Preserve the requested image dimensions",
+      cfg: {},
+      size,
+    });
+
+    expect(jsonRequestCall().body).toEqual({
+      model,
+      prompt: "Preserve the requested image dimensions",
+      n: 1,
+      size,
+    });
+    expect(result.metadata).toBeUndefined();
+  });
+
+  it.each([
+    { model: "gpt-image-2.5-flare", quality: "xhigh" as const },
+    { model: "gpt-image-2.5-sunburst", quality: "max" as const },
+  ])("uses the direct generation and edit contracts for $model", async ({ model, quality }) => {
+    mockGeneratedPngResponse();
+    const request = {
+      model,
+      quality,
+      size: "1536x864",
+      outputFormat: "webp" as const,
+      background: "transparent" as const,
+      authStore: createMixedOpenAIAuthStore(),
+      cfg: {
+        models: {
+          providers: {
+            openai: {
+              baseUrl: "https://api.openai.com/v1",
+              auth: "api-key" as const,
+              models: [],
+            },
+          },
+        },
+      },
+    };
+    await generateOpenAIImage("A transparent sticker", request);
+    expect(jsonRequestCall().url).toBe("https://api.openai.com/v1/images/generations");
+    expect(jsonRequestCall().body).toMatchObject({
+      model,
+      quality,
+      size: "1536x864",
+      output_format: "webp",
+      background: "transparent",
+    });
+
+    await generateOpenAIImage("Change the sticker color", {
+      ...request,
+      inputImages: [{ buffer: Buffer.from("reference"), mimeType: "image/png" }],
+    });
+    const edit = postMultipartRequestMock.mock.calls[0]?.[0];
+    expect(edit.url).toBe("https://api.openai.com/v1/images/edits");
+    expect(edit.body.get("model")).toBe(model);
+    expect(edit.body.get("quality")).toBe(quality);
+    expect(edit.body.get("size")).toBe("1536x864");
+    expect(edit.body.get("background")).toBe("transparent");
+    expect(edit.body.get("output_format")).toBe("webp");
+    expect(edit.body.getAll("image[]")).toHaveLength(1);
+  });
+
+  it.each(["16x16", "1024x624", "1025x1024", "3088x1024", "4096x2048", "2896x2896"])(
+    "normalizes unsupported flexible-model dimensions %s",
+    async (size) => {
+      mockGeneratedPngResponse();
+
+      const provider = buildOpenAIImageGenerationProvider();
+      const result = await provider.generateImage({
+        provider: "openai",
+        model: "gpt-image-2",
+        prompt: "Normalize unsupported image dimensions",
+        cfg: {},
+        size,
+      });
+
+      const normalizedSize = (jsonRequestCall().body as { size: string }).size;
+      expect(normalizedSize).not.toBe(size);
+      expect(provider.capabilities.geometry?.sizes).toContain(normalizedSize);
+      expect(result.metadata).toEqual({ requestedSize: size, normalizedSize });
+    },
+  );
+
   it("normalizes legacy gpt-image-1 sizes before native OpenAI generation", async () => {
     mockGeneratedPngResponse();
 
@@ -737,70 +855,6 @@ describe("openai image generation provider", () => {
     expect(body.model).toBe("gpt-image-1");
     expect(body.size).toBe("2048x1152");
     expect(result.metadata).toBeUndefined();
-  });
-
-  it.each([
-    { model: "gpt-image-2.5-flare", quality: "xhigh" as const },
-    { model: "gpt-image-2.5-sunburst", quality: "max" as const },
-  ])("uses the direct generation contract for $model", async ({ model, quality }) => {
-    mockGeneratedPngResponse();
-
-    const provider = buildOpenAIImageGenerationProvider();
-    const result = await provider.generateImage({
-      provider: "openai",
-      model,
-      prompt: "Create a release badge",
-      cfg: {},
-      quality,
-      size: "auto",
-      outputFormat: "webp",
-      background: "transparent",
-    });
-
-    expect(jsonRequestCall().body).toMatchObject({
-      model,
-      quality,
-      size: "auto",
-      output_format: "webp",
-      background: "transparent",
-    });
-    expect(result.metadata).toBeUndefined();
-  });
-
-  it.each([
-    { model: "gpt-image-2.5-flare", size: "1536x864" },
-    { model: "gpt-image-2.5-sunburst", size: "1024x640" },
-  ])("preserves flexible $model dimensions $size", async ({ model, size }) => {
-    mockGeneratedPngResponse();
-
-    const provider = buildOpenAIImageGenerationProvider();
-    const result = await provider.generateImage({
-      provider: "openai",
-      model,
-      prompt: "Preserve the requested dimensions",
-      cfg: {},
-      size,
-    });
-
-    expect(jsonRequestCall().body).toMatchObject({ model, size });
-    expect(result.metadata).toBeUndefined();
-  });
-
-  it("normalizes invalid GPT Image 2.5 dimensions", async () => {
-    mockGeneratedPngResponse();
-
-    const provider = buildOpenAIImageGenerationProvider();
-    const result = await provider.generateImage({
-      provider: "openai",
-      model: "gpt-image-2.5-flare",
-      prompt: "Normalize invalid dimensions",
-      cfg: {},
-      size: "1024x624",
-    });
-
-    const normalizedSize = (jsonRequestCall().body as { size: string }).size;
-    expect(normalizedSize).not.toBe("1024x624");
-    expect(result.metadata).toEqual({ requestedSize: "1024x624", normalizedSize });
   });
 
   it("falls back to the provider baseUrl when the model catalog is omitted", async () => {
@@ -1088,7 +1142,31 @@ describe("openai image generation provider", () => {
     expect(result.images).toHaveLength(1);
   });
 
-  it("forwards output and OpenAI-only options on multipart edits", async () => {
+  it.each([
+    { model: "gpt-image-2", size: "1536x864" },
+    { model: "gpt-image-2", size: "2560x2560" },
+    { model: "gpt-image-2-2026-04-21", size: "864x1536" },
+  ])("preserves flexible $model multipart-edit dimensions $size", async ({ model, size }) => {
+    mockGeneratedPngResponse();
+
+    const provider = buildOpenAIImageGenerationProvider();
+    const result = await provider.generateImage({
+      provider: "openai",
+      model,
+      prompt: "Preserve the requested edited image dimensions",
+      cfg: {},
+      size,
+      inputImages: [{ buffer: Buffer.from("png-bytes"), mimeType: "image/png" }],
+    });
+
+    const request = multipartRequestCall() as RequestCall & { body: FormData };
+    expect(request.url).toBe("https://api.openai.com/v1/images/edits");
+    expect(request.body.get("model")).toBe(model);
+    expect(request.body.get("size")).toBe(size);
+    expect(result.metadata).toBeUndefined();
+  });
+
+  it("forwards supported OpenAI options on multipart edits", async () => {
     mockGeneratedPngResponse();
 
     const provider = buildOpenAIImageGenerationProvider();
@@ -1103,7 +1181,6 @@ describe("openai image generation provider", () => {
       providerOptions: {
         openai: {
           background: "transparent",
-          moderation: "auto",
           outputCompression: 75,
           user: "end-user-99",
         },
@@ -1117,12 +1194,42 @@ describe("openai image generation provider", () => {
     expect(form.get("quality")).toBe("high");
     expect(form.get("output_format")).toBe("webp");
     expect(form.get("background")).toBe("transparent");
-    expect(form.get("moderation")).toBe("auto");
+    expect(form.get("moderation")).toBeNull();
     expect(form.get("output_compression")).toBe("75");
     expect(form.get("user")).toBe("end-user-99");
     expect(result.images[0]?.mimeType).toBe("image/webp");
     expect(result.images[0]?.fileName).toBe("image-1.webp");
   });
+
+  it.each(["low", "auto"] as const)(
+    "forwards %s moderation on multipart image edits",
+    async (moderation) => {
+      mockGeneratedPngResponse();
+
+      const provider = buildOpenAIImageGenerationProvider();
+      const result = await provider.generateImage({
+        provider: "openai",
+        model: "gpt-image-2",
+        prompt: "Edit with supported moderation",
+        cfg: {},
+        inputImages: [{ buffer: Buffer.from("png-bytes"), mimeType: "image/png" }],
+        providerOptions: {
+          openai: { moderation },
+        },
+      });
+
+      const request = multipartRequestCall() as RequestCall & {
+        body: FormData;
+      };
+      expect(postMultipartRequestMock).toHaveBeenCalledOnce();
+      expect(request.url).toBe("https://api.openai.com/v1/images/edits");
+      expect(request.body).toBeInstanceOf(FormData);
+      expect(request.body.get("moderation")).toBe(moderation);
+      expect(postJsonRequestMock).not.toHaveBeenCalled();
+      expect(result.images).toHaveLength(1);
+      expect(result.images[0]?.mimeType).toBe("image/png");
+    },
+  );
 
   it("falls back to Codex OAuth image generation through Responses streaming", async () => {
     mockCodexAuthOnly();
@@ -1652,6 +1759,24 @@ describe("openai image generation provider", () => {
     );
   });
 
+  it("does not split a surrogate pair when truncating Codex OAuth image auth log values", async () => {
+    mockCodexAuthOnly();
+    mockCodexImageStream({ imageData: "codex-image" });
+
+    const provider = buildOpenAIImageGenerationProvider();
+    await provider.generateImage({
+      provider: "openai",
+      model: `${"a".repeat(255)}😀tail`,
+      prompt: "Draw using configured Codex auth",
+      cfg: {},
+      authStore: createCodexOAuthAuthStore(),
+    });
+
+    expect(logInfoMock).toHaveBeenCalledWith(
+      `image auth selected: provider=openai mode=oauth transport=codex-responses requestedModel=${"a".repeat(255)}... responsesModel=gpt-5.6-sol timeoutMs=180000`,
+    );
+  });
+
   it("parses Codex completed response output image payloads", async () => {
     mockCodexAuthOnly();
     mockCodexCompletedImageStream({
@@ -1683,6 +1808,370 @@ describe("openai image generation provider", () => {
         },
       ],
     });
+  });
+
+  it.each([
+    {
+      name: "data fields without optional whitespace",
+      frame: (event: string) => `data:${event}\n\n`,
+    },
+    {
+      name: "one event split across multiple data fields",
+      frame: (event: string) => `data:${event.replace(',"item":', ',\ndata:"item":')}\n\n`,
+    },
+  ])("parses Codex SSE $name", async ({ frame }) => {
+    mockCodexAuthOnly();
+    const item = JSON.stringify({
+      type: "response.output_item.done",
+      item: {
+        type: "image_generation_call",
+        result: Buffer.from("framed-image").toString("base64"),
+      },
+    });
+    const completed = JSON.stringify({ type: "response.completed", response: { output: [] } });
+    mockCodexRawStream(`${frame(item)}data:${completed}\n\n`);
+
+    const result = await buildOpenAIImageGenerationProvider().generateImage({
+      provider: "openai",
+      model: "gpt-image-2",
+      prompt: "Draw an image from a standards-compliant SSE frame",
+      cfg: {},
+    });
+
+    expect(result.images[0]?.buffer).toEqual(Buffer.from("framed-image"));
+  });
+
+  it("surfaces the authoritative nested Codex response failure", async () => {
+    mockCodexAuthOnly();
+    mockCodexRawStream(
+      `data: ${JSON.stringify({
+        type: "response.failed",
+        response: {
+          status: "failed",
+          error: { code: "rate_limit_exceeded", message: "quota was exhausted" },
+        },
+      })}\n\n`,
+    );
+
+    await expect(
+      buildOpenAIImageGenerationProvider().generateImage({
+        provider: "openai",
+        model: "gpt-image-2",
+        prompt: "Draw an image after the provider rejects the turn",
+        cfg: {},
+      }),
+    ).rejects.toThrow("quota was exhausted");
+  });
+
+  it("rejects incomplete Codex image turns with their provider reason", async () => {
+    mockCodexAuthOnly();
+    mockCodexRawStream(
+      `data: ${JSON.stringify({
+        type: "response.incomplete",
+        response: { status: "incomplete", incomplete_details: { reason: "max_output_tokens" } },
+      })}\n\n`,
+    );
+
+    await expect(
+      buildOpenAIImageGenerationProvider().generateImage({
+        provider: "openai",
+        model: "gpt-image-2",
+        prompt: "Draw an image before the model runs out of output tokens",
+        cfg: {},
+      }),
+    ).rejects.toThrow(/incomplete.*max_output_tokens/i);
+  });
+
+  it("rejects Codex image output when the stream closes before its terminal response", async () => {
+    mockCodexAuthOnly();
+    mockCodexRawStream(
+      `data: ${JSON.stringify({
+        type: "response.output_item.done",
+        item: {
+          type: "image_generation_call",
+          result: Buffer.from("unconfirmed-image").toString("base64"),
+        },
+      })}\n\n`,
+    );
+
+    await expect(
+      buildOpenAIImageGenerationProvider().generateImage({
+        provider: "openai",
+        model: "gpt-image-2",
+        prompt: "Draw an image on an interrupted stream",
+        cfg: {},
+      }),
+    ).rejects.toThrow(/closed before response\.completed/i);
+  });
+
+  it("rejects completed Codex turns that contain no generated image", async () => {
+    mockCodexAuthOnly();
+    mockCodexRawStream(
+      `data: ${JSON.stringify({ type: "response.completed", response: { output: [] } })}\n\n`,
+    );
+
+    await expect(
+      buildOpenAIImageGenerationProvider().generateImage({
+        provider: "openai",
+        model: "gpt-image-2",
+        prompt: "Draw an image instead of silently returning no assets",
+        cfg: {},
+      }),
+    ).rejects.toThrow(/did not produce an image/i);
+  });
+
+  it("uses the completed Codex response as the authoritative image snapshot", async () => {
+    mockCodexAuthOnly();
+    mockCodexRawStream(
+      [
+        {
+          type: "response.output_item.done",
+          item: {
+            type: "image_generation_call",
+            result: Buffer.from("stale-image").toString("base64"),
+          },
+        },
+        {
+          type: "response.completed",
+          response: {
+            output: [
+              {
+                type: "image_generation_call",
+                result: Buffer.from("final-image").toString("base64"),
+              },
+            ],
+          },
+        },
+      ]
+        .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+        .join(""),
+    );
+
+    const result = await buildOpenAIImageGenerationProvider().generateImage({
+      provider: "openai",
+      model: "gpt-image-2",
+      prompt: "Draw an image from the final provider-owned snapshot",
+      cfg: {},
+    });
+
+    expect(result.images[0]?.buffer).toEqual(Buffer.from("final-image"));
+  });
+
+  it.each([
+    { name: "completed without an image", status: "completed", result: null },
+    { name: "failed without an image", status: "failed", result: null },
+    {
+      name: "failed with stale image data",
+      status: "failed",
+      result: Buffer.from("failed-image").toString("base64"),
+    },
+    {
+      name: "in progress with stale image data",
+      status: "in_progress",
+      result: Buffer.from("in-progress-image").toString("base64"),
+    },
+    {
+      name: "generating with stale image data",
+      status: "generating",
+      result: Buffer.from("generating-image").toString("base64"),
+    },
+  ])("rejects an authoritative completed image call $name", async ({ status, result }) => {
+    mockCodexAuthOnly();
+    mockCodexRawStream(
+      [
+        {
+          type: "response.output_item.done",
+          item: {
+            type: "image_generation_call",
+            status: "completed",
+            result: Buffer.from("stale-interim-image").toString("base64"),
+          },
+        },
+        {
+          type: "response.completed",
+          response: {
+            output: [{ type: "image_generation_call", status, result }],
+          },
+        },
+      ]
+        .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+        .join(""),
+    );
+
+    await expect(
+      buildOpenAIImageGenerationProvider().generateImage({
+        provider: "openai",
+        model: "gpt-image-2",
+        prompt: "Honor the authoritative completed image status instead of a stale interim image",
+        cfg: {},
+      }),
+    ).rejects.toThrow(/did not produce an image|image call did not complete/i);
+  });
+
+  it("rejects a failed interim image when the completed snapshot omits image calls", async () => {
+    mockCodexAuthOnly();
+    mockCodexRawStream(
+      [
+        {
+          type: "response.output_item.done",
+          item: {
+            type: "image_generation_call",
+            status: "failed",
+            result: Buffer.from("failed-interim-image").toString("base64"),
+          },
+        },
+        { type: "response.completed", response: { output: [] } },
+      ]
+        .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+        .join(""),
+    );
+
+    await expect(
+      buildOpenAIImageGenerationProvider().generateImage({
+        provider: "openai",
+        model: "gpt-image-2",
+        prompt: "Reject a failed compatibility image instead of returning it",
+        cfg: {},
+      }),
+    ).rejects.toThrow(/image call did not complete/i);
+  });
+
+  it("ignores malformed interim image data when the completed snapshot provides the final image", async () => {
+    mockCodexAuthOnly();
+    mockCodexRawStream(
+      [
+        {
+          type: "response.output_item.done",
+          item: { type: "image_generation_call", result: "not valid base64" },
+        },
+        {
+          type: "response.completed",
+          response: {
+            output: [
+              {
+                type: "image_generation_call",
+                result: Buffer.from("final-image").toString("base64"),
+              },
+            ],
+          },
+        },
+      ]
+        .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+        .join(""),
+    );
+
+    const result = await buildOpenAIImageGenerationProvider().generateImage({
+      provider: "openai",
+      model: "gpt-image-2",
+      prompt: "Use the completed image instead of an invalid interim snapshot",
+      cfg: {},
+    });
+
+    expect(result.images[0]?.buffer).toEqual(Buffer.from("final-image"));
+  });
+
+  it("does not let malformed interim image data hide an authoritative provider failure", async () => {
+    mockCodexAuthOnly();
+    mockCodexRawStream(
+      [
+        {
+          type: "response.output_item.done",
+          item: { type: "image_generation_call", result: "not valid base64" },
+        },
+        {
+          type: "response.failed",
+          response: { error: { message: "provider account is over quota" } },
+        },
+      ]
+        .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+        .join(""),
+    );
+
+    await expect(
+      buildOpenAIImageGenerationProvider().generateImage({
+        provider: "openai",
+        model: "gpt-image-2",
+        prompt: "Return the real provider failure instead of an interim decoding error",
+        cfg: {},
+      }),
+    ).rejects.toThrow("provider account is over quota");
+  });
+
+  it.each([
+    {
+      name: "invalid alphabet from output item",
+      event: {
+        type: "response.output_item.done",
+        item: { type: "image_generation_call", result: "aGVs!bG8=" },
+      },
+    },
+    {
+      name: "invalid alphabet from completed output",
+      event: {
+        type: "response.completed",
+        response: {
+          output: [{ type: "image_generation_call", result: "aGVs!bG8=" }],
+        },
+      },
+    },
+    {
+      name: "missing canonical padding",
+      event: {
+        type: "response.output_item.done",
+        item: { type: "image_generation_call", result: "aGVsbG8" },
+      },
+    },
+    {
+      name: "internal whitespace",
+      event: {
+        type: "response.output_item.done",
+        item: { type: "image_generation_call", result: "aGVs bG8=" },
+      },
+    },
+    {
+      name: "non-zero trailing bits",
+      event: {
+        type: "response.output_item.done",
+        item: { type: "image_generation_call", result: "Zh==" },
+      },
+    },
+  ])("rejects malformed Codex image base64 from $name events", async ({ event }) => {
+    mockCodexAuthOnly();
+    const terminal =
+      event.type === "response.completed"
+        ? ""
+        : `data: ${JSON.stringify({ type: "response.completed", response: { output: [] } })}\n\n`;
+    mockCodexRawStream(`data: ${JSON.stringify(event)}\n\n${terminal}`);
+
+    const provider = buildOpenAIImageGenerationProvider();
+    await expect(
+      provider.generateImage({
+        provider: "openai",
+        model: "gpt-image-2",
+        prompt: "Draw from malformed image data",
+        cfg: {},
+      }),
+    ).rejects.toThrow("OpenAI Codex image generation returned malformed base64 image data");
+  });
+
+  it("accepts Codex-compatible surrounding Unicode whitespace", async () => {
+    mockCodexAuthOnly();
+    mockCodexRawStream(
+      `data: ${JSON.stringify({
+        type: "response.output_item.done",
+        item: { type: "image_generation_call", result: "\u0085aGVsbG8=\u0085" },
+      })}\n\ndata: ${JSON.stringify({ type: "response.completed", response: { output: [] } })}\n\n`,
+    );
+
+    const provider = buildOpenAIImageGenerationProvider();
+    const result = await provider.generateImage({
+      provider: "openai",
+      model: "gpt-image-2",
+      prompt: "Draw from valid image data",
+      cfg: {},
+    });
+
+    expect(result.images[0]?.buffer).toEqual(Buffer.from("hello"));
   });
 
   it("honors configured Codex transport overrides for OAuth image generation", async () => {
@@ -2334,3 +2823,4 @@ describe("openai image generation provider", () => {
     });
   });
 });
+/* oxlint-disable max-lines -- TODO: split this grandfathered oversized file. */

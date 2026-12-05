@@ -1,23 +1,48 @@
 // Slack plugin module implements actions behavior.
 import type { Block, KnownBlock, WebClient } from "@slack/web-api";
+import { normalizeAccountId } from "openclaw/plugin-sdk/account-resolution";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
+import { resolveMarkdownTableMode } from "openclaw/plugin-sdk/markdown-table-runtime";
 import { requireRuntimeConfig } from "openclaw/plugin-sdk/plugin-config-runtime";
 import { logVerbose } from "openclaw/plugin-sdk/runtime-env";
+import { normalizeOptionalString } from "openclaw/plugin-sdk/string-coerce-runtime";
 import { z } from "zod";
-import { resolveSlackAccount } from "./accounts.js";
+import { resolveDefaultSlackAccountId, resolveSlackAccount } from "./accounts.js";
+import { SLACK_PRIVATE_ACTION_DELIVERY_RESULT } from "./action-threading.js";
+import type { SlackAuthoredTextPlacement } from "./authored-text.js";
+import { buildSlackBlocksFallbackText } from "./blocks-fallback.js";
 import { validateSlackBlocksArray } from "./blocks-input.js";
-import { createSlackWebClient, getSlackWriteClient } from "./client.js";
+import { createSlackLookupClient, getSlackWriteClient } from "./client.js";
+import {
+  openSlackConversationWithClient,
+  parseSlackConversationOpenInput,
+} from "./conversation-open.js";
+import { assertSlackDetachedTargetAllowed } from "./detached-target-admission.js";
 import { buildSlackEditTextPayload } from "./edit-text.js";
+import { normalizeSlackOutboundText } from "./format.js";
+import { SLACK_EDIT_TEXT_MAX_BYTES } from "./limits.js";
+import { hasSlackMessageTableBlock, resolveSlackMessageText } from "./monitor/block-text.js";
 import { resolveSlackMedia } from "./monitor/media.js";
 import type { SlackMediaResult } from "./monitor/media.js";
+import { escapeSlackMrkdwn } from "./monitor/mrkdwn.js";
+import {
+  appendSlackNativeDataFallbackText,
+  hasSlackNativeDataBlock,
+  isSlackInvalidBlocksError,
+  stripSlackNativeDataBlocks,
+} from "./native-data-blocks.js";
+import { buildSlackNativeDataDeliveryPlan } from "./native-data-fallback.js";
 import type { OutboundMediaAccess } from "./runtime-api.js";
 import { sendMessageSlack } from "./send.js";
 import { resolveSlackBotToken } from "./token.js";
+import { countSlackTextUtf8Bytes, truncateSlackTextByUtf8Bytes } from "./truncate.js";
+import type { SlackAttachment } from "./types.js";
 
 export type SlackActionClientOpts = {
   cfg?: OpenClawConfig;
   accountId?: string;
   token?: string;
+  teamId?: string;
   client?: WebClient;
 };
 
@@ -26,6 +51,8 @@ export type SlackMessageSummary = {
   text?: string;
   user?: string;
   thread_ts?: string;
+  blocks?: unknown[];
+  attachments?: SlackAttachment[];
   reply_count?: number;
   reactions?: Array<{
     name?: string;
@@ -39,6 +66,14 @@ export type SlackMessageSummary = {
     mimetype?: string;
   }>;
 };
+
+function renderSlackReadMessageText(message: SlackMessageSummary): SlackMessageSummary {
+  if (!hasSlackMessageTableBlock(message)) {
+    return message;
+  }
+  const text = resolveSlackMessageText(message, { preserveMessageTextWhitespace: true });
+  return text && text !== message.text ? { ...message, text } : message;
+}
 
 export type SlackPin = {
   type?: string;
@@ -189,8 +224,18 @@ async function getClient(opts: SlackActionClientOpts = {}, mode: "read" | "write
   if (opts.client) {
     return opts.client;
   }
+  const accountId = opts.cfg
+    ? resolveSlackAccount({
+        cfg: requireRuntimeConfig(opts.cfg, "Slack actions"),
+        accountId: opts.accountId,
+      }).accountId
+    : normalizeAccountId(opts.accountId);
+  assertSlackDetachedTargetAllowed(accountId, opts.teamId);
   const token = resolveToken(opts.token, opts.accountId, opts.cfg);
-  return mode === "write" ? getSlackWriteClient(token) : createSlackWebClient(token);
+  if (mode === "write") {
+    return getSlackWriteClient(token, { teamId: opts.teamId });
+  }
+  return createSlackLookupClient(token, { teamId: opts.teamId });
 }
 
 async function resolveBotUserId(client: WebClient) {
@@ -297,6 +342,7 @@ export async function sendSlackMessage(
   opts: Omit<SlackActionClientOpts, "cfg"> & {
     cfg: OpenClawConfig;
     mediaUrl?: string;
+    forceDocument?: boolean;
     mediaAccess?: OutboundMediaAccess;
     mediaLocalRoots?: readonly string[];
     mediaReadFile?: (filePath: string) => Promise<Buffer>;
@@ -305,21 +351,37 @@ export async function sendSlackMessage(
     uploadFileName?: string;
     uploadTitle?: string;
     blocks?: (Block | KnownBlock)[];
+    authoredTextPlacement?: SlackAuthoredTextPlacement;
+    nativeDataFallbackBaseText?: string;
+    textIsSlackMrkdwn?: boolean;
+    textIsSlackPlainText?: boolean;
   },
 ) {
+  const onDeliveryResult = Object.getOwnPropertyDescriptor(
+    opts,
+    SLACK_PRIVATE_ACTION_DELIVERY_RESULT,
+  )?.value;
   return await sendMessageSlack(to, content, {
     accountId: opts.accountId,
     cfg: opts.cfg,
     token: opts.token,
     mediaUrl: opts.mediaUrl,
+    ...(opts.forceDocument ? { forceDocument: true } : {}),
     mediaAccess: opts.mediaAccess,
     mediaLocalRoots: opts.mediaLocalRoots,
     mediaReadFile: opts.mediaReadFile,
     client: opts.client,
     threadTs: opts.threadTs,
     replyBroadcast: opts.replyBroadcast,
+    ...(opts.textIsSlackMrkdwn ? { textIsSlackMrkdwn: true } : {}),
+    ...(opts.textIsSlackPlainText ? { textIsSlackPlainText: true } : {}),
+    ...(opts.authoredTextPlacement ? { authoredTextPlacement: opts.authoredTextPlacement } : {}),
+    ...(Object.hasOwn(opts, "nativeDataFallbackBaseText")
+      ? { nativeDataFallbackBaseText: opts.nativeDataFallbackBaseText }
+      : {}),
     ...(opts.uploadFileName ? { uploadFileName: opts.uploadFileName } : {}),
     ...(opts.uploadTitle ? { uploadTitle: opts.uploadTitle } : {}),
+    ...(typeof onDeliveryResult === "function" ? { onDeliveryResult } : {}),
     blocks: opts.blocks,
   });
 }
@@ -330,14 +392,91 @@ export async function editSlackMessage(
   content: string,
   opts: SlackActionClientOpts & { blocks?: (Block | KnownBlock)[] } = {},
 ) {
+  const accountId =
+    opts.accountId ?? (opts.cfg ? resolveDefaultSlackAccountId(opts.cfg) : undefined);
+  const tableMode = resolveMarkdownTableMode({ cfg: opts.cfg, channel: "slack", accountId });
+  const text = normalizeSlackOutboundText(content, { tableMode });
+  await editSlackRenderedMessage(channelId, messageId, text, opts);
+}
+
+// Finalized previews already contain Slack mrkdwn; a second Markdown render changes its meaning.
+export async function editSlackRenderedMessage(
+  channelId: string,
+  messageId: string,
+  content: string,
+  opts: SlackActionClientOpts & { blocks?: (Block | KnownBlock)[] } = {},
+) {
   const client = await getClient(opts, "write");
   const blocks = opts.blocks == null ? undefined : validateSlackBlocksArray(opts.blocks);
-  await client.chat.update({
+  const editText = buildSlackEditTextPayload(content, blocks);
+  const hasNativeData = hasSlackNativeDataBlock(blocks);
+  const nativeFallbackText = hasNativeData
+    ? appendSlackNativeDataFallbackText(editText, blocks)
+    : editText;
+  if (hasNativeData && countSlackTextUtf8Bytes(nativeFallbackText) > SLACK_EDIT_TEXT_MAX_BYTES) {
+    throw new Error(
+      `Slack native chart or table fallback exceeds the ${String(SLACK_EDIT_TEXT_MAX_BYTES)}-byte edit limit. Send a new message instead.`,
+    );
+  }
+  // buildSlackEditTextPayload owns normalization; do not re-trim an edit that already fits.
+  const text =
+    countSlackTextUtf8Bytes(nativeFallbackText) <= SLACK_EDIT_TEXT_MAX_BYTES
+      ? nativeFallbackText
+      : truncateSlackTextByUtf8Bytes(nativeFallbackText, SLACK_EDIT_TEXT_MAX_BYTES);
+  const update = {
     channel: channelId,
     ts: messageId,
-    text: buildSlackEditTextPayload(content, blocks),
+    text,
     ...(blocks ? { blocks } : {}),
-  });
+  };
+  try {
+    await client.chat.update(update);
+  } catch (error) {
+    if (!hasSlackNativeDataBlock(blocks) || !isSlackInvalidBlocksError(error)) {
+      throw error;
+    }
+    logVerbose("slack edit: native data block rejected, retrying with text fallback");
+    const survivorBlocks = stripSlackNativeDataBlocks(blocks);
+    const survivorText = buildSlackBlocksFallbackText(survivorBlocks) ?? "";
+    const authoredEditText = content.trim();
+    const baseText =
+      authoredEditText && !survivorText.includes(authoredEditText) ? authoredEditText : "";
+    const fallbackPlan = buildSlackNativeDataDeliveryPlan({
+      baseText,
+      blocks: blocks ?? [],
+    });
+    if (fallbackPlan.fallbackMessages.length !== 1) {
+      throw new Error(
+        "Slack native chart or table edit fallback requires multiple messages. Send a new message instead.",
+        { cause: error },
+      );
+    }
+    const fallback = fallbackPlan.fallbackMessages[0];
+    if (!fallback || countSlackTextUtf8Bytes(fallback.text) > SLACK_EDIT_TEXT_MAX_BYTES) {
+      throw new Error(
+        `Slack native chart or table fallback exceeds the ${String(SLACK_EDIT_TEXT_MAX_BYTES)}-byte edit limit. Send a new message instead.`,
+        { cause: error },
+      );
+    }
+    const fallbackText = fallback.blocks
+      ? escapeSlackMrkdwn(fallback.text)
+      : truncateSlackTextByUtf8Bytes(
+          appendSlackNativeDataFallbackText(editText, blocks),
+          SLACK_EDIT_TEXT_MAX_BYTES,
+        );
+    if (countSlackTextUtf8Bytes(fallbackText) > SLACK_EDIT_TEXT_MAX_BYTES) {
+      throw new Error(
+        `Slack native chart or table fallback exceeds the ${String(SLACK_EDIT_TEXT_MAX_BYTES)}-byte edit limit. Send a new message instead.`,
+        { cause: error },
+      );
+    }
+    await client.chat.update({
+      channel: channelId,
+      ts: messageId,
+      text: fallbackText,
+      ...(fallback.blocks ? { blocks: fallback.blocks } : {}),
+    });
+  }
 }
 
 export async function deleteSlackMessage(
@@ -350,6 +489,12 @@ export async function deleteSlackMessage(
     channel: channelId,
     ts: messageId,
   });
+}
+
+export async function openSlackConversation(userIds: unknown, opts: SlackActionClientOpts = {}) {
+  const input = parseSlackConversationOpenInput(userIds, opts.teamId);
+  const client = await getClient({ ...opts, teamId: input.teamId }, "write");
+  return await openSlackConversationWithClient(client, input);
 }
 
 export async function resolveSlackConversationName(
@@ -377,7 +522,7 @@ export async function readSlackMessages(
     ? {
         inclusive: true,
         latest: exactMessageId,
-        oldest: undefined,
+        oldest: exactMessageId,
       }
     : {
         latest: normalizeSlackReadTimestamp(opts.before, "before"),
@@ -387,19 +532,28 @@ export async function readSlackMessages(
 
   // Use conversations.replies for thread messages, conversations.history for channel messages.
   if (opts.threadId) {
+    // Slack pages thread roots before replies; exclude the root before its limit consumes the page.
+    const oldest = exactMessageId
+      ? exactMessageId
+      : exactBounds.oldest && Number(exactBounds.oldest) > Number(opts.threadId)
+        ? exactBounds.oldest
+        : opts.threadId;
     const result = await client.conversations.replies({
       channel: channelId,
       ts: opts.threadId,
       limit: readLimit,
       ...exactBounds,
+      oldest,
     });
-    const messages = ((result.messages ?? []) as SlackMessageSummary[]).filter((message) => {
-      if (exactMessageId) {
-        return message.ts === exactMessageId;
-      }
-      // conversations.replies includes the parent message; drop it for replies-only reads.
-      return message.ts !== opts.threadId;
-    });
+    const messages = ((result.messages ?? []) as SlackMessageSummary[])
+      .filter((message) => {
+        if (exactMessageId) {
+          return message.ts === exactMessageId;
+        }
+        // conversations.replies includes the parent message; drop it for replies-only reads.
+        return message.ts !== opts.threadId;
+      })
+      .map(renderSlackReadMessageText);
     return {
       messages,
       hasMore: exactMessageId ? false : Boolean(result.has_more),
@@ -411,9 +565,9 @@ export async function readSlackMessages(
     limit: readLimit,
     ...exactBounds,
   });
-  const messages = ((result.messages ?? []) as SlackMessageSummary[]).filter(
-    (message) => !exactMessageId || message.ts === exactMessageId,
-  );
+  const messages = ((result.messages ?? []) as SlackMessageSummary[])
+    .filter((message) => !exactMessageId || message.ts === exactMessageId)
+    .map(renderSlackReadMessageText);
   return {
     messages,
     hasMore: exactMessageId ? false : Boolean(result.has_more),
@@ -475,11 +629,6 @@ type SlackFileThreadShare = {
   threadTs?: string;
 };
 
-function normalizeSlackScopeValue(value: string | undefined): string | undefined {
-  const trimmed = value?.trim();
-  return trimmed ? trimmed : undefined;
-}
-
 function collectSlackDirectShareChannelIds(file: SlackFileInfoSummary): Set<string> {
   const ids = new Set<string>();
   for (const group of [file.channels, file.groups, file.ims]) {
@@ -490,7 +639,7 @@ function collectSlackDirectShareChannelIds(file: SlackFileInfoSummary): Set<stri
       if (typeof entry !== "string") {
         continue;
       }
-      const normalized = normalizeSlackScopeValue(entry);
+      const normalized = normalizeOptionalString(entry);
       if (normalized) {
         ids.add(normalized);
       }
@@ -514,7 +663,7 @@ function collectSlackShares(file: SlackFileInfoSummary): SlackFileThreadShare[] 
   const shares: SlackFileThreadShare[] = [];
   for (const shareMap of collectSlackShareMaps(file)) {
     for (const [rawChannelId, rawEntries] of Object.entries(shareMap)) {
-      const channelId = normalizeSlackScopeValue(rawChannelId);
+      const channelId = normalizeOptionalString(rawChannelId);
       if (!channelId || !Array.isArray(rawEntries)) {
         continue;
       }
@@ -523,10 +672,10 @@ function collectSlackShares(file: SlackFileInfoSummary): SlackFileThreadShare[] 
           continue;
         }
         const entry = rawEntry as Record<string, unknown>;
-        const ts = typeof entry.ts === "string" ? normalizeSlackScopeValue(entry.ts) : undefined;
+        const ts = typeof entry.ts === "string" ? normalizeOptionalString(entry.ts) : undefined;
         const threadTs =
           typeof entry.thread_ts === "string"
-            ? normalizeSlackScopeValue(entry.thread_ts)
+            ? normalizeOptionalString(entry.thread_ts)
             : undefined;
         if (ts || threadTs) {
           shares.push({ channelId, ts, threadTs });
@@ -542,11 +691,11 @@ function lacksSlackScopeProof(params: {
   channelId: string;
   threadId?: string;
 }): boolean {
-  const channelId = normalizeSlackScopeValue(params.channelId);
+  const channelId = normalizeOptionalString(params.channelId);
   if (!channelId) {
     return true;
   }
-  const threadId = normalizeSlackScopeValue(params.threadId);
+  const threadId = normalizeOptionalString(params.threadId);
 
   const directIds = collectSlackDirectShareChannelIds(params.file);
   const shares = collectSlackShares(params.file);
@@ -576,6 +725,8 @@ export async function downloadSlackFile(
 ): Promise<SlackMediaResult | null> {
   const token = resolveToken(opts.token, opts.accountId, opts.cfg);
   const client = await getClient(opts);
+  const isFileAllowed = (file: SlackFileInfoSummary) =>
+    !lacksSlackScopeProof({ file, channelId: opts.channelId, threadId: opts.threadId });
 
   // Fetch fresh file metadata (includes a current url_private_download).
   const info = await client.files.info({ file: fileId });
@@ -584,7 +735,7 @@ export async function downloadSlackFile(
   if (!file?.url_private_download && !file?.url_private) {
     return null;
   }
-  if (lacksSlackScopeProof({ file, channelId: opts.channelId, threadId: opts.threadId })) {
+  if (!isFileAllowed(file)) {
     return null;
   }
 
@@ -599,15 +750,10 @@ export async function downloadSlackFile(
       },
     ],
     client,
-    isRefreshedFileAllowed: (refreshedFile) =>
-      !lacksSlackScopeProof({
-        file: refreshedFile,
-        channelId: opts.channelId,
-        threadId: opts.threadId,
-      }),
+    isRefreshedFileAllowed: isFileAllowed,
     token,
     maxBytes: opts.maxBytes,
   });
 
-  return outcome.media[0] ?? null;
+  return outcome?.[0] ?? null;
 }

@@ -1,4 +1,7 @@
-import { isConfiguredContextSizeOverflowError } from "@openclaw/ai/internal/runtime";
+import {
+  isConfiguredContextSizeOverflowError,
+  matchesContextOverflowMessage,
+} from "@openclaw/ai/internal/runtime";
 /**
  * Classifies provider/runtime failures and formats assistant-facing error text.
  */
@@ -42,12 +45,12 @@ import {
   isServerErrorMessage,
   isTimeoutErrorMessage,
   matchesFormatErrorPattern,
-} from "./failover-matches.js";
+} from "../failover/message-patterns.js";
 import {
+  classifyLegacyProviderSpecificError,
   classifyProviderPluginError,
-  classifyProviderSpecificError,
-  matchesProviderContextOverflow,
-} from "./provider-error-patterns.js";
+  looksLikeProviderContextOverflowCandidate,
+} from "../failover/provider-patterns.js";
 import {
   BOON_BILLING_URL,
   formatBillingErrorMessage,
@@ -78,7 +81,7 @@ export {
   isRateLimitErrorMessage,
   isServerErrorMessage,
   isTimeoutErrorMessage,
-} from "./failover-matches.js";
+} from "../failover/message-patterns.js";
 
 const log = createSubsystemLogger("errors");
 const sandboxToolPolicyAuditMessages = new WeakSet<AssistantMessage>();
@@ -370,7 +373,8 @@ export function isContextOverflowError(errorMessage?: string): boolean {
     errorMessage.includes("超出最大上下文") ||
     errorMessage.includes("请压缩上下文") ||
     // Provider-specific patterns (Bedrock, Azure, Ollama, Mistral, Cohere, etc.)
-    matchesProviderContextOverflow(errorMessage)
+    (looksLikeProviderContextOverflowCandidate(errorMessage) &&
+      matchesContextOverflowMessage(errorMessage, "provider-fallback"))
   );
 }
 
@@ -1387,10 +1391,14 @@ function classifyFailoverClassificationFromMessage(
     return toReasonClassification("timeout");
   }
   // Provider-specific patterns as a final catch (Bedrock, Groq, Together AI, etc.)
-  const providerSpecific = classifyProviderSpecificError(
-    { errorMessage: raw, provider },
-    { includePluginHooks: opts?.includeProviderPluginHooks },
-  );
+  const providerPluginReason =
+    opts?.includeProviderPluginHooks !== false
+      ? classifyProviderPluginError({ errorMessage: raw, provider })
+      : null;
+  if (providerPluginReason) {
+    return toReasonClassification(providerPluginReason);
+  }
+  const providerSpecific = classifyLegacyProviderSpecificError({ errorMessage: raw, provider });
   if (providerSpecific) {
     return toReasonClassification(providerSpecific);
   }

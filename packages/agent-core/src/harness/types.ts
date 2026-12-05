@@ -1,28 +1,21 @@
-// Agent Core type module defines shared TypeScript contracts.
 import type {
   ImageContent,
   Model,
   SimpleStreamOptions,
-  StreamFn,
   TextContent,
   Transport,
-} from "../../../llm-core/src/index.js";
-import type { AgentEvent, AgentMessage, AgentTool, QueueMode, ThinkingLevel } from "../index.js";
-import type { AgentCoreCompletionRuntimeDeps, AgentCoreRuntimeDeps } from "../runtime-deps.js";
+} from "@openclaw/llm-core";
+import type { Result } from "@openclaw/normalization-core/result";
+import type { AgentCoreRuntimeDeps } from "../runtime-deps.js";
+import type { AgentEvent, AgentMessage, AgentTool, QueueMode, ThinkingLevel } from "../types.js";
+import type { PromptTemplate } from "./prompt-template-arguments.js";
 import type { Session } from "./session/session.js";
+import type { Skill } from "./skills.js";
 
-/** Result of a fallible operation. Expected failures are returned as `ok: false` instead of thrown. */
-export type Result<TValue, TError> = { ok: true; value: TValue } | { ok: false; error: TError };
-
-/** Create a successful {@link Result}. */
-export function ok<TValue, TError>(value: TValue): Result<TValue, TError> {
-  return { ok: true, value };
-}
-
-/** Create a failed {@link Result}. */
-export function err<TValue, TError>(error: TError): Result<TValue, TError> {
-  return { ok: false, error };
-}
+export { err, ok } from "@openclaw/normalization-core/result";
+export type { Result } from "@openclaw/normalization-core/result";
+export type { PromptTemplate } from "./prompt-template-arguments.js";
+export type { Skill } from "./skills.js";
 
 /** Normalize unknown thrown values into Error instances before using them as typed error causes. */
 export function toError(error: unknown): Error {
@@ -37,37 +30,6 @@ export function toError(error: unknown): Error {
   } catch {
     return new Error(String(error));
   }
-}
-
-/**
- * Skill loaded from a `SKILL.md` file or provided by an application.
- *
- * `name`, `description`, `filePath`, and optional `promptVersion` are available to host-owned prompt builders and
- * direct skill invocation.
- */
-export interface Skill {
-  /** Stable skill name used for lookup and model-visible listings. */
-  name: string;
-  /** Short model-visible description of when to use the skill. */
-  description: string;
-  /** Full skill instructions. */
-  content: string;
-  /** Absolute path to the skill file. Used for model-visible location and resolving relative references. */
-  filePath: string;
-  /** Deterministic marker for the skill content, rendered as <version> when available. */
-  promptVersion?: string;
-  /** Exclude this skill from model-visible skill lists while still allowing explicit application invocation. */
-  disableModelInvocation?: boolean;
-}
-
-/** Prompt template that can be formatted into a prompt for explicit invocation. */
-export interface PromptTemplate {
-  /** Stable template name used for lookup or application command routing. */
-  name: string;
-  /** Optional description for command lists or autocomplete. */
-  description?: string;
-  /** Template content. Argument placeholders are formatted by `formatPromptTemplateInvocation`. */
-  content: string;
 }
 
 /** Resources made available to explicit invocation methods and system-prompt callbacks. */
@@ -100,14 +62,85 @@ export interface AgentHarnessStreamOptions {
 }
 
 /** Per-request stream option patch returned by provider hooks. */
-export interface AgentHarnessStreamOptionsPatch extends Omit<
-  Partial<AgentHarnessStreamOptions>,
-  "headers" | "metadata"
-> {
+export interface AgentHarnessStreamOptionsPatch
+  extends Omit<Partial<AgentHarnessStreamOptions>, "headers" | "metadata"> {
   /** Header patch. `undefined` values delete keys; explicit `headers: undefined` clears all headers. */
   headers?: Record<string, string | undefined>;
   /** Metadata patch. `undefined` values delete keys; explicit `metadata: undefined` clears all metadata. */
   metadata?: Record<string, unknown>;
+}
+
+type CompactionErrorCode = "aborted" | "summarization_failed" | "invalid_session" | "unknown";
+
+export class CompactionError extends Error {
+  public code: CompactionErrorCode;
+
+  constructor(code: CompactionErrorCode, message: string, cause?: Error) {
+    super(message, cause === undefined ? undefined : { cause });
+    this.name = "CompactionError";
+    this.code = code;
+  }
+}
+
+/** Internal typed signal for a completed summary response with no usable text. */
+export class InvalidSummaryOutputError extends CompactionError {
+  constructor(message: string) {
+    super("summarization_failed", message);
+  }
+}
+
+type BranchSummaryErrorCode = "aborted" | "summarization_failed" | "invalid_session";
+
+export class BranchSummaryError extends Error {
+  public code: BranchSummaryErrorCode;
+
+  constructor(code: BranchSummaryErrorCode, message: string, cause?: Error) {
+    super(message, cause === undefined ? undefined : { cause });
+    this.name = "BranchSummaryError";
+    this.code = code;
+  }
+}
+
+export type SessionErrorCode =
+  | "not_found"
+  | "invalid_session"
+  | "invalid_entry"
+  | "invalid_fork_target"
+  | "storage"
+  | "unknown";
+
+/** Error thrown by session storage, repositories, and session tree operations. */
+export class SessionError extends Error {
+  /** Session subsystem error code. */
+  public code: SessionErrorCode;
+
+  constructor(code: SessionErrorCode, message: string, cause?: Error) {
+    super(message, cause === undefined ? undefined : { cause });
+    this.name = "SessionError";
+    this.code = code;
+  }
+}
+
+export type AgentHarnessErrorCode =
+  | "busy"
+  | "invalid_state"
+  | "invalid_argument"
+  | "session"
+  | "hook"
+  | "auth"
+  | "compaction"
+  | "branch_summary"
+  | "unknown";
+
+/** Public AgentHarness failure with a stable top-level classification. */
+export class AgentHarnessError extends Error {
+  public code: AgentHarnessErrorCode;
+
+  constructor(code: AgentHarnessErrorCode, message: string, cause?: Error) {
+    super(message, cause === undefined ? undefined : { cause });
+    this.name = "AgentHarnessError";
+    this.code = code;
+  }
 }
 
 /** Kind of filesystem object as addressed by a {@link FileSystem}. Symlinks are not followed automatically. */
@@ -156,82 +189,6 @@ export class ExecutionError extends Error {
   constructor(code: ExecutionErrorCode, message: string, cause?: Error) {
     super(message, cause === undefined ? undefined : { cause });
     this.name = "ExecutionError";
-    this.code = code;
-  }
-}
-
-/** Stable compaction error codes returned by compaction helpers. */
-export type CompactionErrorCode =
-  | "aborted"
-  | "summarization_failed"
-  | "invalid_session"
-  | "unknown";
-
-/** Error returned by compaction helpers. */
-export class CompactionError extends Error {
-  /** Backend-independent error code. */
-  public code: CompactionErrorCode;
-
-  constructor(code: CompactionErrorCode, message: string, cause?: Error) {
-    super(message, cause === undefined ? undefined : { cause });
-    this.name = "CompactionError";
-    this.code = code;
-  }
-}
-
-/** Stable branch-summary error codes returned by branch summarization helpers. */
-export type BranchSummaryErrorCode = "aborted" | "summarization_failed" | "invalid_session";
-
-/** Error returned by branch summarization helpers. */
-export class BranchSummaryError extends Error {
-  /** Backend-independent error code. */
-  public code: BranchSummaryErrorCode;
-
-  constructor(code: BranchSummaryErrorCode, message: string, cause?: Error) {
-    super(message, cause === undefined ? undefined : { cause });
-    this.name = "BranchSummaryError";
-    this.code = code;
-  }
-}
-
-export type SessionErrorCode =
-  | "not_found"
-  | "invalid_session"
-  | "invalid_entry"
-  | "invalid_fork_target"
-  | "storage"
-  | "unknown";
-
-/** Error thrown by session storage, repositories, and session tree operations. */
-export class SessionError extends Error {
-  /** Session subsystem error code. */
-  public code: SessionErrorCode;
-
-  constructor(code: SessionErrorCode, message: string, cause?: Error) {
-    super(message, cause === undefined ? undefined : { cause });
-    this.name = "SessionError";
-    this.code = code;
-  }
-}
-
-export type AgentHarnessErrorCode =
-  | "busy"
-  | "invalid_state"
-  | "invalid_argument"
-  | "session"
-  | "hook"
-  | "auth"
-  | "compaction"
-  | "branch_summary"
-  | "unknown";
-
-/** Public AgentHarness failure with a stable top-level classification. */
-export class AgentHarnessError extends Error {
-  public code: AgentHarnessErrorCode;
-
-  constructor(code: AgentHarnessErrorCode, message: string, cause?: Error) {
-    super(message, cause === undefined ? undefined : { cause });
-    this.name = "AgentHarnessError";
     this.code = code;
   }
 }
@@ -349,40 +306,30 @@ export interface Shell {
 /** Filesystem and process execution environment used by the harness. */
 export interface ExecutionEnv extends FileSystem, Shell {}
 
-/** Base fields shared by append-only session tree entries. */
 export interface SessionTreeEntryBase {
-  /** Entry discriminator used for JSONL persistence and typed narrowing. */
   type: string;
-  /** Stable entry id unique within a session file. */
   id: string;
-  /** Parent entry id, or null for a root entry. */
   parentId: string | null;
-  /** ISO timestamp string used for persistence and sorting. */
   timestamp: string;
-  /** This row consumes the raw side cursor instead of the visible leaf. */
   appendMode?: "side";
 }
 
-/** Persisted transcript message entry. */
 export interface MessageEntry extends SessionTreeEntryBase {
   type: "message";
   message: AgentMessage;
 }
 
-/** Persisted thinking-level selection marker. */
 export interface ThinkingLevelChangeEntry extends SessionTreeEntryBase {
   type: "thinking_level_change";
   thinkingLevel: string;
 }
 
-/** Persisted model selection marker. */
 export interface ModelChangeEntry extends SessionTreeEntryBase {
   type: "model_change";
   provider: string;
   modelId: string;
 }
 
-/** Persisted summary that replaces older transcript history in context. */
 export interface CompactionEntry<T = unknown> extends SessionTreeEntryBase {
   type: "compaction";
   summary: string;
@@ -392,7 +339,14 @@ export interface CompactionEntry<T = unknown> extends SessionTreeEntryBase {
   fromHook?: boolean;
 }
 
-/** Persisted summary of an abandoned branch when navigating the session tree. */
+type ResetReason = "new" | "reset" | "idle" | "daily" | "cron-stale";
+
+export interface ResetEntry extends SessionTreeEntryBase {
+  type: "reset";
+  reason: ResetReason;
+  firstKeptEntryId?: string;
+}
+
 export interface BranchSummaryEntry<T = unknown> extends SessionTreeEntryBase {
   type: "branch_summary";
   fromId: string;
@@ -401,14 +355,12 @@ export interface BranchSummaryEntry<T = unknown> extends SessionTreeEntryBase {
   fromHook?: boolean;
 }
 
-/** Persisted harness/application marker that is not replayed into model context. */
 export interface CustomEntry<T = unknown> extends SessionTreeEntryBase {
   type: "custom";
   customType: string;
   data?: T;
 }
 
-/** Persisted harness/application message that can be replayed into model context. */
 export interface CustomMessageEntry<T = unknown> extends SessionTreeEntryBase {
   type: "custom_message";
   customType: string;
@@ -417,34 +369,29 @@ export interface CustomMessageEntry<T = unknown> extends SessionTreeEntryBase {
   display: boolean;
 }
 
-/** Append-only label update for another session entry. */
 export interface LabelEntry extends SessionTreeEntryBase {
   type: "label";
   targetId: string;
   label: string | undefined;
 }
 
-/** Persisted session metadata marker. */
 export interface SessionInfoEntry extends SessionTreeEntryBase {
-  // The persisted discriminator predates the public "session name" wording.
   type: "session_info";
   name?: string;
 }
 
-/** Append-only marker that changes the active visible leaf. */
 export interface LeafEntry extends SessionTreeEntryBase {
   type: "leaf";
   targetId: string | null;
-  /** Raw parent for the next append when it differs from the visible leaf. */
   appendParentId?: string | null;
 }
 
-/** All persisted session tree entry variants. */
 export type SessionTreeEntry =
   | MessageEntry
   | ThinkingLevelChangeEntry
   | ModelChangeEntry
   | CompactionEntry
+  | ResetEntry
   | BranchSummaryEntry
   | CustomEntry
   | CustomMessageEntry
@@ -590,6 +537,18 @@ export interface SessionCompactEvent {
   type: "session_compact";
   compactionEntry: CompactionEntry;
   fromHook: boolean;
+}
+
+/** Prepared branch navigation inputs exposed to hooks before a summary is generated. */
+export interface TreePreparation {
+  targetId: string;
+  oldLeafId: string | null;
+  commonAncestorId: string | null;
+  entriesToSummarize: SessionTreeEntry[];
+  userWantsSummary: boolean;
+  customInstructions?: string;
+  replaceInstructions?: boolean;
+  label?: string;
 }
 
 export interface SessionBeforeTreeEvent {
@@ -783,32 +742,6 @@ export interface FileOperations {
   edited: Set<string>;
 }
 
-/** Prepared branch navigation inputs exposed to hooks before a summary is generated. */
-export interface TreePreparation {
-  targetId: string;
-  oldLeafId: string | null;
-  commonAncestorId: string | null;
-  entriesToSummarize: SessionTreeEntry[];
-  userWantsSummary: boolean;
-  customInstructions?: string;
-  replaceInstructions?: boolean;
-  label?: string;
-}
-
-/** Options for generating a branch summary. */
-export interface GenerateBranchSummaryOptions {
-  model: Model;
-  apiKey: string;
-  headers?: Record<string, string>;
-  signal: AbortSignal;
-  runtime?: AgentCoreCompletionRuntimeDeps;
-  streamFn?: StreamFn;
-  customInstructions?: string;
-  replaceInstructions?: boolean;
-  reserveTokens?: number;
-}
-
-/** Generated branch summary text and file-operation metadata. */
 export interface BranchSummaryResult {
   summary: string;
   readFiles: string[];
@@ -851,5 +784,3 @@ export interface AgentHarnessOptions<
   steeringMode?: QueueMode;
   followUpMode?: QueueMode;
 }
-
-export type { CoreAgentHarness as AgentHarness } from "./agent-harness.js";

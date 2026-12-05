@@ -78,6 +78,7 @@ function getOwnSymbolValue(
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });

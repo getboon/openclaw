@@ -26,7 +26,11 @@ export function runCommandBuffered(
 ): Promise<Result> {
   return new Promise((resolve) => {
     const detached = process.platform !== "win32";
-    const child = spawn(argv[0], argv.slice(1), {
+    const [command, ...args] = argv;
+    if (!command) {
+      throw new Error("runCommandBuffered requires a non-empty argv");
+    }
+    const child = spawn(command, args, {
       detached,
       stdio: ["pipe", "pipe", "pipe"],
     });

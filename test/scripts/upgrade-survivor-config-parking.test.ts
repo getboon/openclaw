@@ -1,18 +1,549 @@
-import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { useAutoCleanupTempDirTracker } from "../helpers/temp-dir.js";
 
-const PARKING_SCRIPT = "scripts/e2e/lib/upgrade-survivor/config-parking.mjs";
-const RUNNER_SCRIPT = "scripts/e2e/lib/upgrade-survivor/run.sh";
-const RESTART_AUTH_SCRIPT = "scripts/e2e/lib/upgrade-survivor/update-restart-auth.sh";
-const DOCKER_WRAPPER_SCRIPT = "scripts/e2e/upgrade-survivor-docker.sh";
+const PUBLISHED_RUNNER_PATH = path.resolve("scripts/e2e/lib/upgrade-survivor/run.sh");
+const SCRIPT_PATH = path.resolve("scripts/e2e/lib/upgrade-survivor/config-parking.mjs");
+const SURVIVOR_SCRIPT_PATH = path.resolve("scripts/e2e/upgrade-survivor-docker.sh");
+const E2E_INSTANCE_SCRIPT_PATH = path.resolve("scripts/lib/openclaw-e2e-instance.sh");
+const RESTART_AUTH_SCRIPT_PATH = path.resolve("scripts/e2e/lib/upgrade-survivor/update-restart-auth.sh");
+const tempDirs = useAutoCleanupTempDirTracker(afterEach);
+
+function run(...args: string[]) {
+  return spawnSync(process.execPath, [SCRIPT_PATH, ...args], {
+    encoding: "utf8",
+    env: { ...process.env },
+  });
+}
 
 describe("upgrade survivor config parking", () => {
+  it.each([
+    {
+      name: "updates a frozen tarball through its persisted channel",
+      candidateKind: "tarball",
+      candidateSpec: "/tmp/openclaw-current.tgz",
+      updateChannel: "extended-stable",
+      expectedArgs: "openclaw update --channel extended-stable --yes --json --no-restart",
+      expectedPackageSpec: true,
+    },
+    {
+      name: "preserves an explicitly selected npm candidate",
+      candidateKind: "npm",
+      candidateSpec: "openclaw@2026.8.33",
+      updateChannel: "stable",
+      expectedArgs: "openclaw update --tag openclaw@2026.8.33 --yes --json --no-restart",
+      expectedPackageSpec: false,
+    },
+  ])(
+    "$name",
+    ({ candidateKind, candidateSpec, updateChannel, expectedArgs, expectedPackageSpec }) => {
+      const root = tempDirs.make("openclaw-update-channel-");
+      const source = readFileSync(PUBLISHED_RUNNER_PATH, "utf8");
+      const start = source.indexOf("\ncandidate_update_spec() {");
+      const end = source.indexOf("\nassert_root_managed_vps_cli_usable()", start);
+      const argsLog = path.join(root, "args.log");
+      const result = spawnSync(
+        "bash",
+        [
+          "-c",
+          `set -euo pipefail
+${source.slice(start + 1, end)}
+openclaw_e2e_maybe_timeout() { shift; printf '%s\\n' "$*" >"$ARGS_LOG"; printf '{"status":"ok"}'; }
+read_installed_version() { printf '2026.8.33\\n'; }
+node() {
+  if [[ "\${1:-}" == scripts/e2e/lib/upgrade-survivor/assertions.mjs ]]; then
+    [[ "\${2:-}" == assert-successful-update-json ]]
+    return
+  fi
+  command node "$@"
+}
+baseline_spec=openclaw@2026.8.2
+baseline_version=2026.8.2
+SCENARIO=base
+CANDIDATE_KIND=${candidateKind}
+CANDIDATE_SPEC=${candidateSpec}
+candidate_version=2026.8.33
+UPDATE_RESTART_MODE=manual
+ROOT_MANAGED_VPS=0
+COMMAND_TIMEOUT=10s
+UPDATE_JSON=${JSON.stringify(path.join(root, "update.json"))}
+UPDATE_ERR=${JSON.stringify(path.join(root, "update.err"))}
+ARTIFACT_ROOT=${JSON.stringify(root)}
+update_repair_required=0
+OPENCLAW_UPGRADE_SURVIVOR_UPDATE_CHANNEL=${updateChannel}
+update_candidate
+grep -q -- ${JSON.stringify(expectedArgs)} "$ARGS_LOG"
+grep -q -- ${JSON.stringify(expectedArgs)} "$ARTIFACT_ROOT/update-command.args"
+${expectedPackageSpec ? "grep -q -- 'OPENCLAW_UPDATE_PACKAGE_SPEC=openclaw' \"$ARGS_LOG\"" : "! grep -q -- 'OPENCLAW_UPDATE_PACKAGE_SPEC=openclaw' \"$ARGS_LOG\""}`,
+        ],
+        { env: { ...process.env, ARGS_LOG: argsLog } },
+      );
+      expect(result.status, result.stderr.toString()).toBe(0);
+    },
+  );
+
+  it.each([
+    { registry: false, installStatus: 0, stopStatus: 0, activeStatus: 3 },
+    { registry: true, installStatus: 0, stopStatus: 0, activeStatus: 3 },
+    { registry: false, installStatus: 23, stopStatus: 0, activeStatus: 3 },
+    { registry: true, installStatus: 23, stopStatus: 0, activeStatus: 3 },
+    { registry: false, installStatus: 0, stopStatus: 29, activeStatus: 0 },
+    { registry: false, installStatus: 0, stopStatus: 0, activeStatus: 1 },
+  ])(
+    "isolates published auth setup and restores the migration specimen (registry=$registry, install=$installStatus, stop=$stopStatus, active=$activeStatus)",
+    ({ registry, installStatus, stopStatus, activeStatus }) => {
+      const root = tempDirs.make("openclaw-published-auth-parking-");
+      const stateDir = path.join(root, "state");
+      const configPath = path.join(stateDir, "openclaw.json");
+      const capturePath = path.join(root, "service-config.json");
+      mkdirSync(stateDir);
+      const auth = {
+        mode: "token",
+        token: { source: "env", provider: "default", id: "GATEWAY_AUTH_TOKEN_REF" },
+      };
+      const authoredConfig = `${JSON.stringify({
+        gateway: { mode: "local", auth, reload: { mode: "hybrid" } },
+        agents: { defaults: { model: { primary: "openai/gpt-5.5" } } },
+        plugins: {
+          enabled: true,
+          allow: ["codex", "discord", "whatsapp"],
+          entries: { discord: { enabled: true }, whatsapp: { enabled: true } },
+        },
+        channels: { discord: { enabled: true }, whatsapp: { enabled: true } },
+      })}\n`;
+      writeFileSync(configPath, authoredConfig);
+      const parkingWrapper = path.join(root, "parking.mjs");
+      writeFileSync(
+        parkingWrapper,
+        `import fs from "node:fs";
+import { spawnSync } from "node:child_process";
+if (process.argv[2] === "restore") {
+  fs.appendFileSync(process.env.PROBE_EVENTS, fs.existsSync(process.env.PROBE_LIVE) ? "restore-live\\n" : "restore-offline\\n");
+}
+const child = spawnSync(process.execPath, [${JSON.stringify(SCRIPT_PATH)}, ...process.argv.slice(2)], {stdio:"inherit"});
+process.exit(child.status ?? 1);
+`,
+      );
+      const bin = path.join(root, "bin");
+      mkdirSync(bin);
+      writeFileSync(
+        path.join(bin, "systemctl"),
+        `#!/usr/bin/env bash
+  printf '%s\n' "$*" >>"$PROBE_EVENTS"
+  case "$2" in
+    stop)
+      [ "$PROBE_STOP_STATUS" -eq 0 ] || exit "$PROBE_STOP_STATUS"
+      [ "$PROBE_ACTIVE_STATUS" -eq 3 ] && rm -f "$PROBE_LIVE"
+      exit 0 ;;
+    is-active) exit "$PROBE_ACTIVE_STATUS" ;;
+    *) exit 97 ;;
+  esac
+`,
+        { mode: 0o755 },
+      );
+      const source = readFileSync(PUBLISHED_RUNNER_PATH, "utf8");
+      const setup = source.slice(0, source.indexOf("phase storage-preflight"));
+      const script = `${setup}
+trap - EXIT ERR INT TERM
+install_update_restart_systemctl_shim() { :; }
+
+check_gateway_status() { :; }
+openclaw_e2e_probe_tcp() { [ -f "$PROBE_LIVE" ]; }
+assert_prepublish_fixture_idle() { :; }
+assert_baseline_state() { :; }
+run_update_restart_probe_gateway() {
+  cp "$OPENCLAW_CONFIG_PATH" "$PROBE_CAPTURE"
+  touch "$PROBE_INSTALLED" "$PROBE_LIVE"
+  return "$PROBE_INSTALL_STATUS"
+}
+probe_status=0
+prepare_update_restart_probe || probe_status=$?
+exit "$probe_status"
+`;
+      const result = spawnSync("bash", ["-c", script], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          HOME: root,
+          PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+          OPENCLAW_STATE_DIR: stateDir,
+          OPENCLAW_CONFIG_PATH: configPath,
+          OPENCLAW_UPGRADE_SURVIVOR_BASELINE: "openclaw@2026.8.1",
+          OPENCLAW_UPGRADE_SURVIVOR_UPDATE_RESTART_MODE: "auto-auth",
+          OPENCLAW_UPGRADE_SURVIVOR_RUNTIME_ROOT: path.join(root, "runtime"),
+          OPENCLAW_UPGRADE_SURVIVOR_SUMMARY_JSON: path.join(root, "artifacts", "summary.json"),
+          OPENCLAW_UPGRADE_SURVIVOR_CONFIG_PARKING_HELPER: parkingWrapper,
+          OPENCLAW_PREPUBLISH_PLUGIN_REGISTRY_DIR: registry ? path.join(root, "registry") : "",
+          PROBE_CAPTURE: capturePath,
+          PROBE_EVENTS: path.join(root, "events"),
+          PROBE_LIVE: path.join(root, "live"),
+          PROBE_STOP_STATUS: String(stopStatus),
+          PROBE_ACTIVE_STATUS: String(activeStatus),
+          PROBE_INSTALLED: path.join(root, "installed"),
+          PROBE_INSTALL_STATUS: String(installStatus),
+        },
+      });
+      const stopped = stopStatus === 0 && activeStatus === 3;
+      expect(result.status, result.stdout + result.stderr).toBe(
+        stopped ? installStatus : stopStatus || activeStatus,
+      );
+      expect(existsSync(path.join(root, "installed"))).toBe(true);
+      expect(JSON.parse(readFileSync(capturePath, "utf8"))).toEqual({
+        plugins: { enabled: false },
+        gateway: {
+          port: 18789,
+          mode: "local",
+          bind: "loopback",
+          controlUi: { enabled: false },
+          auth,
+          reload: { mode: "off" },
+        },
+      });
+      const snapshot = path.join(root, "runtime", "baseline-authored-openclaw.json");
+      const events = readFileSync(path.join(root, "events"), "utf8");
+      if (stopped) {
+        expect(events).toContain("--user stop openclaw-gateway.service\n");
+        expect(events).toContain("restore-offline\n");
+        expect(events).not.toContain("restore-live");
+        expect(readFileSync(configPath, "utf8")).toBe(authoredConfig);
+        expect(existsSync(snapshot)).toBe(false);
+      } else {
+        expect(events).not.toContain("restore-");
+        expect(readFileSync(snapshot, "utf8")).toBe(authoredConfig);
+        expect(JSON.parse(readFileSync(configPath, "utf8")).plugins.enabled).toBe(false);
+      }
+    },
+  );
+
+  it.each([
+    { startStatus: 0, readyStatus: 0, activeStatus: 3, mutation: "none" },
+    { startStatus: 43, readyStatus: 0, activeStatus: 3, mutation: "none" },
+    { startStatus: 0, readyStatus: 42, activeStatus: 3, mutation: "none" },
+    { startStatus: 0, readyStatus: 0, activeStatus: 0, mutation: "none" },
+    { startStatus: 0, readyStatus: 0, activeStatus: 1, mutation: "none" },
+    { startStatus: 0, readyStatus: 0, activeStatus: 3, mutation: "unit" },
+    { startStatus: 0, readyStatus: 0, activeStatus: 3, mutation: "env" },
+  ])(
+    "requires prepared service readiness before the final updater (start=$startStatus, ready=$readyStatus, active=$activeStatus, mutation=$mutation)",
+    ({ startStatus, readyStatus, activeStatus, mutation }) => {
+      const root = tempDirs.make("openclaw-repaired-service-start-");
+      const bin = path.join(root, "bin");
+      mkdirSync(bin);
+      writeFileSync(
+        path.join(bin, "systemctl"),
+        `#!/usr/bin/env bash
+[ "$*" != '--user is-active --quiet openclaw-gateway.service' ] || exit "$PROBE_ACTIVE_STATUS"
+printf '%s\\n' "$*" >>"$PROBE_EVENTS"
+[ "$*" = '--user start openclaw-gateway.service' ] || exit 97
+printf 'synthetic start diagnostic\\n' >&2
+[ "$PROBE_START_STATUS" -eq 0 ] || exit "$PROBE_START_STATUS"
+printf '42\\n' >"$OPENCLAW_UPGRADE_SURVIVOR_SYSTEMCTL_SHIM_PID_FILE"
+case "$PROBE_MUTATION" in
+  unit) printf 'changed' >>"$HOME/.config/systemd/user/openclaw-gateway.service" ;;
+  env) printf 'changed' >>"$OPENCLAW_STATE_DIR/gateway.systemd.env" ;;
+esac
+`,
+        { mode: 0o755 },
+      );
+      writeFileSync(path.join(bin, "openclaw"), "#!/usr/bin/env bash\nexit 98\n", { mode: 0o755 });
+      const redactor = path.join(root, "redactor.mjs");
+      writeFileSync(
+        redactor,
+        `import { tsImport } from ${JSON.stringify(path.resolve("node_modules/tsx/dist/esm/api/index.mjs"))};
+export const { redactSensitiveText } = await tsImport(${JSON.stringify(path.resolve("src/logging/redact.ts"))}, import.meta.url);
+`,
+      );
+      const source = readFileSync(PUBLISHED_RUNNER_PATH, "utf8");
+      const setup = source.slice(0, source.indexOf("phase storage-preflight"));
+      const result = spawnSync(
+        "bash",
+        [
+          "-c",
+          `${setup}
+trap - EXIT ERR INT TERM
+update_repair_required=0
+mkdir -p "$HOME/.config/systemd/user" "$OPENCLAW_STATE_DIR"
+printf 'original unit\\n' >"$HOME/.config/systemd/user/openclaw-gateway.service"
+printf 'original env\\n' >"$OPENCLAW_STATE_DIR/gateway.systemd.env"
+printf 'original dotenv\\n' >"$OPENCLAW_STATE_DIR/.env"
+printf 'baseline timeline\\n' >"$OPENCLAW_UPGRADE_SURVIVOR_SYSTEMCTL_SHIM_DAEMON_LOG"
+: >"$PROBE_EVENTS"
+openclaw_e2e_wait_gateway_ready() {
+  printf 'readiness\\n' >>"$PROBE_EVENTS"
+  return "$PROBE_READY_STATUS"
+}
+check_gateway_status() { printf 'authenticated\\n' >>"$PROBE_EVENTS"; }
+# Only the independent updater boundary is substituted; preparation and phases are real.
+update_candidate() { printf 'update\\n' >>"$PROBE_EVENTS"; }
+assert_survival() { printf 'assert-survival\\n' >>"$PROBE_EVENTS"; }
+probe_status=0
+repair_fixture_plugin_consent || probe_status=$?
+exit "$probe_status"
+`,
+        ],
+        {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+            HOME: root,
+            OPENCLAW_STATE_DIR: path.join(root, "state"),
+            OPENCLAW_UPGRADE_SURVIVOR_BASELINE: "openclaw@2026.8.1",
+            OPENCLAW_UPGRADE_SURVIVOR_UPDATE_RESTART_MODE: "auto-auth",
+            OPENCLAW_UPGRADE_SURVIVOR_RUNTIME_ROOT: path.join(root, "runtime"),
+            OPENCLAW_UPGRADE_SURVIVOR_SUMMARY_JSON: path.join(root, "artifacts", "summary.json"),
+            OPENCLAW_CLAWHUB_URL: "",
+            PROBE_EVENTS: path.join(root, "events"),
+            OPENCLAW_E2E_REDACTOR_MODULE: redactor,
+            PROBE_ACTIVE_STATUS: String(activeStatus),
+            PROBE_MUTATION: mutation,
+            PROBE_START_STATUS: String(startStatus),
+            PROBE_READY_STATUS: String(readyStatus),
+          },
+        },
+      );
+      const expected =
+        activeStatus === 3
+          ? startStatus || (mutation !== "none" ? 1 : readyStatus)
+          : activeStatus || 1;
+      expect(result.status, result.stdout + result.stderr).toBe(expected);
+      expect(
+        readFileSync(path.join(root, "events"), "utf8").trimEnd().split("\n").filter(Boolean),
+      ).toEqual(
+        activeStatus !== 3
+          ? []
+          : startStatus || mutation !== "none"
+            ? ["--user start openclaw-gateway.service"]
+            : readyStatus
+              ? ["--user start openclaw-gateway.service", "readiness"]
+              : [
+                  "--user start openclaw-gateway.service",
+                  "readiness",
+                  "authenticated",
+                  "update",
+                  "assert-survival",
+                ],
+      );
+      if (activeStatus === 3) {
+        expect(
+          readFileSync(
+            path.join(root, "artifacts", "systemctl-shim-gateway.log.before-start"),
+            "utf8",
+          ),
+        ).toBe("baseline timeline\n");
+      }
+      if (startStatus) {
+        expect(result.stderr).toContain("synthetic start diagnostic");
+      }
+      const phases = readFileSync(path.join(root, "artifacts", "phases.jsonl"), "utf8");
+      if (expected) {
+        expect(phases).not.toContain('"status":"passed"');
+        expect(phases).not.toContain("recovery-update-restart");
+      }
+    },
+  );
+
+  it.each([false, true])(
+    "preserves phase failure without disabling normal errexit (conditional=%s)",
+    (conditional) => {
+      const root = tempDirs.make("openclaw-survivor-phase-failure-");
+      const source = readFileSync(PUBLISHED_RUNNER_PATH, "utf8");
+      const setup = source.slice(0, source.indexOf("phase storage-preflight"));
+      const result = spawnSync(
+        "bash",
+        [
+          "-c",
+          `${setup}
+trap - EXIT ERR INT TERM
+handler() {
+  ${conditional ? "return 47" : "bash -c 'exit 47'"}
+  touch "$PROBE_SIDE_EFFECT"
+}
+${conditional ? 'probe_status=0; phase preparation handler || probe_status=$?; exit "$probe_status"' : "phase preparation handler"}
+`,
+        ],
+        {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            HOME: root,
+            OPENCLAW_UPGRADE_SURVIVOR_BASELINE: "openclaw@2026.8.1",
+            OPENCLAW_UPGRADE_SURVIVOR_RUNTIME_ROOT: path.join(root, "runtime"),
+            OPENCLAW_UPGRADE_SURVIVOR_SUMMARY_JSON: path.join(root, "artifacts", "summary.json"),
+            PROBE_SIDE_EFFECT: path.join(root, "side-effect"),
+          },
+        },
+      );
+      expect(result.status, result.stdout + result.stderr).toBe(47);
+      expect(existsSync(path.join(root, "side-effect"))).toBe(false);
+      expect(readFileSync(path.join(root, "artifacts", "phases.jsonl"), "utf8")).not.toContain(
+        '"status":"passed"',
+      );
+    },
+  );
+
+  it("parks legacy authored config behind a strict restart probe config", () => {
+    const root = tempDirs.make("openclaw-restart-config-parking-");
+    const configPath = path.join(root, "openclaw.json");
+    const snapshotPath = path.join(root, "openclaw.authored.json");
+    const authoredConfig =
+      '{"channels":{"discord":{"dm":{"policy":"allowlist","allowFrom":["123"]}}}}\n';
+    writeFileSync(configPath, authoredConfig);
+
+    const park = run("park-restart-probe", configPath, snapshotPath, "19876");
+    expect(park.status, park.stderr).toBe(0);
+    expect(readFileSync(snapshotPath, "utf8")).toBe(authoredConfig);
+    expect(JSON.parse(readFileSync(configPath, "utf8"))).toEqual({
+      plugins: { enabled: false },
+      gateway: {
+        port: 19876,
+        mode: "local",
+        bind: "loopback",
+        controlUi: { enabled: false },
+        auth: {
+          mode: "token",
+          token: {
+            source: "env",
+            provider: "default",
+            id: "GATEWAY_AUTH_TOKEN_REF",
+          },
+        },
+        reload: { mode: "off" },
+      },
+    });
+  });
+
+  it("parks companion installs behind a plugin-disabled config and restores exact bytes", () => {
+    const root = tempDirs.make("openclaw-companion-config-parking-");
+    const configPath = path.join(root, "openclaw.json");
+    const snapshotPath = path.join(root, "openclaw.authored.json");
+    const authoredConfig =
+      '{"channels":{"discord":{"dm":{"policy":"allowlist","allowFrom":["123"]}}}}\n';
+    writeFileSync(configPath, authoredConfig);
+
+    const park = run("park-companion-install", configPath, snapshotPath);
+    expect(park.status, park.stderr).toBe(0);
+    expect(readFileSync(snapshotPath, "utf8")).toBe(authoredConfig);
+    expect(JSON.parse(readFileSync(configPath, "utf8"))).toEqual({
+      plugins: { enabled: false },
+    });
+
+    writeFileSync(configPath, '{"plugins":{"allow":["discord"]}}\n');
+    const restore = run("restore", configPath, snapshotPath);
+    expect(restore.status, restore.stderr).toBe(0);
+    expect(readFileSync(configPath, "utf8")).toBe(authoredConfig);
+    expect(existsSync(snapshotPath)).toBe(false);
+  });
+
+  it("restores authored bytes and preserves the failing companion install status", () => {
+    const root = tempDirs.make("openclaw-companion-install-failure-");
+    const binDir = path.join(root, "bin");
+    const configPath = path.join(root, "openclaw.json");
+    const invocationPath = path.join(root, "openclaw-invocations");
+    const runnerPath = path.join(root, "run-companion-install.sh");
+    const authoredConfig =
+      '{"channels":{"discord":{"dm":{"policy":"allowlist","allowFrom":["123"]}}}}\n';
+    mkdirSync(binDir);
+    writeFileSync(configPath, authoredConfig);
+    const survivorScript = readFileSync(SURVIVOR_SCRIPT_PATH, "utf8");
+    const functionStart = survivorScript.indexOf("install_companion_plugins() {");
+    const functionEnd = survivorScript.indexOf(
+      "\n}\n\nopenclaw_e2e_eval_test_state_from_b64",
+      functionStart,
+    );
+    expect(functionStart).toBeGreaterThan(-1);
+    expect(functionEnd).toBeGreaterThan(functionStart);
+    const functionSource = survivorScript.slice(functionStart, functionEnd + 2);
+    const e2eInstanceScript = readFileSync(E2E_INSTANCE_SCRIPT_PATH, "utf8");
+    const fixtureCommandStart = e2eInstanceScript.indexOf(
+      "openclaw_e2e_fixture_plugin_command() {",
+    );
+    const fixtureCommandEnd = e2eInstanceScript.indexOf(
+      "\n}\nopenclaw_e2e_enable_openclaw_cli_timeout",
+      fixtureCommandStart,
+    );
+    expect(fixtureCommandStart).toBeGreaterThan(-1);
+    expect(fixtureCommandEnd).toBeGreaterThan(fixtureCommandStart);
+    const fixtureCommandSource = e2eInstanceScript.slice(
+      fixtureCommandStart,
+      fixtureCommandEnd + 2,
+    );
+    writeFileSync(
+      path.join(binDir, "openclaw"),
+      `#!/usr/bin/env bash
+set -euo pipefail
+count=0
+if [ -f "$OPENCLAW_INVOCATION_PATH" ]; then
+  count="$(cat "$OPENCLAW_INVOCATION_PATH")"
+fi
+count=$((count + 1))
+printf '%s' "$count" >"$OPENCLAW_INVOCATION_PATH"
+if [ "$count" -eq 2 ]; then
+  exit 23
+fi
+`,
+    );
+    chmodSync(path.join(binDir, "openclaw"), 0o755);
+    writeFileSync(
+      runnerPath,
+      `#!/usr/bin/env bash
+set -euo pipefail
+${fixtureCommandSource}
+${functionSource}
+install_companion_plugins
+`,
+    );
+
+    const result = spawnSync("bash", [runnerPath], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        OPENCLAW_CONFIG_PATH: configPath,
+        OPENCLAW_INVOCATION_PATH: invocationPath,
+        OPENCLAW_UPGRADE_SURVIVOR_ARTIFACT_ROOT: root,
+        OPENCLAW_UPGRADE_SURVIVOR_CONFIG_PARKING_HELPER: SCRIPT_PATH,
+        OPENCLAW_UPGRADE_SURVIVOR_CLAWHUB_FIXTURE_SERVER: "unused",
+        PATH: `${binDir}:${process.env.PATH ?? ""}`,
+        package_version: "2026.8.1",
+      },
+    });
+
+    expect(result.status, result.stderr).toBe(23);
+    expect(readFileSync(configPath, "utf8")).toBe(authoredConfig);
+    expect(existsSync(path.join(root, "companion-install-authored.json"))).toBe(false);
+  });
+
+  it("rejects malformed config without changing authored bytes", () => {
+    const root = tempDirs.make("openclaw-invalid-config-parking-");
+    const configPath = path.join(root, "openclaw.json");
+    const snapshotPath = path.join(root, "openclaw.authored.json");
+    const authoredConfig = "[]\n";
+    writeFileSync(configPath, authoredConfig);
+
+    const park = run("park-restart-probe", configPath, snapshotPath, "19876");
+    expect(park.status).toBe(1);
+    expect(park.stderr).toContain("restart probe config must be an object");
+    expect(readFileSync(configPath, "utf8")).toBe(authoredConfig);
+    expect(existsSync(snapshotPath)).toBe(false);
+  });
+
+  it("keeps the snapshot when restore cannot replace the config path", () => {
+    const root = tempDirs.make("openclaw-failed-config-restore-");
+    const configPath = path.join(root, "config-directory");
+    const snapshotPath = path.join(root, "openclaw.authored.json");
+    mkdirSync(configPath);
+    writeFileSync(snapshotPath, '{"gateway":{"mode":"local"}}\n');
+
+    const restore = run("restore", configPath, snapshotPath);
+    expect(restore.status).toBe(1);
+    expect(existsSync(snapshotPath)).toBe(true);
+  });
+
   it("loads restart lifecycle helpers and mounts a supplied prepublish registry", () => {
-    const runner = readFileSync(RUNNER_SCRIPT, "utf8");
-    const wrapper = readFileSync(DOCKER_WRAPPER_SCRIPT, "utf8");
+    const runner = readFileSync(PUBLISHED_RUNNER_PATH, "utf8");
+    const wrapper = readFileSync(SURVIVOR_SCRIPT_PATH, "utf8");
     expect(runner).toContain("source scripts/e2e/lib/upgrade-survivor/update-restart-auth.sh");
     expect(wrapper).toContain(
       "-e OPENCLAW_PREPUBLISH_PLUGIN_REGISTRY_DIR=/tmp/openclaw-prepublish-plugin-registry",
@@ -24,50 +555,45 @@ describe("upgrade survivor config parking", () => {
   });
 
   it("propagates an early baseline gateway readiness failure", () => {
-    const root = mkdtempSync(join(tmpdir(), "openclaw-restart-readiness-"));
-    try {
-      const source = readFileSync(RUNNER_SCRIPT, "utf8");
-      const start = source.lastIndexOf("\nstart_gateway() {");
-      const end = source.indexOf("\nensure_gateway_started()", start);
-      const gateway = join(root, "openclaw");
-      writeFileSync(gateway, "#!/usr/bin/env bash\nsleep 30\n");
-      chmodSync(gateway, 0o755);
-      const result = spawnSync(
-        "bash",
-        [
-          "-c",
-          `set -uo pipefail
+    const root = tempDirs.make("openclaw-restart-readiness-");
+    const source = readFileSync(PUBLISHED_RUNNER_PATH, "utf8");
+    const start = source.lastIndexOf("\nstart_gateway() {");
+    const end = source.indexOf("\nensure_gateway_started()", start);
+    const gateway = path.join(root, "openclaw");
+    writeFileSync(gateway, "#!/usr/bin/env bash\nsleep 30\n");
+    chmodSync(gateway, 0o755);
+    const result = spawnSync(
+      "bash",
+      [
+        "-c",
+        `set -uo pipefail
 openclaw_e2e_read_positive_int_env() { printf '90\\n'; }
 openclaw_e2e_wait_gateway_ready() { return 1; }
 openclaw_e2e_print_log() { :; }
 ${source.slice(start + 1, end)}
 UPDATE_RESTART_MODE=manual
-GATEWAY_LOG=${JSON.stringify(join(root, "gateway.log"))}
+GATEWAY_LOG=${JSON.stringify(path.join(root, "gateway.log"))}
 start_gateway
 status=$?
 [ -z "\${gateway_pid:-}" ] || kill "$gateway_pid" >/dev/null 2>&1 || true
 exit "$status"`,
-        ],
-        { env: { ...process.env, PATH: `${root}:${process.env.PATH}` } },
-      );
-      expect(result.status, result.stderr.toString()).toBe(1);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+      ],
+      { env: { ...process.env, PATH: `${root}:${process.env.PATH}` } },
+    );
+    expect(result.status, result.stderr.toString()).toBe(1);
   });
 
-  it("updates extended-stable by persisted channel without an explicit tag", () => {
-    const root = mkdtempSync(join(tmpdir(), "openclaw-update-channel-"));
-    try {
-      const source = readFileSync(RUNNER_SCRIPT, "utf8");
-      const start = source.indexOf("\ncandidate_update_spec() {");
-      const end = source.indexOf("\nassert_root_managed_vps_cli_usable()", start);
-      const argsLog = join(root, "args.log");
-      const result = spawnSync(
-        "bash",
-        [
-          "-c",
-          `set -euo pipefail
+  it("switches between explicit tag and channel updates for a spec that already names the channel", () => {
+    const root = tempDirs.make("openclaw-update-channel-");
+    const source = readFileSync(PUBLISHED_RUNNER_PATH, "utf8");
+    const start = source.indexOf("\ncandidate_update_spec() {");
+    const end = source.indexOf("\nassert_root_managed_vps_cli_usable()", start);
+    const argsLog = path.join(root, "args.log");
+    const result = spawnSync(
+      "bash",
+      [
+        "-c",
+        `set -euo pipefail
 ${source.slice(start + 1, end)}
 openclaw_e2e_maybe_timeout() { shift; printf '%s\\n' "$*" >"$ARGS_LOG"; printf '{"status":"ok"}'; }
 read_installed_version() { printf '2026.7.33\\n'; }
@@ -78,8 +604,8 @@ candidate_version=2026.7.33
 UPDATE_RESTART_MODE=manual
 ROOT_MANAGED_VPS=0
 COMMAND_TIMEOUT=10s
-UPDATE_JSON=${JSON.stringify(join(root, "update.json"))}
-UPDATE_ERR=${JSON.stringify(join(root, "update.err"))}
+UPDATE_JSON=${JSON.stringify(path.join(root, "update.json"))}
+UPDATE_ERR=${JSON.stringify(path.join(root, "update.err"))}
 ARTIFACT_ROOT=${JSON.stringify(root)}
 OPENCLAW_UPGRADE_SURVIVOR_UPDATE_CHANNEL=extended-stable
 update_candidate
@@ -90,24 +616,18 @@ grep -q -- 'openclaw update --channel extended-stable --yes --json --no-restart'
 OPENCLAW_UPGRADE_SURVIVOR_UPDATE_CHANNEL=stable
 update_candidate
 grep -q -- 'openclaw update --tag openclaw@extended-stable --yes --json --no-restart' "$ARGS_LOG"`,
-        ],
-        {
-          env: { ...process.env, ARGS_LOG: argsLog },
-        },
-      );
-      expect(result.status, result.stderr.toString()).toBe(0);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+      ],
+      { env: { ...process.env, ARGS_LOG: argsLog } },
+    );
+    expect(result.status, result.stderr.toString()).toBe(0);
   });
 
   it("stops the service-owned replacement gateway before restoration", () => {
-    const root = mkdtempSync(join(tmpdir(), "openclaw-restart-stop-"));
-    try {
-      const systemctl = join(root, "systemctl");
-      writeFileSync(
-        systemctl,
-        `#!/usr/bin/env bash
+    const root = tempDirs.make("openclaw-restart-stop-");
+    const systemctl = path.join(root, "systemctl");
+    writeFileSync(
+      systemctl,
+      `#!/usr/bin/env bash
 printf '%s\\n' "$*" >>"$SYSTEMCTL_LOG"
 case "$*" in
   *stop*)
@@ -117,17 +637,17 @@ case "$*" in
   *is-active*) exit 3 ;;
 esac
 `,
-      );
-      chmodSync(systemctl, 0o755);
-      const result = spawnSync(
-        "bash",
-        [
-          "-c",
-          `set -euo pipefail
-source ${JSON.stringify(RESTART_AUTH_SCRIPT)}
-export SYSTEMCTL_LOG=${JSON.stringify(join(root, "systemctl.log"))}
-export SYSTEMCTL_PID_FILE=${JSON.stringify(join(root, "systemctl.pid"))}
-export OPENCLAW_UPGRADE_SURVIVOR_SYSTEMCTL_SHIM_DAEMON_LOG=${JSON.stringify(join(root, "gateway.log"))}
+    );
+    chmodSync(systemctl, 0o755);
+    const result = spawnSync(
+      "bash",
+      [
+        "-c",
+        `set -euo pipefail
+source ${JSON.stringify(RESTART_AUTH_SCRIPT_PATH)}
+export SYSTEMCTL_LOG=${JSON.stringify(path.join(root, "systemctl.log"))}
+export SYSTEMCTL_PID_FILE=${JSON.stringify(path.join(root, "systemctl.pid"))}
+export OPENCLAW_UPGRADE_SURVIVOR_SYSTEMCTL_SHIM_DAEMON_LOG=${JSON.stringify(path.join(root, "gateway.log"))}
 sleep 30 &
 replacement_pid=$!
 printf '%s\\n' "$replacement_pid" >"$SYSTEMCTL_PID_FILE"
@@ -138,51 +658,9 @@ stop_update_restart_probe_gateway 10s
 [ ! -e "$SYSTEMCTL_PID_FILE" ]
 grep -q -- '--user stop openclaw-gateway.service' "$SYSTEMCTL_LOG"
 ! kill -0 "$replacement_pid" >/dev/null 2>&1`,
-        ],
-        { env: { ...process.env, PATH: `${root}:${process.env.PATH}` } },
-      );
-      expect(result.status, result.stderr.toString()).toBe(0);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it("parks a minimal auth-only gateway config and restores authored bytes", () => {
-    const root = mkdtempSync(join(tmpdir(), "openclaw-config-parking-"));
-    try {
-      const configPath = join(root, "openclaw.json");
-      const snapshotPath = join(root, "authored-config");
-      const authored =
-        '{\n  "plugins": { "entries": { "whatsapp": { "enabled": true } } },\n  "sentinel": true\n}\n';
-      writeFileSync(configPath, authored);
-
-      execFileSync(process.execPath, [
-        PARKING_SCRIPT,
-        "park-restart-probe",
-        configPath,
-        snapshotPath,
-        "18789",
-      ]);
-      expect(JSON.parse(readFileSync(configPath, "utf8"))).toEqual({
-        plugins: { enabled: false },
-        gateway: {
-          port: 18789,
-          mode: "local",
-          bind: "loopback",
-          controlUi: { enabled: false },
-          auth: {
-            mode: "token",
-            token: { source: "env", provider: "default", id: "GATEWAY_AUTH_TOKEN_REF" },
-          },
-          reload: { mode: "off" },
-        },
-      });
-      expect(readFileSync(snapshotPath, "utf8")).toBe(authored);
-
-      execFileSync(process.execPath, [PARKING_SCRIPT, "restore", configPath, snapshotPath]);
-      expect(readFileSync(configPath, "utf8")).toBe(authored);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+      ],
+      { env: { ...process.env, PATH: `${root}:${process.env.PATH}` } },
+    );
+    expect(result.status, result.stderr.toString()).toBe(0);
   });
 });

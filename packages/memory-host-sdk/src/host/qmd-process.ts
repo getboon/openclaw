@@ -2,8 +2,11 @@
 import { spawn, spawnSync } from "node:child_process";
 import { statSync } from "node:fs";
 import path from "node:path";
+import {
+  materializeWindowsSpawnProgram,
+  resolveWindowsSpawnProgram,
+} from "../../../../src/plugin-sdk/windows-spawn.js";
 import { resolveSafeTimeoutDelayMs } from "../../../gateway-client/src/timeouts.js";
-import { materializeWindowsSpawnProgram, resolveWindowsSpawnProgram } from "./windows-spawn.js";
 
 type CliSpawnInvocation = {
   command: string;

@@ -2,9 +2,10 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { isRecord as isObjectRecord } from "@openclaw/normalization-core/record-coerce";
-import { runCommandWithTimeout, type SpawnResult } from "../process/exec.js";
+import { runCommandWithTimeout } from "../process/exec.js";
 import { pathExists } from "./fs-safe.js";
 import { assertCanonicalPathWithinBase } from "./install-safe-path.js";
+import { formatNpmCommandFailureOutput } from "./install-source-utils.js";
 import { tryReadJson, writeJson } from "./json-files.js";
 import { movePathWithCopyFallback } from "./replace-file.js";
 import { createSafeNpmInstallArgs, createSafeNpmInstallEnv } from "./safe-package-install.js";
@@ -26,47 +27,54 @@ type HiddenProjectConfigFile = {
   hiddenPath: string;
 } | null;
 
-async function sanitizeManifestForNpmInstall(targetDir: string): Promise<void> {
+type InstallPackageDirFailure = { ok: false; error: string };
+type InstallPackageDirSuccess = { ok: true };
+
+async function sanitizeManifestForNpmInstall(
+  targetDir: string,
+  omitOpenClawHostDependency: boolean,
+): Promise<() => Promise<void>> {
   const manifestPath = path.join(targetDir, "package.json");
   const parsed = await tryReadJson<unknown>(manifestPath);
   if (!isObjectRecord(parsed)) {
-    return;
+    return () => Promise.resolve();
   }
   const manifest = parsed;
+  const originalManifest = await fs.readFile(manifestPath);
+  let changed = false;
 
-  const devDependencies = manifest.devDependencies;
-  if (!isObjectRecord(devDependencies)) {
-    return;
-  }
-
-  const filteredEntries = Object.entries(devDependencies).filter(([, rawSpec]) => {
-    const spec = typeof rawSpec === "string" ? rawSpec.trim() : "";
-    return !spec.startsWith("workspace:");
-  });
-  if (filteredEntries.length === Object.keys(devDependencies).length) {
-    return;
-  }
-
-  if (filteredEntries.length === 0) {
+  // npm resolves omitted development dependencies even when it does not install them.
+  if (Object.hasOwn(manifest, "devDependencies")) {
     delete manifest.devDependencies;
-  } else {
-    manifest.devDependencies = Object.fromEntries(filteredEntries);
+    changed = true;
   }
-  await writeJson(manifestPath, manifest, { trailingNewline: true });
-}
 
-function formatNpmDependencyInstallFailure(result: SpawnResult): string {
-  const detail = result.stderr.trim() || result.stdout.trim();
-  if (detail) {
-    return detail;
+  if (omitOpenClawHostDependency) {
+    for (const key of [
+      "dependencies",
+      "optionalDependencies",
+      "peerDependencies",
+      "peerDependenciesMeta",
+    ] as const) {
+      const dependencies = manifest[key];
+      if (!isObjectRecord(dependencies) || !Object.hasOwn(dependencies, "openclaw")) {
+        continue;
+      }
+      delete dependencies.openclaw;
+      if (Object.keys(dependencies).length === 0) {
+        delete manifest[key];
+      }
+      changed = true;
+    }
   }
-  if (result.code !== null) {
-    return `exit code ${result.code} (no output from npm)`;
+
+  if (changed) {
+    await writeJson(manifestPath, manifest, { trailingNewline: true });
+    return async () => {
+      await fs.writeFile(manifestPath, originalManifest);
+    };
   }
-  if (result.signal) {
-    return `signal ${result.signal} (no output from npm)`;
-  }
-  return `termination ${result.termination} (no output from npm)`;
+  return () => Promise.resolve();
 }
 
 async function hideProjectNpmConfigForInstall(targetDir: string): Promise<HiddenProjectConfigFile> {
@@ -163,12 +171,61 @@ async function resolveInstallPublishTarget(params: {
   };
 }
 
+type PackageDirInstallTransaction = {
+  commit(): Promise<void>;
+  rollback(): Promise<void>;
+};
+
+const PACKAGE_DIR_INSTALL_TRANSACTION = Symbol.for("openclaw.packageDirInstallTransaction");
+const PACKAGE_DIR_INSTALL_TRANSACTION_REQUEST = Symbol.for(
+  "openclaw.packageDirInstallTransactionRequest",
+);
+
+export function requestDeferredPackageDirInstall<T extends object>(params: T): T {
+  Object.defineProperty(params, PACKAGE_DIR_INSTALL_TRANSACTION_REQUEST, {
+    configurable: false,
+    enumerable: true,
+    value: true,
+  });
+  return params;
+}
+
+function isPackageDirInstallCommitDeferred(params: object): boolean {
+  return (
+    (params as { [PACKAGE_DIR_INSTALL_TRANSACTION_REQUEST]?: true })[
+      PACKAGE_DIR_INSTALL_TRANSACTION_REQUEST
+    ] === true
+  );
+}
+
+function attachPackageDirInstallTransaction<T extends object>(
+  result: T,
+  transaction: PackageDirInstallTransaction,
+): T {
+  Object.defineProperty(result, PACKAGE_DIR_INSTALL_TRANSACTION, {
+    configurable: false,
+    enumerable: true,
+    value: transaction,
+  });
+  return result;
+}
+
+export function resolvePackageDirInstallTransaction(
+  result: object,
+): PackageDirInstallTransaction | undefined {
+  return (result as { [PACKAGE_DIR_INSTALL_TRANSACTION]?: PackageDirInstallTransaction })[
+    PACKAGE_DIR_INSTALL_TRANSACTION
+  ];
+}
+
 /**
  * Publishes a package directory into an install target via a staged copy.
  * Update mode backs up the existing target, runs optional validation hooks,
  * and rolls back when copy, dependency install, or validation fails.
  */
-export async function installPackageDir(params: {
+export async function installPackageDir<
+  TAfterInstallFailure extends InstallPackageDirFailure = InstallPackageDirFailure,
+>(params: {
   sourceDir: string;
   targetDir: string;
   mode: "install" | "update";
@@ -176,13 +233,14 @@ export async function installPackageDir(params: {
   logger?: { info?: (message: string) => void; warn?: (message: string) => void };
   copyErrorPrefix: string;
   hasDeps: boolean;
+  omitOpenClawHostDependency?: boolean;
   sourceHardlinks?: InstallSourceHardlinks;
   depsLogMessage: string;
   afterCopy?: (installedDir: string) => void | Promise<void>;
-  afterInstall?: (
-    installedDir: string,
-  ) => Promise<{ ok: true } | { ok: false; error: string; code?: string }>;
-}): Promise<{ ok: true } | { ok: false; error: string; code?: string }> {
+  afterInstall?: (installedDir: string) => Promise<InstallPackageDirSuccess | TAfterInstallFailure>;
+  afterBackup?: (backupDir: string) => Promise<InstallPackageDirSuccess | TAfterInstallFailure>;
+}): Promise<InstallPackageDirSuccess | InstallPackageDirFailure | TAfterInstallFailure> {
+  const deferCommit = isPackageDirInstallCommitDeferred(params);
   params.logger?.info?.(`Installing to ${params.targetDir}…`);
   const installBaseDir = path.dirname(params.targetDir);
   let initialInstallBaseRealPath: string;
@@ -220,31 +278,36 @@ export async function installPackageDir(params: {
   );
   const fail = async (error: string, cause?: unknown) => {
     const installBaseChanged = isInstallBaseChangedError(cause);
+    let restoreError: string | undefined;
     if (installBaseChanged) {
       params.logger?.warn?.(INSTALL_BASE_CHANGED_ABORT_WARNING);
     } else {
-      await restoreBackup();
+      restoreError = await restoreBackup();
       if (stageDir) {
         await cleanupInstallTempDir(stageDir);
         stageDir = null;
       }
     }
-    return { ok: false as const, error };
+    return {
+      ok: false as const,
+      error: restoreError ? `${error}; could not restore existing install: ${restoreError}` : error,
+    };
   };
-  const failWithCode = async (paramsLocal: { error: string; code?: string }, cause?: unknown) => {
-    const failed = await fail(paramsLocal.error, cause);
-    return paramsLocal.code ? { ...failed, code: paramsLocal.code } : failed;
-  };
-  const restoreBackup = async () => {
+  const restoreBackup = async (): Promise<string | undefined> => {
     if (!backupDir) {
-      return;
+      return undefined;
     }
-    await movePathWithCopyFallback({
-      from: backupDir,
-      sourceHardlinks,
-      to: canonicalTargetDir,
-    }).catch(() => undefined);
-    backupDir = null;
+    try {
+      await movePathWithCopyFallback({
+        from: backupDir,
+        sourceHardlinks,
+        to: canonicalTargetDir,
+      });
+      backupDir = null;
+      return undefined;
+    } catch (error) {
+      return String(error);
+    }
   };
 
   try {
@@ -272,30 +335,51 @@ export async function installPackageDir(params: {
 
   if (params.hasDeps) {
     try {
-      await sanitizeManifestForNpmInstall(stageDir);
-      const hiddenProjectNpmConfig = await hideProjectNpmConfigForInstall(stageDir);
-      params.logger?.info?.(params.depsLogMessage);
-      const npmRes = await (async () => {
-        try {
-          return await runCommandWithTimeout(
-            // Plugins install into isolated directories, so omitting peer deps can strip
-            // runtime requirements that npm would otherwise materialize for the package.
-            // Verified on Blacksmith Ubuntu/Node 24/npm 11: `--silent` can make npm fail
-            // with empty stdout/stderr for bad specs like `workspace:^`; `--loglevel=error`
-            // stays quiet on success while preserving the actionable npm failure text.
-            ["npm", ...createSafeNpmInstallArgs({ omitDev: true, loglevel: "error" })],
-            {
-              timeoutMs: Math.max(params.timeoutMs, 300_000),
-              cwd: stageDir,
-              env: createSafeNpmInstallEnv(process.env, { npmConfigCwd: stageDir }),
-            },
-          );
-        } finally {
-          await restoreProjectNpmConfigAfterInstall(hiddenProjectNpmConfig);
+      const restoreManifest = await sanitizeManifestForNpmInstall(
+        stageDir,
+        params.omitOpenClawHostDependency === true,
+      );
+      let npmFailure: string | undefined;
+      try {
+        const hiddenProjectNpmConfig = await hideProjectNpmConfigForInstall(stageDir);
+        params.logger?.info?.(params.depsLogMessage);
+        const npmRes = await (async () => {
+          try {
+            return await runCommandWithTimeout(
+              // Plugins install into isolated directories, so omitting peer deps can strip
+              // runtime requirements that npm would otherwise materialize for the package.
+              // Verified on Blacksmith Ubuntu/Node 24/npm 11: `--silent` can make npm fail
+              // with empty stdout/stderr for bad specs like `workspace:^`; `--loglevel=error`
+              // stays quiet on success while preserving the actionable npm failure text.
+              [
+                "npm",
+                ...createSafeNpmInstallArgs({
+                  omitDev: true,
+                  loglevel: "error",
+                  ignoreWorkspaces: true,
+                }),
+              ],
+              {
+                timeoutMs: Math.max(params.timeoutMs, 300_000),
+                cwd: stageDir,
+                env: createSafeNpmInstallEnv(process.env, {
+                  npmConfigCwd: stageDir,
+                  ignoreWorkspaces: true,
+                }),
+              },
+            );
+          } finally {
+            await restoreProjectNpmConfigAfterInstall(hiddenProjectNpmConfig);
+          }
+        })();
+        if (npmRes.code !== 0) {
+          npmFailure = `npm install failed: ${formatNpmCommandFailureOutput(npmRes)}`;
         }
-      })();
-      if (npmRes.code !== 0) {
-        return await fail(`npm install failed: ${formatNpmDependencyInstallFailure(npmRes)}`);
+      } finally {
+        await restoreManifest();
+      }
+      if (npmFailure) {
+        return await fail(npmFailure);
       }
     } catch (error) {
       return await fail(`npm install failed: ${String(error)}`, error);
@@ -306,7 +390,8 @@ export async function installPackageDir(params: {
     try {
       const postInstallResult = await params.afterInstall(stageDir);
       if (!postInstallResult.ok) {
-        return await failWithCode(postInstallResult);
+        const failed = await fail(postInstallResult.error);
+        return { ...postInstallResult, error: failed.error };
       }
     } catch (err) {
       return await fail(`post-install validation failed: ${String(err)}`, err);
@@ -333,6 +418,20 @@ export async function installPackageDir(params: {
       });
     } catch (err) {
       return await fail(`${params.copyErrorPrefix}: ${String(err)}`, err);
+    }
+  }
+
+  if (backupDir && params.afterBackup) {
+    // Validate the moved original, not its former path: new path-based writes now
+    // reach the replacement, while a refusal can still restore the original tree.
+    try {
+      const backupResult = await params.afterBackup(backupDir);
+      if (!backupResult.ok) {
+        const failed = await fail(backupResult.error);
+        return { ...backupResult, error: failed.error };
+      }
+    } catch (err) {
+      return await fail(`backup validation failed: ${String(err)}`, err);
     }
   }
 
@@ -364,21 +463,55 @@ export async function installPackageDir(params: {
       backupDir = null;
     }
   }
-  if (backupDir) {
+  const retainedBackupDir = backupDir;
+  if (backupDir && !deferCommit) {
     await fs.rm(backupDir, { recursive: true, force: true }).catch(() => undefined);
   }
   if (stageDir) {
     await cleanupInstallTempDir(stageDir);
   }
 
-  return { ok: true };
+  if (!deferCommit) {
+    return { ok: true };
+  }
+  let settled = false;
+  return attachPackageDirInstallTransaction(
+    { ok: true },
+    {
+      async commit() {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (retainedBackupDir) {
+          await fs.rm(retainedBackupDir, { recursive: true, force: true }).catch(() => undefined);
+        }
+      },
+      async rollback() {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        await fs.rm(canonicalTargetDir, { recursive: true, force: true });
+        if (retainedBackupDir) {
+          await movePathWithCopyFallback({
+            from: retainedBackupDir,
+            sourceHardlinks,
+            to: canonicalTargetDir,
+          });
+        }
+      },
+    },
+  );
 }
 
 /**
  * Installs a manifest-backed package directory while deriving whether npm
  * dependencies must be installed and which hardlink policy is safe to use.
  */
-export async function installPackageDirWithManifestDeps(params: {
+export async function installPackageDirWithManifestDeps<
+  TAfterInstallFailure extends InstallPackageDirFailure = InstallPackageDirFailure,
+>(params: {
   sourceDir: string;
   targetDir: string;
   mode: "install" | "update";
@@ -387,13 +520,15 @@ export async function installPackageDirWithManifestDeps(params: {
   copyErrorPrefix: string;
   depsLogMessage: string;
   manifestDependencies?: Record<string, unknown>;
+  manifestOptionalDependencies?: Record<string, unknown>;
   afterCopy?: (installedDir: string) => void | Promise<void>;
-  afterInstall?: (
-    installedDir: string,
-  ) => Promise<{ ok: true } | { ok: false; error: string; code?: string }>;
-}): Promise<{ ok: true } | { ok: false; error: string; code?: string }> {
-  const hasDeps = Object.keys(params.manifestDependencies ?? {}).length > 0;
-  return installPackageDir({
+  afterInstall?: (installedDir: string) => Promise<InstallPackageDirSuccess | TAfterInstallFailure>;
+  afterBackup?: (backupDir: string) => Promise<InstallPackageDirSuccess | TAfterInstallFailure>;
+}): Promise<InstallPackageDirSuccess | InstallPackageDirFailure | TAfterInstallFailure> {
+  const hasDeps =
+    Object.keys(params.manifestDependencies ?? {}).length > 0 ||
+    Object.keys(params.manifestOptionalDependencies ?? {}).length > 0;
+  return installPackageDir<TAfterInstallFailure>({
     ...params,
     hasDeps,
     sourceHardlinks: hasDeps ? "package-manager" : "reject",

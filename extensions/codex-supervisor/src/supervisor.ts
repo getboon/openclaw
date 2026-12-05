@@ -469,7 +469,7 @@ export class CodexSupervisor {
     }
     const sessions = await this.listSessions();
     const matches = sessions.filter((session) => session.threadId === params.threadId);
-    if (matches.length === 1) {
+    if (matches.length === 1 && matches[0]) {
       return matches[0].endpointId;
     }
     if (matches.length > 1) {

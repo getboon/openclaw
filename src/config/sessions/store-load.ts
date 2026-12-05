@@ -7,7 +7,6 @@ import { isPluginJsonValue, type PluginJsonValue } from "../../plugins/host-hook
 import { normalizeSessionEntrySlotKey } from "../../plugins/session-entry-slot-keys.js";
 import {
   normalizeDeliveryChannelRoute,
-  normalizeDeliveryContext,
   normalizeSessionDeliveryFields,
 } from "../../utils/delivery-context.shared.js";
 import { getFileStatSnapshot } from "../cache-utils.js";
@@ -28,7 +27,7 @@ import {
   type SessionStoreSnapshotEntry,
 } from "./store-cache.js";
 import { normalizePersistedSessionEntryShape } from "./store-entry-shape.js";
-import { resolveSessionStoreEntry } from "./store-entry.js";
+import { resolveSessionStoreEntryCore as resolveSessionStoreEntry } from "./store-entry.js";
 import { collectSessionMaintenancePreserveKeys } from "./store-maintenance-preserve.js";
 import { resolveMaintenanceConfig } from "./store-maintenance-runtime.js";
 import {
@@ -60,118 +59,9 @@ function isSessionStoreRecord(value: unknown): value is Record<string, SessionEn
   return isRecord(value);
 }
 
-function normalizeOptionalFiniteNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
-}
-
-function normalizeOptionalAttemptCount(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined;
-}
-
-function normalizeOptionalStringOrNull(value: unknown): string | null | undefined {
-  if (value === null || typeof value === "string") {
-    return value;
-  }
-  return undefined;
-}
-
-function normalizeOptionalString(value: unknown): string | undefined {
-  return typeof value === "string" ? value : undefined;
-}
-
 function normalizeRecordKey(value: string): string | undefined {
   const key = value.trim();
   return key.length > 0 ? key : undefined;
-}
-
-function normalizeOptionalDeliveryContext(
-  value: unknown,
-): SessionEntry["pendingFinalDeliveryContext"] {
-  if (!isRecord(value)) {
-    return undefined;
-  }
-  const normalized = normalizeDeliveryContext({
-    channel: typeof value.channel === "string" ? value.channel : undefined,
-    to: typeof value.to === "string" ? value.to : undefined,
-    accountId: typeof value.accountId === "string" ? value.accountId : undefined,
-    threadId:
-      typeof value.threadId === "string" || typeof value.threadId === "number"
-        ? value.threadId
-        : undefined,
-  });
-  return normalized?.channel && normalized.to ? normalized : undefined;
-}
-
-function sameDeliveryContext(
-  left: SessionEntry["pendingFinalDeliveryContext"],
-  right: SessionEntry["pendingFinalDeliveryContext"],
-): boolean {
-  return (
-    (left?.channel ?? undefined) === (right?.channel ?? undefined) &&
-    (left?.to ?? undefined) === (right?.to ?? undefined) &&
-    (left?.accountId ?? undefined) === (right?.accountId ?? undefined) &&
-    (left?.threadId ?? undefined) === (right?.threadId ?? undefined)
-  );
-}
-
-function normalizePendingFinalDeliveryFields(entry: SessionEntry): SessionEntry {
-  let next = entry;
-
-  const assign = <K extends keyof SessionEntry>(key: K, value: SessionEntry[K] | undefined) => {
-    if (entry[key] === value) {
-      return;
-    }
-    if (next === entry) {
-      // Copy-on-write keeps unchanged entries referentially stable for cache reuse.
-      next = { ...entry };
-    }
-    if (value === undefined) {
-      delete next[key];
-    } else {
-      next[key] = value;
-    }
-  };
-
-  assign("pendingFinalDelivery", entry.pendingFinalDelivery === true ? true : undefined);
-  assign("pendingFinalDeliveryText", normalizeOptionalStringOrNull(entry.pendingFinalDeliveryText));
-  assign(
-    "pendingFinalDeliveryCreatedAt",
-    normalizeOptionalFiniteNumber(entry.pendingFinalDeliveryCreatedAt),
-  );
-  assign(
-    "pendingFinalDeliveryLastAttemptAt",
-    normalizeOptionalFiniteNumber(entry.pendingFinalDeliveryLastAttemptAt),
-  );
-  assign(
-    "pendingFinalDeliveryAttemptCount",
-    normalizeOptionalAttemptCount(entry.pendingFinalDeliveryAttemptCount),
-  );
-  assign(
-    "pendingFinalDeliveryLastError",
-    normalizeOptionalStringOrNull(entry.pendingFinalDeliveryLastError),
-  );
-  const pendingFinalDeliveryContext = normalizeOptionalDeliveryContext(
-    entry.pendingFinalDeliveryContext,
-  );
-  if (!sameDeliveryContext(entry.pendingFinalDeliveryContext, pendingFinalDeliveryContext)) {
-    assign("pendingFinalDeliveryContext", pendingFinalDeliveryContext);
-  }
-  assign(
-    "pendingFinalDeliveryIntentId",
-    normalizeOptionalStringOrNull(entry.pendingFinalDeliveryIntentId),
-  );
-  const restartRecoveryDeliveryContext = normalizeOptionalDeliveryContext(
-    entry.restartRecoveryDeliveryContext,
-  );
-  if (!sameDeliveryContext(entry.restartRecoveryDeliveryContext, restartRecoveryDeliveryContext)) {
-    assign("restartRecoveryDeliveryContext", restartRecoveryDeliveryContext);
-  }
-  assign(
-    "restartRecoveryDeliveryRunId",
-    normalizeOptionalString(entry.restartRecoveryDeliveryRunId),
-  );
-
-  return next;
 }
 
 function normalizePluginExtensions(entry: SessionEntry): SessionEntry {
@@ -363,9 +253,7 @@ export function normalizeSessionStore(store: Record<string, SessionEntry>): bool
     const normalized = stripPersistedSkillsCache(
       normalizePluginExtensionSlotKeys(
         normalizePluginExtensions(
-          normalizePendingFinalDeliveryFields(
-            normalizeSessionEntryDelivery(normalizeSessionRuntimeModelFields(shaped)),
-          ),
+          normalizeSessionEntryDelivery(normalizeSessionRuntimeModelFields(shaped)),
         ),
       ),
     );

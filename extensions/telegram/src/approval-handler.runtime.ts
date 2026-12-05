@@ -1,12 +1,13 @@
 // Telegram plugin module implements approval handler behavior.
 import type {
   ChannelApprovalCapabilityHandlerContext,
+  ChannelApprovalKind,
   PendingApprovalView,
 } from "openclaw/plugin-sdk/approval-handler-runtime";
 import { createChannelApprovalNativeRuntimeAdapter } from "openclaw/plugin-sdk/approval-handler-runtime";
 import { buildChannelApprovalNativeTargetKey } from "openclaw/plugin-sdk/approval-native-runtime";
-import { buildPluginApprovalPendingReplyPayload } from "openclaw/plugin-sdk/approval-reply-runtime";
 import {
+  buildPluginApprovalPendingReplyPayload,
   buildApprovalPresentationFromActionDescriptors,
   buildExecApprovalPendingReplyPayload,
 } from "openclaw/plugin-sdk/approval-reply-runtime";
@@ -14,19 +15,30 @@ import type { ExecApprovalPendingReplyParams } from "openclaw/plugin-sdk/approva
 import type {
   ExecApprovalRequest,
   PluginApprovalRequest,
+  SystemAgentApprovalRequest,
 } from "openclaw/plugin-sdk/approval-runtime";
 import { createSubsystemLogger } from "openclaw/plugin-sdk/runtime-env";
 import { normalizeOptionalString } from "openclaw/plugin-sdk/string-coerce-runtime";
+import {
+  buildTelegramNativeExpiredApprovalText,
+  buildTelegramNativeResolvedApprovalText,
+} from "./approval-terminal.js";
 import { resolveTelegramInlineButtons } from "./button-types.js";
 import {
   isTelegramExecApprovalHandlerConfigured,
   shouldHandleTelegramExecApprovalRequest,
 } from "./exec-approvals.js";
-import { editMessageReplyMarkupTelegram, sendMessageTelegram, sendTypingTelegram } from "./send.js";
+import { escapeTelegramHtml } from "./format.js";
+import {
+  editMessageReplyMarkupTelegram,
+  editMessageTelegram,
+  sendMessageTelegram,
+  sendTypingTelegram,
+} from "./send.js";
 
 const log = createSubsystemLogger("telegram/approvals");
 
-type ApprovalRequest = ExecApprovalRequest | PluginApprovalRequest;
+type ApprovalRequest = ExecApprovalRequest | PluginApprovalRequest | SystemAgentApprovalRequest;
 type PendingMessage = {
   chatId: string;
   messageId: string;
@@ -35,11 +47,15 @@ type TelegramPendingDelivery = {
   text: string;
   buttons: ReturnType<typeof resolveTelegramInlineButtons>;
 };
+type TelegramFinalDelivery = {
+  text: string;
+};
 
 type TelegramExecApprovalHandlerDeps = {
   nowMs?: () => number;
   sendTyping?: typeof sendTypingTelegram;
   sendMessage?: typeof sendMessageTelegram;
+  editMessage?: typeof editMessageTelegram;
   editReplyMarkup?: typeof editMessageReplyMarkupTelegram;
 };
 
@@ -62,10 +78,25 @@ function resolveHandlerContext(params: ChannelApprovalCapabilityHandlerContext):
 
 function buildPendingPayload(params: {
   request: ApprovalRequest;
-  approvalKind: "exec" | "plugin";
+  approvalKind: ChannelApprovalKind;
   nowMs: number;
   view: PendingApprovalView;
 }): TelegramPendingDelivery {
+  if (params.approvalKind === "system-agent") {
+    if (params.view.approvalKind !== "system-agent") {
+      throw new Error("system-agent approval request and view kinds do not match");
+    }
+    return {
+      text: [
+        "🔒 OpenClaw change requires approval",
+        `Change: ${params.view.operationSummary}`,
+        ...(params.view.agentId ? [`Agent: ${params.view.agentId}`] : []),
+      ].join("\n"),
+      buttons: resolveTelegramInlineButtons({
+        presentation: buildApprovalPresentationFromActionDescriptors(params.view.actions),
+      }),
+    };
+  }
   const payload =
     params.approvalKind === "plugin"
       ? buildPluginApprovalPendingReplyPayload({
@@ -86,6 +117,7 @@ function buildPendingPayload(params: {
             params.view.approvalKind === "exec" && params.view.host === "node" ? "node" : "gateway",
           nodeId:
             params.view.approvalKind === "exec" ? (params.view.nodeId ?? undefined) : undefined,
+          scope: params.view.approvalKind === "exec" ? (params.view.scope ?? undefined) : undefined,
           allowedDecisions: params.view.actions.map((action) => action.decision),
           expiresAtMs: params.request.expiresAtMs,
           nowMs: params.nowMs,
@@ -102,9 +134,10 @@ export const telegramApprovalNativeRuntime = createChannelApprovalNativeRuntimeA
   TelegramPendingDelivery,
   { chatId: string; messageThreadId?: number },
   PendingMessage,
-  never
+  never,
+  TelegramFinalDelivery
 >({
-  eventKinds: ["exec", "plugin"],
+  eventKinds: ["exec", "plugin", "system-agent"],
   availability: {
     isConfigured: (params) => {
       const resolved = resolveHandlerContext(params);
@@ -129,8 +162,14 @@ export const telegramApprovalNativeRuntime = createChannelApprovalNativeRuntimeA
   presentation: {
     buildPendingPayload: ({ request, approvalKind, nowMs, view }) =>
       buildPendingPayload({ request, approvalKind, nowMs, view }),
-    buildResolvedResult: () => ({ kind: "clear-actions" }),
-    buildExpiredResult: () => ({ kind: "clear-actions" }),
+    buildResolvedResult: ({ view }) => ({
+      kind: "update",
+      payload: { text: buildTelegramNativeResolvedApprovalText(view) },
+    }),
+    buildExpiredResult: ({ view }) => ({
+      kind: "update",
+      payload: { text: buildTelegramNativeExpiredApprovalText(view) },
+    }),
   },
   transport: {
     prepareTarget: ({ plannedTarget }) => ({
@@ -171,6 +210,20 @@ export const telegramApprovalNativeRuntime = createChannelApprovalNativeRuntimeA
         chatId: result.chatId,
         messageId: result.messageId,
       };
+    },
+    updateEntry: async ({ cfg, accountId, context, entry, payload }) => {
+      const resolved = resolveHandlerContext({ cfg, accountId, context });
+      if (!resolved) {
+        return;
+      }
+      const editMessage = resolved.context.deps?.editMessage ?? editMessageTelegram;
+      await editMessage(entry.chatId, entry.messageId, escapeTelegramHtml(payload.text), {
+        cfg,
+        token: resolved.context.token,
+        accountId: resolved.accountId,
+        textMode: "html",
+        buttons: [],
+      });
     },
   },
   interactions: {

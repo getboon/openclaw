@@ -1,7 +1,7 @@
 import { registerSubagentCompletionOwner } from "../../agents/subagent-completion-owner.js";
+import { resolveSandboxWorkspaceAuthority } from "../../agents/sandbox/workspace-authority.js";
 // Plugin runtime entrypoint assembles runtime helpers available to activated plugins.
 import { getRuntimeConfig } from "../../config/config.js";
-import { resolveStateDir } from "../../config/paths.js";
 import {
   generateImage as generateRuntimeImage,
   listRuntimeImageGenerationProviders,
@@ -23,27 +23,19 @@ import {
   listRuntimeVideoGenerationProviders,
 } from "../../video-generation/runtime.js";
 import { listWebSearchProviders, runWebSearch } from "../../web-search/runtime.js";
-import { gatewaySubagentState } from "./gateway-bindings.js";
 import { createRuntimeAgent } from "./runtime-agent.js";
+import { createRuntimeBase } from "./runtime-base.js";
 import { defineCachedValue } from "./runtime-cache.js";
 import { createRuntimeChannel } from "./runtime-channel.js";
-import { createRuntimeConfig } from "./runtime-config.js";
 import { createRuntimeEvents } from "./runtime-events.js";
 import { createRuntimeLogging } from "./runtime-logging.js";
 import { createRuntimeMedia } from "./runtime-media.js";
-import { createRuntimeSystem } from "./runtime-system.js";
 import { createRuntimeTaskFlow } from "./runtime-taskflow.js";
 import { createRuntimeTasks } from "./runtime-tasks.js";
-import type { CreatePluginRuntimeOptions, PluginRuntime } from "./types.js";
+import type { PluginRuntimeFactory, PluginRuntime } from "./types.js";
 
-export type { CreatePluginRuntimeOptions } from "./types.js";
-export {
-  clearGatewaySubagentRuntime,
-  setGatewayNodesRuntime,
-  setGatewaySubagentRuntime,
-} from "./gateway-bindings.js";
-
-const loadTtsRuntime = createLazyRuntimeModule(() => import("../../tts/tts.js"));
+const loadTtsRuntime = createLazyRuntimeModule(() => import("../../plugin-sdk/tts-runtime.js"));
+const loadTtsRequestRuntime = createLazyRuntimeModule(() => import("./runtime-tts-request.js"));
 const loadMediaUnderstandingRuntime = createLazyRuntimeModule(
   () => import("../../media-understanding/runtime.js"),
 );
@@ -69,7 +61,9 @@ function createRuntimeGateway(): PluginRuntime["gateway"] {
 
 function createRuntimeTts(): PluginRuntime["tts"] {
   const bindTtsRuntime = createLazyRuntimeMethodBinder(loadTtsRuntime);
+  const bindTtsRequestRuntime = createLazyRuntimeMethodBinder(loadTtsRequestRuntime);
   return {
+    prepareTtsRequest: bindTtsRequestRuntime((runtime) => runtime.prepareTtsRequest),
     textToSpeech: bindTtsRuntime((runtime) => runtime.textToSpeech),
     textToSpeechStream: bindTtsRuntime((runtime) => runtime.textToSpeechStream),
     textToSpeechTelephony: bindTtsRuntime((runtime) => runtime.textToSpeechTelephony),
@@ -117,6 +111,10 @@ function createRuntimeMusicGeneration(): PluginRuntime["musicGeneration"] {
 }
 
 function createRuntimeLlmFacade(): PluginRuntime["llm"] {
+  const loadAcquireLocalService = createLazyRuntimeMethod(
+    () => import("../../agents/provider-local-service.js"),
+    (runtime) => runtime.createConfiguredProviderLocalServiceAcquirer(getRuntimeConfig),
+  );
   const loadLlm = createLazyRuntimeSurface(
     () => import("./runtime-llm.runtime.js"),
     (m) =>
@@ -128,6 +126,7 @@ function createRuntimeLlmFacade(): PluginRuntime["llm"] {
       }),
   );
   return {
+    acquireLocalService: (...args) => loadAcquireLocalService(...args),
     complete: async (params) => {
       const llm = await loadLlm();
       return llm.complete(params);
@@ -142,11 +141,11 @@ function createRuntimeModelAuth(): PluginRuntime["modelAuth"] {
   );
   const getRuntimeAuthForModel = createLazyRuntimeMethod(
     loadModelAuthRuntime,
-    (runtime) => runtime.getRuntimeAuthForModel,
+    (runtime) => runtime.getRuntimeAuthForModelCore,
   );
   const resolveApiKeyForProvider = createLazyRuntimeMethod(
     loadModelAuthRuntime,
-    (runtime) => runtime.resolveApiKeyForProvider,
+    (runtime) => runtime.resolveProviderRuntimeApiKey,
   );
   return {
     getApiKeyForModel: (params) =>
@@ -179,46 +178,8 @@ function createUnavailableSubagentRuntime(): PluginRuntime["subagent"] {
     run: unavailable,
     waitForRun: unavailable,
     getSessionMessages: unavailable,
-    getSession: unavailable,
     deleteSession: unavailable,
   };
-}
-
-// ── Process-global gateway subagent runtime ─────────────────────────
-// The gateway creates a real subagent runtime during startup, but gateway-owned
-// plugin registries may be loaded (and cached) before the gateway path runs.
-// A process-global holder lets explicitly gateway-bindable runtimes resolve the
-// active gateway subagent dynamically without changing the default behavior for
-// ordinary plugin runtimes.
-
-/**
- * Create a late-binding subagent that resolves to:
- * 1. An explicitly provided subagent (from runtimeOptions), OR
- * 2. The process-global gateway subagent when the caller explicitly opts in, OR
- * 3. The unavailable fallback (throws with a clear error message).
- */
-function createLateBindingSubagent(
-  explicit?: PluginRuntime["subagent"],
-  allowGatewaySubagentBinding = false,
-): PluginRuntime["subagent"] {
-  if (explicit) {
-    return {
-      ...explicit,
-      registerCompletionOwner: registerSubagentCompletionOwner,
-    };
-  }
-
-  const unavailable = createUnavailableSubagentRuntime();
-  if (!allowGatewaySubagentBinding) {
-    return unavailable;
-  }
-
-  return new Proxy(unavailable, {
-    get(_target, prop, _receiver) {
-      const resolved = gatewaySubagentState.subagent ?? unavailable;
-      return Reflect.get(resolved, prop, resolved);
-    },
-  });
 }
 
 function createUnavailableNodesRuntime(): PluginRuntime["nodes"] {
@@ -228,25 +189,21 @@ function createUnavailableNodesRuntime(): PluginRuntime["nodes"] {
   return {
     list: unavailable,
     invoke: unavailable,
+    openDuplex: unavailable,
   };
-}
-
-function createLateBindingNodes(allowGatewayBinding = false): PluginRuntime["nodes"] {
-  const unavailable = createUnavailableNodesRuntime();
-  if (!allowGatewayBinding) {
-    return unavailable;
-  }
-  return new Proxy(unavailable, {
-    get(_target, prop, _receiver) {
-      const resolved = gatewaySubagentState.nodes ?? unavailable;
-      return Reflect.get(resolved, prop, resolved);
-    },
-  });
 }
 
 function createRuntimeWorktrees(): PluginRuntime["worktrees"] {
   const loadService = () => import("../../agents/worktrees/service.js");
   return {
+    async resolveCheckoutRoot(params) {
+      const { findGitCheckoutRoot } = await import("../../agents/worktrees/git.js");
+      return findGitCheckoutRoot(params.path) ?? undefined;
+    },
+    async hasSelfContainedCheckoutMetadata(params) {
+      const { hasSelfContainedGitMetadata } = await import("../../agents/worktrees/git.js");
+      return await hasSelfContainedGitMetadata(params.path);
+    },
     async create(params) {
       const { managedWorktrees } = await loadService();
       const record = await managedWorktrees.create(params);
@@ -259,60 +216,91 @@ function createRuntimeWorktrees(): PluginRuntime["worktrees"] {
     },
     async removeIfLossless(params) {
       const { managedWorktrees } = await loadService();
-      return managedWorktrees.removeIfLosslessByPath(params.path);
+      return managedWorktrees.removeIfLosslessByPath(params.path, {
+        ownerKind: params.ownerKind,
+        ownerId: params.ownerId,
+      });
     },
   };
 }
 
-export function createPluginRuntime(_options: CreatePluginRuntimeOptions = {}): PluginRuntime {
+function createRuntimeSandbox(agent: PluginRuntime["agent"]): PluginRuntime["sandbox"] {
+  const resolveWorkspaceAuthority = (
+    params: Parameters<PluginRuntime["sandbox"]["resolveWorkspaceAuthority"]>[0],
+  ) =>
+    resolveSandboxWorkspaceAuthority({
+      ...params,
+      sessionEntry: agent.session.getSessionEntry({
+        agentId: params.agentId,
+        sessionKey: params.sessionKey,
+      }),
+    });
+  return {
+    resolveWorkspaceAuthority,
+    async prepareWorkspaceAuthority(params) {
+      const authority = resolveWorkspaceAuthority(params);
+      if (!authority.sandboxed || authority.confinementError) {
+        return authority;
+      }
+      const { resolveSandboxContext } = await import("../../agents/sandbox/context.js");
+      await resolveSandboxContext({
+        config: params.config,
+        agentId: params.agentId,
+        sessionKey: params.sessionKey,
+        workspaceDir: params.workspaceDir,
+        requireCurrentConfig: true,
+      });
+      return authority;
+    },
+  };
+}
+
+// Loaded by path from the plugin loader, so static export analysis cannot see this contract.
+export const createPluginRuntime: PluginRuntimeFactory = (
+  _options = {},
+  base = createRuntimeBase(),
+) => {
   const mediaUnderstanding = createRuntimeMediaUnderstandingFacade();
   const taskFlow = createRuntimeTaskFlow();
   const tasks = createRuntimeTasks({
-    legacyTaskFlow: taskFlow,
+    managedTaskFlow: taskFlow,
   });
+  const agent = createRuntimeAgent();
   const runtime = {
     // Sourced from the shared OpenClaw version resolver (#52899) so plugins
     // always see the same version the CLI reports, avoiding API-version drift.
     version: VERSION,
-    gateway: createRuntimeGateway(),
-    config: createRuntimeConfig(),
-    agent: createRuntimeAgent(),
-    subagent: createLateBindingSubagent(
-      _options.subagent,
-      _options.allowGatewaySubagentBinding === true,
-    ),
-    nodes: _options.nodes ?? createLateBindingNodes(_options.allowGatewaySubagentBinding === true),
+    gateway: _options.gateway ?? createRuntimeGateway(),
+    config: base.config,
+    agent,
+    hooks: _options.hooks ?? {
+      dispatchHookAgentTurn: async () => {
+        throw new Error("Plugin hook runtime is only available inside the Gateway.");
+      },
+    },
+    subagent: _options.subagent ?? createUnavailableSubagentRuntime(),
+    nodes: _options.nodes ?? createUnavailableNodesRuntime(),
+    sandbox: createRuntimeSandbox(agent),
     worktrees: createRuntimeWorktrees(),
-    system: createRuntimeSystem(),
+    system: base.system,
     media: createRuntimeMedia(),
     webSearch: {
       listProviders: listWebSearchProviders,
       search: runWebSearch,
     },
-    channel: createRuntimeChannel(),
+    channel: createRuntimeChannel(
+      _options.dispatchReplyFromConfig
+        ? { dispatchReplyFromConfig: _options.dispatchReplyFromConfig }
+        : undefined,
+    ),
     events: createRuntimeEvents(),
     logging: createRuntimeLogging(),
-    state: {
-      resolveStateDir,
-      openKeyedStore: () => {
-        throw new Error("openKeyedStore is only available through the plugin runtime proxy.");
-      },
-      openSyncKeyedStore: () => {
-        throw new Error("openSyncKeyedStore is only available through the plugin runtime proxy.");
-      },
-      openChannelIngressQueue: () => {
-        throw new Error(
-          "openChannelIngressQueue is only available through the plugin runtime proxy.",
-        );
-      },
-    },
+    state: base.state,
     tasks,
-    taskFlow,
   } satisfies Omit<
     PluginRuntime,
     | "tts"
     | "mediaUnderstanding"
-    | "stt"
     | "modelAuth"
     | "imageGeneration"
     | "videoGeneration"
@@ -324,7 +312,6 @@ export function createPluginRuntime(_options: CreatePluginRuntimeOptions = {}): 
         PluginRuntime,
         | "tts"
         | "mediaUnderstanding"
-        | "stt"
         | "modelAuth"
         | "imageGeneration"
         | "videoGeneration"
@@ -335,9 +322,6 @@ export function createPluginRuntime(_options: CreatePluginRuntimeOptions = {}): 
 
   defineCachedValue(runtime, "tts", createRuntimeTts);
   defineCachedValue(runtime, "mediaUnderstanding", () => mediaUnderstanding);
-  defineCachedValue(runtime, "stt", () => ({
-    transcribeAudioFile: mediaUnderstanding.transcribeAudioFile,
-  }));
   defineCachedValue(runtime, "modelAuth", createRuntimeModelAuth);
   defineCachedValue(runtime, "imageGeneration", createRuntimeImageGeneration);
   defineCachedValue(runtime, "videoGeneration", createRuntimeVideoGeneration);
@@ -345,6 +329,6 @@ export function createPluginRuntime(_options: CreatePluginRuntimeOptions = {}): 
   defineCachedValue(runtime, "llm", createRuntimeLlmFacade);
 
   return runtime as unknown as PluginRuntime;
-}
+};
 
 export type { PluginRuntime } from "./types.js";

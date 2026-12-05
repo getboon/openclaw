@@ -27,7 +27,7 @@ describe("reply-run-registry progress-nudge hooks", () => {
       sessionId: "s1",
       resetTriggered: false,
     });
-    expect(op.startedAt).toBe(1_000);
+    expect(op.startedAtMs).toBe(1_000);
     expect(resolveActiveReplyRunStartedAt("agent:main:main")).toBe(1_000);
     op.complete();
     // Once cleared, there's no active run for the key.
@@ -77,7 +77,7 @@ describe("reply-run-registry progress-nudge hooks", () => {
     op.fail("run_failed");
     expect(events).toHaveLength(1);
     expect(events[0].routeThreadId).toBe("thread-42");
-    expect(events[0].startedAt).toBe(op.startedAt);
+    expect(events[0].startedAtMs).toBe(op.startedAtMs);
     off();
   });
 

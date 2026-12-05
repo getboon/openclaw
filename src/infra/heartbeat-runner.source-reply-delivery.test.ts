@@ -6,7 +6,7 @@ import {
   setReplyPayloadMetadata,
 } from "../auto-reply/reply-payload.js";
 import type { ReplyPayload } from "../auto-reply/types.js";
-import { sendDurableMessageBatch } from "../channels/message/runtime.js";
+import { sendDurableMessageBatchCore } from "../channels/message/runtime.js";
 import type {
   ChannelHeartbeatAdapter,
   ChannelOutboundAdapter,
@@ -25,7 +25,7 @@ import { enqueueSystemEvent, peekSystemEvents, resetSystemEventsForTest } from "
 
 vi.mock("../channels/message/runtime.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../channels/message/runtime.js")>();
-  return { ...actual, sendDurableMessageBatch: vi.fn(actual.sendDurableMessageBatch) };
+  return { ...actual, sendDurableMessageBatchCore: vi.fn(actual.sendDurableMessageBatchCore) };
 });
 
 const MAIN_KEY = "agent:main:main";
@@ -118,7 +118,7 @@ describe("runHeartbeatOnce staged source reply delivery", () => {
   beforeEach(() => {
     resetSystemEventsForTest();
     resetHeartbeatEventsForTest();
-    vi.mocked(sendDurableMessageBatch).mockClear();
+    vi.mocked(sendDurableMessageBatchCore).mockClear();
   });
 
   afterEach(() => {
@@ -318,7 +318,7 @@ describe("runHeartbeatOnce staged source reply delivery", () => {
       await runHeartbeatOnce({ cfg, agentId: "main", deps: { getReplyFromConfig: replySpy } });
 
       expect(sentTexts(sendText)).toEqual(["Status update."]);
-      expect(sendDurableMessageBatch).toHaveBeenCalledTimes(1);
+      expect(sendDurableMessageBatchCore).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -332,7 +332,7 @@ describe("runHeartbeatOnce staged source reply delivery", () => {
 
       await runCompletion(cfg, replySpy);
 
-      const stagedCall = vi.mocked(sendDurableMessageBatch).mock.calls[0]?.[0];
+      const stagedCall = vi.mocked(sendDurableMessageBatchCore).mock.calls[0]?.[0];
       expect(stagedCall?.payloads).toEqual([{ text: "live smoke done", mediaUrls: [] }]);
       expect(stagedCall).not.toHaveProperty("mirror");
     });
@@ -362,9 +362,9 @@ describe("runHeartbeatOnce staged source reply delivery", () => {
       await seedSession(storePath, DM_KEY);
       enqueueCompletion();
       replyWith(replySpy, (key) => [staged("live smoke done", key), { text: "HEARTBEAT_OK" }]);
-      vi.mocked(sendDurableMessageBatch).mockResolvedValueOnce({
+      vi.mocked(sendDurableMessageBatchCore).mockResolvedValueOnce({
         status: "suppressed",
-      } as unknown as Awaited<ReturnType<typeof sendDurableMessageBatch>>);
+      } as unknown as Awaited<ReturnType<typeof sendDurableMessageBatchCore>>);
 
       const result = await runCompletion(cfg, replySpy);
 
@@ -380,10 +380,10 @@ describe("runHeartbeatOnce staged source reply delivery", () => {
       await seedSession(storePath, DM_KEY);
       enqueueCompletion();
       replyWith(replySpy, (key) => [staged("live smoke done", key), { text: "Done." }]);
-      vi.mocked(sendDurableMessageBatch).mockResolvedValueOnce({
+      vi.mocked(sendDurableMessageBatchCore).mockResolvedValueOnce({
         status: "failed",
         error: new Error("channel down"),
-      } as unknown as Awaited<ReturnType<typeof sendDurableMessageBatch>>);
+      } as unknown as Awaited<ReturnType<typeof sendDurableMessageBatchCore>>);
 
       const result = await runCompletion(cfg, replySpy);
 

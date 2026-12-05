@@ -99,6 +99,7 @@ export async function deliverPrivateCommandReply(params: {
         accountId: target.accountId ?? undefined,
         threadId: target.threadId ?? undefined,
         cfg: params.commandParams.cfg,
+        agentId: params.commandParams.agentId,
         sessionKey: params.commandParams.sessionKey,
         policyConversationType: "direct",
         mirror: false,
@@ -108,7 +109,8 @@ export async function deliverPrivateCommandReply(params: {
     ),
   );
   return results.some(
-    (result) => result.status === "fulfilled" && (result.value.ok || result.value.delivered),
+    (result) =>
+      result.status === "fulfilled" && (result.value.delivered || result.value.suppressed === true),
   );
 }
 
@@ -202,8 +204,11 @@ function buildPrivateCommandRouteOwnerKeys(target: PrivateCommandRouteTarget): S
   }
   if (channel && to) {
     keys.add(`${channel}:${to}`);
-    if (channel === "telegram") {
-      keys.add(`tg:${to}`);
+    for (const prefix of getLoadedChannelPlugin(channel)?.messaging?.targetPrefixes ?? []) {
+      const normalizedPrefix = normalizeLowercaseStringOrEmpty(prefix);
+      if (normalizedPrefix) {
+        keys.add(`${normalizedPrefix}:${to}`);
+      }
     }
   }
   return keys;

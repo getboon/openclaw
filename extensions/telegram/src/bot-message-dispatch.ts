@@ -20,7 +20,6 @@ import {
   buildChannelProgressDraftLine,
   buildChannelProgressDraftLineForEntry,
   type ChannelProgressDraftLine,
-  type ChannelProgressDraftCompositorLine,
   createChannelProgressDraftCompositor,
   isChannelProgressDraftWorkToolName,
   resolveChannelStreamingBlockEnabled,
@@ -79,7 +78,7 @@ import {
   type SessionEntry,
 } from "./bot-message-dispatch.runtime.js";
 import type { TelegramBotOptions } from "./bot.types.js";
-import { deliverReplies, emitInternalMessageSentHook } from "./bot/delivery.js";
+import { deliverReplies, emitTelegramMessageSentHooks } from "./bot/delivery.js";
 import {
   buildTelegramGroupPeerId,
   buildTelegramGroupFrom,
@@ -113,7 +112,7 @@ import {
   retainTelegramGroupHistoryPromptContext,
   selectTelegramGroupHistoryAfterLastSelf,
 } from "./group-history-window.js";
-import { beginTelegramInboundEventDeliveryCorrelation } from "./inbound-event-delivery.js";
+import { telegramInboundEventDelivery } from "./inbound-event-delivery.js";
 import {
   createLaneDeliveryStateTracker,
   createLaneTextDeliverer,
@@ -127,20 +126,17 @@ import {
   withTelegramPromptContextTimestampMs,
 } from "./outbound-message-context.js";
 import { runWithTelegramPeerBotTurn, type TelegramPeerBotTurn } from "./peer-bot-turn.js";
+import { renderTelegramProgressDraftPreview } from "./progress-draft-preview.js";
 import {
   createTelegramProgressSummaryTracker,
   formatTelegramProgressSummaryLine,
 } from "./progress-summary.js";
+import { createTelegramPromptContextProjectionSequence } from "./prompt-context-projection.js";
 import {
   createTelegramReasoningStepState,
   splitTelegramReasoningText,
 } from "./reasoning-lane-coordinator.js";
-import {
-  buildTelegramRichHtml,
-  buildTelegramRichMarkdown,
-  splitTelegramRichMarkdownChunks,
-  TELEGRAM_RICH_TEXT_LIMIT,
-} from "./rich-message.js";
+import { buildTelegramRichMarkdown, TELEGRAM_RICH_TEXT_LIMIT } from "./rich-message.js";
 import { editMessageTelegram } from "./send.js";
 import { getTelegramSequentialKey } from "./sequential-key.js";
 import { cacheSticker, describeStickerImage } from "./sticker-cache.js";
@@ -417,95 +413,6 @@ function buildTelegramThinkingProgressLine(progressTokens: number): ChannelProgr
     label,
     text,
     prefix: false,
-  };
-}
-
-function escapeTelegramProgressHtml(text: string): string {
-  return text
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
-
-function renderTelegramProgressStringLine(text: string): string {
-  // Reasoning/commentary lanes carry model-authored markdown (e.g. `**bold**`,
-  // inline `` `code` ``, `_italic_` reasoning behind a 🧠/💬 marker). Render it
-  // through renderTelegramHtmlText — the parse_mode=HTML-safe converter — NOT
-  // markdownToTelegramRichHtml, whose rich-only block output (<h2> from a
-  // setext heading, <hr>, lists) makes Telegram reject the edit and drops the
-  // whole preview to unformatted plain text. Callers convert ONE line at a
-  // time, which also keeps block markdown from forming (`---` under a
-  // paragraph is a setext heading only when they share a document).
-  const trimmed = text.trim();
-  // Clip INSIDE a whole-line `_…_` wrapper (the reasoning-lane contract, marker
-  // optional): clipping the assembled line chops the closing underscore, which
-  // silently degrades every long reasoning line from italic to plain text.
-  const italic = trimmed.match(/^(\S+ )?_(.*)_$/u);
-  const clipped = italic
-    ? `${italic[1] ?? ""}_${clipTelegramProgressText(italic[2] ?? "")}_`
-    : clipTelegramProgressText(trimmed);
-  return renderTelegramHtmlText(clipped);
-}
-
-function renderTelegramProgressLine(line: ChannelProgressDraftCompositorLine): string {
-  if (typeof line === "string") {
-    return line.split(/\r?\n/u).map(renderTelegramProgressStringLine).filter(Boolean).join("<br>");
-  }
-  if (!line.icon && line.label === "Commentary") {
-    // Commentary is model prose behind a 💬 marker: render its markdown (plain
-    // unless the model emphasized) via the shared converter — distinct from the
-    // 🧠 italic reasoning lane, mirroring Discord. Multi-line notes keep their
-    // line structure (Discord parity); converting per line also prevents block
-    // markdown (setext headings) from forming across lines.
-    return line.text
-      .split(/\r?\n/u)
-      .map(renderTelegramProgressStringLine)
-      .filter(Boolean)
-      .join("<br>");
-  }
-  const label = [line.icon, line.label].filter(Boolean).join(" ");
-  const parts = [`<b>${escapeTelegramProgressHtml(label)}</b>`];
-  const detail = line.detail && line.detail !== line.label ? line.detail : undefined;
-  if (detail) {
-    parts.push(`<code>${escapeTelegramProgressHtml(clipTelegramProgressText(detail))}</code>`);
-  } else {
-    const text = line.text.trim();
-    if (text && text !== label) {
-      // Generic item payload (e.g. an "Update" line) keeps the monospace payload
-      // styling shared with tool details; only the reasoning/commentary lanes
-      // carry model markdown that needs converting.
-      parts.push(`<code>${escapeTelegramProgressHtml(clipTelegramProgressText(text))}</code>`);
-    }
-  }
-  if (line.status && line.status !== "completed" && line.status !== line.detail) {
-    parts.push(`<i>${escapeTelegramProgressHtml(line.status)}</i>`);
-  }
-  return parts.join(" ");
-}
-
-function renderTelegramProgressDraftPreview(
-  text: string,
-  lines: readonly ChannelProgressDraftCompositorLine[],
-  richMessages: boolean,
-): TelegramDraftPreview {
-  const trimmed = text.trimEnd();
-  const renderedLines = lines.map(renderTelegramProgressLine).filter(Boolean);
-  const textLines = trimmed
-    .split(/\r?\n/u)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  const heading = textLines.length > renderedLines.length ? textLines[0] : undefined;
-  const htmlParts = heading
-    ? [`<b>${escapeTelegramProgressHtml(heading)}</b>`, ...renderedLines]
-    : renderedLines;
-  const html = htmlParts.join("<br>");
-  if (!richMessages) {
-    return { text: html, parseMode: "HTML" };
-  }
-  return {
-    text: trimmed,
-    richMessage: buildTelegramRichHtml(html, { skipEntityDetection: true }),
   };
 }
 
@@ -822,15 +729,15 @@ export const dispatchTelegramMessage = async ({
     sendRecordVoice,
     ackReactionPromise,
     reactionApi,
-    removeAckAfterReply,
     statusReactionController: rawStatusReactionController,
   } = dispatchContext;
   const isRoomEvent = ctxPayload.InboundEventKind === "room_event";
   const statusReactionController = isRoomEvent ? null : rawStatusReactionController;
-  const statusReactionTiming = {
-    ...DEFAULT_TIMING,
-    ...cfg.messages?.statusReactions?.timing,
-  };
+  // Retired config toggle (messages.removeAckAfterReply, messages.statusReactions.timing);
+  // every channel now keeps the ack reaction and uses the fixed default timing, matching
+  // whatsapp's hardcoded removeAfterReply: false.
+  const removeAckAfterReply = false;
+  const statusReactionTiming = DEFAULT_TIMING;
   const clearTelegramStatusReaction = async () => {
     if (!msg.message_id || !reactionApi) {
       return;
@@ -889,7 +796,6 @@ export const dispatchTelegramMessage = async ({
     ? AbortSignal.any([replyAbortController.signal, turnAbortSignal])
     : replyAbortController.signal;
   let replyAbortControllerQueued = false;
-  let queuedTurnAdopted = false;
   let dispatchWasSuperseded;
   // Queued source dispatches release their generation before admission but retain this controller.
   // Its aborted bit preserves supersession across the later async adoption handoff.
@@ -914,9 +820,28 @@ export const dispatchTelegramMessage = async ({
     // Fence abort and supersession authority end at adoption. Core (queue
     // interrupt mode / reply-run registry abort) owns adopted runs.
     await onTurnAdopted?.();
-    queuedTurnAdopted = true;
     releaseReplyFence();
     releaseTelegramReplyFenceAbortController(activeReplyFenceKey, replyAbortController);
+  };
+  // Single canonical adoption lifecycle shared by the reply dispatcher
+  // (replyOptions.turnAdoptionLifecycle) and the inbound-event adapter
+  // (resolveTurn().runDispatchLifecycle), per TurnAdoptionLifecycle's own
+  // contract as the one surface for durable ingress + reply-lane transfer.
+  const turnAdoptionLifecycle = {
+    onAdopted: adoptReplyTurn,
+    onDeferred: () => {
+      // Preserve supersession across the async adoption handoff: a queued
+      // dispatch keeps its abort controller alive past fence release.
+      replyAbortControllerQueued = true;
+      onTurnDeferred?.();
+    },
+    onAbandoned: () => {
+      onTurnAbandoned?.();
+    },
+    onSettled: () => {
+      replyAbortControllerQueued = false;
+      releaseTelegramReplyFenceAbortController(activeReplyFenceKey, replyAbortController);
+    },
   };
   // Block mode sizes preview rotation steps from streaming.preview.chunk (same
   // contract as Discord's block chunker). Other modes keep one growing rich
@@ -1060,15 +985,10 @@ export const dispatchTelegramMessage = async ({
           richMessages: telegramCfg.richMessages,
           minInitialChars: draftMinInitialChars,
           renderText: renderStreamText,
-          onSupersededPreview: (superseded) => {
-            if (superseded.retain) {
-              lanes[laneName].activeChunkIndex += 1;
-              return;
-            }
-            void bot.api.deleteMessage(chatId, superseded.messageId).catch((err: unknown) => {
-              logVerbose(
-                `telegram: superseded ${laneName} stream cleanup failed (${superseded.messageId}): ${String(err)}`,
-              );
+          onRetainedPage: (page) => {
+            lanes[laneName].retainedPromptContextPages.push({
+              messageId: page.messageId,
+              text: page.textSnapshot,
             });
           },
           log: logVerbose,
@@ -1080,7 +1000,7 @@ export const dispatchTelegramMessage = async ({
       lastPartialText: "",
       hasStreamedMessage: false,
       finalized: false,
-      activeChunkIndex: 0,
+      retainedPromptContextPages: [],
     };
   };
   const lanes: Record<LaneName, DraftLaneState> = {
@@ -1297,7 +1217,7 @@ export const dispatchTelegramMessage = async ({
     }
     lane.hasStreamedMessage = false;
     lane.finalized = false;
-    lane.activeChunkIndex = 0;
+    lane.retainedPromptContextPages = [];
     if (lane === answerLane) {
       resetAnswerToolProgressDraft();
       pendingAnswerBlockAssistantMessageIndex = undefined;
@@ -1578,7 +1498,7 @@ export const dispatchTelegramMessage = async ({
     : undefined;
   const deliveryState = createLaneDeliveryStateTracker();
   const beginDeliveryCorrelation = () =>
-    beginTelegramInboundEventDeliveryCorrelation(
+    telegramInboundEventDelivery.begin(
       ctxPayload.SessionKey,
       {
         outboundTo: historyKey || String(chatId),
@@ -1761,19 +1681,6 @@ export const dispatchTelegramMessage = async ({
       }
       return { ...payload, text };
     };
-    const applyTextToFollowUpPayload = (payload: ReplyPayload, text: string): ReplyPayload => {
-      const next = applyTextToPayload(payload, text);
-      const {
-        replyToId: _replyToId,
-        replyToCurrent: _replyToCurrent,
-        replyToTag: _replyToTag,
-        ...followUp
-      } = next;
-      return followUp;
-    };
-    const splitFinalTextForStream = (text: string): string[] => {
-      return splitTelegramRichMarkdownChunks(text, draftMaxChars, chunkMode);
-    };
     const applyQuoteReplyTarget = (payload: ReplyPayload): ReplyPayload => {
       if (
         !implicitQuoteReplyTargetId ||
@@ -1922,11 +1829,15 @@ export const dispatchTelegramMessage = async ({
       }
       return result.delivered;
     };
+    // The deliverer records prompt context itself via createPromptContextSequence
+    // for results it produced; this hook only emits sent-hooks and mirrors the
+    // transcript, so callers that hand-build a preview-finalized result (bypassing
+    // the deliverer) must record prompt context explicitly before calling this.
     const emitPreviewFinalizedHook = async (result: LaneDeliveryResult) => {
       if (isDispatchSuperseded() || result.kind !== "preview-finalized") {
         return;
       }
-      (telegramDeps.emitInternalMessageSentHook ?? emitInternalMessageSentHook)({
+      (telegramDeps.emitTelegramMessageSentHooks ?? emitTelegramMessageSentHooks)({
         sessionKeyForInternalHooks: deliveryBaseOptions.sessionKeyForInternalHooks,
         chatId: deliveryBaseOptions.chatId,
         accountId: deliveryBaseOptions.accountId,
@@ -1936,31 +1847,6 @@ export const dispatchTelegramMessage = async ({
         isGroup: deliveryBaseOptions.mirrorIsGroup,
         groupId: deliveryBaseOptions.mirrorGroupId,
       });
-      try {
-        const promptContextContent =
-          result.delivery.promptContextContent ?? result.delivery.content;
-        const promptContextTimestampMs =
-          await resolvePromptContextTimestampMs(promptContextContent);
-        await (
-          telegramDeps.recordOutboundMessageForPromptContext ??
-          recordOutboundMessageForPromptContext
-        )({
-          cfg,
-          account: { accountId: route.accountId },
-          chatId: deliveryBaseOptions.chatId,
-          message: { message_id: result.delivery.messageId },
-          messageId: result.delivery.messageId,
-          text: promptContextContent,
-          ...(promptContextTimestampMs !== undefined ? { promptContextTimestampMs } : {}),
-          ...(threadSpec.id !== undefined ? { messageThreadId: threadSpec.id } : {}),
-        });
-      } catch (error) {
-        logVerbose(
-          `telegram: failed to record streamed reply for prompt context: ${formatErrorMessage(
-            error,
-          )}`,
-        );
-      }
       if (deliveryBaseOptions.transcriptMirror && result.delivery.content) {
         void deliveryBaseOptions
           .transcriptMirror({ text: result.delivery.content })
@@ -1970,6 +1856,30 @@ export const dispatchTelegramMessage = async ({
             );
           });
       }
+    };
+    const createPromptContextSequence = () =>
+      createTelegramPromptContextProjectionSequence({
+        record: async (record) =>
+          await (
+            telegramDeps.recordOutboundMessageForPromptContext ??
+            recordOutboundMessageForPromptContext
+          )({
+            cfg,
+            account: { accountId: route.accountId },
+            chatId: deliveryBaseOptions.chatId,
+            message: { message_id: record.messageId },
+            messageId: record.messageId,
+            ...(record.text !== undefined ? { text: record.text } : {}),
+            ...(record.projection !== undefined
+              ? { promptContextProjection: record.projection }
+              : {}),
+            ...(threadSpec.id !== undefined ? { messageThreadId: threadSpec.id } : {}),
+          }),
+      });
+    const recordFinalizedPreviewPromptContext = async (content: string, messageId: number) => {
+      const sequence = createPromptContextSequence();
+      await sequence.accept({ messageId, text: content });
+      await sequence.finish();
     };
     const finalizeSkippedDuplicateAnswerBlockDraft = async () => {
       if (
@@ -1997,11 +1907,11 @@ export const dispatchTelegramMessage = async ({
       }
       answerLane.finalized = true;
       deliveryState.markDelivered();
+      await recordFinalizedPreviewPromptContext(content, messageId);
       await emitPreviewFinalizedHook({
         kind: "preview-finalized",
         delivery: {
           content,
-          promptContextContent: content,
           messageId,
           buttonsAttached: false,
           receipt: createPreviewMessageReceipt({ id: messageId }),
@@ -2010,10 +1920,7 @@ export const dispatchTelegramMessage = async ({
     };
     const deliverLaneText = createLaneTextDeliverer({
       lanes,
-      draftMaxChars,
       applyTextToPayload,
-      applyTextToFollowUpPayload,
-      splitFinalTextForStream,
       sendPayload,
       flushDraftLane,
       stopDraftLane: async (lane) => {
@@ -2034,6 +1941,7 @@ export const dispatchTelegramMessage = async ({
           buttons,
         });
       },
+      createPromptContextSequence,
       resolveFinalTextCandidate: () => resolveCurrentTurnTranscriptFinalText(),
       log: logVerbose,
       markDelivered: () => {
@@ -2068,11 +1976,13 @@ export const dispatchTelegramMessage = async ({
         await answerLane.stream.stop();
         answerLane.finalized = true;
         deliveryState.markDelivered();
+        // deliveredText === text.trimEnd() per the guard above: what was shown
+        // already matches the logical content, so there is no prefix to reconcile.
+        await recordFinalizedPreviewPromptContext(deliveredText, messageId);
         await emitPreviewFinalizedHook({
           kind: "preview-finalized",
           delivery: {
             content: text,
-            promptContextContent: deliveredText,
             messageId,
             receipt: createPreviewMessageReceipt({ id: messageId }),
           },
@@ -2142,18 +2052,28 @@ export const dispatchTelegramMessage = async ({
     // perturb the counts; the EDIT itself runs AFTER the final so shrinking the
     // tall window bubble down to one line happens above the anchored viewport
     // (the final already sits at the bottom) and never drops the final off
-    // screen (the edit-shrink anchor loss). finalizeToPreview settles pending
-    // previews so a still-pending tool-progress window is materialized and
-    // edited rather than missed.
+    // screen (the edit-shrink anchor loss). updatePreview+flush settles a still-
+    // pending tool-progress window (materializing it if nothing sent yet) and
+    // edits it in place rather than missing it.
     const applyProgressCollapseSummary = async (line: string): Promise<"edited" | "posted"> => {
-      const messageId = await answerLane.stream?.finalizeToPreview(renderStreamText(line));
-      if (typeof messageId === "number") {
-        return "edited";
+      const stream = answerLane.stream;
+      const preview = renderStreamText(line);
+      const previewText = preview.text.trimEnd();
+      if (stream && previewText) {
+        stream.updatePreview(preview);
+        try {
+          await stream.flush();
+        } catch (err) {
+          logVerbose(`telegram: progress collapse edit failed: ${formatErrorMessage(err)}`);
+        }
+        if (stream.lastDeliveredText?.() === previewText) {
+          return "edited";
+        }
       }
-      // finalizeToPreview could not edit in place (no live window id, or a
-      // flood-wait/terminal edit): post the bar durably instead. This send is
-      // cosmetic and runs after the final answer, so a throw must not fail the
-      // turn — the shared guarded helper swallows and logs.
+      // Could not edit in place (no live window, or a flood-wait/terminal edit):
+      // post the bar durably instead. This send is cosmetic and runs after the
+      // final answer, so a throw must not fail the turn — the shared guarded
+      // helper swallows and logs.
       await postCosmeticSummaryBar(line);
       return "posted";
     };
@@ -2327,6 +2247,13 @@ export const dispatchTelegramMessage = async ({
               accountId: route.accountId,
               routeSessionKey: route.sessionKey,
               storePath: dispatchContext.turn.storePath,
+              runDispatchLifecycle: {
+                turnAdoptionLifecycle,
+                // No dispatch skip path exists here (telegram always runs the
+                // dispatcher); still signal adoption so fence-abort release
+                // and any caller-side onTurnAdopted still settle.
+                onDispatchSkipped: async () => await turnAdoptionLifecycle.onAdopted(),
+              },
               ctxPayload,
               recordInboundSession: dispatchContext.turn.recordInboundSession,
               record: dispatchContext.turn.record,
@@ -2742,7 +2669,7 @@ export const dispatchTelegramMessage = async ({
                           scopeKey: buildTelegramErrorScopeKey({
                             accountId: route.accountId,
                             chatId,
-                            threadId: threadSpec.id,
+                            threadSpec,
                           }),
                           cooldownMs: errorPolicy.cooldownMs,
                           errorMessage: String(err),
@@ -2758,38 +2685,11 @@ export const dispatchTelegramMessage = async ({
                     skillFilter,
                     disableBlockStreaming,
                     abortSignal: replyAbortSignal,
-                    onTurnAdopted: adoptReplyTurn,
+                    turnAdoptionLifecycle,
                     sourceReplyDeliveryMode: isRoomEvent ? "message_tool_only" : undefined,
                     queuedDeliveryCorrelations: isRoomEvent
                       ? [{ begin: beginDeliveryCorrelation }]
                       : undefined,
-                    queuedFollowupLifecycle:
-                      isRoomEvent || peerBotTurn || onTurnAdopted || onTurnDeferred || onTurnAbandoned
-                        ? {
-                            onEnqueued: () => {
-                              replyAbortControllerQueued = true;
-                              onTurnDeferred?.();
-                            },
-                            onAdmitted: () => {
-                              // Reply-lane ownership retires Telegram's pre-run abort authority,
-                              // but ingress stays replayable until recovery state is durable.
-                              releaseTelegramReplyFenceAbortController(
-                                activeReplyFenceKey,
-                                replyAbortController,
-                              );
-                            },
-                            onComplete: () => {
-                              replyAbortControllerQueued = false;
-                              releaseTelegramReplyFenceAbortController(
-                                activeReplyFenceKey,
-                                replyAbortController,
-                              );
-                              if (!queuedTurnAdopted) {
-                                onTurnAbandoned?.();
-                              }
-                            },
-                          }
-                        : undefined,
                     queuedDeliveryPayloadTransform: peerBotTurn
                       ? transformQueuedPeerBotPayload
                       : undefined,

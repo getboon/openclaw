@@ -6,6 +6,7 @@ import {
   getNodeSqliteKysely,
 } from "../infra/kysely-sync.js";
 import { registerSecretValueForRedaction } from "../logging/secret-redaction-registry.js";
+import { ensureConfigRevisionKeySchema } from "../state/openclaw-state-db-schema-additive.js";
 import type { DB as OpenClawStateKyselyDatabase } from "../state/openclaw-state-db.generated.js";
 import {
   runOpenClawStateWriteTransaction,
@@ -108,7 +109,12 @@ export function loadGatewayConfigRevisionProjector(
   options: OpenClawStateDatabaseOptions = {},
 ): GatewayConfigRevisionProjector {
   const candidateKey = randomBytes(CONFIG_REVISION_KEY_BYTES);
-  return runOpenClawStateWriteTransaction(({ db }) => {
-    return createGatewayConfigRevisionProjector(loadOrCreateConfigRevisionKey(db, candidateKey));
-  }, options);
+  return runOpenClawStateWriteTransaction(
+    ({ db }) => {
+      ensureConfigRevisionKeySchema(db);
+      return createGatewayConfigRevisionProjector(loadOrCreateConfigRevisionKey(db, candidateKey));
+    },
+    options,
+    { operationLabel: "gateway.config-revision-key.load" },
+  );
 }

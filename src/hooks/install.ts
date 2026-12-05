@@ -16,7 +16,7 @@ import { PLUGIN_MANIFEST_FILENAME } from "../plugins/manifest.js";
 import type { InstallPolicySource } from "../security/install-policy.js";
 import { createLazyRuntimeModule } from "../shared/lazy-runtime.js";
 import { CONFIG_DIR, resolveUserPath } from "../utils.js";
-import { parseFrontmatter } from "./frontmatter.js";
+import { parseHookFrontmatter } from "./frontmatter.js";
 
 // HOOK.md is only parsed for frontmatter; a small cap prevents a malicious or
 // malformed hook package from OOMing the install path.
@@ -25,7 +25,7 @@ const HOOK_MD_MAX_BYTES = 1024 * 1024;
 const loadHookInstallRuntime = createLazyRuntimeModule(() => import("./install.runtime.js"));
 
 /** Logger contract used by hook install and update operations. */
-export type HookInstallLogger = {
+type HookInstallLogger = {
   info?: (message: string) => void;
   warn?: (message: string) => void;
 };
@@ -34,6 +34,7 @@ type HookPackageManifest = {
   name?: string;
   version?: string;
   dependencies?: Record<string, string>;
+  optionalDependencies?: Record<string, string>;
 } & Partial<Record<typeof MANIFEST_KEY, { extensions?: string[]; hooks?: string[] }>>;
 
 export type InstallHooksResult =
@@ -94,6 +95,7 @@ function buildHookInstallForwardParams(params: HookInstallForwardParams): HookIn
   return {
     config: params.config,
     dangerouslyForceUnsafeInstall: params.dangerouslyForceUnsafeInstall,
+    onInstallPolicyWarning: params.onInstallPolicyWarning,
     trustedSourceLinkedOfficialInstall: params.trustedSourceLinkedOfficialInstall,
     hooksDir: params.hooksDir,
     timeoutMs: params.timeoutMs,
@@ -156,6 +158,7 @@ async function runHookInstallPolicy(params: {
       await scanPackageInstallSource({
         config: params.forward.config,
         dangerouslyForceUnsafeInstall: params.forward.dangerouslyForceUnsafeInstall,
+        onInstallPolicyWarning: params.forward.onInstallPolicyWarning,
         trustedSourceLinkedOfficialInstall: params.forward.trustedSourceLinkedOfficialInstall,
         packageDir: params.packageDir,
         pluginId: params.hookPackId,
@@ -187,7 +190,7 @@ async function runHookInstalledDependencyPolicy(params: {
     scan: async () =>
       await scanInstalledPackageDependencyTree({
         config: params.forward.config,
-        dangerouslyForceUnsafeInstall: params.forward.dangerouslyForceUnsafeInstall,
+        onInstallPolicyWarning: params.forward.onInstallPolicyWarning,
         trustedSourceLinkedOfficialInstall: params.forward.trustedSourceLinkedOfficialInstall,
         packageDir: params.installedDir,
         pluginId: params.hookPackId,
@@ -364,7 +367,7 @@ async function resolveHookNameFromDir(hookDir: string): Promise<string> {
     throw new Error(`HOOK.md missing in ${hookDir}`);
   }
   const { buffer } = await readRegularFile({ filePath: hookMdPath, maxBytes: HOOK_MD_MAX_BYTES });
-  const frontmatter = parseFrontmatter(buffer.toString("utf-8"));
+  const frontmatter = parseHookFrontmatter(buffer.toString("utf-8"));
   return frontmatter.name || path.basename(hookDir);
 }
 
@@ -434,7 +437,7 @@ async function installHookPackageFromDir(
     };
   }
 
-  const resolvedHooks = [] as string[];
+  const resolvedHooks = new Set<string>();
   for (const entry of hookEntries) {
     const hookDir = path.resolve(params.packageDir, entry);
     // Validate both lexical containment and realpath containment so archive
@@ -457,8 +460,12 @@ async function installHookPackageFromDir(
       };
     }
     const hookName = await resolveHookNameFromDir(hookDir);
-    resolvedHooks.push(hookName);
+    if (resolvedHooks.has(hookName)) {
+      return { ok: false, error: `duplicate hook name "${hookName}" in hook package` };
+    }
+    resolvedHooks.add(hookName);
   }
+  const hookNames = [...resolvedHooks];
 
   if (params.inspection === "package-kind") {
     const targetDirResult = resolveHookInstallTargetPath(hookPackId, params.hooksDir);
@@ -468,7 +475,7 @@ async function installHookPackageFromDir(
     return {
       ok: true,
       hookPackId,
-      hooks: resolvedHooks,
+      hooks: hookNames,
       packageKind,
       targetDir: targetDirResult.targetDir,
       version: typeof manifest.version === "string" ? manifest.version : undefined,
@@ -504,7 +511,7 @@ async function installHookPackageFromDir(
     return {
       ok: true,
       hookPackId,
-      hooks: resolvedHooks,
+      hooks: hookNames,
       packageKind,
       targetDir,
       version: typeof manifest.version === "string" ? manifest.version : undefined,
@@ -520,6 +527,7 @@ async function installHookPackageFromDir(
     copyErrorPrefix: "failed to copy hook pack",
     depsLogMessage: "Installing hook pack dependencies…",
     manifestDependencies: manifest.dependencies,
+    manifestOptionalDependencies: manifest.optionalDependencies,
     afterInstall: async (installedDir) => {
       const dependencyPolicyFailure = await runHookInstalledDependencyPolicy({
         hookPackId,
@@ -538,7 +546,7 @@ async function installHookPackageFromDir(
   return {
     ok: true,
     hookPackId,
-    hooks: resolvedHooks,
+    hooks: hookNames,
     packageKind,
     targetDir,
     version: typeof manifest.version === "string" ? manifest.version : undefined,
@@ -656,7 +664,7 @@ async function installHookFromDir(
 }
 
 /** Install hooks from an archive after extracting and validating the archive root. */
-export async function installHooksFromArchive(
+async function installHooksFromArchive(
   params: HookArchiveInstallParams,
 ): Promise<InstallHooksResult> {
   const runtime = await loadHookInstallRuntime();
@@ -773,3 +781,4 @@ export async function installHooksFromPath(
     ...forwardParams,
   });
 }
+/* oxlint-disable max-lines -- TODO: split this grandfathered oversized file. */
