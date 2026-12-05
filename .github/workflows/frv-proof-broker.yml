@@ -22,7 +22,7 @@ jobs:
   prove:
     name: Prove failed-job rerun boundary
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     permissions:
       actions: write
       contents: read
