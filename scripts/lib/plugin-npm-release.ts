@@ -75,58 +75,6 @@ function readPluginPackageJson(path: string): unknown {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
-function readOptionalTextFile(path: string): string | undefined {
-  try {
-    return readFileSync(path, "utf8");
-  } catch {
-    return undefined;
-  }
-}
-
-export function collectExtensionPackageJsonCandidates<
-  TPackageJson extends PluginPackageJson = PluginPackageJson,
->(rootDir = resolve(".")): PublishablePluginPackageCandidate<TPackageJson>[] {
-  const extensionsDir = join(rootDir, "extensions");
-  const dirs = readdirSync(extensionsDir, { withFileTypes: true }).filter((entry) =>
-    entry.isDirectory(),
-  );
-
-  const candidates: PublishablePluginPackageCandidate<TPackageJson>[] = [];
-  for (const dir of dirs) {
-    const packageDir = `extensions/${dir.name}`;
-    const absolutePackageDir = join(extensionsDir, dir.name);
-    const packageJsonPath = join(absolutePackageDir, "package.json");
-    try {
-      candidates.push({
-        extensionId: dir.name,
-        packageDir,
-        packageJson: readPluginPackageJson(packageJsonPath) as TPackageJson,
-        readmeText: readOptionalTextFile(join(absolutePackageDir, "README.md")),
-      });
-    } catch {
-      continue;
-    }
-  }
-
-  return candidates;
-}
-
-export function resolvePublishablePluginVersion(params: {
-  extensionId: string;
-  packageJson: Pick<PluginPackageJson, "version">;
-  validationErrors: string[];
-}): { version: string; parsedVersion: NonNullable<ReturnType<typeof parseReleaseVersion>> } | null {
-  const version = params.packageJson.version?.trim() ?? "";
-  const parsedVersion = parseReleaseVersion(version);
-  if (parsedVersion === null) {
-    params.validationErrors.push(
-      `${params.extensionId}: package.json version must match YYYY.M.PATCH, YYYY.M.PATCH-N, YYYY.M.PATCH-boon.N, YYYY.M.PATCH-alpha.N, or YYYY.M.PATCH-beta.N; found "${version}".`,
-    );
-    return null;
-  }
-  return { version, parsedVersion };
-}
-
 function normalizeGitDiffPath(path: string): string {
   return path.trim().replaceAll("\\", "/");
 }
@@ -253,70 +201,6 @@ function readRequiredArgValue(
   }
   return value;
 }
-
-export function collectPublishablePluginPackageErrors(
-  candidate: PublishablePluginPackageCandidate,
-): string[] {
-  const { packageJson } = candidate;
-  const errors: string[] = [];
-  const packageName = packageJson.name?.trim() ?? "";
-  const packageVersion = packageJson.version?.trim() ?? "";
-  const installNpmSpec = normalizeOptionalString(packageJson.openclaw?.install?.npmSpec);
-  const repositoryUrl =
-    typeof packageJson.repository === "string"
-      ? packageJson.repository.trim()
-      : (packageJson.repository?.url?.trim() ?? "");
-  const extensions = packageJson.openclaw?.extensions ?? [];
-  const requiredLatestDependencies = collectRequiredLatestDependencies(packageJson);
-
-  if (!packageName.startsWith("@openclaw/")) {
-    errors.push(
-      `package name must start with "@openclaw/"; found "${packageName || "<missing>"}".`,
-    );
-  }
-  if (packageJson.private === true) {
-    errors.push("package.json private must not be true.");
-  }
-  if (packageJson.type !== "module") {
-    errors.push('package.json type must be "module" so built .js runtime entries load as ESM.');
-  }
-  if (!candidate.readmeText?.trim()) {
-    errors.push("README.md must exist and contain package documentation.");
-  }
-  if (repositoryUrl !== OPENCLAW_PLUGIN_NPM_REPOSITORY_URL) {
-    errors.push(
-      `package.json repository.url must be "${OPENCLAW_PLUGIN_NPM_REPOSITORY_URL}" so npm provenance can validate GitHub trusted publishing; found "${repositoryUrl || "<missing>"}".`,
-    );
-  }
-  if (!packageVersion) {
-    errors.push("package.json version must be non-empty.");
-  } else if (parseReleaseVersion(packageVersion) === null) {
-    errors.push(
-      `package.json version must match YYYY.M.PATCH, YYYY.M.PATCH-N, YYYY.M.PATCH-boon.N, YYYY.M.PATCH-alpha.N, or YYYY.M.PATCH-beta.N; found "${packageVersion}".`,
-    );
-  }
-  if (!Array.isArray(extensions) || extensions.length === 0) {
-    errors.push("openclaw.extensions must contain at least one entry.");
-  }
-  if (extensions.some((entry) => typeof entry !== "string" || !entry.trim())) {
-    errors.push("openclaw.extensions must contain only non-empty strings.");
-  }
-  if (!installNpmSpec) {
-    errors.push("openclaw.install.npmSpec must be a non-empty string for publishable plugins.");
-  }
-  errors.push(...requiredLatestDependencies.errors);
-  errors.push(
-    ...validateExternalCodePluginPackageJson(packageJson).issues.map((issue) => issue.message),
-  );
-
-  return errors;
-}
-
-type PublishablePluginPackageFilters = {
-  extensionIds?: readonly string[];
-  packageNames?: readonly string[];
-  npmDistTag?: "extended-stable";
-};
 
 export function collectPublishablePluginPackages(
   rootDir = resolve("."),

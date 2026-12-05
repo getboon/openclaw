@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   canonicalAndroidVersionCode,
   extractChangelogSection,
+  normalizeAndroidVersionCode,
   normalizeGatewayVersionToPinnedAndroidVersion,
   normalizePinnedAndroidVersion,
   renderAndroidReleaseNotes,
@@ -157,8 +158,18 @@ describe("resolveAndroidVersion", () => {
     });
 
     expect(() => resolveAndroidVersion(rootDir)).toThrow(
-      "Expected 2026060201 through 2026060299 for version 2026.6.2",
+      "Expected 2026060201 through 2026060249 for version 2026.6.2",
     );
+  });
+
+  it("rejects phone versionCode build numbers reserved for the Wear APK (50-99)", () => {
+    // apps/android/VERSIONING.md reserves 50-99 for the Wear APK, which derives
+    // its own versionCode by adding 50 to this pinned phone value in Gradle;
+    // the phone's pinned versionCode itself must never land in that range.
+    expect(() => normalizeAndroidVersionCode(2026060250, "2026.6.2")).toThrow(
+      "Expected 2026060201 through 2026060249 for version 2026.6.2",
+    );
+    expect(normalizeAndroidVersionCode(2026060249, "2026.6.2")).toBe(2026060249);
   });
 });
 

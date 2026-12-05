@@ -14,5 +14,8 @@ close an issue.
 Write exactly one output file at
 `.artifacts/release-validation-campaign.json`. It must be valid JSON matching
 the artifact contract in the skill. Do not create any other artifact. Before
-finishing, parse the JSON locally and confirm its tag, release commit, and
-guidance-main commit exactly match the three environment variables.
+finishing, parse the JSON locally and confirm its tag exactly matches
+`RELEASE_VALIDATION_TAG`. The stable-tag `close` shape has no release-commit or
+guidance-main fields; only the beta-tag `upsert` shape also carries
+`releaseCommit` and `guidanceMainSha`, and those must then exactly match
+`RELEASE_VALIDATION_RELEASE_COMMIT` and `RELEASE_VALIDATION_GUIDANCE_MAIN_SHA`.

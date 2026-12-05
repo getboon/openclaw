@@ -36,10 +36,6 @@
     },
     "build": {
       "openclawVersion": "2026.8.35"
-    },
-    "release": {
-      "publishToClawHub": true,
-      "publishToNpm": true
     }
   }
 }
