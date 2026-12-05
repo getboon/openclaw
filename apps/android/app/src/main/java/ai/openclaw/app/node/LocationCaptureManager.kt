@@ -92,7 +92,7 @@ class LocationCaptureManager(
 
   private fun Location.isFresh(maxAgeMs: Long?): Boolean {
     val ageMs = System.currentTimeMillis() - time
-    return ageMs >= 0 && (maxAgeMs == null || ageMs <= maxAgeMs)
+    return maxAgeMs == null || ageMs <= maxAgeMs
   }
 
   private suspend fun requestCurrent(
