@@ -8,8 +8,8 @@ if (methods.size > 0) {
   const originalAbort = AbortController.prototype.abort;
   AbortController.prototype.abort = function ignoreHeldTelegramTimeout(reason) {
     const match =
-      reason instanceof Error ? /^Telegram ([a-z]+) timed out /u.exec(reason.message) : null;
-    if (match && methods.has(match[1])) return;
+      reason instanceof Error ? /^Telegram ([A-Za-z]+) timed out /u.exec(reason.message) : null;
+    if (match && methods.has(match[1].toLowerCase())) return;
     originalAbort.call(this, reason);
   };
 }

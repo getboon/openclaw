@@ -30,8 +30,9 @@ pnpm test:ui:e2e
 
 Do not install dependencies into a linked/sparse worktree. For broad GUI proof
 or dependency-heavy checks, use a prepared normal checkout on the current
-dedicated Linux worker when it has browser support; otherwise use
-Testbox/Crabbox instead of running a wide lane on a workstation.
+dedicated Linux worker (see `.agents/skills/openclaw-testing/SKILL.md` for the
+current-host gate) when it has browser support; otherwise use Testbox/Crabbox
+instead of running a wide lane on a workstation.
 
 ## Visual Proof Default
 

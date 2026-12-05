@@ -23,7 +23,7 @@ function fail(message) {
 
 function tmpFile(purpose) {
   const filePath = path.join(os.tmpdir(), `secretscan-${purpose}-${crypto.randomUUID()}`);
-  // 预创建文件，限制权限为 owner-only
+  // Pre-create the file with owner-only permissions.
   fs.writeFileSync(filePath, "", { mode: 0o600 });
   return filePath;
 }
@@ -31,7 +31,11 @@ function tmpFile(purpose) {
 function gh(args, { json = true, allowFailure = false } = {}) {
   let stdout;
   try {
-    stdout = execPlainGh(args, { encoding: "utf8", maxBuffer: 10 * 1024 * 1024 });
+    stdout = execPlainGh(args, {
+      encoding: "utf8",
+      maxBuffer: 10 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
   } catch (error) {
     const failure = {
       gh_failed: true,
@@ -41,7 +45,7 @@ function gh(args, { json = true, allowFailure = false } = {}) {
     };
     if (!allowFailure) {
       fail(
-        `gh ${args.slice(0, 3).join(" ")} failed:\n${(failure.stderr || failure.stdout).trim()}`,
+        `gh ${args.slice(0, 3).join(" ")} failed:\n${(failure.stderr || failure.stdout || error?.message || "").trim()}`,
       );
     }
     return failure;

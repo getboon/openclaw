@@ -58,8 +58,8 @@ Run capable trusted-source Linux suites, packaging, Docker, browser, and live
 provider proof directly on a dedicated Linux worker. When another capability
 or boundary requires Crabbox, acquire a trusted lease only when needed and
 execute **one command at a time per lease**. Sync and verify the exact candidate
-SHA before running. A 780-second timeout bounds an individual subagent scenario
-after its setup completes.
+SHA before running. Cap an individual live subagent-fanout scenario at 780
+seconds after startup; verify setup separately.
 
 If an orchestrator process or session disappears, inspect the original remote
 job, recorded command, and authoritative exit status before retrying. A missing

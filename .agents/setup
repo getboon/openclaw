@@ -54,7 +54,29 @@ install_node() {
   local node_prefix
   node_prefix="$(dirname "$(dirname "$(readlink -f "$(node -p 'process.execPath')")")")"
   mkdir -p "$node_toolchain_root"
-  ln -sfn "$node_prefix" "$node_toolchain_root/current"
+  case "$node_prefix" in
+    "$HOME"/*)
+      # A user-owned Node (nvm/fnm/volta, or our own prior download): point
+      # "current" straight at its prefix.
+      ln -sfn "$node_prefix" "$node_toolchain_root/current"
+      ;;
+    *)
+      # A system Node (e.g. /usr, /usr/local). Symlinking "current" at it would
+      # make corepack's later --install-directory write into system bin, which
+      # can fail or mutate shared state. Shim only the binaries Corepack needs
+      # into a user-owned bin dir instead, so the managed root stays
+      # user-owned regardless of which Node is active.
+      local system_node_bin binary
+      system_node_bin="$(dirname "$(readlink -f "$(node -p 'process.execPath')")")"
+      rm -rf "$node_toolchain_root/current"
+      mkdir -p "$node_toolchain_root/current/bin"
+      for binary in node npm npx corepack; do
+        if [[ -x "$system_node_bin/$binary" ]]; then
+          ln -sfn "$system_node_bin/$binary" "$node_toolchain_root/current/bin/$binary"
+        fi
+      done
+      ;;
+  esac
   export PATH="$node_bin:$PATH"
 }
 
@@ -100,12 +122,19 @@ install_dependencies() {
 }
 
 configure_login_shell() {
-  touch "$HOME/.bash_profile"
-  if grep -Fqx "$profile_marker" "$HOME/.bash_profile"; then
+  local profile="$HOME/.profile"
+  if [[ -r "$HOME/.bash_profile" ]]; then
+    profile="$HOME/.bash_profile"
+  elif [[ -r "$HOME/.bash_login" ]]; then
+    profile="$HOME/.bash_login"
+  fi
+
+  touch "$profile"
+  if grep -Fqx "$profile_marker" "$profile"; then
     return
   fi
 
-  cat >> "$HOME/.bash_profile" <<EOF
+  cat >> "$profile" <<EOF
 
 $profile_marker
 if [[ "\${PWD}" == "$repo_root" || "\${PWD}" == "$repo_root/"* ]]; then

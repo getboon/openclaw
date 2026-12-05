@@ -38,7 +38,7 @@ review: <fresh independent review on final head>
 CI: <exact head and successful required run or check>
 PR: <canonical GitHub pull request URL>
 merged main SHA: <verified canonical full SHA>
-risk: low; autonomous landing explicitly authorized
+risk: <assessed risk>; landing authorization: <quoted operator approval>
 ```
 
 Do not accept a symptom-only guard, one-sided workaround, compatibility shim, duplicate count, mere workflow dispatch, queued CI, old-head success, a green summary with zero executed scenarios, mocked model responses, screenshots containing `GatewayRequestError` or `UNKNOWN_AGENT`, a test skipped for missing credentials, or a GitHub merge request without verified canonical main state. Stop the count at the actual number of verified root-cause merges; never round up toward the user-requested target.

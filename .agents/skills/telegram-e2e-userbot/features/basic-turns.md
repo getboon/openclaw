@@ -22,6 +22,8 @@ Preconditions:
 - Baseline doctor passes.
 - The QA user and SUT bot share a direct chat; use the configured QA group for group paths.
 
+Steps:
+
 - **Drive a DM.** Run:
 
   ```bash

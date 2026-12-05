@@ -17,11 +17,15 @@
 - Keep one watcher open. Use child summaries every few minutes, not every few seconds.
 - Fetch failed-job logs only after a job reaches a terminal failing state.
 - Prefer same-parent failed-job reruns when the original inputs still select the
-  right work.
-- Keep one active parent per exact Validation SHA + Tooling SHA + rerun group. Create
-  a replacement only when the current evidence is invalid or cannot consume a
-  required workflow fix; record the invalidating event and do not widen
-  automatically to `rerun_group=all`.
+  right work, the root was dispatched with `fail_fast=false`, and it produced no
+  sealed candidate artifacts.
+- Keep one active parent per exact Validation SHA + Tooling SHA + rerun group +
+  release profile + effective soak coverage. Do not widen automatically to
+  `rerun_group=all`.
+- A parent with sealed candidate artifacts, or one whose immutable plan predates
+  attempt-aware evidence, cannot be continued: start a fresh all-group Full
+  Release Validation and record the invalidating event. Never reconstruct old
+  state or dispatch a replacement parent.
 - Classify one failed surface, make one fix when needed, and retry the narrowest
   failed group once. Then reassess whether to ship, explicitly waive, or block
   instead of creating another verification loop.

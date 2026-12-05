@@ -17,10 +17,13 @@ if [[ ! -x "$node_bin/pnpm" ]]; then
   "$node_bin/corepack" enable --install-directory "$node_bin"
 fi
 
-node --input-type=module -e '
+if ! node --input-type=module -e '
   import { isSupportedOpenClawNodeVersion } from "./node-version.mjs";
   if (!isSupportedOpenClawNodeVersion(process.version)) process.exit(1);
-'
+'; then
+  echo "[orb resume] Active Node version is unsupported; run .agents/setup" >&2
+  exit 1
+fi
 
 package_manager="$(node -p 'require("./package.json").packageManager')"
 expected_pnpm="${package_manager#pnpm@}"
