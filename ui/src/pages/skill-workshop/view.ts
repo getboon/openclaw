@@ -1087,14 +1087,14 @@ function renderProposalBody(body: string) {
       out.push(html`<h3>${line.slice(2)}</h3>`);
       continue;
     }
-    const olMatch = /^\d+\.\s+(.+)/.exec(line);
-    if (olMatch) {
-      appendListItem("ordered", olMatch[1]);
+    const olItem = /^\d+\.\s+(.+)/.exec(line)?.[1];
+    if (olItem) {
+      appendListItem("ordered", olItem);
       continue;
     }
-    const ulMatch = /^[-*]\s+(.+)/.exec(line);
-    if (ulMatch) {
-      appendListItem("unordered", ulMatch[1]);
+    const ulItem = /^[-*]\s+(.+)/.exec(line)?.[1];
+    if (ulItem) {
+      appendListItem("unordered", ulItem);
       continue;
     }
     para.push(line);
