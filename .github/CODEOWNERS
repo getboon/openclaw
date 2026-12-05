@@ -28,6 +28,7 @@
 /scripts/generate-npm-package-lock.mjs @openclaw/openclaw-secops
 /npm-shrinkwrap.json @openclaw/openclaw-secops
 /extensions/*/npm-shrinkwrap.json @openclaw/openclaw-secops
+/packages/*/npm-shrinkwrap.json @openclaw/openclaw-secops
 /scripts/generate-npm-shrinkwrap.mjs @openclaw/openclaw-secops
 /src/security/ @openclaw/openclaw-secops
 /src/secrets/ @openclaw/openclaw-secops
