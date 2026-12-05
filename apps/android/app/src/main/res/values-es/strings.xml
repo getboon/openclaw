@@ -1326,6 +1326,7 @@
     <string name="native_cab94aba84f97f7f" formatted="false" tools:ignore="Typos,TypographyDashes,TypographyEllipsis">"Tipografía"</string>
     <string name="native_cae7d57bc067a514" formatted="false" tools:ignore="Typos,TypographyDashes,TypographyEllipsis">"Detener"</string>
     <string name="native_cae98462b30650eb" formatted="false" tools:ignore="Typos,TypographyDashes,TypographyEllipsis">"Aún no hay hilos coincidentes."</string>
+    <string name="native_cb218c1ddb7a2316" formatted="false" tools:ignore="Typos,TypographyDashes,TypographyEllipsis">"Enabled, but not yet turned on in Android Accessibility settings."</string>
     <string name="native_cba62d81f910c7f0" formatted="false" tools:ignore="Typos,TypographyDashes,TypographyEllipsis">"El emparejamiento con el Gateway funcionó.\nAprueba las capacidades de nodo de este teléfono desde una interfaz de operador."</string>
     <string name="native_cc4b66e7e22230c3" formatted="false" tools:ignore="Typos,TypographyDashes,TypographyEllipsis">"Esta skill está instalada, pero actualmente no cumple los requisitos para ejecutarse. Usa la aplicación de escritorio o la CLI para realizar cambios de configuración."</string>
     <string name="native_cc5f45fb30a26e07" formatted="false" tools:ignore="Typos,TypographyDashes,TypographyEllipsis">"Reconocedor ocupado"</string>

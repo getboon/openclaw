@@ -3,11 +3,11 @@ package ai.openclaw.app.chat
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import java.time.Instant
 
 data class BackgroundTask(
@@ -76,7 +76,7 @@ internal fun parseBackgroundTasks(
 internal fun parseBackgroundTask(element: JsonElement): BackgroundTask? {
   val objectValue = element as? JsonObject ?: return null
 
-  fun string(key: String): String? = objectValue[key]?.jsonPrimitive?.contentOrNull
+  fun string(key: String): String? = (objectValue[key] as? JsonPrimitive)?.contentOrNull
 
   val id = string("id")?.takeIf { it.isNotBlank() } ?: return null
   return BackgroundTask(
@@ -108,7 +108,7 @@ internal fun mergeBackgroundTasks(vararg groups: List<BackgroundTask>): List<Bac
     .sortedWith(compareByDescending<BackgroundTask> { it.isActive }.thenByDescending { it.activityAtMs })
 
 internal fun parseTaskTimestampMs(element: JsonElement): Long? {
-  val primitive = element.jsonPrimitive
+  val primitive = element as? JsonPrimitive ?: return null
   primitive.doubleOrNull?.let { return it.toLong() }
   return primitive.contentOrNull?.let { raw -> runCatching { Instant.parse(raw).toEpochMilli() }.getOrNull() }
 }

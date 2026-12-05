@@ -1326,6 +1326,7 @@
     <string name="native_cab94aba84f97f7f" formatted="false" tools:ignore="Typos,TypographyDashes,TypographyEllipsis">"字體排印"</string>
     <string name="native_cae7d57bc067a514" formatted="false" tools:ignore="Typos,TypographyDashes,TypographyEllipsis">"停止"</string>
     <string name="native_cae98462b30650eb" formatted="false" tools:ignore="Typos,TypographyDashes,TypographyEllipsis">"目前沒有相符的討論串。"</string>
+    <string name="native_cb218c1ddb7a2316" formatted="false" tools:ignore="Typos,TypographyDashes,TypographyEllipsis">"Enabled, but not yet turned on in Android Accessibility settings."</string>
     <string name="native_cba62d81f910c7f0" formatted="false" tools:ignore="Typos,TypographyDashes,TypographyEllipsis">"Gateway 配對成功。\n請從操作員 UI 核准此手機的節點功能。"</string>
     <string name="native_cc4b66e7e22230c3" formatted="false" tools:ignore="Typos,TypographyDashes,TypographyEllipsis">"此技能已安裝，但目前不符合執行條件。請使用桌面版或 CLI 變更設定。"</string>
     <string name="native_cc5f45fb30a26e07" formatted="false" tools:ignore="Typos,TypographyDashes,TypographyEllipsis">"辨識器忙碌中"</string>

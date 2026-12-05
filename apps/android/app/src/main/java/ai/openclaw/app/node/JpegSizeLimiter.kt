@@ -27,7 +27,8 @@ internal object JpegSizeLimiter {
       open()?.use { stream ->
         ExifInterface(stream).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
       } ?: ExifInterface.ORIENTATION_NORMAL
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+      android.util.Log.w("openclaw", "jpeg.orientation: failed to read EXIF orientation: ${e.message}")
       ExifInterface.ORIENTATION_NORMAL
     }
 

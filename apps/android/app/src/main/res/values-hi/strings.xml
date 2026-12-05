@@ -1326,6 +1326,7 @@
     <string name="native_cab94aba84f97f7f" formatted="false" tools:ignore="Typos,TypographyDashes,TypographyEllipsis">"टाइपोग्राफी"</string>
     <string name="native_cae7d57bc067a514" formatted="false" tools:ignore="Typos,TypographyDashes,TypographyEllipsis">"रोकें"</string>
     <string name="native_cae98462b30650eb" formatted="false" tools:ignore="Typos,TypographyDashes,TypographyEllipsis">"अभी तक कोई मेल खाता थ्रेड नहीं है।"</string>
+    <string name="native_cb218c1ddb7a2316" formatted="false" tools:ignore="Typos,TypographyDashes,TypographyEllipsis">"Enabled, but not yet turned on in Android Accessibility settings."</string>
     <string name="native_cba62d81f910c7f0" formatted="false" tools:ignore="Typos,TypographyDashes,TypographyEllipsis">"Gateway पेयरिंग सफल रही।\nऑपरेटर UI से इस फ़ोन की नोड क्षमताओं को स्वीकृत करें।"</string>
     <string name="native_cc4b66e7e22230c3" formatted="false" tools:ignore="Typos,TypographyDashes,TypographyEllipsis">"यह skill इंस्टॉल है, लेकिन फ़िलहाल चलने के योग्य नहीं है। कॉन्फ़िगरेशन में बदलाव के लिए desktop या CLI का उपयोग करें।"</string>
     <string name="native_cc5f45fb30a26e07" formatted="false" tools:ignore="Typos,TypographyDashes,TypographyEllipsis">"पहचानकर्ता व्यस्त है"</string>

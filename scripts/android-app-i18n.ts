@@ -1170,10 +1170,15 @@ function renderStringsXml(
 }
 
 function renderAssistantXml(items: readonly string[]): string {
+  // App Actions queryPatterns bind parameters by the literal `$name` token
+  // matching shortcuts.xml's <parameter android:name>, not by Android's
+  // positional `%1$s` resource-format specifiers, so items are escaped
+  // (apostrophes, XML entities) without the Kotlin-interpolation-to-%s
+  // rewrite renderAndroidResourceValue applies to ordinary string resources.
   return [
     "<resources>",
     '    <string-array name="ask_openclaw_query_patterns">',
-    ...items.map((item) => `        <item>"${renderAndroidResourceValue(item, item)}"</item>`),
+    ...items.map((item) => `        <item>"${escapeAndroidResourceValue(item)}"</item>`),
     "    </string-array>",
     "</resources>",
     "",

@@ -2,6 +2,7 @@ package ai.openclaw.app.ui
 
 import ai.openclaw.app.MainViewModel
 import ai.openclaw.app.accessibility.AccessibilityComponentController
+import ai.openclaw.app.accessibility.OpenClawAccessibilityService
 import ai.openclaw.app.i18n.nativeString
 import android.content.Context
 import android.content.Intent
@@ -26,6 +27,7 @@ import androidx.compose.ui.unit.dp
 internal fun FlavorPhoneCapabilitiesSettings(viewModel: MainViewModel) {
   val context = LocalContext.current
   val enabled by viewModel.accessibilityControlEnabled.collectAsState()
+  val serviceConnected by OpenClawAccessibilityService.isConnected.collectAsState()
   var showDisclosure by rememberSaveable { mutableStateOf(false) }
 
   fun setControlEnabled(checked: Boolean) {
@@ -44,7 +46,11 @@ internal fun FlavorPhoneCapabilitiesSettings(viewModel: MainViewModel) {
           title = nativeString("Control other apps"),
           subtitle =
             if (enabled) {
-              nativeString("Shown in Android Accessibility settings.")
+              if (serviceConnected) {
+                nativeString("Shown in Android Accessibility settings.")
+              } else {
+                nativeString("Enabled, but not yet turned on in Android Accessibility settings.")
+              }
             } else {
               nativeString("Other apps stay untouched.")
             },

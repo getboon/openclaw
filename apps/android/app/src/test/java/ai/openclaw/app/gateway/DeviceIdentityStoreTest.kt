@@ -60,6 +60,22 @@ class DeviceIdentityStoreTest {
   }
 
   @Test
+  fun existingSecureIdentityIsKeptAndLegacyFileIsDeletedWithoutImport() {
+    val backing = newBackingPrefs()
+    val prefs = SecurePrefs(app, securePrefsOverride = backing)
+    val existing = DeviceIdentityStore.withPrefs(app, prefs).loadOrCreate()
+    legacyFile.parentFile?.mkdirs()
+    // A different legacy identity so a wrongful import would be observable.
+    val different = existing.copy(deviceId = "legacy-${UUID.randomUUID()}")
+    legacyFile.writeText(Json.encodeToString(different), Charsets.UTF_8)
+
+    val loaded = DeviceIdentityStore.withPrefs(app, prefs).loadOrCreate()
+
+    assertEquals(existing, loaded)
+    assertFalse(legacyFile.exists())
+  }
+
+  @Test
   fun corruptedLegacyFileIsDeletedAndReplacedWithStableIdentity() {
     val backing = newBackingPrefs()
     val prefs = SecurePrefs(app, securePrefsOverride = backing)

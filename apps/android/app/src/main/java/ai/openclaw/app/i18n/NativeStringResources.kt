@@ -513,6 +513,7 @@ internal val nativeStringResourceIds: Map<String, Int> =
     "Enable speaker" to R.string.native_8e6feeb36a83a707,
     "Enabled" to R.string.native_92c1cdfdf4cb9cf6,
     "Enabled for eligible agents." to R.string.native_81d38aca5306940b,
+    "Enabled, but not yet turned on in Android Accessibility settings." to R.string.native_cb218c1ddb7a2316,
     "Enabling lets OpenClaw observe and control other apps' screens when armed. Android accessibility access is required." to R.string.native_d3a99679bf6ce596,
     "End" to R.string.native_f4db1e48476f6075,
     "End Talk" to R.string.native_3fb20f30e3f6845c,

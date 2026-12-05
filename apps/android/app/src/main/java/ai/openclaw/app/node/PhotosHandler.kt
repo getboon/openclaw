@@ -192,7 +192,7 @@ private object SystemPhotosDataSource : PhotosDataSource {
     maxWidth: Int,
   ): Int {
     var sample = 1
-    while (width / sample / 2 >= maxWidth) {
+    while (width / sample > maxWidth && sample < 64) {
       sample *= 2
     }
     return sample

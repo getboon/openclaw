@@ -146,12 +146,14 @@ class DeviceIdentityStore private constructor(
 
   private fun migrateLegacyIdentity() {
     if (!legacyIdentityFile.exists()) return
-    val legacy =
-      runCatching { legacyIdentityFile.readText(Charsets.UTF_8) }
-        .getOrNull()
-        ?.let(::readIdentity)
+    // A read failure (I/O error) is not corruption: let it propagate so the file
+    // is kept and migration retries next time, instead of losing the identity.
+    val raw = legacyIdentityFile.readText(Charsets.UTF_8)
+    val legacy = readIdentity(raw)
     if (legacy == null) {
-      legacyIdentityFile.delete()
+      check(legacyIdentityFile.delete() || !legacyIdentityFile.exists()) {
+        "Failed to delete invalid legacy device identity"
+      }
       return
     }
 

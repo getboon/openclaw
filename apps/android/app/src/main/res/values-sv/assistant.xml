@@ -1,7 +1,7 @@
 <resources>
     <string-array name="ask_openclaw_query_patterns">
-        <item>"fråga OpenClaw %1$s"</item>
-        <item>"be OpenClaw att %1$s"</item>
-        <item>"öppna OpenClaw och fråga %1$s"</item>
+        <item>"fråga OpenClaw $prompt"</item>
+        <item>"be OpenClaw att $prompt"</item>
+        <item>"öppna OpenClaw och fråga $prompt"</item>
     </string-array>
 </resources>
