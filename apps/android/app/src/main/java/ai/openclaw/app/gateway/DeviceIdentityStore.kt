@@ -146,9 +146,18 @@ class DeviceIdentityStore private constructor(
 
   private fun migrateLegacyIdentity() {
     if (!legacyIdentityFile.exists()) return
-    // A read failure (I/O error) is not corruption: let it propagate so the file
-    // is kept and migration retries next time, instead of losing the identity.
-    val raw = legacyIdentityFile.readText(Charsets.UTF_8)
+    // A read failure (I/O error) is not corruption: skip this migration attempt
+    // and retry next time the file is readable, instead of deleting it. This is
+    // called eagerly from NodeRuntime's _mainSessionKey initializer, so letting
+    // an IOException propagate would crash construction instead of just
+    // deferring migration.
+    val raw =
+      try {
+        legacyIdentityFile.readText(Charsets.UTF_8)
+      } catch (e: java.io.IOException) {
+        android.util.Log.w("DeviceAuth", "legacy identity read failed, will retry: ${e.message}")
+        return
+      }
     val legacy = readIdentity(raw)
     if (legacy == null) {
       check(legacyIdentityFile.delete() || !legacyIdentityFile.exists()) {

@@ -7,6 +7,7 @@ import kotlinx.serialization.json.Json
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -73,6 +74,22 @@ class DeviceIdentityStoreTest {
 
     assertEquals(existing, loaded)
     assertFalse(legacyFile.exists())
+  }
+
+  @Test
+  fun legacyFileReadFailureSkipsMigrationInsteadOfCrashingOrDeleting() {
+    val backing = newBackingPrefs()
+    val prefs = SecurePrefs(app, securePrefsOverride = backing)
+    legacyFile.delete()
+    // A directory at the legacy path makes readText() throw an IOException,
+    // deterministically exercising the unreadable-file path without relying on
+    // filesystem permission bits, which the test runner can ignore as root.
+    legacyFile.mkdirs()
+
+    val created = DeviceIdentityStore.withPrefs(app, prefs).loadOrCreate()
+
+    assertEquals(created, DeviceIdentityStore.withPrefs(app, prefs).loadOrCreate())
+    assertTrue(legacyFile.exists())
   }
 
   @Test
