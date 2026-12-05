@@ -81,6 +81,9 @@ predicate allowedRawSocketClientCall(Expr call) {
   allowedOwnerScope(call, "extensions/codex/src/app-server/transport-websocket.ts",
     "connectCodexAppServerUnixSocket")
   or
+  allowedOwnerScope(call, "extensions/codex-supervisor/src/json-rpc-client.ts",
+    "connectCodexSupervisorUnixSocket")
+  or
   allowedOwnerScope(call, "extensions/irc/src/client.ts", "connectIrcClient")
   or
   allowedOwnerScope(call, "extensions/qa-lab/src/lab-server-capture.ts", "probeTcpReachability")
