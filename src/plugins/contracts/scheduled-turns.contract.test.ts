@@ -19,6 +19,7 @@ import {
 } from "../host-hook-runtime.js";
 import { listPluginSessionSchedulerJobs } from "../host-hook-runtime.test-fixtures.js";
 import {
+  buildPluginSchedulerCronName,
   schedulePluginSessionTurn,
   unschedulePluginSessionTurnsByTag,
 } from "../host-hook-scheduled-turns.js";
@@ -1004,6 +1005,7 @@ describe("plugin scheduled turns", () => {
       limit: 200,
       hasMore: false,
       nextOffset: null,
+      snapshotRevision: "fixture",
     }));
     workflowMocks.cronRemove.mockImplementation(async (id: string) => {
       removedJobIds.add(id);
@@ -1515,6 +1517,14 @@ describe("plugin scheduled turns", () => {
       );
       const previousRegistry = previousFixture.registry.registry;
 
+      // Keep previousRegistry the live active registry while scheduling both
+      // jobs. A never-activated ownerRegistry is never "live" (see
+      // isRegistryLive), so each schedule call's own trailing
+      // retirePluginRegistryIfNowUnused would otherwise fire a premature,
+      // fire-and-forget cleanup pass scoped only to ITS OWN just-committed
+      // job id -- sweeping the OTHER plugin's already-settled job out from
+      // under this test's own explicit, scoped cleanup below.
+      setActivePluginRegistry(previousRegistry);
       await scheduleWorkflowTurn({ ownerRegistry: previousRegistry });
       await schedulePluginSessionTurn({
         pluginId: OTHER_PLUGIN_ID,
