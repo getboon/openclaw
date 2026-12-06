@@ -1,11 +1,11 @@
+import type { Api, Model, StreamFn } from "@openclaw/llm-core";
+import { getAiTransportHost } from "../host.js";
 /**
  * Transport-aware stream factory selection.
  *
  * Routes models that need OpenClaw-managed proxy/TLS/local-service semantics onto built-in transport implementations.
  */
 import { resolveOpencodeSessionHeaders } from "../providers/session-affinity.js";
-import type { Api, Model, StreamFn } from "@openclaw/llm-core";
-import { getAiTransportHost } from "../host.js";
 import { createAnthropicMessagesTransportStreamFn } from "./anthropic-transport-stream.js";
 import { createOpenAICompletionsTransportStreamFn } from "./openai-completions-transport.js";
 import { OPENAI_RESPONSES_APIS } from "./openai-responses-contracts.js";

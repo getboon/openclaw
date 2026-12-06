@@ -1228,14 +1228,9 @@ describe("msteams messenger", () => {
         // the regression this test guards, independent of which delivery
         // plan (inline/consent/upload) the resolved file ends up taking.
         await expect(
-          buildActivity(
-            { mediaUrl: "notes.txt" },
-            baseRef,
-            undefined,
-            undefined,
-            undefined,
-            { mediaAccess: { localRoots: [tmpDir], workspaceDir: tmpDir } },
-          ),
+          buildActivity({ mediaUrl: "notes.txt" }, baseRef, undefined, undefined, undefined, {
+            mediaAccess: { localRoots: [tmpDir], workspaceDir: tmpDir },
+          }),
         ).resolves.toBeTruthy();
       } finally {
         await rm(tmpDir, { recursive: true, force: true });

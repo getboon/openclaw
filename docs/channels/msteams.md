@@ -857,7 +857,7 @@ Authorization headers are only attached for hosts in `channels.msteams.mediaAuth
 Bots can send files in DMs using the built-in FileConsentCard flow. **Sending files in group chats/channels** requires additional setup:
 
 | Context                                          | How files are sent                                                                                                        | Setup needed                                    |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
 | **DMs**                                          | FileConsentCard → user accepts → bot uploads                                                                              | Works out of the box                            |
 | **Group chats/channels**                         | Upload to SharePoint → native file card                                                                                   | Requires `sharePointSiteId` + Graph permissions |
 | **Group chats/channels** (no `sharePointSiteId`) | Explicit in-thread notice that the file can't be attached, with a link back to the source when the media was a remote URL | None — this is the no-setup default             |
@@ -914,12 +914,12 @@ Per-user sharing is more secure since only chat participants can access the file
 
 ### Fallback behavior
 
-| Scenario                                                   | Result                                                                                                                                                                                                                                                |
-| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Group chat/channel + file + `sharePointSiteId` configured | Upload to SharePoint, send a native file card                                                                                                                                                                                                       |
+| Scenario                                                  | Result                                                                                                                                                                                                                                                |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Group chat/channel + file + `sharePointSiteId` configured | Upload to SharePoint, send a native file card                                                                                                                                                                                                         |
 | Group chat/channel + file + no `sharePointSiteId`         | Explicit "can't attach this here" notice in-thread, with a link to the source URL when the media was remote. A bot has no personal OneDrive (`/me/drive` needs a signed-in user, not this plugin's app-only token), so there is no upload to attempt. |
-| Personal chat + file                                       | FileConsentCard flow (works without SharePoint)                                                                                                                                                                                                       |
-| Any context + image                                        | Base64-encoded inline (works without SharePoint)                                                                                                                                                                                                      |
+| Personal chat + file                                      | FileConsentCard flow (works without SharePoint)                                                                                                                                                                                                       |
+| Any context + image                                       | Base64-encoded inline (works without SharePoint)                                                                                                                                                                                                      |
 
 `openclaw channels status --channel msteams --probe` reports a warning when `sharePointSiteId` is unset.
 

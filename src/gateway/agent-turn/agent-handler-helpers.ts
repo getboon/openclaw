@@ -6,7 +6,10 @@ import { AGENT_INTERNAL_EVENT_TYPE_TASK_COMPLETION } from "../../agents/internal
 import type { AgentInternalEvent } from "../../agents/internal-events.js";
 import { resolveCliRuntimeExecutionProvider } from "../../agents/model-runtime-aliases.js";
 import { isCliProvider } from "../../agents/model-selection.js";
-import { normalizeUsageAttribution, type UsageAttribution } from "../../agents/usage-attribution.js";
+import {
+  normalizeUsageAttribution,
+  type UsageAttribution,
+} from "../../agents/usage-attribution.js";
 import {
   resolveAgentIdFromSessionKey,
   resolveSessionWorkStartError,

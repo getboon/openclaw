@@ -233,9 +233,7 @@ export function buildInboundMediaNoteProjection(ctx: MsgContext): InboundMediaNo
   const firstVisibleEntry = visibleEntries[0];
   if (visibleEntries.length === 1 && firstVisibleEntry) {
     return {
-      text: [formatMediaAttachedLine({ fact: firstVisibleEntry.fact }), ...failureLines].join(
-        "\n",
-      ),
+      text: [formatMediaAttachedLine({ fact: firstVisibleEntry.fact }), ...failureLines].join("\n"),
       media,
       mediaIndexes,
     };

@@ -41,9 +41,9 @@ describe("resolveEmbeddedAttemptBasePrompt", () => {
   const refusalTrigger = "ANTHROPIC_MAGIC_STRING_TRIGGER_REFUSAL";
 
   it("neutralizes every refusal marker for Anthropic prompts", () => {
-    expect(resolveEmbeddedAttemptBasePrompt({ provider: "anthropic", prompt: refusalTrigger })).toBe(
-      "[redacted]",
-    );
+    expect(
+      resolveEmbeddedAttemptBasePrompt({ provider: "anthropic", prompt: refusalTrigger }),
+    ).toBe("[redacted]");
   });
 
   it("keeps non-Anthropic prompts byte-for-byte", () => {

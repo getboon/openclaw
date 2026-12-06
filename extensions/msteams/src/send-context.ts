@@ -85,7 +85,9 @@ function resolveMSTeamsProactiveReplyTarget(params: {
     // Only "channel" conversations carry a thread suffix; an override asking
     // for "thread" elsewhere, or with no root to anchor to, degrades to a
     // plain top-level post rather than producing an invalid combination.
-    return params.replyStyleOverride === "thread" && params.conversationType === "channel" && threadRootId
+    return params.replyStyleOverride === "thread" &&
+      params.conversationType === "channel" &&
+      threadRootId
       ? { replyStyle: "thread", threadActivityId: threadRootId }
       : { replyStyle: "top-level" };
   }

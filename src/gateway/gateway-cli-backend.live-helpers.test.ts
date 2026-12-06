@@ -247,7 +247,6 @@ describe("gateway cli backend live helpers", () => {
     expect(resolveImportedClaudeCliSessionId([])).toBeUndefined();
   });
 
-
   it("retries Codex CLI timeout payloads only before the final attempt", async () => {
     const { isCliBackendLiveTimeoutPayload, shouldRetryCliBackendLiveTimeout } =
       await import("./gateway-cli-backend.live-helpers.js");

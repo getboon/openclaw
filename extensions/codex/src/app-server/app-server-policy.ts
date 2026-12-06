@@ -1,3 +1,4 @@
+import type { OpenClawExecPolicyForCodexAppServer } from "./config-contracts.js";
 /**
  * Policy promotion for Codex app-server runs that can safely use OpenClaw tool
  * approvals.
@@ -7,7 +8,6 @@ import {
   type CodexAppServerRuntimeOptions,
   type CodexPluginConfig,
 } from "./config.js";
-import type { OpenClawExecPolicyForCodexAppServer } from "./config-contracts.js";
 
 /**
  * Promotes implicit `never` approval policy to `untrusted` only when runtime

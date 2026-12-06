@@ -1,10 +1,10 @@
-import type { SubagentCompletionOwner } from "../../agents/subagent-completion-owner.js";
-import type { UsageAttribution } from "../../agents/usage-attribution.js";
 // Plugin runtime types describe activated plugin capabilities exposed to core execution.
 // Owner schema module import keeps the ProtocolSchemas registry out of the
 // public plugin-sdk dts graph (check-plugin-sdk-exports guards this).
 import type { NodePluginToolDescriptor } from "../../../packages/gateway-protocol/src/schema/nodes.js";
 import type { AgentWaitResult } from "../../agents/run-wait.types.js";
+import type { SubagentCompletionOwner } from "../../agents/subagent-completion-owner.js";
+import type { UsageAttribution } from "../../agents/usage-attribution.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import type { OperatorScope } from "../../gateway/operator-scopes.js";
 import type { PluginRuntimeCore, RuntimeLogger } from "./types-core.js";

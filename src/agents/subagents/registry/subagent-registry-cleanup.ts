@@ -8,10 +8,7 @@ import {
   SUBAGENT_ENDED_REASON_COMPLETE,
   type SubagentLifecycleEndedReason,
 } from "./subagent-lifecycle-events.js";
-import type {
-  SubagentAnnounceGiveUpReason,
-  SubagentRunRecord,
-} from "./subagent-registry.types.js";
+import type { SubagentAnnounceGiveUpReason, SubagentRunRecord } from "./subagent-registry.types.js";
 
 type DeferredCleanupDecision =
   | {

@@ -1219,7 +1219,6 @@ describe("readRemoteMediaBuffer", () => {
     });
   });
 
-
   it("clamps oversized saved-response idle timeout timers", async () => {
     const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
     try {

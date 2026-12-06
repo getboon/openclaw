@@ -40,10 +40,11 @@ function stripInProcessOnlyParams(params: unknown): unknown {
   if (!("oboToken" in params) && !("usageAttribution" in params)) {
     return params;
   }
-  const { oboToken: _oboToken, usageAttribution: _usageAttribution, ...rest } = params as Record<
-    string,
-    unknown
-  >;
+  const {
+    oboToken: _oboToken,
+    usageAttribution: _usageAttribution,
+    ...rest
+  } = params as Record<string, unknown>;
   return rest;
 }
 

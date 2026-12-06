@@ -36,8 +36,8 @@ import {
 import type { PluginManifestRecord, PluginManifestRegistry } from "./manifest-registry.js";
 import type { PluginDiagnostic } from "./manifest-types.js";
 import type { PluginOrigin } from "./plugin-origin.types.js";
-import type { PluginRecord, PluginRegistry } from "./registry.js";
 import type { PluginRegistryParams } from "./registry-types.js";
+import type { PluginRecord, PluginRegistry } from "./registry.js";
 import {
   captureActivePluginRegistrySnapshot,
   commitStagedPluginRegistry,

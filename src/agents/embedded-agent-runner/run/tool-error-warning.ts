@@ -4,19 +4,19 @@ import {
 } from "@openclaw/normalization-core/string-coerce";
 import type { VerboseLevel } from "../../../auto-reply/thinking.js";
 import { formatToolAggregate } from "../../../auto-reply/tool-meta.js";
-import { formatInlineCodeSpan } from "../../../shared/markdown-code.js";
 import { isCronSessionKey } from "../../../routing/session-key.js";
+import { formatInlineCodeSpan } from "../../../shared/markdown-code.js";
 import { normalizeTextForComparison } from "../../embedded-agent-helpers.js";
-import {
-  buildToolFailureDigest,
-  type ToolFailureDigest,
-  type ToolFailureDigestEntry,
-} from "../../tool-failure-digest.js";
 import {
   isExecLikeToolName,
   shouldSurfaceToolFailure,
   type ToolErrorSummary,
 } from "../../tool-error-summary.js";
+import {
+  buildToolFailureDigest,
+  type ToolFailureDigest,
+  type ToolFailureDigestEntry,
+} from "../../tool-failure-digest.js";
 import { TOOL_LOOP_RUN_ENDED_CODE } from "../../tool-loop-detection.js";
 
 type ToolErrorWarningPolicy = {
@@ -412,12 +412,18 @@ function formatTerminalToolFailureText(params: {
 }): string {
   const errorSuffix = params.includeDetails && params.error ? `: ${params.error}` : "";
   if (!isExecLikeToolName(params.toolName)) {
-    const toolSummary = formatToolAggregate(params.toolName, params.meta ? [params.meta] : undefined, {
-      markdown: params.useMarkdown,
-    });
+    const toolSummary = formatToolAggregate(
+      params.toolName,
+      params.meta ? [params.meta] : undefined,
+      {
+        markdown: params.useMarkdown,
+      },
+    );
     return `⚠️ ${toolSummary} failed${errorSuffix}`;
   }
-  const toolLabel = formatToolAggregate(params.toolName, undefined, { markdown: params.useMarkdown });
+  const toolLabel = formatToolAggregate(params.toolName, undefined, {
+    markdown: params.useMarkdown,
+  });
   const subject = formatExecLikeFailureSubject(params.meta, params.useMarkdown);
   const conciseExitSuffix = params.includeDetails ? "" : formatConciseExecExitSuffix(params.error);
   return subject

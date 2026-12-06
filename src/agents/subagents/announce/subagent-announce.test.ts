@@ -222,12 +222,12 @@ vi.mock("./subagent-announce-delivery.js", () => ({
 vi.mock("../registry/subagent-registry-read.js", () => subagentRegistryRuntimeMock);
 vi.mock("../registry/subagent-registry-runtime.js", () => subagentRegistryRuntimeMock);
 import { defaultRuntime } from "../../../runtime.js";
-import { applySubagentWaitOutcome } from "./subagent-announce-output.js";
-import { runSubagentAnnounceFlow } from "./subagent-announce.js";
 import {
   registerSubagentCompletionOwner,
   resetSubagentCompletionOwnersForTest,
 } from "../../subagent-completion-owner.js";
+import { applySubagentWaitOutcome } from "./subagent-announce-output.js";
+import { runSubagentAnnounceFlow } from "./subagent-announce.js";
 
 function requireQueuedMessageCall() {
   const call = queueEmbeddedAgentMessageWithOutcomeMock.mock.calls[0];

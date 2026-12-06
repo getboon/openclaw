@@ -1066,7 +1066,12 @@ describe("loadWorkspaceBootstrapFiles", () => {
       const user = files.find((f) => f.name === DEFAULT_USER_FILENAME);
       expect(user?.path).not.toBe(path.join(tempDir, DEFAULT_USER_FILENAME));
       expect(user?.path).toBe(
-        path.join(tempDir, "identities", sanitizeIdentityPathSegment(unsafe)!, DEFAULT_USER_FILENAME),
+        path.join(
+          tempDir,
+          "identities",
+          sanitizeIdentityPathSegment(unsafe)!,
+          DEFAULT_USER_FILENAME,
+        ),
       );
       // Independent of the sanitizer under test: the identity directory must be
       // exactly one level under identities/, with the raw unsafe characters gone

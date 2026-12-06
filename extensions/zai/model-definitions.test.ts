@@ -38,7 +38,11 @@ function expectZaiModelFields(expected: ExpectedZaiModelFields) {
 describe("zai model definitions", () => {
   it.each([
     ["glm-5.3", ["text"], { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }],
-    ["glm-5.3-flash", ["text", "image"], { input: 0.15, output: 0.5, cacheRead: 0.03, cacheWrite: 0 }],
+    [
+      "glm-5.3-flash",
+      ["text", "image"],
+      { input: 0.15, output: 0.5, cacheRead: 0.03, cacheWrite: 0 },
+    ],
   ] as const)("uses current GLM 5.3 metadata for %s", (id, input, cost) => {
     expectZaiModelFields({
       id,

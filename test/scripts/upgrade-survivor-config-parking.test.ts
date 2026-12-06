@@ -8,7 +8,9 @@ const PUBLISHED_RUNNER_PATH = path.resolve("scripts/e2e/lib/upgrade-survivor/run
 const SCRIPT_PATH = path.resolve("scripts/e2e/lib/upgrade-survivor/config-parking.mjs");
 const SURVIVOR_SCRIPT_PATH = path.resolve("scripts/e2e/upgrade-survivor-docker.sh");
 const E2E_INSTANCE_SCRIPT_PATH = path.resolve("scripts/lib/openclaw-e2e-instance.sh");
-const RESTART_AUTH_SCRIPT_PATH = path.resolve("scripts/e2e/lib/upgrade-survivor/update-restart-auth.sh");
+const RESTART_AUTH_SCRIPT_PATH = path.resolve(
+  "scripts/e2e/lib/upgrade-survivor/update-restart-auth.sh",
+);
 const tempDirs = useAutoCleanupTempDirTracker(afterEach);
 
 function run(...args: string[]) {

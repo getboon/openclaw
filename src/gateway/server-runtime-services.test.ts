@@ -553,7 +553,9 @@ describe("server-runtime-services", () => {
     // Other recovery subsystems (followup, session-delivery) also child off
     // params.log during activation, so find the delivery-recovery child by
     // label rather than assuming it is the first log.child call.
-    const deliveryLogIdx = log.child.mock.calls.findIndex((call) => call[0] === "delivery-recovery");
+    const deliveryLogIdx = log.child.mock.calls.findIndex(
+      (call) => call[0] === "delivery-recovery",
+    );
     const deliveryLog = log.child.mock.results[deliveryLogIdx]?.value;
     if (!deliveryLog) {
       throw new Error("Expected delivery-recovery log child");

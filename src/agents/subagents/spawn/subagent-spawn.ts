@@ -20,13 +20,13 @@ import {
   recordSubagentSpawned,
 } from "../../../sessions/session-state-events.js";
 import { hasPromptUnsafeControlCharacter } from "../../sanitize-for-prompt.js";
-import { normalizeUsageAttribution } from "../../usage-attribution.js";
 import {
   runSpawnPipeline,
   type SpawnBackendAdapter,
   summarizeSpawnError,
 } from "../../spawn-pipeline.js";
 import { getGatewayToolCallerIdentity } from "../../tools/gateway-caller-context.js";
+import { normalizeUsageAttribution } from "../../usage-attribution.js";
 import {
   completeCollectorLaunchCleanup,
   settleFailedQueuedSubagentLaunch,

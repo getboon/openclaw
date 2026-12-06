@@ -25,9 +25,8 @@ import {
 } from "openclaw/plugin-sdk/string-coerce-runtime";
 import { sliceUtf16Safe } from "openclaw/plugin-sdk/text-utility-runtime";
 import { formatCodexDisplayText } from "../command-formatters.js";
-import { canUseCodexModelBackedApprovalsReviewerForModel } from "./config.js";
 import type { OpenClawExecPolicyForCodexAppServer } from "./config-contracts.js";
-import { resolveCodexToolAbortTerminalReason } from "./tool-abort-terminal-reason.js";
+import { canUseCodexModelBackedApprovalsReviewerForModel } from "./config.js";
 import {
   approvalRequestExplicitlyUnavailable,
   codexApprovalTimeoutText,
@@ -42,6 +41,7 @@ import {
   waitForPluginApprovalDecision,
 } from "./plugin-approval-roundtrip.js";
 import { isJsonObject, type JsonObject, type JsonValue } from "./protocol.js";
+import { resolveCodexToolAbortTerminalReason } from "./tool-abort-terminal-reason.js";
 
 const PERMISSION_DESCRIPTION_MAX_LENGTH = 700;
 const PERMISSION_SAMPLE_LIMIT = 2;

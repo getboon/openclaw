@@ -23,10 +23,7 @@ import {
   hasRetainedRequiredCompletionDelivery,
 } from "./subagent-delivery-state.js";
 import { SUBAGENT_ENDED_REASON_KILLED } from "./subagent-lifecycle-events.js";
-import type {
-  SubagentAnnounceGiveUpReason,
-  SubagentRunRecord,
-} from "./subagent-registry.types.js";
+import type { SubagentAnnounceGiveUpReason, SubagentRunRecord } from "./subagent-registry.types.js";
 import {
   getSubagentSessionRuntimeMs,
   getSubagentSessionStartedAt,

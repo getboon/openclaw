@@ -301,7 +301,10 @@ function selectLogicalHistoryMessages(rawMessages: unknown[], includeTools: bool
   return dropToolPlumbingOnlyAssistantMessages(stripToolMessages(rawMessages));
 }
 
-type ChatHistoryRawResult = { messages: Array<unknown>; pendingInputs?: ChatPendingInputsPage } & ChatHistoryPaginationMetadata;
+type ChatHistoryRawResult = {
+  messages: Array<unknown>;
+  pendingInputs?: ChatPendingInputsPage;
+} & ChatHistoryPaginationMetadata;
 
 type RawHistoryWindow = {
   messages: unknown[];
@@ -672,10 +675,14 @@ export function createSessionsHistoryTool(opts?: {
             }),
         });
         const rawMessages = Array.isArray(result?.messages) ? result.messages : [];
-        const pending = result?.pendingInputs ? boundPendingInputs(result.pendingInputs) : undefined;
+        const pending = result?.pendingInputs
+          ? boundPendingInputs(result.pendingInputs)
+          : undefined;
         const transcriptBudget = SESSIONS_HISTORY_MAX_BYTES - (pending?.bytes ?? 0);
         const selectedMessages = selectLogicalHistoryMessages(rawMessages, includeTools);
-        const sanitizedMessages = selectedMessages.map((message) => sanitizeHistoryMessage(message));
+        const sanitizedMessages = selectedMessages.map((message) =>
+          sanitizeHistoryMessage(message),
+        );
         const contentTruncated =
           sanitizedMessages.some((entry) => entry.truncated) || pending?.truncated === true;
         const contentRedacted =
@@ -751,7 +758,11 @@ export function createSessionsHistoryTool(opts?: {
         );
         if (grownLimit > rawLimit) {
           rawLimit = grownLimit;
-          ({ messages: rawMessages, hasMoreBeforeWindow, result } = await fetchRawHistoryWindow({
+          ({
+            messages: rawMessages,
+            hasMoreBeforeWindow,
+            result,
+          } = await fetchRawHistoryWindow({
             gatewayCall,
             cfg,
             targetAgentId,

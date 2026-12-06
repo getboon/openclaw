@@ -1655,7 +1655,11 @@ describe("abort detection", () => {
         });
       }
 
-      await stopSubagentsForRequester({ cfg, requesterSessionKey: sessionKey, notifyRequester: true });
+      await stopSubagentsForRequester({
+        cfg,
+        requesterSessionKey: sessionKey,
+        notifyRequester: true,
+      });
 
       expect(peekSystemEvents(sessionKey)).toEqual([
         "The user stopped 7 subagents before they finished: a, b, c, d, e, and 2 more. They are not running and will not report back. Do not restart them unless the user asks.",

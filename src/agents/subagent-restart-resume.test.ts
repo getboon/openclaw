@@ -5,13 +5,13 @@ import {
   resetAllLanes,
   resetCommandQueueStateForTest,
 } from "../process/command-queue.js";
-import type { SubagentRunRecord } from "./subagents/registry/subagent-registry.types.js";
-import { STALE_UNENDED_SUBAGENT_RUN_MS } from "./subagents/registry/subagent-run-liveness.js";
 import {
   resolveRestoredSubagentRunResumeAction,
   resolveSubagentRunResumeAgeMs,
   shouldKeepSubagentRunUnendedOnGatewayClose,
 } from "./subagent-restart-resume.js";
+import type { SubagentRunRecord } from "./subagents/registry/subagent-registry.types.js";
+import { STALE_UNENDED_SUBAGENT_RUN_MS } from "./subagents/registry/subagent-run-liveness.js";
 
 const enabled = () => ({});
 const disabled = () => ({ agents: { defaults: { subagents: { restartResume: false } } } });

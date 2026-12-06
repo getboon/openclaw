@@ -11,10 +11,10 @@ import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { isGatewayClosing } from "../process/command-queue.js";
 import { isSubagentSessionKey } from "../routing/session-key.js";
 import type { SubagentRunOutcome } from "./subagents/announce/subagent-announce-output.js";
-import { STALE_UNENDED_SUBAGENT_RUN_MS } from "./subagents/registry/subagent-run-liveness.js";
-import { getSubagentSessionStartedAt } from "./subagents/registry/subagent-session-metrics.js";
 import type { SubagentRunRecord } from "./subagents/registry/subagent-registry.types.js";
+import { STALE_UNENDED_SUBAGENT_RUN_MS } from "./subagents/registry/subagent-run-liveness.js";
 import { resolveSubagentRunDeadlineMs } from "./subagents/registry/subagent-run-timeout.js";
+import { getSubagentSessionStartedAt } from "./subagents/registry/subagent-session-metrics.js";
 
 /**
  * Boot action for a restored run:
@@ -80,7 +80,10 @@ export function resolveSubagentRunResumeAgeMs(run: SubagentRunRecord, now: numbe
   return sessionStartedAt === undefined ? Number.POSITIVE_INFINITY : now - sessionStartedAt;
 }
 
-type SubagentRunDeadlineInput = Pick<SubagentRunRecord, "collect" | "createdAt" | "runTimeoutSeconds"> & {
+type SubagentRunDeadlineInput = Pick<
+  SubagentRunRecord,
+  "collect" | "createdAt" | "runTimeoutSeconds"
+> & {
   execution: Pick<SubagentRunRecord["execution"], "startedAt">;
 };
 

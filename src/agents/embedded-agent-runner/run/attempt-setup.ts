@@ -29,7 +29,10 @@ import {
   type ProviderRuntimePluginHandle,
 } from "../../../plugins/provider-hook-runtime.js";
 import { resolveSkillsPrompt } from "../../../skills/loading/workspace-skill-prompt.js";
-import { resolveExplicitSkillForRun, resolveSkillsPromptForRun } from "../../../skills/loading/workspace.js";
+import {
+  resolveExplicitSkillForRun,
+  resolveSkillsPromptForRun,
+} from "../../../skills/loading/workspace.js";
 import { resolveEmbeddedRunSkillEntries } from "../../../skills/runtime/embedded-run-entries.js";
 import {
   applySkillEnvOverrides,

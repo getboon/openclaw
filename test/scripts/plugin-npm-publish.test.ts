@@ -96,7 +96,12 @@ describe("plugin npm publish wrapper", () => {
 
   it("rejects a package dir that does not exist under --repo-root", () => {
     const fixture = makePackage("2026.7.33");
-    const result = runPluginPublishWrapper(["--repo-root", fixture.packageDir, "--dry-run", "nope"]);
+    const result = runPluginPublishWrapper([
+      "--repo-root",
+      fixture.packageDir,
+      "--dry-run",
+      "nope",
+    ]);
 
     expect(result.status).toBe(2);
     expect(result.stdout).toBe("");
@@ -107,10 +112,10 @@ describe("plugin npm publish wrapper", () => {
 
   it("resolves a relative package dir against --repo-root, independent of cwd", () => {
     const fixture = makePackage("2026.7.33");
-    const result = runPluginPublishWrapper(
-      ["--repo-root", fixture.packageDir, "--dry-run", "."],
-      { OPENCLAW_PLUGIN_NPM_PUBLISH_TAG: "extended-stable", PATH: fixture.path },
-    );
+    const result = runPluginPublishWrapper(["--repo-root", fixture.packageDir, "--dry-run", "."], {
+      OPENCLAW_PLUGIN_NPM_PUBLISH_TAG: "extended-stable",
+      PATH: fixture.path,
+    });
 
     expect(result.status).toBe(0);
     expect(result.stdout).toContain(`Resolved package dir: ${fixture.packageDir}`);

@@ -1060,21 +1060,21 @@ node --import tsx scripts/openclaw-npm-postpublish-verify.ts <published-version>
 16. Do not create or publish the matching GitHub release page yet. The real
     publish workflow creates or undrafts it only after postpublish verification
     and release evidence upload pass.
-15. Dispatch Actions > `QA-Lab - All Lanes` against the release tag and wait
+17. Dispatch Actions > `QA-Lab - All Lanes` against the release tag and wait
     for the mock parity, live Matrix, and live Telegram credentialed-channel
     lanes to pass.
-16. Start `.github/workflows/openclaw-npm-release.yml` from the release branch
+18. Start `.github/workflows/openclaw-npm-release.yml` from the release branch
     with `preflight_only=true`
     and choose the intended `npm_dist_tag` (`beta` default; `latest` only for
     an intentional direct stable publish). Wait for it to pass. Save that run id
     because the real publish requires it to reuse the prepared npm tarball.
-17. Before real publish, run Full Release Validation through the trusted
+19. Before real publish, run Full Release Validation through the trusted
     current-`main` SHA-pinned helper for the exact release SHA with evidence
     reuse disabled. Set `OPENCLAW_RELEASE_REPO=getboon/openclaw` on the helper
     invocation so dispatch and evidence lookup both resolve against this fork
     instead of defaulting to `openclaw/openclaw`. Save the successful run ID
     and exact attempt as `full_release_validation_run_attempt=<saved-attempt>`.
-18. Run `pnpm release:candidate -- --tag <tag> --full-release-run
+20. Run `pnpm release:candidate -- --tag <tag> --full-release-run
 <release-sha-validation-run-id> --npm-preflight-run <preflight-run-id>
 --plugin-sdk-api-acknowledgement <reviewed-8-character-digest> --skip-dispatch`
     when the preflight reported Plugin SDK API changes. Omit the acknowledgement
@@ -1086,23 +1086,23 @@ node --import tsx scripts/openclaw-npm-postpublish-verify.ts <published-version>
     postpublish `pnpm release:beta-smoke` by default; stable/full candidates
     run it prepublish. Use `--run-parallels` or `--skip-parallels` only for an
     explicit operator override.
-19. Start publication only after the candidate bundle is green. Reuse successful
+21. Start publication only after the candidate bundle is green. Reuse successful
     immutable child runs/artifacts on retry; do not rebuild or republish versions
     that already succeeded.
-20. Before real publish, review the early performance run if it has completed.
+22. Before real publish, review the early performance run if it has completed.
     Compare against earlier release evidence or clawgrit reports where
     available. Call out minor regressions in the release proof; block on major
     regressions unless waived or proven noisy.
-21. For stable releases, start `.github/workflows/macos-release.yml` in
+23. For stable releases, start `.github/workflows/macos-release.yml` in
     `openclaw/openclaw` and wait for the public validation-only run to pass.
-22. For stable releases, start
+24. For stable releases, start
     `openclaw/releases/.github/workflows/openclaw-macos-validate.yml` with the
     same tag and wait for the release-ops mac validation lane to pass.
-23. For stable releases, start
+25. For stable releases, start
     `openclaw/releases/.github/workflows/openclaw-macos-publish.yml` with
     `preflight_only=true` and wait for it to pass. Save that run id because the
     real publish requires it to reuse the notarized mac artifacts.
-24. Classify every failure before changing git state. Confirmed product defects return to
+26. Classify every failure before changing git state. Confirmed product defects return to
     step 6 and invalidate downstream Code/Release SHA evidence. Changelog or
     release-note defects change only the Release SHA and reuse the green Code
     SHA evidence after the exact delta is reverified. Tooling, provenance,
@@ -1111,7 +1111,7 @@ node --import tsx scripts/openclaw-npm-postpublish-verify.ts <published-version>
     smallest failed surface. Only confirmed product failure changes the Code
     SHA. After one diagnosis/fix/narrow retry, reassess; do not automatically
     rerun `all`.
-25. Start `.github/workflows/openclaw-release-publish.yml` from the exact pinned
+27. Start `.github/workflows/openclaw-release-publish.yml` from the exact pinned
     trusted workflow source
     with the same tag for the real beta or stable publish, choose `npm_dist_tag` (`beta` default,
     `latest` only when you intentionally want direct stable publish), keep it
@@ -1126,8 +1126,8 @@ node --import tsx scripts/openclaw-npm-postpublish-verify.ts <published-version>
     For stable publish, also pass the exact non-prerelease
     `openclaw/openclaw-windows-node` tag as `windows_node_tag` and its
     candidate-approved installer digest map as `windows_node_installer_digests`.
-26. Wait for `npm-release` approval from `@openclaw/openclaw-release-managers`.
-27. Wait for the real publish workflow to run postpublish verification,
+28. Wait for `npm-release` approval from `@openclaw/openclaw-release-managers`.
+29. Wait for the real publish workflow to run postpublish verification,
     create or update the GitHub release as a draft, upload dependency evidence,
     promote and verify the required Windows Hub assets for stable releases,
     append release verification proof, and only then undraft/publish it. If a
@@ -1141,12 +1141,12 @@ node --import tsx scripts/openclaw-npm-postpublish-verify.ts <published-version>
     with the original child run IDs and an evidence output path before manually
     recreating the workflow's draft, dependency evidence asset, proof section,
     and publish step.
-28. Keep campaign generation outside the release path. The isolated
+30. Keep campaign generation outside the release path. The isolated
     `release-validation-skill-runner.yml` workflow owns campaign updates, and
     `$openclaw-release-validation` dispatches it when a tester finds the
     stable-train issue missing or behind the latest beta. Campaign guidance is
     useful postpublish context, never a publication blocker.
-29. Run the post-published beta verification roster. Do not scan current `main`
+31. Run the post-published beta verification roster. Do not scan current `main`
     for extra fixes unless the operator explicitly requests a backport audit.
     Apply only operator-selected backports, and increment to the next beta if a
     selected fix must change the already-published package. A failed confidence
@@ -1166,10 +1166,10 @@ node --import tsx scripts/openclaw-npm-postpublish-verify.ts <published-version>
     all-group cycle. The operator's separate beta-attempt cap, normally 4,
     remains a ceiling for admitted product attempts, not an automatic retry
     budget.
-30. Announce the beta/stable release on Discord best-effort using the configured secret workflow.
-31. If the operator requested beta only, stop after beta verification and the
+32. Announce the beta/stable release on Discord best-effort using the configured secret workflow.
+33. If the operator requested beta only, stop after beta verification and the
     announcement.
-32. If the stable release was published to `beta`, use the light stable
+34. If the stable release was published to `beta`, use the light stable
     promotion roster when the matching beta already carried the full confidence
     pass: published npm postpublish verify, Docker install/update smoke,
     macOS-only Parallels install/update smoke, and required QA signal.
@@ -1177,25 +1177,25 @@ node --import tsx scripts/openclaw-npm-postpublish-verify.ts <published-version>
     `openclaw/releases/.github/workflows/openclaw-npm-dist-tags.yml` workflow
     to promote that stable version from `beta` to `latest`, then verify
     `latest` now points at that version.
-33. If the stable release was published directly to `latest` and `beta` should
+35. If the stable release was published directly to `latest` and `beta` should
     follow it, start that same release-ops dist-tag workflow to point `beta` at
     the stable version, then verify both `latest` and `beta` point at that
     version.
-34. For stable releases, start
+36. For stable releases, start
     `openclaw/releases/.github/workflows/openclaw-macos-publish.yml` for the
     real publish with the successful release-ops mac `preflight_run_id` and wait
     for success.
-35. Verify the successful real release-ops mac run uploaded the `.zip`, `.dmg`,
+37. Verify the successful real release-ops mac run uploaded the `.zip`, `.dmg`,
     and `.dSYM.zip` artifacts to the existing GitHub release in
     `openclaw/openclaw`.
-36. For stable releases, download `macos-appcast-<tag>` from the successful
+38. For stable releases, download `macos-appcast-<tag>` from the successful
     release-ops mac run, update `appcast.xml` on `main`, verify the feed, then
     complete the **Close stable releases on main** gate.
-37. For beta releases, publish the mac assets only when intentionally requested;
+39. For beta releases, publish the mac assets only when intentionally requested;
     expect no shared production
     `appcast.xml` artifact and do not update the shared production feed unless a
     separate beta feed exists.
-38. After stable main closeout, verify npm and the attached release artifacts.
+40. After stable main closeout, verify npm and the attached release artifacts.
 
 ## GHSA advisory work
 

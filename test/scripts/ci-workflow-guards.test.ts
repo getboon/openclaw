@@ -6359,7 +6359,6 @@ server.listen(0, "127.0.0.1", () => {
 
     const ensureBaseAction = readFileSync(".github/actions/ensure-base-commit/action.yml", "utf8");
     expect(ensureBaseAction).toContain("CHECKOUT_TOKEN: ${{ github.token }}");
-
   });
 
   it("keeps security-fast scanner hooks local and its PR policy immutable", () => {

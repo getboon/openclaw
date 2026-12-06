@@ -70,9 +70,8 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     ({ runEmbeddedAgent } = await loadRunOverflowCompactionHarness());
     ({ setReplyPayloadMetadata } = await import("../../auto-reply/reply-payload.js"));
     await warmRunOverflowCompactionHarness(runEmbeddedAgent);
-    ({ addSubagentRunForTests, resetSubagentRegistryForTests } = await import(
-      "../subagents/registry/subagent-registry.test-helpers.js"
-    ));
+    ({ addSubagentRunForTests, resetSubagentRegistryForTests } =
+      await import("../subagents/registry/subagent-registry.test-helpers.js"));
   });
 
   beforeEach(() => {

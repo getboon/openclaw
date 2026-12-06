@@ -1,10 +1,10 @@
+// Msteams plugin module implements reply dispatcher behavior.
+import { resolveAgentScopedOutboundMediaAccess } from "openclaw/plugin-sdk/agent-media-payload";
 import { resolveHumanDelayConfig } from "openclaw/plugin-sdk/agent-runtime";
 import {
   createChannelPartialDeliveryError,
   type ChannelInboundTurnPlan,
 } from "openclaw/plugin-sdk/channel-inbound";
-// Msteams plugin module implements reply dispatcher behavior.
-import { resolveAgentScopedOutboundMediaAccess } from "openclaw/plugin-sdk/agent-media-payload";
 import {
   buildChannelProgressDraftLine,
   buildChannelProgressDraftLineForEntry,

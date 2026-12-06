@@ -177,9 +177,9 @@ describe("image ops Rastermill adapter", () => {
     );
     expect(isImageTooLargeToDecodeError(tooLarge)).toBe(true);
     // A different Rastermill error code is not a size failure.
-    expect(isImageTooLargeToDecodeError(new RastermillError("RASTERMILL_UNDECODABLE", "nope"))).toBe(
-      false,
-    );
+    expect(
+      isImageTooLargeToDecodeError(new RastermillError("RASTERMILL_UNDECODABLE", "nope")),
+    ).toBe(false);
     expect(isImageTooLargeToDecodeError(new Error("unrelated"))).toBe(false);
   });
 });

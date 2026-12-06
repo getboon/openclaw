@@ -147,7 +147,10 @@ export function shouldIgnorePostCompletionAnnounceForSession(childSessionKey: st
 
 /** True once a kill marker has landed for the run, independent of final completion reason races. */
 export function isSubagentRunKilled(runId: string): boolean {
-  return getSubagentRunsSnapshotForRead(subagentRuns).get(runId)?.endedReason === SUBAGENT_ENDED_REASON_KILLED;
+  return (
+    getSubagentRunsSnapshotForRead(subagentRuns).get(runId)?.endedReason ===
+    SUBAGENT_ENDED_REASON_KILLED
+  );
 }
 
 /** True when the process-local registry still owns an active run for the child session. */

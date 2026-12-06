@@ -1,5 +1,5 @@
-import type { FastMode } from "../../../shared/fast-mode.js";
 import type { InputProvenance } from "../../../sessions/input-provenance.js";
+import type { FastMode } from "../../../shared/fast-mode.js";
 import type { SpawnedToolContext } from "../../spawned-context.js";
 import type { UsageAttribution } from "../../usage-attribution.js";
 import type {

@@ -42,10 +42,7 @@ import {
   recordAnnounceDeliveryResult,
   safeSetSubagentTaskDeliveryStatus,
 } from "./subagent-registry-lifecycle-delivery.js";
-import type {
-  SubagentAnnounceGiveUpReason,
-  SubagentRunRecord,
-} from "./subagent-registry.types.js";
+import type { SubagentAnnounceGiveUpReason, SubagentRunRecord } from "./subagent-registry.types.js";
 import { deleteSubagentSessionForCleanup } from "./subagent-session-cleanup.js";
 import { loadSubagentSessionEntry } from "./subagent-session-reconciliation.js";
 

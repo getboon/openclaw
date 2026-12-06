@@ -33,8 +33,6 @@ export {
 } from "../../shared/assistant-error-format.js";
 import { classifyOAuthRefreshFailure } from "../auth-profiles/oauth-refresh-failure.js";
 import { formatExecDeniedUserMessage } from "../exec-approval-result.js";
-import { isModelNotFoundErrorMessage } from "../live-model-errors.js";
-import { formatSandboxToolPolicyBlockedMessage } from "../sandbox/runtime-status.js";
 import {
   isAuthErrorMessage,
   isAuthPermanentErrorMessage,
@@ -51,6 +49,8 @@ import {
   classifyProviderPluginError,
   looksLikeProviderContextOverflowCandidate,
 } from "../failover/provider-patterns.js";
+import { isModelNotFoundErrorMessage } from "../live-model-errors.js";
+import { formatSandboxToolPolicyBlockedMessage } from "../sandbox/runtime-status.js";
 import {
   BOON_BILLING_URL,
   formatBillingErrorMessage,

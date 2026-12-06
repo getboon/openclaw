@@ -12,8 +12,8 @@ import {
   resolveSubagentConfiguredModelSelection,
   resolveSubagentSpawnModelSelection,
 } from "../../model-selection.js";
-import { resolveSubagentThinkingOverride } from "./subagent-spawn-thinking.js";
 import { resolveAgentTimeoutMs } from "../../timeout.js";
+import { resolveSubagentThinkingOverride } from "./subagent-spawn-thinking.js";
 
 /** Splits a provider/model ref while preserving model-only refs. */
 export function splitModelRef(ref?: string) {

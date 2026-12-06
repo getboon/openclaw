@@ -1,5 +1,5 @@
-import { registerSubagentCompletionOwner } from "../../agents/subagent-completion-owner.js";
 import { resolveSandboxWorkspaceAuthority } from "../../agents/sandbox/workspace-authority.js";
+import { registerSubagentCompletionOwner } from "../../agents/subagent-completion-owner.js";
 // Plugin runtime entrypoint assembles runtime helpers available to activated plugins.
 import { getRuntimeConfig } from "../../config/config.js";
 import {

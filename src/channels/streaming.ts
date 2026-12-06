@@ -19,8 +19,8 @@ import type {
   StreamingMode,
   TextChunkMode,
 } from "../config/types.base.js";
-import { truncateUtf16Safe } from "../utils.js";
 import { DEFAULT_PROGRESS_DRAFT_LABELS, selectProgressLabel } from "../shared/progress-labels.js";
+import { truncateUtf16Safe } from "../utils.js";
 import { asBoolean } from "../utils/boolean.js";
 import {
   getChannelStreamingConfigObject,

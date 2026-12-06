@@ -21,7 +21,6 @@ describe("MCP gateway transport fixture", () => {
     vi.useRealTimers();
   });
 
-
   it("creates unique client temp state and removes token files on cleanup", () => {
     const tempRoot = mkdtempSync(path.join(tmpdir(), "openclaw-mcp-harness-test-"));
     try {

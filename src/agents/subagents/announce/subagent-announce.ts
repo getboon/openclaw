@@ -34,7 +34,10 @@ import {
   formatAgentInternalEventsForPrompt,
   type AgentInternalEvent,
 } from "../../internal-events.js";
-import { getSubagentCompletionOwner, type SubagentCompletionRequest } from "../../subagent-completion-owner.js";
+import {
+  getSubagentCompletionOwner,
+  type SubagentCompletionRequest,
+} from "../../subagent-completion-owner.js";
 import { isAnnounceSkip } from "../../tools/sessions-send-tokens.js";
 import { normalizeUsageAttribution } from "../../usage-attribution.js";
 import {

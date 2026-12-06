@@ -4,6 +4,7 @@ import {
   hasNonEmptyString,
   normalizeOptionalString,
 } from "@openclaw/normalization-core/string-coerce";
+import { truncateUtf16Safe } from "@openclaw/normalization-core/utf16-slice";
 import { hasOutboundReplyContent } from "openclaw/plugin-sdk/reply-payload";
 import type { ChatRunStartupPhase } from "../../../packages/gateway-protocol/src/index.js";
 import type {
@@ -16,6 +17,10 @@ import {
   classifyFailoverReason,
   isContextOverflowError,
 } from "../../agents/embedded-agent-helpers.js";
+import {
+  BILLING_ERROR_USER_MESSAGE,
+  sanitizeUserFacingText,
+} from "../../agents/embedded-agent-helpers/sanitize-user-facing-text.js";
 import type { EmbeddedAgentExecutionPhase } from "../../agents/embedded-agent-runner/execution-phase.js";
 import {
   createDeferredEmbeddedRunLifecycleManager,
@@ -23,9 +28,11 @@ import {
 } from "../../agents/embedded-agent-runner/run/deferred-lifecycle-owner.js";
 import type { RunEmbeddedAgentParams } from "../../agents/embedded-agent-runner/run/params.js";
 import { runEmbeddedAgent } from "../../agents/embedded-agent.js";
+import { isBillingErrorMessage } from "../../agents/failover/message-patterns.js";
 import { renderRateLimitOrOverloadedCopy } from "../../agents/failover/user-copy.js";
 import { LiveSessionModelSwitchError } from "../../agents/live-model-switch-error.js";
 import { leaseMcpAppModelContextForTurn } from "../../agents/mcp-app-model-context.js";
+import { isFallbackSummaryError } from "../../agents/model-fallback.js";
 import { isAgentRunRestartAbortReason } from "../../agents/run-termination.js";
 import { createAgentPatchedSessionModelRunGuard } from "../../agents/session-model-auto-revert.js";
 import { readChannelContextGatewayContextResolver } from "../../channels/message-access/admission-evidence.js";
@@ -88,13 +95,6 @@ import {
   retainReplyOperationUntilComplete,
 } from "./reply-run-registry.js";
 import { isReplyProfilerEnabled } from "./reply-timing-tracker.js";
-import { truncateUtf16Safe } from "@openclaw/normalization-core/utf16-slice";
-import {
-  BILLING_ERROR_USER_MESSAGE,
-  sanitizeUserFacingText,
-} from "../../agents/embedded-agent-helpers/sanitize-user-facing-text.js";
-import { isBillingErrorMessage } from "../../agents/failover/message-patterns.js";
-import { isFallbackSummaryError } from "../../agents/model-fallback.js";
 
 type InternalFollowupRun = FollowupRun & {
   /** Keep admission state out of the public plugin-facing FollowupRun contract. */
@@ -742,7 +742,6 @@ export async function executeAgentTurn(params: AgentTurnParams): Promise<AgentTu
     throw error;
   }
 }
-
 
 // --- Compatibility surface for callers/tests that still import pure, self-
 // contained helpers from this module's pre-split location. The main

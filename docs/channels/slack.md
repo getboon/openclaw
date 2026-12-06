@@ -2172,15 +2172,15 @@ When a single Slack message contains multiple file attachments:
 
 ### Known limits
 
-| Scenario                                      | Current behavior                                                                    | Workaround                                                                    |
-| ----------------------------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Scenario                                      | Current behavior                                                                            | Workaround                                                                    |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | Expired Slack file URL                        | Retried against a fresh URL; a persistent failure posts an in-thread notice naming the file | Re-upload the file in Slack                                                   |
-| Audio transcription unavailable               | Clip remains attached but no transcript is produced                                 | Configure `tools.media.audio` or install a supported local transcription CLI  |
-| Captionless clip does not pass a mention gate | Dropped after private speculative transcription; transcript and download discarded  | Configure a spoken-name mention pattern, add a typed bot mention, or use a DM |
-| Vision model not configured                   | Image attachments are stored as media references, but not analyzed as images        | Configure `agents.defaults.imageModel` or use a vision-capable reply model    |
-| Very large images (> 20 MB by default)        | Skipped per size cap and reported to the agent, and to the user for direct requests | Increase `channels.slack.mediaMaxMb` if Slack allows                          |
-| Forwarded/shared attachments                  | Text and Slack-hosted image/file media are best-effort                              | Re-share directly in the OpenClaw thread                                      |
-| PDF attachments                               | Stored as file/media context, not automatically routed through image vision         | Use `download-file` for file metadata or the `pdf` tool for PDF analysis      |
+| Audio transcription unavailable               | Clip remains attached but no transcript is produced                                         | Configure `tools.media.audio` or install a supported local transcription CLI  |
+| Captionless clip does not pass a mention gate | Dropped after private speculative transcription; transcript and download discarded          | Configure a spoken-name mention pattern, add a typed bot mention, or use a DM |
+| Vision model not configured                   | Image attachments are stored as media references, but not analyzed as images                | Configure `agents.defaults.imageModel` or use a vision-capable reply model    |
+| Very large images (> 20 MB by default)        | Skipped per size cap and reported to the agent, and to the user for direct requests         | Increase `channels.slack.mediaMaxMb` if Slack allows                          |
+| Forwarded/shared attachments                  | Text and Slack-hosted image/file media are best-effort                                      | Re-share directly in the OpenClaw thread                                      |
+| PDF attachments                               | Stored as file/media context, not automatically routed through image vision                 | Use `download-file` for file metadata or the `pdf` tool for PDF analysis      |
 
 ### Related documentation
 

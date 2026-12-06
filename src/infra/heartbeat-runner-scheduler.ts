@@ -5,7 +5,6 @@ import { normalizeAgentId, resolveAgentIdFromSessionKey } from "../routing/sessi
 import { defaultRuntime, type RuntimeEnv } from "../runtime.js";
 import { isCronSessionKey } from "../sessions/session-key-utils.js";
 import { formatErrorMessage } from "./errors.js";
-import { isExecCompletionEvent } from "./heartbeat-events-filter.js";
 import {
   DEFAULT_FLOOD_THRESHOLD,
   DEFAULT_FLOOD_WINDOW_MS,
@@ -14,6 +13,7 @@ import {
   shouldDeferWake,
   type DeferDecision,
 } from "./heartbeat-cooldown.js";
+import { isExecCompletionEvent } from "./heartbeat-events-filter.js";
 import {
   heartbeatLog,
   isHeartbeatOwnerUnresolved,

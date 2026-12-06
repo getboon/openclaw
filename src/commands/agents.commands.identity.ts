@@ -46,7 +46,6 @@ function failAgentIdentity(message: string): never {
   throw new ExpectedCliError({ message, humanOutput: message, machineOutput: message });
 }
 
-
 function resolveAgentIdByWorkspace(
   cfg: Parameters<typeof resolveAgentWorkspaceDir>[0],
   workspaceDir: string,

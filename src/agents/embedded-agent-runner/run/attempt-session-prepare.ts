@@ -10,6 +10,7 @@ import {
 } from "../../../media/media-facts.js";
 import { getGlobalHookRunner } from "../../../plugins/hook-runner-global.js";
 import type { PluginMetadataSnapshot } from "../../../plugins/plugin-metadata-snapshot.types.js";
+import { isSubagentAnnounceInputProvenance } from "../../../sessions/input-provenance.js";
 import type { NestedToolActivity } from "../../../sessions/nested-tool-activity.js";
 import { createPreparedEmbeddedAgentSettingsManager } from "../../agent-project-settings.js";
 import {
@@ -27,7 +28,6 @@ import { relocateCurrentRuntimeContextCarrierAfterActiveUser } from "../../inter
 import type { AgentMessage } from "../../runtime/index.js";
 import { guardSessionManager } from "../../session-tool-result-guard-wrapper.js";
 import { agentSessionSetPromptPreparation } from "../../sessions/agent-session-prompting.js";
-import { isSubagentAnnounceInputProvenance } from "../../../sessions/input-provenance.js";
 import {
   type AgentSession,
   type CreateAgentSessionOptions,
