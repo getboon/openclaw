@@ -14,18 +14,36 @@ vi.mock("../config.js", async () => ({
 }));
 
 import {
+  saveLegacySessionStore,
+  updateLegacySessionStore,
+} from "../../infra/state-migrations.legacy-session-store.js";
+import {
   getSessionSkillPromptRefCacheStatsForTest,
   getValidSessionSkillPromptBlobCacheStatsForTest,
   isSessionSkillPromptBlobReadable,
 } from "./skill-prompt-blobs.js";
-import {
-  clearSessionStoreCacheForTest,
-  loadSessionStore,
-  saveSessionStore,
-  updateSessionStore,
-} from "./store.js";
+import { clearSessionStoreCaches } from "./store-cache.js";
+import { loadSessionStore } from "./store-load.js";
+import { clearSessionStoreCacheForTest as clearSessionStoreWriterStateForTest } from "./store-writer-state.js";
 
 const suiteRootTracker = createSuiteTempRootTracker({ prefix: "openclaw-skills-strip-" });
+
+// store-writer-state's "for test" clear only drains writer queues and the
+// skill-prompt-ref cache; the object/serialized/snapshot caches these tests
+// exercise live in store-cache.ts and need their own reset, or state leaks
+// across tests (e.g. the TTL/clone assertions below reading a stale cache).
+function clearSessionStoreCacheForTest(): void {
+  clearSessionStoreCaches();
+  clearSessionStoreWriterStateForTest();
+}
+
+// These tests exercise the real persistence write path (skill-prompt-blob
+// content-addressing, dedup, and cleanup-race handling all happen inside the
+// writer), so fixture writes route through the doctor-only legacy writer
+// rather than a plain fs write, unlike the pure cache-identity tests in
+// sessions.cache.test.ts.
+const saveSessionStore = saveLegacySessionStore;
+const updateSessionStore = updateLegacySessionStore;
 
 function makeFixtureSkill(name: string, bodySize = 3000): Skill {
   // 3KB body simulates a realistic SKILL.md.

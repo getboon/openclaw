@@ -166,10 +166,22 @@ export function projectCanonicalSessionEntryShape(value: Record<string, unknown>
 /** Removes the runtime-only skill catalog without mutating the live session snapshot. */
 export function stripRuntimeOnlySessionSkillsFields(entry: SessionEntry): SessionEntry {
   const snapshot = entry.skillsSnapshot;
-  if (snapshot?.resolvedSkills === undefined) {
+  if (
+    !snapshot ||
+    (snapshot.resolvedSkills === undefined && snapshot.commandSkills === undefined)
+  ) {
     return entry;
   }
-  const { resolvedSkills: _drop, ...skillsSnapshot } = snapshot;
+  // resolvedSkills and commandSkills both carry full parsed Skill[] bodies
+  // (every SKILL.md source); persisting either bloats storage by orders of
+  // magnitude. Mirrors store-load.ts's stripPersistedSkillsCache so the
+  // legacy-writer and SQLite row-write paths drop the same runtime-only
+  // fields the read path already strips.
+  const {
+    resolvedSkills: _dropResolved,
+    commandSkills: _dropCommands,
+    ...skillsSnapshot
+  } = snapshot;
   return { ...entry, skillsSnapshot };
 }
 
