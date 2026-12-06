@@ -45,7 +45,7 @@
           "type": "function"
         },
         {
-          "description": "End turn after subagent spawn; results arrive next message. For an otherwise-silent interactive parent turn, acknowledgment can send a waiting reply.",
+          "description": "End current turn. Use after spawning subagents; results arrive as next message. Call this last: tool calls issued after it in the same turn are not executed. For an otherwise-silent interactive parent turn, acknowledgment can send a waiting reply.",
           "inputSchema": {
             "properties": {
               "acknowledgment": {
