@@ -15,15 +15,6 @@ import {
   registerSessionMaintenancePreserveKeysProvider,
 } from "./store-maintenance-preserve.js";
 import {
-  isGatewayModelRunSessionKey,
-  isProtectedSessionMaintenanceEntry,
-  resolveMaintenanceConfigFromInput,
-  THREAD_SESSION_PROTECTION_MAX_IDLE_MS,
-  resolveQuotaSuspensionEntryMaintenance,
-  resolveSessionEntryMaintenanceHighWater,
-  shouldRunModelRunPrune,
-} from "./store-maintenance.js";
-import {
   capEntryCount,
   getActiveSessionMaintenanceWarning,
   pruneStaleEntries,
@@ -33,6 +24,7 @@ import {
   shouldPreserveMaintenanceEntry,
   shouldRunModelRunPrune,
   shouldRunSessionEntryMaintenance,
+  THREAD_SESSION_PROTECTION_MAX_IDLE_MS,
 } from "./store-maintenance.js";
 import type { SessionEntry } from "./types.js";
 

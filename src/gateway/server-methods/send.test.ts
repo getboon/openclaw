@@ -180,7 +180,6 @@ vi.mock("../../agents/agent-scope.js", async (importOriginal) => ({
   }) => resolveAgentIdFromSessionKeyForTests({ sessionKey, agentId }),
   resolveAgentConfig: () => undefined,
   resolveDefaultAgentId: () => "main",
-  resolveAgentConfig: () => undefined,
   resolveAgentWorkspaceDir: () => TEST_AGENT_WORKSPACE,
 }));
 

@@ -8,8 +8,6 @@ import { loginMiniMaxPortalOAuth } from "./oauth.js";
 
 const MINIMAX_OAUTH_FETCH_TIMEOUT_MS = 30_000;
 
-const MINIMAX_OAUTH_FETCH_TIMEOUT_MS = 30_000;
-
 function cancelTrackedResponse(
   text: string,
   init: ResponseInit,

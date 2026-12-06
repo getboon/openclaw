@@ -366,7 +366,6 @@ describe("matrix observed event normalization", () => {
         redacts: "$reaction",
         sender: "@driver:matrix-qa.test",
         type: "m.room.redaction",
-        redacts: "$top-level-target",
         content: {},
       }),
     ).toEqual({
@@ -382,7 +381,6 @@ describe("matrix observed event normalization", () => {
       formattedBody: undefined,
       msgtype: undefined,
       membership: undefined,
-      redactsEventId: "$top-level-target",
     });
   });
 

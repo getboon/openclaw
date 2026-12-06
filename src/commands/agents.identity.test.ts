@@ -12,8 +12,6 @@ import {
 
 const TEST_MAX_IDENTITY_FILE_BYTES = 4 * 1024 * 1024;
 
-const TEST_MAX_IDENTITY_FILE_BYTES = 4 * 1024 * 1024;
-
 const configMocks = vi.hoisted(() => {
   const writeConfigFile = vi.fn().mockResolvedValue(undefined);
   return {

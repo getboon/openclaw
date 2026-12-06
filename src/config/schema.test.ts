@@ -1240,7 +1240,6 @@ describe("config schema", () => {
             allowedHostnames: ["127.0.0.1"],
             allowRfc2544BenchmarkRange: true,
             allowIpv6UniqueLocalRange: true,
-            allowedHostnames: ["localhost"],
           },
         },
       },
@@ -1251,7 +1250,6 @@ describe("config schema", () => {
       allowedHostnames: ["127.0.0.1"],
       allowRfc2544BenchmarkRange: true,
       allowIpv6UniqueLocalRange: true,
-      allowedHostnames: ["localhost"],
     });
   });
 

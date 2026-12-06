@@ -338,7 +338,6 @@ describe("createSynologyChatPlugin", () => {
         incomingUrl: "u",
         webhookUrl: "https://gateway.example.com/w",
         nasHost: "h",
-        webhookUrl: "",
         webhookPath: "/w",
         webhookPathSource: "default" as const,
         dangerouslyAllowNameMatching: false,
