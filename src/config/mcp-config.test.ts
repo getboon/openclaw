@@ -301,6 +301,12 @@ describe("config mcp config", () => {
     );
   });
 
+  it("rejects unrestorable redacted MCP secrets on set for a new server", async () => {
+    await withMcpConfigHome({}, async () => {
+      const setResult = await setConfiguredMcpServer({
+        name: "new-server",
+        server: {
+          command: "uvx",
           args: ["new-mcp", "--api-key", REDACTED_SENTINEL],
           headers: {
             Authorization: REDACTED_SENTINEL,
