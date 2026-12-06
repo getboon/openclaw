@@ -34,8 +34,7 @@ export {
 } from "./outbound-media-send.js";
 
 import { truncateUtf16Safe } from "openclaw/plugin-sdk/text-utility-runtime";
-import type { GatewayAccount } from "../types.js";
-import type { EngineLogger } from "../types.js";
+import type { EngineLogger, GatewayAccount } from "../types.js";
 import { formatErrorMessage } from "../utils/format.js";
 import { debugError, debugLog, debugWarn } from "../utils/log.js";
 import { normalizeMediaTags } from "../utils/media-tags.js";

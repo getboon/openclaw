@@ -10,18 +10,16 @@ import {
 import { runChannelInboundEvent } from "openclaw/plugin-sdk/channel-inbound";
 import { CURRENT_MESSAGE_MARKER } from "openclaw/plugin-sdk/channel-mention-gating";
 import {
-  createChannelMessageReplyPipeline,
-  createPreviewMessageReceipt,
-  createOutboundPayloadPlan,
-  deriveDurableFinalDeliveryRequirements,
-  projectOutboundPayloadPlanForDelivery,
-} from "openclaw/plugin-sdk/channel-outbound";
-import {
   buildChannelProgressDraftLine,
   buildChannelProgressDraftLineForEntry,
   type ChannelProgressDraftLine,
+  createChannelMessageReplyPipeline,
   createChannelProgressDraftCompositor,
+  createOutboundPayloadPlan,
+  createPreviewMessageReceipt,
+  deriveDurableFinalDeliveryRequirements,
   isChannelProgressDraftWorkToolName,
+  projectOutboundPayloadPlanForDelivery,
   resolveChannelStreamingBlockEnabled,
   resolveChannelStreamingPreviewToolProgress,
   resolveTranscriptBackedChannelFinalText,
@@ -39,16 +37,16 @@ import {
   isFastModeAutoProgressPayload,
   isReplyPayloadNonTerminalToolErrorWarning,
   resolveSendableOutboundReplyParts,
+  type ReplyPayload,
 } from "openclaw/plugin-sdk/reply-payload";
-import type { ReplyPayload } from "openclaw/plugin-sdk/reply-payload";
 import { isSingleUseReplyToMode } from "openclaw/plugin-sdk/reply-reference";
 import type { BlockReplyContext } from "openclaw/plugin-sdk/reply-runtime";
-import type { RuntimeEnv } from "openclaw/plugin-sdk/runtime-env";
 import {
   createSubsystemLogger,
   danger,
   logVerbose,
   sleepWithAbort,
+  type RuntimeEnv,
 } from "openclaw/plugin-sdk/runtime-env";
 import {
   appendAssistantMirrorMessageByIdentity,

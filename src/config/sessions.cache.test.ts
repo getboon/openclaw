@@ -29,8 +29,7 @@ import {
   updateSessionStoreEntry,
   updateLastRoute,
 } from "./sessions/store.js";
-import type { SessionEntry } from "./sessions/types.js";
-import type { SessionSkillPromptRef } from "./sessions/types.js";
+import type { SessionEntry, SessionSkillPromptRef } from "./sessions/types.js";
 
 function createSessionEntry(overrides: Partial<SessionEntry> = {}): SessionEntry {
   return {

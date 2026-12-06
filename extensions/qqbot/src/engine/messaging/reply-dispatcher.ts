@@ -20,8 +20,7 @@ import {
   type MediaPayload,
 } from "../utils/payload.js";
 import { normalizePath } from "../utils/platform.js";
-import { normalizeLowercaseStringOrEmpty } from "../utils/string-normalize.js";
-import { sanitizeFileName } from "../utils/string-normalize.js";
+import { normalizeLowercaseStringOrEmpty, sanitizeFileName } from "../utils/string-normalize.js";
 import { openLocalFile } from "./media-source.js";
 import {
   resolveOutboundMediaLocalRoots,

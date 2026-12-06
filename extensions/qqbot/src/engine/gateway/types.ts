@@ -1,9 +1,7 @@
 // Qqbot type declarations define plugin contracts.
 import type { OpenClawConfig } from "openclaw/plugin-sdk/core";
-import type { EngineLogger } from "../types.js";
+import type { EngineLogger, GatewayAccount as _GatewayAccount } from "../types.js";
 export type { EngineLogger };
-
-import type { GatewayAccount as _GatewayAccount } from "../types.js";
 export type GatewayAccount = _GatewayAccount;
 
 export interface GatewayPluginRuntime {
