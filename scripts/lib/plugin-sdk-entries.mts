@@ -104,7 +104,10 @@ export const deprecatedBarrelPluginSdkEntrypoints = pluginSdkSubpaths.filter((en
 export const supportedBundledFacadeSdkEntrypoints = ["discord", "telegram-account"] as const;
 
 /** Plugin-owned surfaces intentionally public and documented for third-party plugins. */
-export const publicPluginOwnedSdkEntrypoints = ["memory-core-host-engine-foundation"] as const;
+export const publicPluginOwnedSdkEntrypoints = [
+  "browser-profile-config",
+  "memory-core-host-engine-foundation",
+] as const;
 
 /**
  * Build tsdown entry source paths for plugin SDK entrypoints.
