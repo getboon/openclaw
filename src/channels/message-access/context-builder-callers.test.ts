@@ -16,7 +16,7 @@ const CALLERS = [
   ["extensions/irc/src/inbound.ts", "channelIngress: access"],
   ["extensions/line/src/bot-message-context.ts", "channelIngress: params.channelIngress"],
   ["extensions/matrix/src/matrix/monitor/handler-context.ts", "channelIngress,"],
-  ["extensions/msteams/src/monitor-handler/inbound-dispatch.ts", "channelIngress:"],
+  ["extensions/msteams/src/monitor-handler/message-handler.ts", "channelIngress,"],
   ["extensions/nextcloud-talk/src/inbound.ts", "channelIngress: access"],
   ["extensions/qa-channel/src/inbound.ts", "channelIngress: access"],
   ["extensions/raft/src/inbound.ts", 'channelIngress: "unsupported"'],
@@ -84,8 +84,8 @@ const HOST_BUILDERS = [
   ],
   ["extensions/matrix/src/matrix/monitor/handler-context.ts", "core.channel.inbound.buildContext"],
   [
-    "extensions/msteams/src/monitor-handler/inbound-dispatch.ts",
-    "core.channel.inbound.buildContext",
+    "extensions/msteams/src/monitor-handler/message-handler.ts",
+    "buildChannelInboundEventContext({",
   ],
   ["extensions/nextcloud-talk/src/inbound.ts", "core.channel.inbound.buildContext"],
   [
@@ -189,11 +189,21 @@ const SCOPED_BUILDER_HANDOFFS = [
     "extensions/telegram/src/polling-session.ts",
     "buildContext: this.opts.buildContext",
   ],
-  ["telegram", "extensions/telegram/src/bot-core.ts", "buildContext: opts.buildContext"],
+  // bot-core.ts forwards its whole opts/telegramDeps bag instead of
+  // re-stating `buildContext: opts.buildContext` as its own field; this
+  // predates the v2026.8.35 sync (boon's own telegram fork already looked
+  // like this). bot-message.ts's processor type narrows opts to
+  // Pick<..., "token" | "ownerAgentId" | "replyToMode">, so opts.buildContext
+  // never reaches it -- the only live override seam is
+  // telegramDeps.buildChannelInboundEventContext. Whether TelegramBotOptions'
+  // buildContext field is intentionally vestigial or needs real wiring is a
+  // separate question needing live Telegram proof; this entry only asserts
+  // today's actual pass-through shape.
+  ["telegram", "extensions/telegram/src/bot-core.ts", "opts,\n    telegramDeps,"],
   [
     "telegram",
     "extensions/telegram/src/bot-message.ts",
-    "buildContext ?? telegramDeps.buildChannelInboundEventContext",
+    "telegramDeps.buildChannelInboundEventContext",
   ],
   [
     "whatsapp",

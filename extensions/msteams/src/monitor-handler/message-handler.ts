@@ -295,6 +295,7 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
       commandAccess,
       allowNameMatching,
       groupPolicy,
+      channelIngress,
     } = await resolveMSTeamsSenderAccess({
       cfg,
       activity,
@@ -780,6 +781,7 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
     // own because channel Graph endpoints require the owning team id too.
     const nativeChannelId = isChannel && teamId ? `${teamId}/${conversationId}` : undefined;
     const ctxPayload = buildChannelInboundEventContext({
+      channelIngress,
       channel: "msteams",
       finalize: core.channel.reply.finalizeInboundContext,
       contextVisibility: contextVisibilityMode,
