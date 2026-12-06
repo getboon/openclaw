@@ -881,6 +881,15 @@
       ],
       "openclaw/plugin-sdk/model-catalog-pricing": [
         "../../packages/plugin-sdk/dist/src/plugin-sdk/model-catalog-pricing.d.ts"
+      ],
+      "openclaw/plugin-sdk/video-generation-core": [
+        "../../packages/plugin-sdk/dist/src/plugin-sdk/video-generation-core.d.ts"
+      ],
+      "openclaw/plugin-sdk/qa-channel": [
+        "../../packages/plugin-sdk/dist/src/plugin-sdk/qa-channel.d.ts"
+      ],
+      "openclaw/plugin-sdk/qa-channel-protocol": [
+        "../../packages/plugin-sdk/dist/src/plugin-sdk/qa-channel-protocol.d.ts"
       ]
     }
   }

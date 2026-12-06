@@ -288,6 +288,8 @@
   "skill-commands-runtime",
   "native-command-config-runtime",
   "native-command-registry",
+  "qa-channel",
+  "qa-channel-protocol",
   "provider-auth",
   "provider-oauth-runtime",
   "provider-auth-runtime",

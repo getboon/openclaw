@@ -395,7 +395,12 @@
     "scripts/lib/recommended-tool-installs.json",
     "scripts/postinstall-bundled-plugins.mjs",
     "scripts/windows-cmd-helpers.mjs",
-    "!dist/plugin-sdk/model-catalog-pricing.d.ts"
+    "!dist/plugin-sdk/model-catalog-pricing.d.ts",
+    "!dist/plugin-sdk/qa-channel.d.ts",
+    "!dist/plugin-sdk/qa-channel-protocol.d.ts",
+    "!dist/plugin-sdk/provider-entry.d.ts",
+    "!dist/plugin-sdk/qa-channel.js",
+    "!dist/plugin-sdk/qa-channel-protocol.js"
   ],
   "type": "module",
   "main": "dist/index.js",
@@ -1373,7 +1378,6 @@
       "default": "./dist/plugin-sdk/provider-catalog-shared.js"
     },
     "./plugin-sdk/provider-entry": {
-      "types": "./dist/plugin-sdk/provider-entry.d.ts",
       "default": "./dist/plugin-sdk/provider-entry.js"
     },
     "./plugin-sdk/provider-env-vars": {
