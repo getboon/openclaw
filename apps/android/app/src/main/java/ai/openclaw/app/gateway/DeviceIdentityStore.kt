@@ -146,11 +146,9 @@ class DeviceIdentityStore private constructor(
 
   private fun migrateLegacyIdentity() {
     if (!legacyIdentityFile.exists()) return
-    // A read failure (I/O error) is not corruption: skip this migration attempt
-    // and retry next time the file is readable, instead of deleting it. This is
-    // called eagerly from NodeRuntime's _mainSessionKey initializer, so letting
-    // an IOException propagate would crash construction instead of just
-    // deferring migration.
+    // I/O failures are not corruption: preserve the file and defer migration.
+    // loadOrCreate() runs during NodeRuntime construction, so propagating this
+    // error would crash startup.
     val raw =
       try {
         legacyIdentityFile.readText(Charsets.UTF_8)

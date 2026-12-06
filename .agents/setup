@@ -57,9 +57,8 @@ install_node() {
   case "$node_prefix" in
     "$HOME"/*)
       # A user-owned Node (nvm/fnm/volta, or our own prior download): point
-      # "current" straight at its prefix. A prior run's shim directory (the
-      # system-Node branch below) must be cleared first: ln -sfn would
-      # otherwise create a nested symlink inside it instead of replacing it.
+      # "current" straight at its prefix. Clear a prior shim directory first,
+      # or ln -sfn nests a symlink inside it instead of replacing it.
       rm -rf "$node_toolchain_root/current"
       ln -sfn "$node_prefix" "$node_toolchain_root/current"
       ;;
@@ -78,10 +77,8 @@ install_node() {
           ln -sfn "$system_node_bin/$binary" "$node_toolchain_root/current/bin/$binary"
         fi
       done
-      # Fail here with an actionable message. install_pnpm's later corepack
-      # check would otherwise fail with "remove $node_toolchain_root and
-      # rerun setup" — but rerunning reselects this same system Node and
-      # fails again, since corepack is a system property, not toolchain state.
+      # Fail here because rerunning cannot add Corepack to the same system Node.
+      # Tell the user to install Corepack or use a user-owned Node.
       if [[ ! -x "$node_toolchain_root/current/bin/corepack" ]]; then
         echo "[orb setup] System Node at $system_node_bin has no Corepack binary." >&2
         echo "[orb setup] Install a user-owned Node (nvm, fnm, volta) or a system Corepack, then rerun setup." >&2
