@@ -65,6 +65,8 @@ updates:
   - package-ecosystem: "npm"
     directories:
       - "/"
+      - "/.github/release/clawhub-cli"
+      - "/.github/release/vercel-cli"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -97,6 +99,7 @@ updates:
       - "/apps/macos"
       - "/apps/macos-mlx-tts"
       - "/apps/shared/OpenClawKit"
+      - "/apps/shared/OpenClawMLXTTSProtocol"
       - "/apps/swabble"
     schedule:
       interval: "weekly"
@@ -113,6 +116,27 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
       swift-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: "bundler"
+    directories:
+      - "/apps/ios"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "Etc/UTC"
+    cooldown:
+      default-days: 5
+      semver-major-days: 14
+    open-pull-requests-limit: 7
+    groups:
+      bundler-minor-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+      bundler-security:
         applies-to: security-updates
         patterns: ["*"]
 
