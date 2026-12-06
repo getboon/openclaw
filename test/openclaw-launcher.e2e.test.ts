@@ -69,6 +69,29 @@ async function addCompileCacheProbe(fixtureRoot: string): Promise<void> {
   );
 }
 
+async function addLauncherRuntimeMock(
+  fixtureRoot: string,
+  runtime: { nodeVersion: string; platform: NodeJS.Platform },
+): Promise<string> {
+  const mockRuntimePath = path.join(
+    fixtureRoot,
+    `mock-runtime-${runtime.nodeVersion}-${runtime.platform}.mjs`,
+  );
+  await fs.writeFile(
+    mockRuntimePath,
+    [
+      "Object.defineProperty(process.versions, 'node', {",
+      `  value: ${JSON.stringify(runtime.nodeVersion)},`,
+      "});",
+      "Object.defineProperty(process, 'platform', {",
+      `  value: ${JSON.stringify(runtime.platform)},`,
+      "});",
+    ].join("\n"),
+    "utf8",
+  );
+  return mockRuntimePath;
+}
+
 async function waitForJsonFile<T>(filePath: string, timeoutMs: number): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let lastError: unknown;

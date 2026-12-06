@@ -156,6 +156,7 @@ describe("assertLocalMediaAllowed", () => {
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true });
     }
+  });
 
   it.runIf(process.platform !== "win32")(
     "keeps sibling isolation when the default workspace is symlinked",

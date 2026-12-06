@@ -87,7 +87,6 @@ describe("scripts/test-live-shard", () => {
   it("routes fixture files across alphabet boundaries and dedicated slow shards", () => {
     const expectedByShard = {
       "native-live-src-agents": [
-        "src/agents/zai.live.test.ts",
         "src/llm/providers/stream-wrappers/anthropic-family-tool-payload-compat.live.test.ts",
         "src/skills/workshop/experience-review.live.test.ts",
       ],
@@ -149,22 +148,26 @@ describe("scripts/test-live-shard", () => {
       "src/gateway/gateway-codex-harness.live.test.ts",
     ]);
     expect(selectLiveShardFiles("native-live-src-gateway-core", allFiles)).toEqual([
-      "src/crestodian/rescue-channel.live.test.ts",
       "src/gateway/android-node.capabilities.live.test.ts",
       "src/gateway/gateway-acp-spawn-defaults.live.test.ts",
       "src/gateway/gateway-trajectory-export.live.test.ts",
+      "src/system-agent/rescue-channel.live.test.ts",
+      "src/system-agent/setup-app-recommendations.live.test.ts",
     ]);
     expect(selectLiveShardFiles("native-live-src-infra", allFiles)).toEqual([
       "src/infra/push-apns-http2.live.test.ts",
     ]);
     expect(selectLiveShardFiles("native-live-test", allFiles)).toEqual([
+      "test/e2e/qa-lab/runtime/gateway-node-mcp.live.test.ts",
       "test/image-generation.infer-cli.live.test.ts",
       "test/image-generation.runtime.live.test.ts",
+      "test/openai-onboarding.live.test.ts",
     ]);
     expect(selectLiveShardFiles("native-live-extensions-media", allFiles)).toEqual([
       "extensions/minimax/minimax.live.test.ts",
       "extensions/music-generation-providers.live.test.ts",
       "extensions/openai/openai-tts.live.test.ts",
+      "extensions/tts-local-cli/speech-provider.live.test.ts",
       "extensions/video-generation-providers.live.test.ts",
       "extensions/volcengine/tts.live.test.ts",
       "extensions/vydra/vydra.live.test.ts",
@@ -172,17 +175,21 @@ describe("scripts/test-live-shard", () => {
     expect(selectLiveShardFiles("native-live-extensions-openai", allFiles)).toEqual([
       "extensions/openai/openai-provider.live.test.ts",
       "extensions/openai/openai.live.test.ts",
+      "extensions/openai/realtime-quicksilver-gateway-bridge.live.test.ts",
+      "extensions/openai/realtime-quicksilver.live.test.ts",
+      "extensions/openai/realtime-voice-provider.live.test.ts",
     ]);
     expect(selectLiveShardFiles("native-live-extensions-l-n", allFiles)).toEqual([
+      "extensions/llama-cpp/src/external-server/llama-server.live.test.ts",
       "extensions/memory-lancedb/memory-lancedb.live.test.ts",
       "extensions/meta/meta.live.test.ts",
       "extensions/microsoft/microsoft.live.test.ts",
       "extensions/mistral/mistral.live.test.ts",
+      "extensions/nvidia/nvidia.live.test.ts",
     ]);
     expect(selectLiveShardFiles("native-live-extensions-moonshot", allFiles)).toEqual([
       "extensions/moonshot/moonshot.live.test.ts",
     ]);
-  });
 
     for (const [shard, expectedFiles] of Object.entries(expectedByShard)) {
       expect(selectLiveShardFiles(shard, files), shard).toEqual(expectedFiles);

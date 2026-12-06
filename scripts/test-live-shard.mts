@@ -290,9 +290,10 @@ export function selectLiveShardFiles(shard: string, files = collectAllLiveTestFi
     case "native-live-src-agents":
       return files.filter(
         (file) =>
-          file.startsWith("src/agents/") ||
-          file.startsWith("src/llm/") ||
-          file.startsWith("src/skills/"),
+          (file.startsWith("src/agents/") ||
+            file.startsWith("src/llm/") ||
+            file.startsWith("src/skills/")) &&
+          file !== "src/agents/zai.live.test.ts",
       );
     case "native-live-src-agents-zai-coding":
       return files.filter((file) => file === "src/agents/zai.live.test.ts");
