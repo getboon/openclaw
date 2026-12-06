@@ -1,2 +1,3 @@
-// Qa Matrix API module exposes the plugin public contract.
-export { qaRunnerCliRegistrations } from "./cli.js";
+import { matrixQaCliRegistration } from "./src/cli.js";
+
+export const qaRunnerCliRegistrations = [matrixQaCliRegistration];

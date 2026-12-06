@@ -1,2 +1,2 @@
-// Qa Matrix API module exposes the plugin public contract.
-export { qaRunnerCliRegistrations } from "./cli.js";
+// Qa Matrix private runtime barrel. QA runner discovery lives in
+// qa-runner-api.ts; keep this barrel free of that export.
