@@ -1776,7 +1776,6 @@ src/agents/bash-tools.exec-request-preparation.ts	6
 src/agents/bash-tools.exec-run.ts	1
 src/agents/bash-tools.exec-runtime.ts	2
 src/agents/bash-tools.exec-script-preflight.ts	2
-src/agents/bash-tools.exec.ts	13
 src/agents/bash-tools.process.ts	6
 src/agents/bootstrap-files.ts	1
 src/agents/bootstrap-hooks.ts	1
@@ -1833,7 +1832,6 @@ src/agents/cron-creator-authority-context.ts	1
 src/agents/custom-api-registry.ts	2
 src/agents/delegation-capability.ts	1
 src/agents/embedded-agent-helpers/bootstrap.ts	2
-src/agents/embedded-agent-helpers/errors.ts	1
 src/agents/embedded-agent-helpers/images.ts	8
 src/agents/embedded-agent-helpers/openai.ts	20
 src/agents/embedded-agent-helpers/turns.ts	23
@@ -1904,17 +1902,10 @@ src/agents/embedded-agent-runner/run/attempt-tool-prepare.ts	3
 src/agents/embedded-agent-runner/run/attempt-transcript-helpers.ts	1
 src/agents/embedded-agent-runner/run/attempt-transcript-lifecycle.ts	1
 src/agents/embedded-agent-runner/run/attempt-user-transcript-context-registry.ts	1
-src/agents/embedded-agent-runner/run/attempt.async-tasks.ts	1
-src/agents/embedded-agent-runner/run/attempt.llm-boundary.ts	24
 src/agents/embedded-agent-runner/run/attempt.model-diagnostic-events.ts	6
 src/agents/embedded-agent-runner/run/attempt.model-diagnostic-lifecycle.ts	3
 src/agents/embedded-agent-runner/run/attempt.model-diagnostic-observation.ts	1
-src/agents/embedded-agent-runner/run/attempt.queue-message.ts	8
-src/agents/embedded-agent-runner/run/attempt.run-decisions.ts	1
-src/agents/embedded-agent-runner/run/attempt.sessions-yield.ts	2
-src/agents/embedded-agent-runner/run/attempt.subscription-cleanup.ts	2
 src/agents/embedded-agent-runner/run/attempt.tool-call-argument-repair.ts	11
-src/agents/embedded-agent-runner/run/attempt.transcript-policy.ts	1
 src/agents/embedded-agent-runner/run/auth-controller.ts	1
 src/agents/embedded-agent-runner/run/auth-plan.ts	1
 src/agents/embedded-agent-runner/run/auth-profile-success.ts	1
@@ -1962,7 +1953,6 @@ src/agents/embedded-agent-subscribe.handlers.tools.results.ts	14
 src/agents/embedded-agent-subscribe.handlers.tools.start.ts	8
 src/agents/embedded-agent-subscribe.handlers.ts	10
 src/agents/embedded-agent-subscribe.tool-text-diagnostics.ts	6
-src/agents/embedded-agent-subscribe.tools.ts	25
 src/agents/embedded-agent-subscribe.ts	5
 src/agents/embedded-agent-tool-media.ts	10
 src/agents/embedded-agent-tool-results.ts	16
@@ -2017,7 +2007,6 @@ src/agents/model-auth-model.ts	2
 src/agents/model-catalog.ts	1
 src/agents/model-fallback-attempt.ts	1
 src/agents/model-fallback-runner.ts	2
-src/agents/model-fallback.ts	3
 src/agents/model-provider-auth.ts	4
 src/agents/model-provider-auth.worker.ts	1
 src/agents/model-scan.ts	3
@@ -2310,7 +2299,6 @@ src/auto-reply/reply/inbound-context.ts	8
 src/auto-reply/reply/inbound-meta.ts	1
 src/auto-reply/reply/mentions.ts	2
 src/auto-reply/reply/model-selection.ts	3
-src/auto-reply/reply/provider-request-error-classifier.ts	3
 src/auto-reply/reply/queue/drain.ts	2
 src/auto-reply/reply/queue/enqueue.ts	1
 src/auto-reply/reply/queue/settings.ts	1
