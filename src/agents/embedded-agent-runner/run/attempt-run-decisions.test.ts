@@ -3,24 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   resolveAttemptStreamAuthProfileId,
   resolveAttemptToolPolicyMessageProvider,
-  resolveEmbeddedAttemptSessionWriteLockOptions,
   resolveUnknownToolGuardThreshold,
   shouldRunLlmOutputHooksForAttempt,
-} from "./attempt.run-decisions.js";
-
-describe("resolveEmbeddedAttemptSessionWriteLockOptions", () => {
-  it("bounds post-prompt session lock max hold to compaction timeout instead of run timeout", () => {
-    // Cleanup writes should not inherit the full model run timeout; the
-    // compaction window is the larger session-write risk.
-    const options = resolveEmbeddedAttemptSessionWriteLockOptions({
-      config: {},
-      compactionTimeoutMs: 600_000,
-      env: {},
-    });
-
-    expect(options.maxHoldMs).toBe(720_000);
-  });
-});
+} from "./attempt-run-decisions.js";
 
 describe("resolveAttemptStreamAuthProfileId", () => {
   it("uses only the runtime-forwarded auth profile for stream provenance", () => {

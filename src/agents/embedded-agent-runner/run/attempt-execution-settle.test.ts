@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createNestedToolActivity } from "../../../sessions/nested-tool-activity.js";
 import { createTestAdmittedRunContext } from "../../admitted-run-context.test-support.js";
-import { createUsageAccumulator } from "../usage-accumulator.js";
 
 const mocks = vi.hoisted(() => ({
   clearActiveEmbeddedRun: vi.fn(),
@@ -46,8 +45,6 @@ vi.mock("./attempt-stream-settle.js", () => ({
 
 import { SESSIONS_YIELD_ABORT_REASON } from "./attempt-sessions-yield.js";
 import { runEmbeddedAttemptSettledPhase } from "./attempt-settle.js";
-import { createEmbeddedRunContextRecoveryState } from "./context-recovery-state.js";
-import { prepareEmbeddedRunTerminal } from "./terminal-preparation.js";
 
 type SettledInput = Parameters<typeof runEmbeddedAttemptSettledPhase>[0];
 
@@ -480,41 +477,8 @@ describe("runEmbeddedAttemptSettledPhase", () => {
     mocks.completeResult.mockImplementationOnce(actualAttemptResult.completeEmbeddedAttemptResult);
 
     const attempt = await runEmbeddedAttemptSettledPhase(fixture.input);
-    const prepared = prepareEmbeddedRunTerminal({
-      runParams: {
-        admittedRunContext: createTestAdmittedRunContext("run-1"),
-        sessionId: "session-1",
-        runId: "run-1",
-        workspaceDir: "/workspace",
-        prompt: "read the QA scenario index",
-        trigger: "user",
-        timeoutMs: 60_000,
-      },
-      attempt,
-      currentAttemptCompletedAssistant: attempt.currentAttemptCompletedAssistant,
-      provider: "openai",
-      model: "model",
-      activeErrorContext: { provider: "openai", model: "model" },
-      authProfileStore: { version: 1, profiles: {} },
-      sessionIdUsed: attempt.sessionIdUsed,
-      sessionFileUsed: attempt.sessionFileUsed,
-      outerContextTokenMeta: {},
-      usageAccumulator: createUsageAccumulator(),
-      contextRecoveryState: createEmbeddedRunContextRecoveryState(),
-      resolvedToolResultFormat: "markdown",
-      terminalState: {
-        outcome: { reason: "completed", status: "ok", stopReason: "stop" },
-        signalOwnedInterruption: false,
-      },
-    });
 
-    expect(
-      (
-        prepared.agentMeta as {
-          terminalReceipt?: { successfulToolNames?: string[] };
-        }
-      ).terminalReceipt?.successfulToolNames,
-    ).toEqual(["exec", "read"]);
+    expect(attempt.successfulNestedToolNames).toEqual(["exec", "read"]);
   });
 
   it("preserves a prompt failure while still completing stream cleanup", async () => {

@@ -1,9 +1,14 @@
+import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
 import type { ThinkLevel } from "../../../auto-reply/thinking.js";
 import type { GroupToolPolicyConfig } from "../../../config/types.tools.js";
 import {
   freezeDiagnosticTraceContext,
   type DiagnosticTraceContext,
 } from "../../../infra/diagnostic-trace-context.js";
+import {
+  resolveRequesterUsageAttribution,
+  type UsageAttribution,
+} from "../../usage-attribution.js";
 import { mergeForcedEmbeddedAttemptToolsAllow } from "./attempt-tool-construction-plan.js";
 import type { EmbeddedRunTrigger } from "./params.js";
 
@@ -21,6 +26,11 @@ export function buildEmbeddedAttemptToolRunContext(params: {
   swarmOutputSchema?: Record<string, unknown>;
   conversationToolPolicy?: GroupToolPolicyConfig;
   trace?: DiagnosticTraceContext;
+  senderId?: string | null;
+  senderName?: string | null;
+  senderSource?: string | null;
+  usageAttribution?: UsageAttribution;
+  oboToken?: string | null;
 }) {
   // Collector output is mandatory result transport, even on a narrowed tool surface.
   const runtimeToolAllowlist = mergeForcedEmbeddedAttemptToolsAllow(params.toolsAllow, {
@@ -28,6 +38,10 @@ export function buildEmbeddedAttemptToolRunContext(params: {
     forceToolNames:
       params.swarmCollector && params.swarmOutputSchema ? ["structured_output"] : undefined,
   });
+  // Children spawned from this run bill to the run's user (own sender, else inherited).
+  const requesterUsageAttribution = resolveRequesterUsageAttribution(params);
+  // In-memory only: the gateway-audience OBO token forwarded to this run's children's first run.
+  const requesterOboToken = normalizeOptionalString(params.oboToken);
   return {
     requesterThinkingLevel: params.thinkLevel,
     trigger: params.trigger,
@@ -42,5 +56,7 @@ export function buildEmbeddedAttemptToolRunContext(params: {
     // Freeze trace metadata at the attempt boundary so later mutable diagnostic updates do not
     // rewrite the facts attached to tool calls already in flight.
     ...(params.trace ? { trace: freezeDiagnosticTraceContext(params.trace) } : {}),
+    ...(requesterUsageAttribution ? { requesterUsageAttribution } : {}),
+    ...(requesterOboToken ? { requesterOboToken } : {}),
   };
 }

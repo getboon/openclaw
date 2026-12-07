@@ -20,13 +20,13 @@ import type { PromptCacheBreak, PromptCacheChange } from "../prompt-cache-observ
 import { observeReplayMetadata, replayMetadataFromState } from "../replay-state.js";
 import { finalizeEmbeddedAttempt } from "./attempt-finalize.js";
 import { shouldRunLlmOutputHooksForAttempt } from "./attempt-run-decisions.js";
+import type { EmbeddedAttemptDeferredLifecycleOwner } from "./deferred-lifecycle-owner.js";
 import {
   buildAttemptReplayMetadata,
   hasAttemptTerminalState,
-} from "./attempt-terminal-evidence.js";
-import type { EmbeddedAttemptDeferredLifecycleOwner } from "./deferred-lifecycle-owner.js";
-import { shouldTreatEmptyAssistantReplyAsSilent } from "./incomplete-turn-recovery.js";
-import { resolveSilentToolResultReplyPayload } from "./incomplete-turn-resolution.js";
+  resolveSilentToolResultReplyPayload,
+  shouldTreatEmptyAssistantReplyAsSilent,
+} from "./incomplete-turn.js";
 import { resolveEmbeddedHostOwnedToolMediaUrls } from "./tool-media-payloads.js";
 import type {
   EmbeddedRunAttemptParams,

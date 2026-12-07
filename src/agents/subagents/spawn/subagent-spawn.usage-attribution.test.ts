@@ -1,7 +1,7 @@
 // Subagent spawn usage-attribution tests: children (and grandchildren) inherit the
 // originating user for billing headers via the agent call and their session entry.
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildEmbeddedAttemptToolRunContext } from "../../embedded-agent-runner/run/attempt.tool-run-context.js";
+import { buildEmbeddedAttemptToolRunContext } from "../../embedded-agent-runner/run/attempt-tool-run-context.js";
 import type { UsageAttribution } from "../../usage-attribution.js";
 import {
   createSubagentSpawnTestConfig,
