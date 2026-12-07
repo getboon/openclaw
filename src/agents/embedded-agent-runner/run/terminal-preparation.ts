@@ -22,7 +22,7 @@ import {
 } from "./helpers.js";
 import type { RunEmbeddedAgentParams } from "./params.js";
 import { buildEmbeddedRunPayloads } from "./payloads.js";
-import { buildTraceToolSummary } from "./run-attempt-result.js";
+import { buildAttemptResultToolSummary } from "./run-attempt-result.js";
 import {
   isEmbeddedRunTerminalInterrupted,
   isEmbeddedRunTerminalTimeout,
@@ -59,7 +59,7 @@ export function prepareEmbeddedRunTerminal(input: {
   recoveredFinalAssistantPayloadsAfterPromptTimeout: EmbeddedAgentRunResult["payloads"];
   hasSuccessfulFinalAssistantAfterPromptTimeout: boolean;
   hasPartialAssistantTextAfterPromptTimeout: boolean;
-  attemptToolSummary: ReturnType<typeof buildTraceToolSummary>;
+  attemptToolSummary: ReturnType<typeof buildAttemptResultToolSummary>;
   failureSignal: ReturnType<typeof resolveEmbeddedRunFailureSignal>;
   terminalToolFailure: ReturnType<typeof resolveEmbeddedRunTerminalToolFailure>;
 } {
@@ -288,7 +288,7 @@ export function prepareEmbeddedRunTerminal(input: {
     !attempt.didSendDeterministicApprovalPrompt &&
     !attempt.lastToolError &&
     (attempt.toolMetas?.length ?? 0) === 0;
-  const attemptToolSummary = buildTraceToolSummary({
+  const attemptToolSummary = buildAttemptResultToolSummary({
     toolMetas: attempt.toolMetas,
     fallbackHadFailure: Boolean(attempt.lastToolError),
   });

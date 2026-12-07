@@ -1871,7 +1871,6 @@ src/agents/embedded-agent-runner/prompt-cache-observability.ts	2
 src/agents/embedded-agent-runner/replay-history.ts	60
 src/agents/embedded-agent-runner/result-fallback-classifier.ts	2
 src/agents/embedded-agent-runner/run-entry.ts	3
-src/agents/embedded-agent-runner/run-orchestrator.ts	1
 src/agents/embedded-agent-runner/run.overflow-compaction.harness.ts	4
 src/agents/embedded-agent-runner/run.ts	6
 src/agents/embedded-agent-runner/run/abortable.ts	2
@@ -2857,7 +2856,6 @@ src/cron/persisted-shape.ts	4
 src/cron/retry-hint.ts	3
 src/cron/run-diagnostics-normalize.ts	2
 src/cron/run-diagnostics.ts	3
-src/cron/run-log/entry-codec.ts	6
 src/cron/runtime-authority.ts	3
 src/cron/schedule-identity.ts	2
 src/cron/schedule.ts	1

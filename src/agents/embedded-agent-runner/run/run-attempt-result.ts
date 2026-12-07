@@ -65,7 +65,7 @@ export function hasCompletedModelProgressForIdleBreaker(
   );
 }
 
-export function buildTraceToolSummary(params: {
+export function buildAttemptResultToolSummary(params: {
   toolMetas?: EmbeddedRunAttemptForRunner["toolMetas"];
   fallbackHadFailure: boolean;
 }): ToolSummaryTrace | undefined {
