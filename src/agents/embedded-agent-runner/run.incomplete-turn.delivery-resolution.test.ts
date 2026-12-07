@@ -8,12 +8,12 @@ import {
   hasCommittedMessagingToolDeliveryEvidence,
   hasOutboundDeliveryEvidence,
 } from "./delivery-evidence.js";
-import { buildAttemptReplayMetadata } from "./run/attempt-terminal-evidence.js";
 import {
+  buildAttemptReplayMetadata,
   DEFAULT_REASONING_ONLY_RETRY_LIMIT,
+  resolveIncompleteTurnPayloadText,
   resolveReasoningOnlyRetryInstruction,
-} from "./run/incomplete-turn-recovery.js";
-import { resolveIncompleteTurnPayloadText } from "./run/incomplete-turn-resolution.js";
+} from "./run/incomplete-turn.js";
 import type { EmbeddedRunAttemptResult } from "./run/types.js";
 
 type LastAssistant = NonNullable<EmbeddedRunAttemptResult["lastAssistant"]>;

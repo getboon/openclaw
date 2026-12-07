@@ -7,7 +7,7 @@ import {
 import {
   resolveIncompleteTurnPayloadText,
   shouldRetryMissingAssistantTurn,
-} from "./run/incomplete-turn-resolution.js";
+} from "./run/incomplete-turn.js";
 import type { EmbeddedRunAttemptResult } from "./run/types.js";
 
 type LastAssistant = NonNullable<EmbeddedRunAttemptResult["lastAssistant"]>;

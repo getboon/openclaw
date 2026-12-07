@@ -8,10 +8,10 @@ import {
 import {
   DEFAULT_EMPTY_RESPONSE_RETRY_LIMIT,
   resolveEmptyResponseRetryInstruction,
+  resolveIncompleteTurnPayloadText,
   shouldRetrySilentErrorAssistantTurn,
   shouldTreatEmptyAssistantReplyAsSilent,
-} from "./run/incomplete-turn-recovery.js";
-import { resolveIncompleteTurnPayloadText } from "./run/incomplete-turn-resolution.js";
+} from "./run/incomplete-turn.js";
 import type { EmbeddedRunAttemptResult } from "./run/types.js";
 
 const EMPTY_RESPONSE_RETRY_INSTRUCTION =

@@ -5,7 +5,7 @@ import type { ContextEngineSessionTarget } from "../../context-engine/types.js";
 import { normalizeAgentRunAttemptTerminal } from "../agent-run-terminal-outcome.js";
 import { isAgentToolReplaySafe } from "../tool-replay-safety.js";
 import type { EmbeddedRunAttemptWithReceiptEvidence } from "./run/attempt-result.js";
-import { buildAttemptReplayMetadata } from "./run/attempt-terminal-evidence.js";
+import { buildAttemptReplayMetadata } from "./run/incomplete-turn.js";
 
 const DEFAULT_OVERFLOW_ERROR_MESSAGE =
   "request_too_large: Request size exceeds model context window";

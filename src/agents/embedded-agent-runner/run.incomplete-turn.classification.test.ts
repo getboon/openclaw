@@ -6,9 +6,9 @@ import {
 } from "../test-helpers/embedded-agent-runner-e2e-fixtures.js";
 import {
   resolveEmptyResponseRetryInstruction,
+  resolveIncompleteTurnPayloadText,
   resolveReasoningOnlyRetryInstruction,
-} from "./run/incomplete-turn-recovery.js";
-import { resolveIncompleteTurnPayloadText } from "./run/incomplete-turn-resolution.js";
+} from "./run/incomplete-turn.js";
 import type { EmbeddedRunAttemptResult } from "./run/types.js";
 
 const REASONING_ONLY_RETRY_INSTRUCTION =

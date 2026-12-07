@@ -11,7 +11,6 @@ import {
   reportEmbeddedRunSuccessfulAuthBinding,
 } from "./run/auth-profile-success.js";
 import { resolveInitialThinkLevel } from "./run/runtime-resolution.js";
-import { copyAttemptDeliveryState } from "./run/terminal-resolution.js";
 import type { EmbeddedRunAttemptResult } from "./run/types.js";
 
 vi.mock("../auth-profiles.js", () => ({
@@ -225,16 +224,5 @@ describe("overflow loop owner policies", () => {
         model: { reasoning: true },
       }),
     ).toBe("adaptive");
-  });
-
-  it("propagates deterministic approval delivery", () => {
-    expect(
-      copyAttemptDeliveryState({
-        didSendDeterministicApprovalPrompt: true,
-        messagingToolSentTexts: [],
-        messagingToolSentMediaUrls: [],
-        messagingToolSentTargets: [],
-      } as never).didSendDeterministicApprovalPrompt,
-    ).toBe(true);
   });
 });
