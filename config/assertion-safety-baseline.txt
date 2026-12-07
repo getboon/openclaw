@@ -3185,7 +3185,6 @@ src/infra/channel-summary.ts	1
 src/infra/channels-status-issues.ts	2
 src/infra/clawhub-client.ts	2
 src/infra/clawhub-install-trust.ts	2
-src/infra/clawhub.ts	2
 src/infra/control-ui-assets.ts	1
 src/infra/delivery-queue-sqlite-bound.ts	3
 src/infra/delivery-queue-sqlite-namespace.ts	3
