@@ -34,6 +34,7 @@ describe("sendCrashRecoveryNotice", () => {
     expect(call.channel).toBe("telegram");
     expect(call.to).toBe("123");
     expect(call.payloads).toEqual([{ text: "hello" }]);
+    expect(call.skipQueue).toBe(true);
   });
 
   it("returns false when the send fails or partially fails", async () => {
