@@ -1,5 +1,8 @@
 import { normalizeLowercaseStringOrEmpty } from "@openclaw/normalization-core/string-coerce";
-import { extractLeadingHttpStatus } from "../../shared/assistant-error-format.js";
+import {
+  extractLeadingHttpStatus,
+  isEdgeWafBlockPage,
+} from "../../shared/assistant-error-format.js";
 import { extractHttpResponseBody } from "../../shared/http-error-response.js";
 import { classifyOAuthRefreshFailure } from "../auth-profiles/oauth-refresh-failure.js";
 import { formatExecDeniedUserMessage } from "../exec-approval-result.js";
@@ -22,6 +25,13 @@ export type ProviderRuntimeFailureKind =
   | "auth_html"
   /** Plain provider HTTP 401 auth failure that should not leak raw text to chat users. */
   | "auth_invalid_token"
+  /**
+   * A CDN/WAF (Cloudflare, Render) edge block relayed by the gateway instead
+   * of a real provider response — content-based, so it recurs on every model
+   * in the fallback ladder. Not an auth problem: must not surface
+   * "re-authenticate" copy or cool down the auth profile.
+   */
+  | "edge_blocked"
   | "upstream_html"
   | "proxy"
   | "rate_limit"
@@ -206,6 +216,22 @@ export function classifyProviderRuntimeFailureKind(
   }
   if (message && isProxyErrorMessage(message, status)) {
     return "proxy";
+  }
+  // A recognized WAF/CDN block-page marker on a 401/403 names the failure
+  // honestly instead of guessing auth_html, regardless of truncation. Scoped
+  // to 401/403 rather than "any status": a bare-status Cloudflare JS-challenge
+  // interstitial or a plain upstream 5xx CDN page also carries these markers
+  // but is legitimately the upstream_html bucket below, not an edge block.
+  // isCloudflareChallengeResponse is excluded because isEdgeWafBlockPage's bare
+  // `cdn-cgi/` marker also matches a challenge page's `cdn-cgi/challenge-platform`
+  // script path.
+  if (
+    (status === 401 || status === 403) &&
+    message &&
+    isEdgeWafBlockPage(message) &&
+    !isCloudflareChallengeResponse(message)
+  ) {
+    return "edge_blocked";
   }
   if (message && isHtmlErrorResponse(message, status)) {
     // Cloudflare challenge pages block programmatic requests at the CDN layer.

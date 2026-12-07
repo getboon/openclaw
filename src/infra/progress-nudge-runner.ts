@@ -11,13 +11,13 @@
 // control flow — it observes the registry, so it can never leak a timer onto
 // the abort/restart paths.
 import { resolveDefaultAgentId } from "../agents/agent-scope.js";
+import { replaceGenericExternalRunFailureText } from "../agents/failover/user-copy.js";
 import {
   countActiveDescendantRuns,
   listDescendantRunsForRequester,
 } from "../agents/subagents/registry/subagent-registry-read.js";
 import { isLiveUnendedSubagentRun } from "../agents/subagents/registry/subagent-run-liveness.js";
 import { BOON_EXEC_BINARIES } from "../agents/tool-display-exec-boon.js";
-import { replaceGenericExternalRunFailureText } from "../auto-reply/reply/agent-runner-failure-copy.js";
 import {
   listActiveReplyRunSessionKeys,
   onReplyRunTerminal,

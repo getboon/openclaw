@@ -1,4 +1,5 @@
 import { truncateUtf16Safe } from "@openclaw/normalization-core/utf16-slice";
+import { resolveMessageAudience } from "../../config/message-audience.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import type { AssistantMessage } from "../../llm/types.js";
 import { createSubsystemLogger } from "../../logging/subsystem.js";
@@ -16,6 +17,8 @@ import {
   isReasoningConstraintErrorMessage,
   isTimeoutErrorMessage,
 } from "../failover/classify.js";
+import { isContextOverflowError } from "../failover/context-overflow.js";
+import { isBillingErrorMessage } from "../failover/message-patterns.js";
 import type { PreparedProviderFailoverOwner } from "../failover/provider-patterns.js";
 import type { FailoverReason } from "../failover/signal.js";
 import {
@@ -33,6 +36,13 @@ import {
 } from "../failover/user-copy.js";
 import { formatSandboxToolPolicyBlockedMessage } from "../sandbox/runtime-status.js";
 import { buildAssistantFailoverSignal } from "./assistant-message-failures.js";
+import {
+  ALLOCATION_EXHAUSTED_USER_TEXT,
+  isAllocationExhausted,
+  isTokenExhausted,
+  isTrialBudgetExhausted,
+  TRIAL_EXHAUSTED_USER_TEXT,
+} from "./errors.js";
 import { classifyProviderRuntimeFailureKind } from "./provider-runtime-failure.js";
 const log = createSubsystemLogger("errors");
 const sandboxToolPolicyAuditMessages = new WeakSet<AssistantMessage>();
@@ -40,6 +50,103 @@ export const GENERIC_ASSISTANT_ERROR_TEXT = "LLM request failed.";
 export const SYNTHESIZED_TIMEOUT_ERROR_TEXT = "LLM request timed out.";
 const MODEL_NOT_FOUND_USER_TEXT =
   "The selected model was not found by the provider. Check the model id or choose a different model.";
+
+// Consumer-audience copy (ENG-16617). When agents.defaults.messaging.audience is
+// "consumer", formatAssistantErrorText returns plain, reassuring copy keyed by
+// the SAME classification the operator path already computes — no second
+// classifier. The raw provider text/reason/attempt detail never reaches these
+// strings; it stays in logs and structured events. Token-exhaustion copy is the
+// deliberate exception (already end-user-grade + button-wired) and is returned
+// above this gate under both audiences.
+type ConsumerCopyCategory =
+  | "auth"
+  | "edge_blocked"
+  | "rate_limit"
+  | "timeout"
+  | "billing"
+  | "context_overflow"
+  | "model_not_found"
+  | "schema"
+  | "generic";
+const CONSUMER_ERROR_COPY: Record<ConsumerCopyCategory, string> = {
+  auth: "I hit a sign-in problem reaching the AI service and couldn't finish that. Please try again in a moment.",
+  edge_blocked:
+    "A security filter in front of the AI service blocked that request, so I couldn't finish it. Please try again in a moment.",
+  rate_limit:
+    "The AI service is busy right now, so I couldn't finish that. Please try again shortly.",
+  timeout:
+    "The AI service took too long to respond, so I couldn't finish that. Please try again in a moment.",
+  billing:
+    "I couldn't complete that because the AI account has hit its usage limit. Please try again later.",
+  context_overflow:
+    "This conversation has grown too long for me to continue in one go. Try starting a new chat or asking for a shorter piece.",
+  model_not_found:
+    "The AI model I tried to use isn't available right now, so I couldn't finish that. Please try again shortly.",
+  schema:
+    "Something went wrong while I was talking to the AI service and I couldn't finish that. Please try again.",
+  generic: "Something went wrong while I was working on that. Please try again in a moment.",
+};
+
+/**
+ * Map an already-classified failure to consumer copy. Reuses the operator
+ * classifier's `providerRuntimeFailureKind`/`reason` facts the caller already
+ * computed — it does not re-match raw text beyond those. Returns a category
+ * for every failure (catch-all "generic"), so consumer mode never falls
+ * through to raw operator text.
+ */
+function resolveConsumerCopyCategory(
+  raw: string,
+  kind: ReturnType<typeof classifyProviderRuntimeFailureKind>,
+  reason: FailoverReason | null,
+): ConsumerCopyCategory {
+  if (kind === "edge_blocked") {
+    return "edge_blocked";
+  }
+  if (
+    kind === "auth_scope" ||
+    kind === "auth_refresh" ||
+    kind === "refresh_timeout" ||
+    kind === "refresh_contention" ||
+    kind === "callback_timeout" ||
+    kind === "callback_validation" ||
+    kind === "auth_html" ||
+    kind === "auth_invalid_token"
+  ) {
+    return "auth";
+  }
+  if (kind === "model_not_found") {
+    return "model_not_found";
+  }
+  if (isContextOverflowError(raw) || reason === "context_overflow") {
+    return "context_overflow";
+  }
+  if (kind === "rate_limit" || reason === "rate_limit") {
+    return "rate_limit";
+  }
+  if (reason === "billing" || isBillingErrorMessage(raw)) {
+    return "billing";
+  }
+  if (
+    kind === "timeout" ||
+    kind === "proxy" ||
+    kind === "upstream_html" ||
+    kind === "dns" ||
+    reason === "timeout"
+  ) {
+    return "timeout";
+  }
+  if (kind === "schema" || kind === "replay_invalid" || reason === "format") {
+    return "schema";
+  }
+  // The operator path recognizes a provider schema/invalid-request rejection
+  // by structured type too; map it to the same consumer category rather than
+  // the generic catch-all.
+  const parsedErrorType = parseApiErrorInfo(raw)?.type?.toLowerCase() ?? "";
+  if (parsedErrorType.includes("invalid_request")) {
+    return "schema";
+  }
+  return "generic";
+}
 const TOOL_CALL_INPUT_MISSING_RE =
   /tool_(?:use|call)\.(?:input|arguments).*?(?:field required|required)/i;
 const TOOL_CALL_INPUT_PATH_RE =
@@ -130,6 +237,11 @@ export function formatAssistantErrorText(
   if (diskSpaceCopy) {
     return diskSpaceCopy;
   }
+  if (resolveMessageAudience(opts?.cfg) === "consumer" && !isTokenExhausted(raw, msg.errorBody)) {
+    return CONSUMER_ERROR_COPY[
+      resolveConsumerCopyCategory(raw, providerRuntimeFailureKind, failoverReason)
+    ];
+  }
   if (providerRuntimeFailureKind === "auth_refresh") {
     return "Authentication refresh failed. Re-authenticate this provider and try again.";
   }
@@ -169,6 +281,13 @@ export function formatAssistantErrorText(
       "Re-authenticate and verify your provider credentials and account access."
     );
   }
+  if (providerRuntimeFailureKind === "edge_blocked") {
+    return (
+      "A CDN/WAF security filter in front of the LLM gateway blocked this request " +
+      "(not an authentication or credentials problem — re-authenticating will not help). " +
+      "Retry in a moment; if it persists, check the gateway's edge/WAF configuration."
+    );
+  }
   if (providerRuntimeFailureKind === "auth_invalid_token") {
     return AUTH_INVALID_TOKEN_USER_TEXT;
   }
@@ -190,6 +309,17 @@ export function formatAssistantErrorText(
   }
   if (providerRuntimeFailureKind === "model_not_found") {
     return MODEL_NOT_FOUND_USER_TEXT;
+  }
+  // boon-llm-gateway token exhaustion gets dedicated copy before the generic
+  // billing formatter (which talks about API keys) can claim it. Trial and paid
+  // diverge: trials upgrade, paid tops up. The buttoned card is attached at the
+  // reply-payload layer (buildTokenExhaustedPresentation); this is the plain-text
+  // fallback for channels/paths that render text only.
+  if (isTrialBudgetExhausted(raw, msg.errorBody)) {
+    return TRIAL_EXHAUSTED_USER_TEXT;
+  }
+  if (isAllocationExhausted(raw, msg.errorBody)) {
+    return ALLOCATION_EXHAUSTED_USER_TEXT;
   }
   if (failoverReason === "billing") {
     return formatBillingErrorMessage(opts?.provider, opts?.model ?? msg.model, opts?.authMode);

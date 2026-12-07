@@ -341,7 +341,7 @@ function formatFailoverDetailValue(value: string): string {
 }
 
 // FailoverError.message is consumer-audience-redacted copy, never the raw
-// provider failure (see CONSUMER_ERROR_COPY in embedded-agent-helpers/errors.ts).
+// provider failure (see CONSUMER_ERROR_COPY in embedded-agent-helpers/error-text.ts).
 // This recovers the detail from FailoverError's own data properties instead.
 /** Formats a FailoverError-shaped error's reason/status/code/provider/model/rawError as a bounded, single-line log suffix. */
 export function diagnosticFailoverDetailSuffix(err: unknown): string {

@@ -23,8 +23,6 @@ import { makeAssistantMessageFixture } from "./test-helpers/assistant-message-fi
 import { withPreparedFailoverProviders } from "./test-helpers/provider-failover-generation.js";
 
 describe("formatAssistantErrorText", () => {
-  const BILLING_ERROR_USER_MESSAGE =
-    "⚠️ API provider returned a billing error — your API key has run out of credits or has an insufficient balance. Check your provider's billing dashboard and top up or switch to a different API key.";
   const makeAssistantError = (errorMessage: string): AssistantMessage =>
     makeAssistantMessageFixture({
       errorMessage,

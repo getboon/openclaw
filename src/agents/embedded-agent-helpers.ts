@@ -34,7 +34,11 @@ export {
 } from "./embedded-agent-helpers/image-errors.js";
 export { classifyProviderRuntimeFailureKind } from "./embedded-agent-helpers/provider-runtime-failure.js";
 export type { ProviderRuntimeFailureKind } from "./embedded-agent-helpers/provider-runtime-failure.js";
-export { formatBillingErrorMessage, getApiErrorPayloadFingerprint } from "./failover/user-copy.js";
+export {
+  formatBillingErrorMessage,
+  getApiErrorPayloadFingerprint,
+  isRawApiErrorPayload,
+} from "./failover/user-copy.js";
 export {
   formatRawAssistantErrorForUi,
   isCloudflareOrHtmlErrorPage,
@@ -61,7 +65,6 @@ export {
 export {
   BILLING_ERROR_USER_MESSAGE,
   formatRateLimitOrOverloadedErrorCopy,
-  isRawApiErrorPayload,
 } from "./embedded-agent-helpers/sanitize-user-facing-text.js";
 // Boon-only additions with no upstream equivalent file after the error-text split.
 export {

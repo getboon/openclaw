@@ -65,25 +65,37 @@ export const PROVIDER_SCHEMA_REJECTION_USER_TEXT =
 const PROVIDER_OUTPUT_TOKEN_LIMIT_RE =
   /^['"]?max_(?:tokens|output_tokens|completion_tokens|new_tokens)['"]?\s*(?:[:=]\s*)?\(?(\d[\d,]*)\)?\s+exceeds?\b.{0,120}?\b(?:maximum|max|limit)\b(?:\s+(?:output\s+)?tokens?)?(?:\s+(?:is|of)|\s*[:=])?\s*\(?(\d[\d,]*)\)?(?:\D|$)/i;
 
-/** Format billing copy with optional provider/model and credential context. */
+// Boon billing page — where a user tops up tokens or upgrades. Single source of
+// truth for the billing deep-link; embedded-agent-helpers/errors.ts's
+// token-exhaustion copy imports this same constant.
+export const BOON_BILLING_URL = "https://app.getboon.ai/billing?open=agent";
+
+/** Format the billing failure copy.
+ *
+ * Boon-fork copy: a Boon user always runs against their org's Boon token
+ * allocation through the boon-llm-gateway — there is no provider API key to
+ * "switch" and no provider billing dashboard they can reach. So EVERY billing
+ * failure gets plain, non-technical wording pointing at the Boon billing page,
+ * never the upstream "check your provider's billing dashboard / switch to a
+ * different API key" text.
+ *
+ * This is the safety net: it fires for any billing-classified failure whose
+ * specific gateway exhaustion code (allocation_exhausted / trial_budget_exhausted)
+ * did NOT survive into the message/body the classifier sees (e.g. the Anthropic
+ * transport surfaces a bare "HTTP 402" with no code). The dedicated
+ * trial-vs-paid exhaustion copy in errors.ts is still preferred when the code IS
+ * recognized. The provider/model/authMode params are retained for call-site
+ * compatibility but no longer change the user-facing wording.
+ */
 export function formatBillingErrorMessage(
-  provider?: string,
-  model?: string,
-  authMode?: string,
+  _provider?: string,
+  _model?: string,
+  _authMode?: string,
 ): string {
-  const providerName = provider?.trim();
-  const modelName = model?.trim();
-  const providerLabel =
-    providerName && modelName ? `${providerName} (${modelName})` : providerName || undefined;
-  const isSubscriptionAuth = authMode === "oauth" || authMode === "token";
-  if (isSubscriptionAuth) {
-    return providerLabel
-      ? `⚠️ ${providerLabel} returned a billing error — check your account for subscription or usage limits, then try again.`
-      : "⚠️ API provider returned a billing error — check your account for subscription or usage limits, then try again.";
-  }
-  return providerLabel
-    ? `⚠️ ${providerLabel} returned a billing error — your API key has run out of credits or has an insufficient balance. Check your ${providerName} billing dashboard and top up or switch to a different API key.`
-    : "⚠️ API provider returned a billing error — your API key has run out of credits or has an insufficient balance. Check your provider's billing dashboard and top up or switch to a different API key.";
+  return (
+    "⚠️ You're out of Boon Agent tokens, so I couldn't finish that. " +
+    `[Top up your tokens](${BOON_BILLING_URL}) to keep going.`
+  );
 }
 
 const BILLING_ERROR_USER_MESSAGE = formatBillingErrorMessage();
@@ -363,11 +375,11 @@ export const HEARTBEAT_EXTERNAL_RUN_FAILURE_TEXT =
   "⚠️ Heartbeat check failed before it could produce an update. The main chat session remains available.";
 export const PROVIDER_CONVERSATION_STATE_ERROR_USER_MESSAGE =
   "⚠️ The model provider rejected the conversation state. Please try again, or use /new to start a fresh session.";
-const PROVIDER_RATE_LIMIT_OR_QUOTA_ERROR_USER_MESSAGE =
+export const PROVIDER_RATE_LIMIT_OR_QUOTA_ERROR_USER_MESSAGE =
   "⚠️ The model provider returned HTTP 429 before replying. This can mean rate limiting, exhausted quota, or an account balance/billing issue. Check the selected provider/model, API key, and provider billing/quota dashboard, then try again.";
-const PROVIDER_INTERNAL_ERROR_USER_MESSAGE =
+export const PROVIDER_INTERNAL_ERROR_USER_MESSAGE =
   "⚠️ The model provider returned a temporary internal error before replying. Try again in a moment, or switch to another model if it keeps happening.";
-const PROVIDER_AUTHENTICATION_ERROR_USER_MESSAGE = `⚠️ ${AUTH_INVALID_TOKEN_USER_TEXT}`;
+export const PROVIDER_AUTHENTICATION_ERROR_USER_MESSAGE = `⚠️ ${AUTH_INVALID_TOKEN_USER_TEXT}`;
 const PROVIDER_MODEL_UNAVAILABLE_USER_MESSAGE =
   "⚠️ The configured model is unavailable from the provider — it may have been renamed, retired, or is not offered on this account. This needs a config update (agents.defaults.model); retrying or starting a new session won't fix it.";
 

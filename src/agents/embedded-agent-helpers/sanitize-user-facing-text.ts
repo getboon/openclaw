@@ -1,9 +1,5 @@
-import { stableStringify } from "@openclaw/normalization-core";
 /** Strips internal scaffolding from text before user-facing delivery, and renders Boon-specific error copy. */
-import {
-  normalizeLowercaseStringOrEmpty,
-  normalizeOptionalLowercaseString,
-} from "@openclaw/normalization-core/string-coerce";
+import { normalizeOptionalLowercaseString } from "@openclaw/normalization-core/string-coerce";
 import { stripPlainTextToolCallBlocks } from "../../../packages/tool-call-repair/src/index.js";
 import { CURRENT_MESSAGE_MARKER, HISTORY_CONTEXT_MARKER } from "../../auto-reply/reply/history.js";
 import { stripInboundMetadata } from "../../auto-reply/reply/strip-inbound-meta.js";
@@ -12,9 +8,7 @@ import {
   formatRawAssistantErrorForUi,
   isCloudflareOrHtmlErrorPage,
   isGenericProviderInternalError,
-  MALFORMED_STREAMING_FRAGMENT_ERROR_MESSAGE,
   parseApiErrorInfo,
-  parseApiErrorPayload,
 } from "../../shared/assistant-error-format.js";
 import { coerceChatContentText } from "../../shared/chat-content.js";
 import { escapeRegExp } from "../../shared/regexp.js";
@@ -34,40 +28,16 @@ import {
   isRateLimitErrorMessage,
   isTimeoutErrorMessage,
 } from "../failover/message-patterns.js";
+import {
+  formatBillingErrorMessage,
+  formatDiskSpaceErrorCopy,
+  formatTransportErrorCopy,
+  isInvalidStreamingEventOrderError,
+  isLikelyHttpErrorText,
+  isRawApiErrorPayload,
+  isStreamingJsonParseError,
+} from "../failover/user-copy.js";
 import { stripInternalRuntimeContext } from "../internal-runtime-context.js";
-
-// Boon billing page — where a user tops up tokens or upgrades. Single source of
-// truth for the billing deep-link; the token-exhaustion path in ./errors.ts
-// imports this same constant.
-export const BOON_BILLING_URL = "https://app.getboon.ai/billing?open=agent";
-
-/** Format the billing failure copy.
- *
- * Boon-fork copy: a Boon user always runs against their org's Boon token
- * allocation through the boon-llm-gateway — there is no provider API key to
- * "switch" and no provider billing dashboard they can reach. So EVERY billing
- * failure gets plain, non-technical wording pointing at the Boon billing page,
- * never the upstream "check your provider's billing dashboard / switch to a
- * different API key" text.
- *
- * This is the safety net: it fires for any billing-classified failure whose
- * specific gateway exhaustion code (allocation_exhausted / trial_budget_exhausted)
- * did NOT survive into the message/body the classifier sees (e.g. the Anthropic
- * transport surfaces a bare "HTTP 402" with no code). The dedicated
- * trial-vs-paid exhaustion copy in errors.ts is still preferred when the code IS
- * recognized. The provider/model/authMode params are retained for call-site
- * compatibility but no longer change the user-facing wording.
- */
-export function formatBillingErrorMessage(
-  _provider?: string,
-  _model?: string,
-  _authMode?: string,
-): string {
-  return (
-    "⚠️ You're out of Boon Agent tokens, so I couldn't finish that. " +
-    `[Top up your tokens](${BOON_BILLING_URL}) to keep going.`
-  );
-}
 
 export const BILLING_ERROR_USER_MESSAGE = formatBillingErrorMessage();
 
@@ -81,23 +51,6 @@ const ERROR_PREFIX_RE =
   /^(?:error|(?:[a-z][\w-]*\s+)?api\s*error|openai\s*error|anthropic\s*error|gateway\s*error|codex\s*error|request failed|failed|exception)(?:\s+\d{3})?[:\s-]+/i;
 const CONTEXT_OVERFLOW_ERROR_HEAD_RE =
   /^(?:context overflow:|request_too_large\b|request size exceeds\b|request exceeds the maximum size\b|context length exceeded\b|maximum context length\b|prompt is too long\b|exceeds model context window\b)/i;
-const HTTP_ERROR_HINTS = [
-  "error",
-  "bad request",
-  "not found",
-  "unauthorized",
-  "forbidden",
-  "internal server",
-  "service unavailable",
-  "gateway",
-  "rate limit",
-  "overloaded",
-  "timeout",
-  "timed out",
-  "invalid",
-  "too many requests",
-  "permission",
-];
 const RATE_LIMIT_SPECIFIC_HINT_RE =
   /\bmin(ute)?s?\b|\bhours?\b|\bseconds?\b|\btry again in\b|\breset\b|\bplan\b|\bquota\b/i;
 const MODEL_CAPACITY_ERROR_RE = /\b(?:selected\s+)?model\s+(?:is\s+)?at capacity\b/i;
@@ -152,84 +105,6 @@ export function formatRateLimitOrOverloadedErrorCopy(raw: string): string | unde
   return undefined;
 }
 
-export function formatTransportErrorCopy(raw: string): string | undefined {
-  if (!raw) {
-    return undefined;
-  }
-
-  if (isCloudflareOrHtmlErrorPage(raw)) {
-    return undefined;
-  }
-
-  const lower = normalizeLowercaseStringOrEmpty(raw);
-
-  if (
-    /\beconnrefused\b/i.test(raw) ||
-    lower.includes("connection refused") ||
-    lower.includes("actively refused")
-  ) {
-    return "LLM request failed: connection refused by the provider endpoint.";
-  }
-
-  if (
-    /\beconnreset\b|\beconnaborted\b|\benetreset\b|\bepipe\b/i.test(raw) ||
-    lower.includes("socket hang up") ||
-    lower.includes("connection reset") ||
-    lower.includes("connection aborted")
-  ) {
-    return "LLM request failed: network connection was interrupted.";
-  }
-
-  if (
-    /\benotfound\b|\beai_again\b/i.test(raw) ||
-    lower.includes("getaddrinfo") ||
-    lower.includes("no such host") ||
-    lower.includes("dns")
-  ) {
-    return "LLM request failed: DNS lookup for the provider endpoint failed.";
-  }
-
-  if (
-    /\benetunreach\b|\behostunreach\b|\behostdown\b/i.test(raw) ||
-    lower.includes("network is unreachable") ||
-    lower.includes("host is unreachable")
-  ) {
-    return "LLM request failed: the provider endpoint is unreachable from this host.";
-  }
-
-  if (
-    lower.includes("fetch failed") ||
-    lower.includes("connection error") ||
-    lower.includes("network request failed")
-  ) {
-    return "LLM request failed: network connection error.";
-  }
-
-  if (raw.includes("网络错误") || raw.includes("网络异常") || raw.includes("连接错误")) {
-    return "LLM request failed: provider reported a network error.";
-  }
-
-  return undefined;
-}
-
-export function formatDiskSpaceErrorCopy(raw: string): string | undefined {
-  if (!raw) {
-    return undefined;
-  }
-  const lower = normalizeLowercaseStringOrEmpty(raw);
-  if (
-    /\benospc\b/i.test(raw) ||
-    lower.includes("no space left on device") ||
-    lower.includes("disk full")
-  ) {
-    return (
-      "OpenClaw could not write local session data because the disk is full. " +
-      "Free some disk space and try again."
-    );
-  }
-  return undefined;
-}
-
 function isReasoningConstraintErrorMessage(raw: string): boolean {
   if (!raw) {
     return false;
@@ -241,25 +116,6 @@ function isReasoningConstraintErrorMessage(raw: string): boolean {
     lower.includes("requires reasoning") ||
     (lower.includes("reasoning") && lower.includes("cannot be disabled"))
   );
-}
-
-export function isInvalidStreamingEventOrderError(raw: string): boolean {
-  if (!raw) {
-    return false;
-  }
-  const lower = normalizeLowercaseStringOrEmpty(raw);
-  return (
-    lower.includes("unexpected event order") &&
-    lower.includes("message_start") &&
-    lower.includes("message_stop")
-  );
-}
-
-export function isStreamingJsonParseError(raw: string): boolean {
-  if (!raw) {
-    return false;
-  }
-  return raw.trim() === MALFORMED_STREAMING_FRAGMENT_ERROR_MESSAGE;
 }
 
 function hasRateLimitTpmHint(raw: string): boolean {
@@ -319,21 +175,6 @@ function shouldRewriteContextOverflowText(raw: string): boolean {
   );
 }
 
-export function getApiErrorPayloadFingerprint(raw?: string): string | null {
-  if (!raw) {
-    return null;
-  }
-  const payload = parseApiErrorPayload(raw);
-  if (!payload) {
-    return null;
-  }
-  return stableStringify(payload);
-}
-
-export function isRawApiErrorPayload(raw?: string): boolean {
-  return getApiErrorPayloadFingerprint(raw) !== null;
-}
-
 function isLikelyProviderErrorType(type?: string): boolean {
   const normalized = normalizeOptionalLowercaseString(type);
   if (!normalized) {
@@ -363,21 +204,6 @@ function shouldRewriteRawPayloadWithoutErrorContext(raw: string): boolean {
     }
   }
   return false;
-}
-
-export function isLikelyHttpErrorText(raw: string): boolean {
-  if (isCloudflareOrHtmlErrorPage(raw)) {
-    return true;
-  }
-  const status = extractLeadingHttpStatus(raw);
-  if (!status) {
-    return false;
-  }
-  if (status.code < 400) {
-    return false;
-  }
-  const message = normalizeLowercaseStringOrEmpty(status.rest);
-  return HTTP_ERROR_HINTS.some((hint) => message.includes(hint));
 }
 
 function stripFinalTagsFromText(text: unknown): string {

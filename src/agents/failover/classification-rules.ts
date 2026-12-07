@@ -2,6 +2,7 @@ import { normalizeOptionalLowercaseString } from "@openclaw/normalization-core/s
 import { isTransientNetworkError } from "../../infra/retryable-network-errors.js";
 import {
   extractLeadingHttpStatus,
+  isEdgeWafBlockPage,
   parseApiErrorInfo,
 } from "../../shared/assistant-error-format.js";
 import {
@@ -226,6 +227,15 @@ export function classifyFailoverClassificationFromHttpStatus(
     return toReasonClassification("rate_limit");
   }
   if (status === 401 || status === 403) {
+    // A CDN/WAF (Cloudflare, Render) edge block relayed as a 401/403 is not an
+    // auth failure — the same request body is blocked before it ever reaches
+    // the provider, so it recurs on every model in the ladder and re-auth
+    // cannot fix it. Check this ahead of auth_permanent/billing/auth so a
+    // block page never gets misread as one of those (and, downstream,
+    // cooldown-disables the auth profile for a non-credential problem).
+    if (message && isEdgeWafBlockPage(message)) {
+      return toReasonClassification("edge_blocked");
+    }
     if (opts?.preserveProviderSignalClassification && messageClassification) {
       return messageClassification;
     }

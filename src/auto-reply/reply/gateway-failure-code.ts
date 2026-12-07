@@ -10,16 +10,14 @@
  * failure class in → same code out (deterministic).
  */
 import { normalizeLowercaseStringOrEmpty } from "@openclaw/normalization-core/string-coerce";
-import {
-  isAllocationExhaustedErrorMessage,
-  isLikelyContextOverflowError,
-} from "../../agents/embedded-agent-helpers/errors.js";
+import { isAllocationExhaustedErrorMessage } from "../../agents/embedded-agent-helpers/errors.js";
 import type { FailoverReason } from "../../agents/embedded-agent-helpers/types.js";
 import { isFailoverError, resolveFailoverReasonFromError } from "../../agents/failover-error.js";
+import { isLikelyContextOverflowError } from "../../agents/failover/context-overflow.js";
+import { classifyProviderRequestFacets } from "../../agents/failover/request-error-facets.js";
 import { isFallbackSummaryError } from "../../agents/model-fallback-attempt.js";
 import type { GatewayFailureCode } from "../../channels/message/message-origin.js";
 import { formatErrorMessage } from "../../infra/errors.js";
-import { isProviderConversationStateErrorMessage } from "./provider-request-error-classifier.js";
 
 /** Transient upstream HTTP statuses that mean "provider hiccup, auto-retried". */
 const TRANSIENT_UPSTREAM_STATUS = new Set([408, 499, 500, 502, 503, 504, 521, 522, 523, 524, 529]);
@@ -151,7 +149,7 @@ export function resolveGatewayFailureCode(err: unknown): GatewayFailureCode {
   if (
     reason === "format" ||
     reason === "session_expired" ||
-    isProviderConversationStateErrorMessage(message)
+    classifyProviderRequestFacets({ message }) === "conversation-state"
   ) {
     return "provider_malformed_history";
   }
