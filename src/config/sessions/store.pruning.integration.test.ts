@@ -29,7 +29,7 @@ import {
   replaceSessionEntrySync,
 } from "./session-accessor.js";
 import { clearSessionStoreCaches } from "./store-cache.js";
-import { loadSessionStore } from "./store-load.js";
+import { loadSessionStoreFromDisk } from "./store-load.js";
 import { clearSessionStoreCacheForTest as clearSessionStoreWriterStateForTest } from "./store-writer-state.js";
 
 // store-writer-state's "for test" clear only drains writer queues and the
@@ -157,7 +157,7 @@ describe("Integration: saveSessionStore with pruning", () => {
       },
     });
 
-    const loaded = loadSessionStore(storePath, { skipCache: true });
+    const loaded = loadSessionStoreFromDisk(storePath, { skipCache: true });
     expect(loaded[staleModelRun]).toBeUndefined();
     expect(loaded).toHaveProperty(recentModelRun);
     expect(loaded).toHaveProperty(normalRecent);
@@ -236,7 +236,7 @@ describe("Integration: saveSessionStore with pruning", () => {
       [staleModelRun]: makeEntry(now - 2 * DAY_MS),
       [recentModelRun]: makeEntry(now),
     });
-    expect(loadSessionStore(storePath, { skipCache: true })).toHaveProperty(staleModelRun);
+    expect(loadSessionStoreFromDisk(storePath, { skipCache: true })).toHaveProperty(staleModelRun);
 
     mockLoadConfig.mockReturnValue({
       session: {
@@ -247,9 +247,9 @@ describe("Integration: saveSessionStore with pruning", () => {
         },
       },
     });
-    await saveSessionStore(storePath, loadSessionStore(storePath, { skipCache: true }));
+    await saveSessionStore(storePath, loadSessionStoreFromDisk(storePath, { skipCache: true }));
 
-    const loaded = loadSessionStore(storePath, { skipCache: true });
+    const loaded = loadSessionStoreFromDisk(storePath, { skipCache: true });
     expect(loaded[staleModelRun]).toBeUndefined();
     expect(loaded).toHaveProperty(recentModelRun);
   });
@@ -263,7 +263,7 @@ describe("Integration: saveSessionStore with pruning", () => {
       maintenanceOverride: ENFORCED_MAINTENANCE_OVERRIDE,
     });
 
-    const loaded = loadSessionStore(storePath, { skipCache: true });
+    const loaded = loadSessionStoreFromDisk(storePath, { skipCache: true });
     expect(loaded.stale).toBeUndefined();
     expect(loaded).toHaveProperty("fresh");
   });
@@ -285,7 +285,7 @@ describe("Integration: saveSessionStore with pruning", () => {
 
     await saveSessionStore(storePath, store);
 
-    const loaded = loadSessionStore(storePath);
+    const loaded = loadSessionStoreFromDisk(storePath);
     expect(loaded.stale).toBeUndefined();
     expect(loaded).toHaveProperty("fresh");
     await expectPathMissing(staleTranscript);
@@ -738,7 +738,7 @@ describe("Integration: saveSessionStore with pruning", () => {
 
     await saveSessionStore(storePath, store);
 
-    const loaded = loadSessionStore(storePath);
+    const loaded = loadSessionStoreFromDisk(storePath);
     expect(loaded).toHaveProperty("stale");
     expect(loaded).toHaveProperty("fresh");
     expect(Object.keys(loaded)).toHaveLength(2);

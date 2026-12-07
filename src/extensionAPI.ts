@@ -32,4 +32,4 @@ export {
 export { resolveAgentTimeoutMs } from "./agents/timeout.js";
 export { ensureAgentWorkspace } from "./agents/workspace.js";
 export { resolveSessionFilePathCore as resolveSessionFilePath } from "./config/sessions.js";
-export { loadSessionStore } from "./config/sessions/store-load.js";
+export { loadSessionStoreFromDisk as loadSessionStore } from "./config/sessions/store-load.js";

@@ -16,7 +16,7 @@ import {
   writeSessionStoreCache,
 } from "./sessions/store-cache.js";
 import {
-  loadSessionStore,
+  loadSessionStoreFromDisk,
   readSessionEntries,
   readSessionEntry,
   readSessionStoreSnapshot,
@@ -142,7 +142,7 @@ describe("Session Store Cache", () => {
 
     writeSessionStoreFixture(storePath, testStore);
 
-    const loaded = loadSessionStore(storePath);
+    const loaded = loadSessionStoreFromDisk(storePath);
     expect(loaded).toEqual(testStore);
   });
 
@@ -166,7 +166,7 @@ describe("Session Store Cache", () => {
     });
 
     try {
-      expect(loadSessionStore(storePath, { skipCache: true })).toEqual(testStore);
+      expect(loadSessionStoreFromDisk(storePath, { skipCache: true })).toEqual(testStore);
       expect(storeReads).toBe(2);
     } finally {
       readSpy.mockRestore();
@@ -179,7 +179,7 @@ describe("Session Store Cache", () => {
     const readSpy = vi.spyOn(fs, "readFileSync");
 
     try {
-      expect(loadSessionStore(missingPath, { skipCache: true })).toEqual({});
+      expect(loadSessionStoreFromDisk(missingPath, { skipCache: true })).toEqual({});
       expect(readSpy).toHaveBeenCalledOnce();
     } finally {
       readSpy.mockRestore();
@@ -199,13 +199,13 @@ describe("Session Store Cache", () => {
 
     writeSessionStoreFixture(storePath, testStore);
 
-    const loaded1 = loadSessionStore(storePath);
+    const loaded1 = loadSessionStoreFromDisk(storePath);
     loaded1["session:1"].origin = { provider: "mutated" };
     if (loaded1["session:1"].skillsSnapshot?.skills?.length) {
       loaded1["session:1"].skillsSnapshot.skills[0].name = "mutated";
     }
 
-    const loaded2 = loadSessionStore(storePath);
+    const loaded2 = loadSessionStoreFromDisk(storePath);
     expect(loaded2["session:1"].origin?.provider).toBe("openai");
     expect(loaded2["session:1"].skillsSnapshot?.skills?.[0]?.name).toBe("alpha");
   });
@@ -219,16 +219,16 @@ describe("Session Store Cache", () => {
 
     writeSessionStoreFixture(storePath, testStore);
     // Warm the object cache before asserting on cache-hit behavior.
-    loadSessionStore(storePath);
+    loadSessionStoreFromDisk(storePath);
 
     const parseSpy = vi.spyOn(JSON, "parse");
 
-    const loaded1 = loadSessionStore(storePath, { clone: false });
+    const loaded1 = loadSessionStoreFromDisk(storePath, { clone: false });
     expect(parseSpy).not.toHaveBeenCalled();
 
     loaded1["session:1"].origin = { provider: "mutated" };
 
-    const loaded2 = loadSessionStore(storePath, { clone: false });
+    const loaded2 = loadSessionStoreFromDisk(storePath, { clone: false });
     expect(loaded2).toBe(loaded1);
     expect(loaded2["session:1"].origin?.provider).toBe("mutated");
     expect(parseSpy).not.toHaveBeenCalled();
@@ -244,10 +244,10 @@ describe("Session Store Cache", () => {
     // `delivery` field) and caches a clone of the result, so it establishes
     // the cache rather than being itself a cache hit; only reads after it
     // are.
-    loadSessionStore(storePath, { clone: false });
+    loadSessionStoreFromDisk(storePath, { clone: false });
 
-    const loaded1 = loadSessionStore(storePath, { clone: false });
-    const loaded2 = loadSessionStore(storePath, { clone: false });
+    const loaded1 = loadSessionStoreFromDisk(storePath, { clone: false });
+    const loaded2 = loadSessionStoreFromDisk(storePath, { clone: false });
 
     expect(loaded2["session:1"]).toBe(loaded1["session:1"]);
   });
@@ -267,7 +267,7 @@ describe("Session Store Cache", () => {
       }),
     );
 
-    const loaded1 = loadSessionStore(storePath);
+    const loaded1 = loadSessionStoreFromDisk(storePath);
     const entry1 = loaded1["session:1"] as SessionEntry & { provider?: string; room?: string };
     expect(entry1.channel).toBe("telegram");
     expect(entry1.groupChannel).toBe("room-1");
@@ -276,7 +276,7 @@ describe("Session Store Cache", () => {
     expect(entry1.modelProvider).toBe("openai");
     expect(entry1.model).toBe("gpt-5.4");
 
-    const loaded2 = loadSessionStore(storePath);
+    const loaded2 = loadSessionStoreFromDisk(storePath);
     const entry2 = loaded2["session:1"] as SessionEntry & { provider?: string; room?: string };
     expect(entry2.channel).toBe("telegram");
     expect(entry2.groupChannel).toBe("room-1");
@@ -300,13 +300,13 @@ describe("Session Store Cache", () => {
 
     writeSessionStoreFixture(storePath, testStore);
 
-    const loaded1 = loadSessionStore(storePath);
+    const loaded1 = loadSessionStoreFromDisk(storePath);
     loaded1["session:1"].origin = { provider: "mutated" };
     if (loaded1["session:1"].skillsSnapshot?.skills?.length) {
       loaded1["session:1"].skillsSnapshot.skills[0].name = "mutated";
     }
 
-    const loaded2 = loadSessionStore(storePath);
+    const loaded2 = loadSessionStoreFromDisk(storePath);
     expect(loaded2["session:1"].origin?.provider).toBe("openai");
     expect(loaded2["session:1"].skillsSnapshot?.skills?.[0]?.name).toBe("alpha");
     expect(structuredCloneSpy).not.toHaveBeenCalled();
@@ -409,7 +409,7 @@ describe("Session Store Cache", () => {
     fs.writeFileSync(storePath, serialized);
 
     const stringifySpy = vi.spyOn(JSON, "stringify");
-    const loaded = loadSessionStore(storePath, { skipCache: true });
+    const loaded = loadSessionStoreFromDisk(storePath, { skipCache: true });
 
     expect(loaded).toEqual(testStore);
     expect(stringifySpy).not.toHaveBeenCalled();
@@ -419,7 +419,7 @@ describe("Session Store Cache", () => {
       loaded["session:1"].skillsSnapshot.skills[0].name = "mutated";
     }
 
-    const reloaded = loadSessionStore(storePath, { skipCache: true });
+    const reloaded = loadSessionStoreFromDisk(storePath, { skipCache: true });
     expect(reloaded["session:1"].origin?.provider).toBe("openai");
     expect(reloaded["session:1"].skillsSnapshot?.skills?.[0]?.name).toBe("alpha");
 
@@ -448,7 +448,7 @@ describe("Session Store Cache", () => {
     writeSessionStoreFixture(storePath, testStore);
     clearSessionStoreCacheForTest();
 
-    const loaded1 = loadSessionStore(storePath);
+    const loaded1 = loadSessionStoreFromDisk(storePath);
     const afterFirstLoad = getSessionStoreStringInternStatsForTest();
     expect(afterFirstLoad.poolSize).toBe(1);
     expect(afterFirstLoad.stored).toBe(1);
@@ -458,7 +458,7 @@ describe("Session Store Cache", () => {
       loaded1["session:1"].skillsSnapshot.skills[0].name = "mutated";
     }
 
-    const loaded2 = loadSessionStore(storePath);
+    const loaded2 = loadSessionStoreFromDisk(storePath);
     const afterSecondLoad = getSessionStoreStringInternStatsForTest();
     expect(afterSecondLoad.poolSize).toBe(1);
     expect(afterSecondLoad.reused).toBeGreaterThanOrEqual(afterFirstLoad.reused + 2);
@@ -486,7 +486,7 @@ describe("Session Store Cache", () => {
     writeSessionStoreFixture(storePath, testStore);
     clearSessionStoreCacheForTest();
 
-    loadSessionStore(storePath);
+    loadSessionStoreFromDisk(storePath);
 
     const stats = getSessionStoreStringInternStatsForTest();
     expect(stats.poolSize).toBe(0);
@@ -546,7 +546,7 @@ describe("Session Store Cache", () => {
       });
     }).toThrow(TypeError);
 
-    const mutable = loadSessionStore(storePath);
+    const mutable = loadSessionStoreFromDisk(storePath);
     mutable["session:1"].origin = { provider: "mutated" };
 
     expect(readSessionStoreSnapshot(storePath)["session:1"].origin?.provider).toBe("openai");
@@ -572,7 +572,7 @@ describe("Session Store Cache", () => {
     expect(Object.isFrozen(entry?.skillsSnapshot?.skills)).toBe(true);
     expect(getSessionStoreSnapshotCacheStatsForTest().entries).toBe(0);
 
-    const cached = loadSessionStore(storePath, { clone: false });
+    const cached = loadSessionStoreFromDisk(storePath, { clone: false });
     expect(() => {
       (entry as SessionEntry).displayName = "mutated returned entry";
     }).toThrow(TypeError);
@@ -620,7 +620,7 @@ describe("Session Store Cache", () => {
     writeSessionStoreFixture(storePath, testStore);
 
     // First load - from disk
-    const loaded1 = loadSessionStore(storePath);
+    const loaded1 = loadSessionStoreFromDisk(storePath);
     expect(loaded1).toEqual(testStore);
 
     // Modify file on disk while cache is valid
@@ -632,7 +632,7 @@ describe("Session Store Cache", () => {
     fs.utimesSync(storePath, bump, bump);
 
     // Second load - should return the updated store
-    const loaded2 = loadSessionStore(storePath);
+    const loaded2 = loadSessionStoreFromDisk(storePath);
     expect(loaded2).toEqual(modifiedStore);
   });
 
@@ -645,7 +645,7 @@ describe("Session Store Cache", () => {
     writeSessionStoreFixture(storePath, testStore);
 
     // First load
-    const loaded1 = loadSessionStore(storePath);
+    const loaded1 = loadSessionStoreFromDisk(storePath);
     expect(loaded1).toEqual(testStore);
 
     // Modify file on disk
@@ -656,7 +656,7 @@ describe("Session Store Cache", () => {
     fs.writeFileSync(storePath, JSON.stringify(modifiedStore, null, 2));
 
     // Second load - should read from disk (cache disabled)
-    const loaded2 = loadSessionStore(storePath);
+    const loaded2 = loadSessionStoreFromDisk(storePath);
     expect(loaded2).toEqual(modifiedStore); // Should be modified, not cached
   });
 
@@ -664,7 +664,7 @@ describe("Session Store Cache", () => {
     const nonExistentPath = path.join(testDir, "non-existent.json");
 
     // Should return empty store
-    const loaded = loadSessionStore(nonExistentPath);
+    const loaded = loadSessionStoreFromDisk(nonExistentPath);
     expect(loaded).toStrictEqual({});
   });
 
@@ -673,7 +673,7 @@ describe("Session Store Cache", () => {
     fs.writeFileSync(storePath, "not valid json {");
 
     // Should return empty store
-    const loaded = loadSessionStore(storePath);
+    const loaded = loadSessionStoreFromDisk(storePath);
     expect(loaded).toStrictEqual({});
   });
 
@@ -688,7 +688,7 @@ describe("Session Store Cache", () => {
     writeSessionStoreFixture(storePath, store1);
 
     // Warm the cache
-    const loaded1 = loadSessionStore(storePath);
+    const loaded1 = loadSessionStoreFromDisk(storePath);
     expect(loaded1["session:1"].displayName).toBe("Original");
 
     // Rewrite the file directly with different content but preserve the same
@@ -705,7 +705,7 @@ describe("Session Store Cache", () => {
     fs.utimesSync(storePath, preWriteStat.atime, preWriteStat.mtime);
 
     // The cache should detect the size change and reload from disk
-    const loaded2 = loadSessionStore(storePath);
+    const loaded2 = loadSessionStoreFromDisk(storePath);
     expect(loaded2["session:2"]?.displayName).toBe("Added");
   });
 });

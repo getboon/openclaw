@@ -266,7 +266,7 @@ export function normalizeSessionStore(store: Record<string, SessionEntry>): bool
   return changed;
 }
 
-export function loadSessionStore(
+export function loadSessionStoreFromDisk(
   storePath: string,
   opts: LoadSessionStoreOptions = {},
 ): Record<string, SessionEntry> {
@@ -414,7 +414,7 @@ export function readSessionStoreSnapshot(storePath: string): SessionStoreSnapsho
     }
   }
 
-  const store = loadSessionStore(storePath, { clone: false });
+  const store = loadSessionStoreFromDisk(storePath, { clone: false });
   if (!cacheEnabled) {
     return cloneSessionStoreSnapshot(store);
   }
@@ -431,7 +431,7 @@ export function readSessionEntry(
   sessionKey: string,
   opts: ReadSessionEntryOptions = {},
 ): SessionStoreSnapshotEntry | undefined {
-  const store = loadSessionStore(storePath, {
+  const store = loadSessionStoreFromDisk(storePath, {
     clone: false,
     ...(opts.hydrateSkillPromptRefs === false ? { hydrateSkillPromptRefs: false } : {}),
   });

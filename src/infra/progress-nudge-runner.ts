@@ -32,7 +32,7 @@ import { channelDeclaresMessageAction } from "../channels/plugins/message-action
 import { dispatchChannelMessageAction } from "../channels/plugins/message-action-dispatch.js";
 import { getChannelPlugin } from "../channels/plugins/registry.js";
 import { getRuntimeConfig } from "../config/config.js";
-import { loadSessionStore } from "../config/sessions/store-load.js";
+import { loadSessionStoreFromDisk } from "../config/sessions/store-load.js";
 import type { SessionEntry } from "../config/sessions/types.js";
 import type { AgentDefaultsConfig } from "../config/types.agent-defaults.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
@@ -236,7 +236,7 @@ function loadSessionEntryForKey(
 ): SessionEntry | undefined {
   try {
     const storePath = resolveStorePath(cfg.session?.store, { agentId });
-    const store = loadSessionStore(storePath);
+    const store = loadSessionStoreFromDisk(storePath);
     return store[sessionKey];
   } catch {
     return undefined;

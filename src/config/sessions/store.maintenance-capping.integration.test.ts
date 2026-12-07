@@ -1,5 +1,5 @@
 // Session store maintenance/capping integration tests cover filesystem-backed
-// loadSessionStore maintenance, maxEntries/maxDiskBytes capping, and rotation
+// loadSessionStoreFromDisk maintenance, maxEntries/maxDiskBytes capping, and rotation
 // backup behavior. Split out of store.pruning.integration.test.ts to stay
 // under the max-lines cap; shares the same fixture conventions.
 import crypto from "node:crypto";
@@ -22,7 +22,7 @@ import {
 import { closeOpenClawAgentDatabasesForTest } from "../../state/openclaw-agent-db.js";
 import { getRuntimeConfig } from "../config.js";
 import { clearSessionStoreCaches } from "./store-cache.js";
-import { loadSessionStore } from "./store-load.js";
+import { loadSessionStoreFromDisk } from "./store-load.js";
 import { registerSessionMaintenancePreserveKeysProvider } from "./store-maintenance-preserve.js";
 import { clearSessionStoreCacheForTest as clearSessionStoreWriterStateForTest } from "./store-writer-state.js";
 
@@ -129,7 +129,7 @@ describe("Integration: explicit session store maintenance and capping", () => {
     }
   });
 
-  it("loadSessionStore leaves oversized stores untouched during normal reads", async () => {
+  it("loadSessionStoreFromDisk leaves oversized stores untouched during normal reads", async () => {
     const now = Date.now();
     const store: Record<string, SessionEntry> = {
       stale: makeEntry(now - 31 * DAY_MS),
@@ -138,7 +138,7 @@ describe("Integration: explicit session store maintenance and capping", () => {
     };
     await fs.writeFile(storePath, JSON.stringify(store), "utf-8");
 
-    const loaded = loadSessionStore(storePath, {
+    const loaded = loadSessionStoreFromDisk(storePath, {
       skipCache: true,
       maintenanceConfig: {
         ...ENFORCED_MAINTENANCE_OVERRIDE,
@@ -153,7 +153,7 @@ describe("Integration: explicit session store maintenance and capping", () => {
     expect(loaded).toHaveProperty("newest");
   });
 
-  it("loadSessionStore applies maintenance only when explicitly requested", async () => {
+  it("loadSessionStoreFromDisk applies maintenance only when explicitly requested", async () => {
     const now = Date.now();
     const store: Record<string, SessionEntry> = {
       stale: makeEntry(now - 31 * DAY_MS),
@@ -162,7 +162,7 @@ describe("Integration: explicit session store maintenance and capping", () => {
     };
     await fs.writeFile(storePath, JSON.stringify(store), "utf-8");
 
-    const loaded = loadSessionStore(storePath, {
+    const loaded = loadSessionStoreFromDisk(storePath, {
       skipCache: true,
       runMaintenance: true,
       maintenanceConfig: {
@@ -177,7 +177,7 @@ describe("Integration: explicit session store maintenance and capping", () => {
     expect(loaded).toHaveProperty("newest");
   });
 
-  it("loadSessionStore does not cap oversized stores during normal reads", async () => {
+  it("loadSessionStoreFromDisk does not cap oversized stores during normal reads", async () => {
     const now = Date.now();
     const store: Record<string, SessionEntry> = {
       oldest: makeEntry(now - 3 * DAY_MS),
@@ -186,7 +186,7 @@ describe("Integration: explicit session store maintenance and capping", () => {
     };
     await fs.writeFile(storePath, JSON.stringify(store), "utf-8");
 
-    const loaded = loadSessionStore(storePath, {
+    const loaded = loadSessionStoreFromDisk(storePath, {
       skipCache: true,
       maintenanceConfig: {
         ...ENFORCED_MAINTENANCE_OVERRIDE,
@@ -201,14 +201,14 @@ describe("Integration: explicit session store maintenance and capping", () => {
     expect(loaded).toHaveProperty("newest");
   });
 
-  it("explicit loadSessionStore maintenance batches entry-count cleanup until the high-water mark", async () => {
+  it("explicit loadSessionStoreFromDisk maintenance batches entry-count cleanup until the high-water mark", async () => {
     const now = Date.now();
     const store = Object.fromEntries(
       Array.from({ length: 51 }, (_, index) => [`session-${index}`, makeEntry(now - index)]),
     );
     await fs.writeFile(storePath, JSON.stringify(store), "utf-8");
 
-    const loaded = loadSessionStore(storePath, {
+    const loaded = loadSessionStoreFromDisk(storePath, {
       skipCache: true,
       runMaintenance: true,
       maintenanceConfig: {
@@ -221,14 +221,14 @@ describe("Integration: explicit session store maintenance and capping", () => {
     expect(Object.keys(loaded)).toHaveLength(51);
   });
 
-  it("explicit loadSessionStore maintenance caps production-sized stores once they reach the high-water mark", async () => {
+  it("explicit loadSessionStoreFromDisk maintenance caps production-sized stores once they reach the high-water mark", async () => {
     const now = Date.now();
     const store = Object.fromEntries(
       Array.from({ length: 75 }, (_, index) => [`session-${index}`, makeEntry(now - index)]),
     );
     await fs.writeFile(storePath, JSON.stringify(store), "utf-8");
 
-    const loaded = loadSessionStore(storePath, {
+    const loaded = loadSessionStoreFromDisk(storePath, {
       skipCache: true,
       runMaintenance: true,
       maintenanceConfig: {
@@ -243,7 +243,7 @@ describe("Integration: explicit session store maintenance and capping", () => {
     expect(loaded["session-74"]).toBeUndefined();
   });
 
-  it("explicit loadSessionStore maintenance preserves channel, live thread, and topic session pointers", async () => {
+  it("explicit loadSessionStoreFromDisk maintenance preserves channel, live thread, and topic session pointers", async () => {
     const now = Date.now();
     const channelKey = "agent:main:slack:channel:C123";
     const liveThreadKey = "agent:main:discord:channel:123456:thread:987654";
@@ -258,7 +258,7 @@ describe("Integration: explicit session store maintenance and capping", () => {
     store[topicKey] = makeEntry(now - 101 * DAY_MS);
     await fs.writeFile(storePath, JSON.stringify(store), "utf-8");
 
-    const loaded = loadSessionStore(storePath, {
+    const loaded = loadSessionStoreFromDisk(storePath, {
       skipCache: true,
       runMaintenance: true,
       maintenanceConfig: {
@@ -276,7 +276,7 @@ describe("Integration: explicit session store maintenance and capping", () => {
     expect(loaded["session-74"]).toBeUndefined();
   });
 
-  it("explicit loadSessionStore maintenance preserves runtime-provided subagent sessions", async () => {
+  it("explicit loadSessionStoreFromDisk maintenance preserves runtime-provided subagent sessions", async () => {
     const now = Date.now();
     const childKey = "agent:main:subagent:pending-delivery";
     const store = Object.fromEntries(
@@ -290,7 +290,7 @@ describe("Integration: explicit session store maintenance and capping", () => {
     const unregister = registerSessionMaintenancePreserveKeysProvider(() => [childKey]);
 
     try {
-      const loaded = loadSessionStore(storePath, {
+      const loaded = loadSessionStoreFromDisk(storePath, {
         skipCache: true,
         runMaintenance: true,
         maintenanceConfig: {
@@ -328,12 +328,12 @@ describe("Integration: explicit session store maintenance and capping", () => {
       next["session-50"] = makeEntry(now + 1);
     });
 
-    const loaded = loadSessionStore(storePath, { skipCache: true });
+    const loaded = loadSessionStoreFromDisk(storePath, { skipCache: true });
     expect(Object.keys(loaded)).toHaveLength(51);
     expect(loaded).toHaveProperty("session-50");
   });
 
-  it("loadSessionStore honors configured maxEntries without an explicit override", async () => {
+  it("loadSessionStoreFromDisk honors configured maxEntries without an explicit override", async () => {
     mockLoadConfig.mockReturnValue({
       session: {
         maintenance: {
@@ -350,12 +350,12 @@ describe("Integration: explicit session store maintenance and capping", () => {
     );
     await fs.writeFile(storePath, JSON.stringify(store), "utf-8");
 
-    const loaded = loadSessionStore(storePath, { skipCache: true });
+    const loaded = loadSessionStoreFromDisk(storePath, { skipCache: true });
 
     expect(Object.keys(loaded)).toHaveLength(501);
   });
 
-  it("loadSessionStore honors configured warn mode without an explicit override", async () => {
+  it("loadSessionStoreFromDisk honors configured warn mode without an explicit override", async () => {
     mockLoadConfig.mockReturnValue({
       session: {
         maintenance: {
@@ -373,7 +373,7 @@ describe("Integration: explicit session store maintenance and capping", () => {
     };
     await fs.writeFile(storePath, JSON.stringify(store), "utf-8");
 
-    const loaded = loadSessionStore(storePath, { skipCache: true });
+    const loaded = loadSessionStoreFromDisk(storePath, { skipCache: true });
 
     expect(Object.keys(loaded)).toHaveLength(2);
     expect(loaded).toHaveProperty("oldest");
@@ -397,7 +397,7 @@ describe("Integration: explicit session store maintenance and capping", () => {
 
     await saveSessionStore(storePath, store);
 
-    const loaded = loadSessionStore(storePath);
+    const loaded = loadSessionStoreFromDisk(storePath);
     expect(loaded.oldest).toBeUndefined();
     expect(loaded).toHaveProperty("newest");
     await expectPathMissing(oldestTranscript);
@@ -428,7 +428,7 @@ describe("Integration: explicit session store maintenance and capping", () => {
 
     try {
       await saveSessionStore(storePath, store);
-      const loaded = loadSessionStore(storePath);
+      const loaded = loadSessionStoreFromDisk(storePath);
       expect(loaded.oldest).toBeUndefined();
       expect(loaded).toHaveProperty("newest");
       await expectPathExists(externalTranscript);
@@ -462,7 +462,7 @@ describe("Integration: explicit session store maintenance and capping", () => {
 
     await saveSessionStore(storePath, store);
 
-    const loaded = loadSessionStore(storePath);
+    const loaded = loadSessionStoreFromDisk(storePath);
     expect(Object.keys(loaded).length).toBe(1);
     expect(loaded).toHaveProperty("recent");
     await expectPathMissing(path.join(testDir, `${oldSessionId}.jsonl`));
@@ -495,7 +495,7 @@ describe("Integration: explicit session store maintenance and capping", () => {
 
     await saveSessionStore(storePath, store);
 
-    const loaded = loadSessionStore(storePath);
+    const loaded = loadSessionStoreFromDisk(storePath);
     expect(loaded).toHaveProperty("older");
     expect(loaded).toHaveProperty("newer");
   });
@@ -569,7 +569,7 @@ describe("Integration: explicit session store maintenance and capping", () => {
     const files = await fs.readdir(testDir);
     const backups = files.filter((file) => file.startsWith("sessions.json.bak."));
     expect(backups).toHaveLength(0);
-    const loaded = loadSessionStore(storePath, { skipCache: true });
+    const loaded = loadSessionStoreFromDisk(storePath, { skipCache: true });
     expect(loaded.old).toBeUndefined();
     expect(loaded).toHaveProperty("fresh");
   });
