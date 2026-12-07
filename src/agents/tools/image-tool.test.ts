@@ -29,7 +29,7 @@ import {
   publishCurrentModelGeneration,
   resetModelGenerationFixtureState,
 } from "../embedded-agent-runner/model.generation-scope.test-support.js";
-import { classifyToolCallErrorKind } from "../embedded-agent-subscribe.tools.js";
+import { classifyToolCallErrorKind } from "../embedded-agent-tool-results.js";
 import { minimaxUnderstandImage } from "../minimax-vlm.js";
 import {
   createContainerWorkspaceSandboxFsBridge,
@@ -1592,7 +1592,7 @@ describe("image tool implicit imageModel config", () => {
           ),
         ).toBe(true);
         // Proves the full chain this fix depends on, not just the result
-        // shape: classifyToolCallErrorKind (embedded-agent-subscribe.tools.ts)
+        // shape: classifyToolCallErrorKind (embedded-agent-tool-results.ts)
         // must read this exact result as errorKind "timeout", or
         // captures.ts's downgrade branch never fires and the fix is a no-op.
         expect(

@@ -16,7 +16,7 @@ import {
 } from "../../agents/embedded-agent-helpers/errors.js";
 import type { FailoverReason } from "../../agents/embedded-agent-helpers/types.js";
 import { isFailoverError, resolveFailoverReasonFromError } from "../../agents/failover-error.js";
-import { isFallbackSummaryError } from "../../agents/model-fallback.js";
+import { isFallbackSummaryError } from "../../agents/model-fallback-attempt.js";
 import type { GatewayFailureCode } from "../../channels/message/message-origin.js";
 import { formatErrorMessage } from "../../infra/errors.js";
 import { isProviderConversationStateErrorMessage } from "./provider-request-error-classifier.js";
@@ -45,9 +45,10 @@ const REASON_PRECEDENCE: FailoverReason[] = [
 
 /** Dominant FailoverReason across a FailoverError / FallbackSummaryError / raw error. */
 export function resolveDominantFailoverReason(err: unknown): FailoverReason | undefined {
-  if (isFailoverError(err)) {
-    return err.reason;
-  }
+  // FallbackSummaryError is itself a FailoverError tagged with `attempts` +
+  // `soonestCooldownExpiry` (model-fallback-attempt.ts), so this check must
+  // run before the plain isFailoverError one below or the multi-attempt
+  // precedence reduction is unreachable.
   if (isFallbackSummaryError(err)) {
     const reasons = new Set(
       err.attempts
@@ -60,6 +61,9 @@ export function resolveDominantFailoverReason(err: unknown): FailoverReason | un
       }
     }
     return undefined;
+  }
+  if (isFailoverError(err)) {
+    return err.reason;
   }
   return resolveFailoverReasonFromError(err) ?? undefined;
 }

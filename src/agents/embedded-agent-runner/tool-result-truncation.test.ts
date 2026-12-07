@@ -28,12 +28,12 @@ import { prepareEmbeddedAttemptPromptContext } from "./run/attempt-prompt-build.
 import { buildRuntimeContextCustomMessage } from "./run/runtime-context-prompt.js";
 import {
   cloneToolResultPromptProjectionState,
+  createToolResultPromptProjectionState,
   getEmbeddedSessionPromptState,
   testing as sessionPromptStateTesting,
   type ToolResultPromptProjectionState,
 } from "./session-prompt-state.js";
 
-let createToolResultPromptProjectionState: typeof import("./tool-result-truncation.js").createToolResultPromptProjectionState;
 let truncateToolResultMessage: typeof import("./tool-result-truncation.js").truncateToolResultMessage;
 let truncateOversizedToolResultsInMessages: typeof import("./tool-result-truncation.js").truncateOversizedToolResultsInMessages;
 let truncateOversizedToolResultsInSessionManager: typeof import("./tool-result-truncation.js").truncateOversizedToolResultsInSessionManager;
@@ -50,7 +50,6 @@ async function loadFreshToolResultTruncationModuleForTest() {
   // Load after each setup so module-level constants and mocks stay isolated
   // across persisted-session and live-truncation tests.
   ({
-    createToolResultPromptProjectionState,
     truncateToolResultMessage,
     truncateOversizedToolResultsInMessages,
     truncateOversizedToolResultsInSessionManager,

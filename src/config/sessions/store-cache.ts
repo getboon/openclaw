@@ -1,6 +1,10 @@
 // Session store caches share parsed stores, immutable snapshots, and serialized JSON.
 import { parseStrictNonNegativeInteger } from "../../infra/parse-finite-number.js";
-import { createExpiringMapCache, isCacheEnabled, resolveCacheTtlMs } from "../cache-utils.js";
+import {
+  createExpiringMapCache,
+  isCacheEnabled,
+  resolveCacheTtlMsFromEnv,
+} from "../cache-utils.js";
 import { clearSessionSkillPromptRefCache } from "./skill-prompt-blobs.js";
 import type { SessionEntry, SessionSkillPromptRef } from "./types.js";
 
@@ -257,7 +261,7 @@ export function cloneSessionStoreSnapshotEntry(entry: SessionEntry): SessionStor
 }
 
 function getSessionStoreTtl(): number {
-  return resolveCacheTtlMs({
+  return resolveCacheTtlMsFromEnv({
     envValue: process.env.OPENCLAW_SESSION_CACHE_TTL_MS,
     defaultTtlMs: DEFAULT_SESSION_STORE_TTL_MS,
   });

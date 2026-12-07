@@ -160,7 +160,7 @@ export type MessageSendResult = {
    * `lastToolError` instead of silently reading as success. Formatted to a
    * plain string (not the raw `Error`) because tool-result sanitization
    * (`sanitizeToolResult` / `redactStringsDeep` in
-   * `src/agents/embedded-agent-subscribe.tools.ts`) walks objects via
+   * `src/agents/embedded-agent-tool-results.ts`) walks objects via
    * `Object.entries`, which never sees an `Error` instance's non-enumerable
    * `message`/`stack` and would otherwise reduce it to `{}` before
    * `extractToolErrorMessage` reads it.

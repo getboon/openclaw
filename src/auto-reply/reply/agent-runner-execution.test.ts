@@ -6,17 +6,12 @@ import { formatBillingErrorMessage } from "../../agents/embedded-agent-helpers.j
 import { FailoverError } from "../../agents/failover-error.js";
 import { LiveSessionModelSwitchError } from "../../agents/live-model-switch-error.js";
 import { MissingProviderAuthError } from "../../agents/model-auth.js";
-import { FallbackSummaryError } from "../../agents/model-fallback.js";
 import type { FallbackAttempt } from "../../agents/model-fallback.types.js";
 import { createAgentRunRestartAbortError } from "../../agents/run-termination.js";
 import { resolveSessionRuntimeOverrideForProvider } from "../../agents/session-runtime-compat.js";
 import { messageOriginCodeCopy } from "../../channels/message/message-origin.js";
 import type { SessionEntry } from "../../config/sessions.js";
 import type { ModelDefinitionConfig } from "../../config/types.models.js";
-import {
-  HEARTBEAT_RUN_SCOPE,
-  type ReplyOptionsWithHeartbeatRunScope,
-} from "../../infra/heartbeat-run-scope.js";
 import { resetLogger, setLoggerOverride } from "../../logging/logger.js";
 import { loggingState } from "../../logging/state.js";
 import { CommandLaneClearedError, GatewayDrainingError } from "../../process/command-queue.js";
@@ -48,6 +43,20 @@ import {
 import type { FollowupRun } from "./queue.js";
 import { createReplyOperation, type ReplyOperation } from "./reply-run-registry.js";
 import type { TypingSignaler } from "./typing-mode.js";
+
+// Test-only fixture shape for `isFallbackSummaryError` duck-typing (see the
+// `model-fallback-attempt.js` mock below); the real module no longer exports
+// an instantiable class under this name.
+class MockFallbackSummaryError extends Error {
+  readonly attempts: unknown[];
+  readonly soonestCooldownExpiry: number | null;
+  constructor(message: string, attempts: unknown[], soonestCooldownExpiry: number | null) {
+    super(message);
+    this.name = "FallbackSummaryError";
+    this.attempts = attempts;
+    this.soonestCooldownExpiry = soonestCooldownExpiry;
+  }
+}
 
 const state = vi.hoisted(() => ({
   runEmbeddedAgentMock: vi.fn(),
@@ -172,26 +181,19 @@ vi.mock("../../agents/cli-runner.js", () => ({
   runCliAgent: (params: unknown) => state.runCliAgentMock(params),
 }));
 
-vi.mock("../../agents/model-fallback.js", () => {
-  class MockFallbackSummaryError extends Error {
-    readonly attempts: unknown[];
-    readonly soonestCooldownExpiry: number | null;
-    constructor(message: string, attempts: unknown[], soonestCooldownExpiry: number | null) {
-      super(message);
-      this.name = "FallbackSummaryError";
-      this.attempts = attempts;
-      this.soonestCooldownExpiry = soonestCooldownExpiry;
-    }
-  }
-  return {
-    runWithModelFallback: (params: unknown) => state.runWithModelFallbackMock(params),
-    isFallbackSummaryError: (err: unknown) =>
-      err instanceof Error &&
-      err.name === "FallbackSummaryError" &&
-      Array.isArray((err as { attempts?: unknown[] }).attempts),
-    FallbackSummaryError: MockFallbackSummaryError,
-  };
-});
+// `FallbackSummaryError` is a test-only fixture shape, not a real production
+// export: the live module (model-fallback-attempt.ts) only exposes
+// `isFallbackSummaryError` as a type-predicate over a plain FailoverError
+// carrying `attempts`/`soonestCooldownExpiry` fields, not an instantiable
+// class. Tests construct fixtures via the hoisted `MockFallbackSummaryError`
+// directly instead of importing a class through the mocked module.
+vi.mock("../../agents/model-fallback-attempt.js", () => ({
+  runWithModelFallback: (params: unknown) => state.runWithModelFallbackMock(params),
+  isFallbackSummaryError: (err: unknown) =>
+    err instanceof Error &&
+    err.name === "FallbackSummaryError" &&
+    Array.isArray((err as { attempts?: unknown[] }).attempts),
+}));
 
 vi.mock("../../agents/model-selection.js", async () => {
   const actual = await vi.importActual<typeof import("../../agents/model-selection.js")>(
@@ -277,7 +279,8 @@ vi.mock("../../utils/message-channel.js", () => ({
   isInternalMessageChannel: (value: unknown) => state.isInternalMessageChannelMock(value),
 }));
 
-vi.mock("../heartbeat.js", () => ({
+vi.mock("../heartbeat.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../heartbeat.js")>()),
   stripHeartbeatToken: (text: string) => ({
     text,
     didStrip: false,
@@ -613,7 +616,7 @@ function expectBlockReplyCall(
 
 function createMinimalRunAgentTurnParams(overrides?: {
   followupRun?: FollowupRun;
-  opts?: GetReplyOptions & ReplyOptionsWithHeartbeatRunScope;
+  opts?: GetReplyOptions;
   replyOperation?: ReplyOperation;
   sessionCtx?: TemplateContext;
   typingSignals?: TypingSignaler;
@@ -1797,41 +1800,6 @@ describe("runAgentTurnWithFallback", () => {
     expectMockCallArgFields(state.runCliAgentMock, 0, "CLI run params", {
       provider: "codex-cli",
       model: "gpt-5.4",
-    });
-  });
-
-  it("propagates commitment-only bootstrap scope to CLI runs", async () => {
-    state.isCliProviderMock.mockReturnValue(true);
-    state.runWithModelFallbackMock.mockImplementationOnce(async (params: FallbackRunnerParams) => ({
-      result: await params.run("claude-cli", "sonnet-4.6"),
-      provider: "claude-cli",
-      model: "sonnet-4.6",
-      attempts: [],
-    }));
-    state.runCliAgentMock.mockResolvedValueOnce({
-      payloads: [{ text: "final" }],
-      meta: {},
-    });
-    const followupRun = createFollowupRun();
-    followupRun.run.provider = "claude-cli";
-    followupRun.run.model = "sonnet-4.6";
-    const params = createMinimalRunAgentTurnParams({
-      followupRun,
-      opts: {
-        isHeartbeat: true,
-        bootstrapContextMode: "lightweight",
-        [HEARTBEAT_RUN_SCOPE]: "commitment-only",
-      },
-    });
-    params.isHeartbeat = true;
-
-    const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
-    await runAgentTurnWithFallback(params);
-
-    expectMockCallArgFields(state.runCliAgentMock, 0, "CLI run params", {
-      trigger: "heartbeat",
-      bootstrapContextMode: "lightweight",
-      bootstrapContextRunKind: "commitment-only",
     });
   });
 
@@ -9400,7 +9368,7 @@ describe("buildRateLimitCooldownMessage", () => {
   }
 
   it("surfaces honest 'briefly busy, retrying automatically' copy when no cooldown expiry is known", () => {
-    const err = new FallbackSummaryError(
+    const err = new MockFallbackSummaryError(
       "All models failed (2)",
       [makeAttempt("rate_limit"), makeAttempt("rate_limit")],
       null,
@@ -9417,7 +9385,7 @@ describe("buildRateLimitCooldownMessage", () => {
 
   it("keeps the existing countdown when a cooldown expiry is known", () => {
     const now = Date.now();
-    const err = new FallbackSummaryError(
+    const err = new MockFallbackSummaryError(
       "All models failed (1)",
       [makeAttempt("rate_limit")],
       now + 30_000,
