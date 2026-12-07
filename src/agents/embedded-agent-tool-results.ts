@@ -80,6 +80,11 @@ const PYTHON_TRACEBACK_HEADER = "Traceback (most recent call last):";
 // a traceback's real last line — otherwise we'd report the trailer instead of
 // the actual exception (`\b` keeps this from matching "CommandError: ...").
 const EXEC_STATUS_TRAILER_RE = /^\(?Command\b/i;
+// `truncateToolText` appends this marker as the text's new last line once a
+// traceback exceeds TOOL_RESULT_MAX_CHARS. Skip it in the reversed scan below
+// too, or a truncated traceback reports this marker instead of its real
+// exception line.
+const TRUNCATION_MARKER = "…(truncated)…";
 
 function normalizeToolErrorText(text: string): string | undefined {
   const trimmed = text.trim();
@@ -95,7 +100,11 @@ function normalizeToolErrorText(text: string): string | undefined {
     lines[0]?.trim() === PYTHON_TRACEBACK_HEADER
       ? lines.toReversed().find((line) => {
           const candidate = line.trim();
-          return candidate.length > 0 && !EXEC_STATUS_TRAILER_RE.test(candidate);
+          return (
+            candidate.length > 0 &&
+            candidate !== TRUNCATION_MARKER &&
+            !EXEC_STATUS_TRAILER_RE.test(candidate)
+          );
         })
       : lines[0];
   const line = summaryLine?.trim() ?? "";

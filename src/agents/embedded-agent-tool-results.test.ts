@@ -471,7 +471,13 @@ describe("sanitizeToolResult", () => {
     ].join("\n");
     const result = {
       content: [{ type: "text", text: traceback }],
-      details: { status: "completed", exitCode: 1 },
+      // No `status` field: `isToolResultError` (src/agents/tool-result-error.ts)
+      // treats status: "completed" as never an error regardless of exitCode
+      // (the deliberate "semantic nonzero exit" contract from #115737, e.g.
+      // grep's "no matches"), and any other recognized status string is
+      // returned directly by extractErrorField before the traceback text is
+      // ever consulted. Only a bare nonzero exitCode reaches this fallback.
+      details: { exitCode: 1 },
     };
     expect(extractToolErrorMessage(result)).toBe("ValueError: bad input");
   });
@@ -490,7 +496,7 @@ describe("sanitizeToolResult", () => {
     ].join("\n");
     const result = {
       content: [{ type: "text", text: traceback }],
-      details: { status: "completed", exitCode: 1 },
+      details: { exitCode: 1 },
     };
     expect(extractToolErrorMessage(result)).toBe("ValueError: bad input");
   });
@@ -508,7 +514,25 @@ describe("sanitizeToolResult", () => {
     ].join("\n");
     const result = {
       content: [{ type: "text", text: traceback }],
-      details: { status: "completed", exitCode: 1 },
+      details: { exitCode: 1 },
+    };
+    expect(extractToolErrorMessage(result)).toBe("ValueError: bad input");
+  });
+
+  it("skips the truncation marker when picking the traceback line", () => {
+    // truncateToolText appends "\n…(truncated)…" once output exceeds
+    // TOOL_RESULT_MAX_CHARS; that marker must not be mistaken for the
+    // traceback's real last line.
+    const traceback = [
+      "Traceback (most recent call last):",
+      '  File "script.py", line 3, in <module>',
+      "    raise ValueError('bad input')",
+      "ValueError: bad input",
+      "…(truncated)…",
+    ].join("\n");
+    const result = {
+      content: [{ type: "text", text: traceback }],
+      details: { exitCode: 1 },
     };
     expect(extractToolErrorMessage(result)).toBe("ValueError: bad input");
   });
@@ -516,7 +540,7 @@ describe("sanitizeToolResult", () => {
   it("still uses the first line for non-traceback multi-line tool output", () => {
     const result = {
       content: [{ type: "text", text: "connection refused\nretrying in 1s\nretrying in 2s" }],
-      details: { status: "completed", exitCode: 1 },
+      details: { exitCode: 1 },
     };
     expect(extractToolErrorMessage(result)).toBe("connection refused");
   });
