@@ -1,5 +1,8 @@
 /** Strips internal scaffolding from text before user-facing delivery, and renders Boon-specific error copy. */
-import { normalizeOptionalLowercaseString } from "@openclaw/normalization-core/string-coerce";
+import {
+  normalizeLowercaseStringOrEmpty,
+  normalizeOptionalLowercaseString,
+} from "@openclaw/normalization-core/string-coerce";
 import { stripPlainTextToolCallBlocks } from "../../../packages/tool-call-repair/src/index.js";
 import { CURRENT_MESSAGE_MARKER, HISTORY_CONTEXT_MARKER } from "../../auto-reply/reply/history.js";
 import { stripInboundMetadata } from "../../auto-reply/reply/strip-inbound-meta.js";

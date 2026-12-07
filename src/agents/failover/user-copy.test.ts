@@ -85,19 +85,22 @@ describe("failover user copy", () => {
     );
   });
 
-  it("uses neutral billing copy for subscription credentials", () => {
+  it("uses the Boon billing copy regardless of provider/model/authMode", () => {
+    // Boon-fork copy (user-copy.ts's formatBillingErrorMessage doc): every
+    // Boon user runs against their org's token allocation through
+    // boon-llm-gateway, never a provider's own billing dashboard, so the
+    // provider/model/authMode params no longer change the wording.
+    const boonBillingCopy =
+      "⚠️ You're out of Boon Agent tokens, so I couldn't finish that. " +
+      "[Top up your tokens](https://app.getboon.ai/billing?open=agent) to keep going.";
     expect(
       renderBillingReplyCopy({
         provider: "Anthropic",
         model: "claude",
         authMode: "oauth",
       }),
-    ).toBe(
-      "⚠️ Anthropic (claude) returned a billing error — check your account for subscription or usage limits, then try again.",
-    );
-    expect(renderBillingReplyCopy({})).toBe(
-      "⚠️ API provider returned a billing error — your API key has run out of credits or has an insufficient balance. Check your provider's billing dashboard and top up or switch to a different API key.",
-    );
+    ).toBe(boonBillingCopy);
+    expect(renderBillingReplyCopy({})).toBe(boonBillingCopy);
   });
 
   it("renders provider-safe missing-key guidance", () => {
