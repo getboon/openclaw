@@ -1,3 +1,4 @@
+import { normalizeOptionalLowercaseString } from "@openclaw/normalization-core/string-coerce";
 import { classifyProviderFailoverSignalWithPlugin } from "../../plugins/provider-failover.js";
 import { isRateLimitErrorMessage } from "./message-patterns.js";
 import type { FailoverReason } from "./signal.js";
@@ -6,6 +7,13 @@ type ProviderErrorPattern = {
   test: RegExp;
   /** The failover reason this pattern maps to. */
   reason: FailoverReason;
+  /**
+   * Substring to match (case-insensitive) against the request's provider id.
+   * Required when the message text alone is too generic to identify the
+   * provider (e.g. OpenRouter's "Key limit exceeded" reads as a plain auth
+   * error from any other provider).
+   */
+  provider?: string;
 };
 /**
  * Provider-specific patterns that map to specific failover reasons.
@@ -25,6 +33,19 @@ const PROVIDER_SPECIFIC_PATTERNS: readonly ProviderErrorPattern[] = [
   {
     test: /model(?:_is)?_deactivated|model has been deactivated/i,
     reason: "model_not_found",
+  },
+  // OpenRouter relays its own account-budget exhaustion as a bare 401/403
+  // "key limit" message, which otherwise reads as a credential failure —
+  // re-auth cannot fix it, only model fallback / billing-page copy can.
+  {
+    test: /\bkey\s+limit\s*(?:exceeded|reached|hit)\b/i,
+    reason: "billing",
+    provider: "openrouter",
+  },
+  {
+    test: /\bapi\s+key\s+budget\s+limit\s*(?:exceeded|reached|hit)\b/i,
+    reason: "billing",
+    provider: "openrouter",
   },
 ];
 
@@ -81,7 +102,11 @@ export function classifyProviderPluginError(
 export function classifyLegacyProviderSpecificError(
   context: ProviderSpecificErrorContext,
 ): FailoverReason | null {
+  const normalizedProvider = normalizeOptionalLowercaseString(context.provider);
   for (const pattern of PROVIDER_SPECIFIC_PATTERNS) {
+    if (pattern.provider && !normalizedProvider?.includes(pattern.provider)) {
+      continue;
+    }
     if (pattern.test.test(context.errorMessage)) {
       return pattern.reason;
     }

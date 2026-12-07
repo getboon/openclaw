@@ -2,6 +2,7 @@ import { normalizeOptionalLowercaseString } from "@openclaw/normalization-core/s
 import { isTransientNetworkError } from "../../infra/retryable-network-errors.js";
 import {
   extractLeadingHttpStatus,
+  isCloudflareOrHtmlErrorPage,
   isEdgeWafBlockPage,
   parseApiErrorInfo,
 } from "../../shared/assistant-error-format.js";
@@ -223,6 +224,17 @@ export function classifyFailoverClassificationFromHttpStatus(
     }
     if (message && isBilling429MessageForProvider(message, provider)) {
       return toReasonClassification("billing");
+    }
+    // A CDN/WAF in front of the gateway (Cloudflare, edge block page) returns
+    // an HTML "Blocked"/challenge 429 that gets relayed on every model hop.
+    // It's an external edge blip, not a provider rate-limit — classify as
+    // transient timeout so it fails over / rides out instead of surfacing
+    // "all models rate-limited". Billing 429s are handled above and still win.
+    // isCloudflareOrHtmlErrorPage/isEdgeWafBlockPage expect the HTML body with
+    // any leading "429 " status text already stripped.
+    const htmlBody = message ? (extractLeadingHttpStatus(message.trim())?.rest ?? message) : "";
+    if (htmlBody && (isCloudflareOrHtmlErrorPage(htmlBody) || isEdgeWafBlockPage(htmlBody))) {
+      return toReasonClassification("timeout");
     }
     return toReasonClassification("rate_limit");
   }
