@@ -1,6 +1,7 @@
 // Covers exec completion wakes for chat sessions that are not the heartbeat session.
 import os from "node:os";
 import path from "node:path";
+import { expectDefined } from "@openclaw/normalization-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChannelOutboundAdapter } from "../channels/plugins/types.public.js";
 import type { OpenClawConfig } from "../config/config.js";
@@ -8,7 +9,6 @@ import { setActivePluginRegistry } from "../plugins/runtime.js";
 import { createOutboundTestPlugin, createTestRegistry } from "../test-utils/channel-plugins.js";
 import { runHeartbeatOnce, startHeartbeatRunner } from "./heartbeat-runner.js";
 import { seedSessionStore, withTempHeartbeatSandbox } from "./heartbeat-runner.test-utils.js";
-import { computeNextHeartbeatPhaseDueMs, resolveHeartbeatPhaseMs } from "./heartbeat-schedule.js";
 import {
   HEARTBEAT_SKIP_REQUESTS_IN_FLIGHT,
   hasPendingHeartbeatWake,
@@ -47,7 +47,6 @@ vi.mock("../logging/subsystem.js", async () => {
 type RunOnce = NonNullable<Parameters<typeof startHeartbeatRunner>[0]["runOnce"]>;
 type RunOnceOptions = Parameters<RunOnce>[0];
 
-const TEST_SCHEDULER_SEED = "heartbeat-chat-completion-seed";
 const HOUR_MS = 60 * 60_000;
 const MAIN_KEY = "agent:main:main";
 const DM_KEY = "agent:main:msteams:direct:29:peer-1";
@@ -73,18 +72,6 @@ function heartbeatConfig(overrides: {
   } as OpenClawConfig;
 }
 
-function firstIntervalDueMs() {
-  return computeNextHeartbeatPhaseDueMs({
-    nowMs: 0,
-    intervalMs: HOUR_MS,
-    phaseMs: resolveHeartbeatPhaseMs({
-      schedulerSeed: TEST_SCHEDULER_SEED,
-      agentId: "main",
-      intervalMs: HOUR_MS,
-    }),
-  });
-}
-
 // Mirrors the real run: a completion turn consumes the queued completions.
 function createRunSpy(results: Array<Awaited<ReturnType<RunOnce>>> = []) {
   return vi.fn(async (opts: RunOnceOptions) => {
@@ -97,11 +84,21 @@ function createRunSpy(results: Array<Awaited<ReturnType<RunOnce>>> = []) {
 }
 
 function startRunner(runOnce: RunOnce, cfg: OpenClawConfig = heartbeatConfig({})) {
-  return startHeartbeatRunner({ cfg, runOnce, stableSchedulerSeed: TEST_SCHEDULER_SEED });
+  return startHeartbeatRunner({ cfg, runOnce });
 }
 
-async function runIntervalTick() {
-  await vi.advanceTimersByTimeAsync(firstIntervalDueMs() - Date.now() + 1);
+// Interval cadence is owned by persisted, per-agent cron monitor jobs; tests
+// poke the wake handler directly instead of relying on self-ticking.
+async function pokeIntervalWake(agentId = "main", intervalMs = HOUR_MS) {
+  requestHeartbeat({
+    source: "interval",
+    intent: "scheduled",
+    reason: "interval",
+    agentId,
+    scheduledEveryMs: intervalMs,
+    coalesceMs: 0,
+  });
+  await vi.advanceTimersByTimeAsync(1);
 }
 
 async function wakeExecEvent(sessionKey: string) {
@@ -146,7 +143,7 @@ describe("startHeartbeatRunner chat command completion wakes", () => {
   ])("runs a $label DM command completion after a heartbeat already ran", async ({ text }) => {
     const runSpy = createRunSpy();
     const runner = startRunner(runSpy);
-    await runIntervalTick();
+    await pokeIntervalWake();
     expect(sessionKeysRun(runSpy)).toEqual([undefined]);
 
     await vi.advanceTimersByTimeAsync(5 * 60_000);
@@ -160,7 +157,7 @@ describe("startHeartbeatRunner chat command completion wakes", () => {
   it("runs a group thread command completion", async () => {
     const runSpy = createRunSpy();
     const runner = startRunner(runSpy);
-    await runIntervalTick();
+    await pokeIntervalWake();
 
     await vi.advanceTimersByTimeAsync(5 * 60_000);
     enqueueSystemEvent(KILLED, { sessionKey: THREAD_KEY });
@@ -177,7 +174,7 @@ describe("startHeartbeatRunner chat command completion wakes", () => {
   ])("drops a not-due completion wake for $label", async ({ sessionKey, text }) => {
     const runSpy = createRunSpy();
     const runner = startRunner(runSpy);
-    await runIntervalTick();
+    await pokeIntervalWake();
 
     await vi.advanceTimersByTimeAsync(5 * 60_000);
     enqueueSystemEvent(text, { sessionKey });
@@ -222,7 +219,7 @@ describe("startHeartbeatRunner chat command completion wakes", () => {
   ])("keeps the not-due gate for $label", async ({ sessionKey, resolvedKey, cfg }) => {
     const runSpy = createRunSpy();
     const runner = startRunner(runSpy, cfg);
-    await runIntervalTick();
+    await pokeIntervalWake();
 
     await vi.advanceTimersByTimeAsync(5 * 60_000);
     // The runner checks the queue of the session the wake resolves to.
@@ -238,7 +235,7 @@ describe("startHeartbeatRunner chat command completion wakes", () => {
   it("retries a min-spacing deferral once without a hot loop", async () => {
     const runSpy = createRunSpy();
     const runner = startRunner(runSpy);
-    await runIntervalTick();
+    await pokeIntervalWake();
     const lastRunAt = Date.now();
 
     await vi.advanceTimersByTimeAsync(10_000);
@@ -287,7 +284,8 @@ describe("startHeartbeatRunner chat command completion wakes", () => {
     ]);
 
     // Five starts stay in the window until the second-oldest start expires.
-    await vi.advanceTimersByTimeAsync(runStarts[1] + 60_000 - Date.now());
+    const secondOldestStart = expectDefined(runStarts[1], "second-oldest run start");
+    await vi.advanceTimersByTimeAsync(secondOldestStart + 60_000 - Date.now());
     expect(runSpy).toHaveBeenCalledTimes(6);
 
     await vi.advanceTimersByTimeAsync(2);
@@ -299,7 +297,7 @@ describe("startHeartbeatRunner chat command completion wakes", () => {
   it("stops retrying once the completion was drained", async () => {
     const runSpy = createRunSpy();
     const runner = startRunner(runSpy);
-    await runIntervalTick();
+    await pokeIntervalWake();
 
     await vi.advanceTimersByTimeAsync(10_000);
     enqueueSystemEvent(KILLED, { sessionKey: DM_KEY });
@@ -316,7 +314,7 @@ describe("startHeartbeatRunner chat command completion wakes", () => {
   it("clears pending completion retries on stop", async () => {
     const runSpy = createRunSpy();
     const runner = startRunner(runSpy);
-    await runIntervalTick();
+    await pokeIntervalWake();
 
     await vi.advanceTimersByTimeAsync(10_000);
     enqueueSystemEvent(KILLED, { sessionKey: DM_KEY });
@@ -335,7 +333,7 @@ describe("startHeartbeatRunner chat command completion wakes", () => {
       { status: "skipped", reason: HEARTBEAT_SKIP_REQUESTS_IN_FLIGHT },
     ]);
     const runner = startRunner(runSpy);
-    await runIntervalTick();
+    await pokeIntervalWake();
 
     await vi.advanceTimersByTimeAsync(5 * 60_000);
     enqueueSystemEvent(KILLED, { sessionKey: DM_KEY });
@@ -354,7 +352,7 @@ describe("startHeartbeatRunner chat command completion wakes", () => {
       { status: "skipped", reason: HEARTBEAT_SKIP_REQUESTS_IN_FLIGHT },
     ]);
     const runner = startRunner(runSpy);
-    await runIntervalTick();
+    await pokeIntervalWake();
 
     await vi.advanceTimersByTimeAsync(5 * 60_000);
     const completion = enqueueSystemEventEntry(KILLED, { sessionKey: DM_KEY });
@@ -374,15 +372,16 @@ describe("startHeartbeatRunner chat command completion wakes", () => {
   it("keeps the periodic heartbeat cadence after a completion run", async () => {
     const runSpy = createRunSpy();
     const runner = startRunner(runSpy);
-    await runIntervalTick();
-    const firstDueMs = firstIntervalDueMs();
+    await pokeIntervalWake();
 
     await vi.advanceTimersByTimeAsync(5 * 60_000);
     enqueueSystemEvent(KILLED, { sessionKey: DM_KEY });
     await wakeExecEvent(DM_KEY);
     expect(sessionKeysRun(runSpy)).toEqual([undefined, DM_KEY]);
 
-    await vi.advanceTimersByTimeAsync(firstDueMs + HOUR_MS - Date.now() + 1);
+    // A chat command completion rides on its own session and must not
+    // advance or consume the agent's persisted interval cadence.
+    await pokeIntervalWake();
     const intervalRuns = runSpy.mock.calls.filter(([opts]) => opts.reason === "interval");
     expect(intervalRuns).toHaveLength(2);
     runner.stop();
@@ -444,7 +443,10 @@ describe("runHeartbeatOnce chat command completion delivery", () => {
 
       expect(result.status).toBe("ran");
       const [ctx] = replySpy.mock.calls[0] ?? [];
-      expect(ctx?.Provider).toBe("exec-event");
+      // Legacy exec-event/cron-event/heartbeat sentinels used to overload
+      // `Provider`; canonical runs now stamp the dedicated
+      // `InternalTurnSource` field instead (see internal-turn-source.ts).
+      expect(ctx?.InternalTurnSource).toBe("exec");
       expect(ctx?.SessionKey).toBe(DM_KEY);
       expect(ctx?.Body).toContain("An async command you ran earlier has completed");
       expect(ctx?.Body).toContain(KILLED);

@@ -21,6 +21,17 @@ import type { MessageSendResult } from "./message.js";
 
 const requireLabeledRecord = createRequireRecord("record", "expected-label");
 
+function readMockCallArg(
+  mock: { mock: { calls: unknown[][] } },
+  label: string,
+  callIndex = 0,
+  argIndex = 0,
+): Record<string, unknown> {
+  const mockCall = mock.mock.calls[callIndex];
+  const value = mockCall?.[argIndex];
+  return requireLabeledRecord(value, label);
+}
+
 function readRecordField(record: Record<string, unknown>, key: string, label: string) {
   const value = record[key];
   return requireLabeledRecord(value, label);

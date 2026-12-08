@@ -1,5 +1,6 @@
 // Tests the error/stall nudge: fires once for a run that went long then failed,
 // never for user-abort or completed runs, and never for a fast failure.
+import { expectDefined } from "@openclaw/normalization-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SubagentRunRecordOverrides } from "../agents/subagent-test-fixtures.test-helpers.js";
 import {
@@ -14,7 +15,7 @@ import { createChannelTestPluginBase, createTestRegistry } from "../test-utils/c
 import { startProgressNudgeRunner, type ProgressNudgeDeps } from "./progress-nudge-runner.js";
 
 describe("startProgressNudgeRunner error nudge", () => {
-  const SESSION = "agent:main";
+  const SESSION = "agent:main:main";
 
   function config(overrides?: Record<string, unknown>): OpenClawConfig {
     return {
@@ -98,18 +99,19 @@ describe("startProgressNudgeRunner error nudge", () => {
       sessionKey: SESSION,
       sessionId: "s1",
       result: { kind: "failed", code: "run_failed" },
-      startedAt: 0, // ran ~46s → well past threshold
+      startedAtMs: 0, // ran ~46s → well past threshold
     });
     await vi.advanceTimersByTimeAsync(1000);
     expect(sendMessage).toHaveBeenCalledTimes(2);
-    const errText = sendMessage.mock.calls[1][0].payloads[0].text;
+    const errText = expectDefined(sendMessage.mock.calls[1], "sendMessage second call")[0]
+      .payloads[0].text;
     expect(errText.toLowerCase()).toContain("again");
     // A second terminal for the same (already-cleared) session must not re-nudge.
     emitTerminal({
       sessionKey: SESSION,
       sessionId: "s1",
       result: { kind: "failed", code: "run_failed" },
-      startedAt: 0,
+      startedAtMs: 0,
     });
     await vi.advanceTimersByTimeAsync(1000);
     expect(sendMessage).toHaveBeenCalledTimes(2);
@@ -130,7 +132,7 @@ describe("startProgressNudgeRunner error nudge", () => {
       sessionKey: SESSION,
       sessionId: "s1",
       result: { kind: "failed", code: "run_failed" },
-      startedAt: 0, // elapsed ~50s ≥ 45s threshold
+      startedAtMs: 0, // elapsed ~50s ≥ 45s threshold
     });
     await vi.advanceTimersByTimeAsync(1000);
     expect(sendMessage).toHaveBeenCalledTimes(1);
@@ -141,7 +143,7 @@ describe("startProgressNudgeRunner error nudge", () => {
       sessionKey: SESSION,
       sessionId: "s1",
       result: { kind: "failed", code: "run_failed" },
-      startedAt: 0,
+      startedAtMs: 0,
     });
     await vi.advanceTimersByTimeAsync(1000);
     expect(sendMessage).toHaveBeenCalledTimes(1);
@@ -157,7 +159,7 @@ describe("startProgressNudgeRunner error nudge", () => {
       sessionKey: SESSION,
       sessionId: "s1",
       result: { kind: "failed", code: "aborted_by_user" },
-      startedAt: 0,
+      startedAtMs: 0,
     });
     await vi.advanceTimersByTimeAsync(1000);
     expect(sendMessage).toHaveBeenCalledTimes(1); // only the "still working" nudge
@@ -173,7 +175,7 @@ describe("startProgressNudgeRunner error nudge", () => {
       sessionKey: SESSION,
       sessionId: "s1",
       result: { kind: "completed" },
-      startedAt: 0,
+      startedAtMs: 0,
     });
     await vi.advanceTimersByTimeAsync(1000);
     expect(sendMessage).toHaveBeenCalledTimes(1);
@@ -189,7 +191,7 @@ describe("startProgressNudgeRunner error nudge", () => {
       sessionKey: SESSION,
       sessionId: "s1",
       result: { kind: "failed", code: "run_failed" },
-      startedAt: 0,
+      startedAtMs: 0,
     });
     await vi.advanceTimersByTimeAsync(1000);
     expect(sendMessage).not.toHaveBeenCalled();
@@ -205,7 +207,7 @@ describe("startProgressNudgeRunner error nudge", () => {
       sessionKey: SESSION,
       sessionId: "s1",
       result: { kind: "failed", code: "run_failed" },
-      startedAt,
+      startedAtMs: startedAt,
     });
     await vi.advanceTimersByTimeAsync(1000);
   }
@@ -231,7 +233,9 @@ describe("startProgressNudgeRunner error nudge", () => {
       const runner = startProgressNudgeRunner({ cfg: config(), deps });
       await emitLongFailure(emitTerminal);
       expect(sendMessage).toHaveBeenCalledTimes(1);
-      expect(sendMessage.mock.calls[0][0].payloads[0].text.toLowerCase()).toContain("again");
+      const firstCallText = expectDefined(sendMessage.mock.calls[0], "sendMessage first call")[0]
+        .payloads[0].text;
+      expect(firstCallText.toLowerCase()).toContain("again");
       runner.stop();
     });
 
@@ -251,7 +255,8 @@ describe("startProgressNudgeRunner error nudge", () => {
         spawnedSinceMs: 2_000,
       });
       expect(sendMessage).toHaveBeenCalledTimes(1);
-      const text = sendMessage.mock.calls[0][0].payloads[0].text;
+      const text = expectDefined(sendMessage.mock.calls[0], "sendMessage first call")[0].payloads[0]
+        .text;
       expect(text).toBe(messageOriginCodeCopy("subagent_still_working"));
       expect(text).not.toContain("send the request again");
       runner.stop();
@@ -265,7 +270,9 @@ describe("startProgressNudgeRunner error nudge", () => {
       const runner = startProgressNudgeRunner({ cfg: config(), deps });
       await emitLongFailure(emitTerminal);
       expect(sendMessage).toHaveBeenCalledTimes(1);
-      expect(sendMessage.mock.calls[0][0].payloads[0].text).toContain("send the request again");
+      expect(
+        expectDefined(sendMessage.mock.calls[0], "sendMessage first call")[0].payloads[0].text,
+      ).toContain("send the request again");
       runner.stop();
     });
 
@@ -279,7 +286,9 @@ describe("startProgressNudgeRunner error nudge", () => {
       const runner = startProgressNudgeRunner({ cfg: config(), deps });
       await emitLongFailure(emitTerminal);
       expect(sendMessage).toHaveBeenCalledTimes(1);
-      expect(sendMessage.mock.calls[0][0].payloads[0].text).toContain("send the request again");
+      expect(
+        expectDefined(sendMessage.mock.calls[0], "sendMessage first call")[0].payloads[0].text,
+      ).toContain("send the request again");
       runner.stop();
     });
 
@@ -315,7 +324,7 @@ describe("startProgressNudgeRunner error nudge", () => {
         sessionKey: SESSION,
         sessionId: "s1",
         result: { kind: "failed", code: "run_failed" },
-        startedAt: 0,
+        startedAtMs: 0,
       });
       await vi.advanceTimersByTimeAsync(1000);
       expect(sendMessage).toHaveBeenCalledTimes(1);
@@ -392,7 +401,7 @@ describe("startProgressNudgeRunner error nudge", () => {
       await emitLongFailure(emitTerminal, TURN_STARTED_AT);
       runner.stop();
       expect(sendMessage).toHaveBeenCalledTimes(1);
-      return sendMessage.mock.calls[0][0].payloads[0].text;
+      return expectDefined(sendMessage.mock.calls[0], "sendMessage first call")[0].payloads[0].text;
     }
 
     it("uses the background copy for a live child spawned during the failed turn", async () => {
@@ -449,7 +458,7 @@ describe("startProgressNudgeRunner error nudge", () => {
       sessionKey: SESSION,
       sessionId: "s1",
       result: { kind: "failed", code: "run_failed" },
-      startedAt: 5_000, // elapsed ~5s < 45s threshold
+      startedAtMs: 5_000, // elapsed ~5s < 45s threshold
     });
     await vi.advanceTimersByTimeAsync(1000);
     expect(sendMessage).not.toHaveBeenCalled();

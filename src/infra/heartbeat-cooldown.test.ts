@@ -1,6 +1,10 @@
 // Covers heartbeat wake cooldown and flood-deferral decisions.
 import { describe, expect, it } from "vitest";
-import { recordRunStart, shouldDeferWake } from "./heartbeat-cooldown.js";
+import {
+  DEFAULT_MIN_WAKE_SPACING_MS,
+  recordRunStart,
+  shouldDeferWake,
+} from "./heartbeat-cooldown.js";
 
 describe("shouldDeferWake", () => {
   type Input = Parameters<typeof shouldDeferWake>[0];
@@ -398,12 +402,12 @@ describe("shouldDeferWake", () => {
       {
         label: "keeps min-spacing",
         input: { ...afterRun, lastRunStartedAtMs: afterRun.now - 10_000 },
-        expected: { defer: true, reason: "min-spacing" },
+        expected: { defer: true, reason: "min-spacing", retryAtMs: 70_000 },
       },
       {
         label: "keeps flood",
         input: { ...afterRun, recentRunStarts: floodedRunStarts },
-        expected: { defer: true, reason: "flood" },
+        expected: { defer: true, reason: "flood", retryAtMs: 100_001 },
       },
     ])("$label", ({ input, expected }) => {
       expect(
@@ -424,7 +428,7 @@ describe("shouldDeferWake", () => {
           reason: "exec-event",
           chatCommandCompletion: false,
         }),
-      ).toEqual({ defer: true, reason: "not-due" });
+      ).toEqual({ defer: true, reason: "not-due", retryAtMs: 100_000 });
     });
   });
 });

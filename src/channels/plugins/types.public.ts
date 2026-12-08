@@ -41,6 +41,7 @@ export type {
   ChannelCapabilitiesDiagnostics,
   ChannelCapabilitiesDisplayLine,
   ChannelCommandConversationContext,
+  ChannelHeartbeatAdapter,
   ChannelOutboundAdapter,
   ChannelResolveKind,
   ChannelResolveResult,

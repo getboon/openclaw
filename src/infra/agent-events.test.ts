@@ -25,6 +25,7 @@ import {
   readAgentRunIndexVersion,
   registerAgentRunContext,
   releaseAgentRunContext,
+  resetAgentRunRegistryForTest,
   retainQueuedAgentRunContext,
   sweepStaleRunContexts,
 } from "./agent-run-registry.js";
@@ -827,7 +828,7 @@ describe("agent-events sequencing", () => {
   });
 
   test("preserves sessionKey for hidden progress events", () => {
-    resetAgentRunContextForTest();
+    resetAgentRunRegistryForTest();
     registerAgentRunContext("run-hidden-progress", {
       sessionKey: "session-quietchat-progress",
       isControlUiVisible: false,

@@ -400,7 +400,12 @@ export function startHeartbeatRunner(opts: {
             const retryInMs = resolveDeferralRetryInMs(agent, now, deferral.reason);
             armCompletionRetry({ agentId, sessionKey: requestedSessionKey, reason, retryInMs });
             log.info("heartbeat: exec event wake deferred", { ...deferralLog, retryInMs });
-            return { ran: false, result: { status: "skipped", reason: deferral.reason } };
+            // armCompletionRetry already owns retrying this exact session/reason
+            // pair once. A reason in RETRYABLE_GUARD_SKIP_REASONS would make the
+            // wake-queue's own generic retry (heartbeat-wake.ts) retain and poll
+            // it too, racing armCompletionRetry's precisely computed timer and
+            // ratcheting this target's retry floor forward every poll tick.
+            return { ran: false, result: { status: "skipped", reason: "chat-completion-retry" } };
           }
           if (execEventWake) {
             log.info("heartbeat: exec event wake deferred", { ...deferralLog, dropped: true });

@@ -1,5 +1,6 @@
 // Tests progress-nudge scheduling: threshold gating, interval cap, maxNudges cap,
 // progress-text sourcing, and timer/subscription cleanup.
+import { expectDefined } from "@openclaw/normalization-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReplyRunTerminalEvent } from "../auto-reply/reply/reply-run-registry.js";
 import type { OpenClawConfig } from "../config/config.js";
@@ -7,7 +8,7 @@ import type { AgentEventPayload } from "./agent-events.js";
 import { startProgressNudgeRunner, type ProgressNudgeDeps } from "./progress-nudge-runner.js";
 
 describe("startProgressNudgeRunner scheduler", () => {
-  const SESSION = "agent:main";
+  const SESSION = "agent:main:main";
 
   function config(overrides?: Record<string, unknown>): OpenClawConfig {
     return {
@@ -115,7 +116,9 @@ describe("startProgressNudgeRunner scheduler", () => {
     });
     await vi.advanceTimersByTimeAsync(46_000);
     expect(sendMessage).toHaveBeenCalledTimes(1);
-    expect(sendMessage.mock.calls[0][0].payloads[0].text).toContain("your 40 pages");
+    expect(
+      expectDefined(sendMessage.mock.calls[0], "sendMessage first call")[0].payloads[0].text,
+    ).toContain("your 40 pages");
     runner.stop();
   });
 
@@ -138,7 +141,8 @@ describe("startProgressNudgeRunner scheduler", () => {
     });
 
     await vi.advanceTimersByTimeAsync(46_000);
-    const text = sendMessage.mock.calls[0][0].payloads[0].text;
+    const text = expectDefined(sendMessage.mock.calls[0], "sendMessage first call")[0].payloads[0]
+      .text;
     expect(text).toBe("Still working on your request…");
     expect(text).not.toContain("pdf-tools");
     expect(text).not.toContain("~/.boon-agent");
@@ -166,9 +170,9 @@ describe("startProgressNudgeRunner scheduler", () => {
     });
 
     await vi.advanceTimersByTimeAsync(46_000);
-    expect(sendMessage.mock.calls[0][0].payloads[0].text).toBe(
-      "Still working on extracting text from E5.10.pdf…",
-    );
+    expect(
+      expectDefined(sendMessage.mock.calls[0], "sendMessage first call")[0].payloads[0].text,
+    ).toBe("Still working on extracting text from E5.10.pdf…");
     runner.stop();
   });
 
@@ -197,9 +201,9 @@ describe("startProgressNudgeRunner scheduler", () => {
     });
 
     await vi.advanceTimersByTimeAsync(46_000);
-    expect(sendMessage.mock.calls[0][0].payloads[0].text).toBe(
-      "Still working on extracting text from E5.10.pdf…",
-    );
+    expect(
+      expectDefined(sendMessage.mock.calls[0], "sendMessage first call")[0].payloads[0].text,
+    ).toBe("Still working on extracting text from E5.10.pdf…");
     runner.stop();
   });
 
@@ -235,7 +239,7 @@ describe("startProgressNudgeRunner scheduler", () => {
       sessionKey: SESSION,
       sessionId: "first-session",
       result: { kind: "aborted", code: "aborted_for_restart" },
-      startedAt: 0,
+      startedAtMs: 0,
     });
 
     startedAt.value = 46_000;
@@ -244,7 +248,7 @@ describe("startProgressNudgeRunner scheduler", () => {
 
     expect(sendMessage).toHaveBeenCalledTimes(1);
     expect(editMessage).toHaveBeenCalledTimes(1);
-    expect(editMessage.mock.calls[0][0]).toMatchObject({
+    expect(expectDefined(editMessage.mock.calls[0], "editMessage first call")[0]).toMatchObject({
       messageId: "nudge-1",
       text: "Still working on your request…",
     });
@@ -270,7 +274,7 @@ describe("startProgressNudgeRunner scheduler", () => {
       sessionKey: SESSION,
       sessionId: "first-session",
       result: { kind: "completed" },
-      startedAt: 0,
+      startedAtMs: 0,
     });
 
     startedAt.value = 46_000;
@@ -299,7 +303,9 @@ describe("startProgressNudgeRunner scheduler", () => {
     const { deps, sendMessage } = makeDeps();
     const runner = startProgressNudgeRunner({ cfg: config(), deps });
     await vi.advanceTimersByTimeAsync(46_000);
-    expect(sendMessage.mock.calls[0][0].payloads[0].text).toBe("Still working on your request…");
+    expect(
+      expectDefined(sendMessage.mock.calls[0], "sendMessage first call")[0].payloads[0].text,
+    ).toBe("Still working on your request…");
     runner.stop();
   });
 
@@ -405,7 +411,7 @@ describe("startProgressNudgeRunner scheduler", () => {
         sessionKey: SESSION,
         sessionId: "s1",
         result: { kind: "failed", code: "run_failed" },
-        startedAt: 0,
+        startedAtMs: 0,
       });
       await vi.advanceTimersByTimeAsync(1000);
 
