@@ -1,8 +1,8 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { SessionManager } from "openclaw/plugin-sdk/agent-sessions";
 import { afterEach, describe, expect, it } from "vitest";
+import { createFileBackedSessionManagerForTest } from "../../../test/helpers/session-manager-file-fixture.js";
 import { makeAgentAssistantMessage } from "../test-helpers/agent-message-fixtures.js";
 import { rotateTranscriptAfterCompaction } from "./compaction-successor-transcript.js";
 import { readTranscriptFileState } from "./transcript-file-state.js";
@@ -43,7 +43,7 @@ const PROMPT = "Please refactor the authentication module right now";
 describe("rotateTranscriptAfterCompaction duplicate-prompt preservation", () => {
   it("keeps a kept-tail prompt whose earlier copy was summarized away", async () => {
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "successor-dup-loss-"));
-    const manager = SessionManager.create(tmpDir, tmpDir);
+    const manager = createFileBackedSessionManagerForTest(tmpDir, tmpDir);
 
     manager.appendMessage({ role: "user", content: PROMPT, timestamp: 1000 });
     manager.appendMessage(makeAssistant("Working on it.", 1001));

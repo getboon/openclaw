@@ -5,9 +5,11 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { SessionManager } from "openclaw/plugin-sdk/agent-sessions";
 import type { AssistantMessage } from "openclaw/plugin-sdk/llm";
 import { afterEach, describe, expect, it } from "vitest";
+import { createFileBackedSessionManagerForTest } from "../../../test/helpers/session-manager-file-fixture.js";
+import type { SessionEntry } from "../../config/sessions.js";
+import { loadSessionEntry, replaceSessionEntry } from "../../config/sessions/session-accessor.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import { ensureOverflowBlockCheckpoint } from "./overflow-recovery-checkpoint.js";
 
@@ -29,7 +31,7 @@ async function setup(): Promise<{
   tempDirs.push(dir);
   const storePath = path.join(dir, "sessions.json");
 
-  const session = SessionManager.create(dir, dir);
+  const session = createFileBackedSessionManagerForTest(dir, dir);
   session.appendMessage({ role: "user", content: "a full day of work", timestamp: Date.now() });
   session.appendMessage({
     role: "assistant",
@@ -45,11 +47,10 @@ async function setup(): Promise<{
     throw new Error("session file/id missing");
   }
 
-  await fs.writeFile(
-    storePath,
-    JSON.stringify({ [SESSION_KEY]: { sessionId, updatedAt: Date.now() } }, null, 2),
-    "utf-8",
-  );
+  await replaceSessionEntry({ storePath, sessionKey: SESSION_KEY }, {
+    sessionId,
+    updatedAt: Date.now(),
+  } as SessionEntry);
 
   const config = {
     session: { store: storePath },
@@ -73,11 +74,8 @@ describe("ensureOverflowBlockCheckpoint", () => {
     });
 
     expect(checkpointId).toBeTruthy();
-    const store = JSON.parse(await fs.readFile(storePath, "utf-8")) as Record<
-      string,
-      { compactionCheckpoints?: Array<{ checkpointId: string; reason: string }> }
-    >;
-    const checkpoints = store[SESSION_KEY]?.compactionCheckpoints ?? [];
+    const entry = loadSessionEntry({ storePath, sessionKey: SESSION_KEY });
+    const checkpoints = entry?.compactionCheckpoints ?? [];
     expect(checkpoints).toHaveLength(1);
     expect(checkpoints[0]?.reason).toBe("overflow-block");
     expect(checkpoints[0]?.checkpointId).toBe(checkpointId);
@@ -106,11 +104,8 @@ describe("ensureOverflowBlockCheckpoint", () => {
     expect(first).toBeTruthy();
     expect(second).toBeTruthy();
     expect(second).not.toBe(first);
-    const store = JSON.parse(await fs.readFile(storePath, "utf-8")) as Record<
-      string,
-      { compactionCheckpoints?: Array<{ checkpointId: string }> }
-    >;
-    expect(store[SESSION_KEY]?.compactionCheckpoints ?? []).toHaveLength(2);
+    const entry = loadSessionEntry({ storePath, sessionKey: SESSION_KEY });
+    expect(entry?.compactionCheckpoints ?? []).toHaveLength(2);
   });
 
   it("returns undefined when required inputs are missing", async () => {

@@ -104,6 +104,25 @@ describe("SettingsManager scoped persistence", () => {
   });
 });
 
+describe("SettingsManager compaction keepRecentTokens explicitness", () => {
+  it("reports no explicit keepRecentTokens when unset, defaulting getCompactionKeepRecentTokens to 20000", () => {
+    const settingsManager = SettingsManager.inMemory({});
+
+    expect(settingsManager.hasExplicitCompactionKeepRecentTokens()).toBe(false);
+    expect(settingsManager.getCompactionKeepRecentTokens()).toBe(20_000);
+  });
+
+  it("reports explicit keepRecentTokens once configured, including zero", () => {
+    const explicitZero = SettingsManager.inMemory({ compaction: { keepRecentTokens: 0 } });
+    expect(explicitZero.hasExplicitCompactionKeepRecentTokens()).toBe(true);
+    expect(explicitZero.getCompactionKeepRecentTokens()).toBe(0);
+
+    const explicitLarge = SettingsManager.inMemory({ compaction: { keepRecentTokens: 5_000 } });
+    expect(explicitLarge.hasExplicitCompactionKeepRecentTokens()).toBe(true);
+    expect(explicitLarge.getCompactionKeepRecentTokens()).toBe(5_000);
+  });
+});
+
 describe("SettingsManager runtime overrides", () => {
   it("preserves compaction overrides after global setting writes", async () => {
     const settingsManager = SettingsManager.inMemory({

@@ -105,7 +105,13 @@ export abstract class AgentSessionCompaction extends AgentSessionInspection {
     this.emit({ type: "compaction_start", reason: "manual" });
 
     try {
-      const settings = this.settingsManager.getCompactionSettings();
+      const baseSettings = this.settingsManager.getCompactionSettings();
+      // Manual /compact is an explicit checkpoint request: replay should start
+      // from the summary itself rather than keeping the default recent-tail
+      // budget alive, unless the operator explicitly configured one.
+      const settings = this.settingsManager.hasExplicitCompactionKeepRecentTokens()
+        ? baseSettings
+        : { ...baseSettings, keepRecentTokens: 0 };
       let outcome: CompactionWorkOutcome;
       try {
         outcome = await this.runCompactionWork({

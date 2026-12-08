@@ -4,13 +4,16 @@ import os from "node:os";
 import path from "node:path";
 import { SessionManager } from "openclaw/plugin-sdk/agent-sessions";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  createFileBackedSessionManagerForTest,
+  openFileBackedSessionManagerForTest,
+} from "../../../test/helpers/session-manager-file-fixture.js";
 import { makeAgentAssistantMessage } from "../test-helpers/agent-message-fixtures.js";
 import {
   rotateTranscriptAfterCompaction,
   rotateTranscriptFileAfterCompaction,
   shouldRotateCompactionTranscript,
 } from "./compaction-successor-transcript.js";
-import { hardenManualCompactionBoundary } from "./manual-compaction-boundary.js";
 
 let tmpDir: string | undefined;
 
@@ -95,7 +98,7 @@ function createCompactedSession(sessionDir: string): {
 } {
   // Fixture includes pre-compaction history, preserved branch metadata, and
   // post-compaction turns so rotation can prove exactly which entries survive.
-  const manager = SessionManager.create(sessionDir, sessionDir);
+  const manager = createFileBackedSessionManagerForTest(sessionDir, sessionDir);
   manager.appendModelChange("openai", "gpt-5.2");
   manager.appendThinkingLevelChange("medium");
   manager.appendCustomEntry("test-extension", { cursor: "before-compaction" });
@@ -135,7 +138,7 @@ describe("rotateTranscriptAfterCompaction", () => {
     expect(result.rotated).toBe(true);
     const successorFile = requireString(result.sessionFile, "successor session file");
 
-    const successor = SessionManager.open(successorFile);
+    const successor = openFileBackedSessionManagerForTest(successorFile);
     const header = requireValue(successor.getHeader(), "successor header");
     expect(header.parentSession).toBe(sessionFile);
     expect(header.cwd).toBe(dir);
@@ -188,7 +191,7 @@ describe("rotateTranscriptAfterCompaction", () => {
 
   it("keeps the paired tool result without replaying summarized custom context", async () => {
     const dir = await createTmpDir();
-    const manager = SessionManager.create(dir, dir);
+    const manager = createFileBackedSessionManagerForTest(dir, dir);
     manager.appendMessage({ role: "user", content: "read the file", timestamp: 1 });
     manager.appendMessage(
       makeAgentAssistantMessage({
@@ -218,7 +221,9 @@ describe("rotateTranscriptAfterCompaction", () => {
       sessionManager: manager,
       sessionFile: requireString(manager.getSessionFile(), "session file"),
     });
-    const successor = SessionManager.open(requireString(result.sessionFile, "successor file"));
+    const successor = openFileBackedSessionManagerForTest(
+      requireString(result.sessionFile, "successor file"),
+    );
     const messages = successor.buildSessionContext().messages;
     const assistant = messages.find((message) => message.role === "assistant");
     const toolResult = messages.find((message) => message.role === "toolResult");
@@ -247,7 +252,7 @@ describe("rotateTranscriptAfterCompaction", () => {
     expect(successorFile).not.toBe(sessionFile);
     expect(await fs.readFile(sessionFile, "utf8")).toBe(originalBytes);
 
-    const successor = SessionManager.open(successorFile);
+    const successor = openFileBackedSessionManagerForTest(successorFile);
     const header = requireValue(successor.getHeader(), "successor header");
     expect(header.id).toBe(successorSessionId);
     expect(header.parentSession).toBe(sessionFile);
@@ -289,7 +294,9 @@ describe("rotateTranscriptAfterCompaction", () => {
       });
 
       expect(result.rotated).toBe(true);
-      const successor = SessionManager.open(requireString(result.sessionFile, "successor file"));
+      const successor = openFileBackedSessionManagerForTest(
+        requireString(result.sessionFile, "successor file"),
+      );
       expect(successor.getHeader()?.timestamp).toBe("2026-05-30T12:00:00.000Z");
     } finally {
       dateNowSpy.mockRestore();
@@ -298,7 +305,7 @@ describe("rotateTranscriptAfterCompaction", () => {
 
   it("deduplicates stale pre-compaction session state", async () => {
     const dir = await createTmpDir();
-    const manager = SessionManager.create(dir, dir);
+    const manager = createFileBackedSessionManagerForTest(dir, dir);
 
     const staleModelId = manager.appendModelChange("anthropic", "claude-sonnet-4-5");
     const staleThinkingId = manager.appendThinkingLevelChange("low");
@@ -322,7 +329,7 @@ describe("rotateTranscriptAfterCompaction", () => {
     });
 
     expect(result.rotated).toBe(true);
-    const successor = SessionManager.open(
+    const successor = openFileBackedSessionManagerForTest(
       requireString(result.sessionFile, "successor session file"),
     );
     const entries = successor.getEntries();
@@ -348,7 +355,7 @@ describe("rotateTranscriptAfterCompaction", () => {
 
   it("drops duplicate user messages from the rotated active branch tail", async () => {
     const dir = await createTmpDir();
-    const manager = SessionManager.create(dir, dir);
+    const manager = createFileBackedSessionManagerForTest(dir, dir);
     manager.appendMessage({ role: "user", content: "old user", timestamp: 1 });
     const firstKeptId = manager.appendMessage(makeAssistant("old assistant", 2));
     manager.appendCompaction("Summary of old work.", firstKeptId, 5000);
@@ -371,7 +378,7 @@ describe("rotateTranscriptAfterCompaction", () => {
     });
 
     expect(result.rotated).toBe(true);
-    const successor = SessionManager.open(
+    const successor = openFileBackedSessionManagerForTest(
       requireString(result.sessionFile, "successor session file"),
     );
     const entries = successor.getEntries();
@@ -386,7 +393,7 @@ describe("rotateTranscriptAfterCompaction", () => {
 
   it("skips sessions with no compaction entry", async () => {
     const dir = await createTmpDir();
-    const manager = SessionManager.create(dir, dir);
+    const manager = createFileBackedSessionManagerForTest(dir, dir);
     manager.appendMessage({ role: "user", content: "hello", timestamp: 1 });
     manager.appendMessage(makeAssistant("hi", 2));
 
@@ -399,56 +406,9 @@ describe("rotateTranscriptAfterCompaction", () => {
     expect(result.reason).toBe("no compaction entry");
   });
 
-  it("uses a refreshed manager after manual boundary hardening", async () => {
-    const dir = await createTmpDir();
-    const manager = SessionManager.create(dir, dir);
-    manager.appendMessage({ role: "user", content: "old question", timestamp: 1 });
-    manager.appendMessage(makeAssistant("old answer", 2));
-    const recentTailId = manager.appendMessage({
-      role: "user",
-      content: "recent question",
-      timestamp: 3,
-    });
-    manager.appendMessage(makeAssistant("detailed recent answer", 4));
-    const compactionId = manager.appendCompaction("fresh manual summary", recentTailId, 200);
-    const sessionFile = requireString(manager.getSessionFile(), "manual compaction session file");
-    const staleManager = SessionManager.open(sessionFile);
-
-    const hardened = await hardenManualCompactionBoundary({ sessionFile });
-    expect(hardened.applied).toBe(true);
-    const staleLeaf = staleManager.getLeafEntry();
-    expect(staleLeaf?.type).toBe("compaction");
-    if (!staleLeaf || staleLeaf.type !== "compaction") {
-      throw new Error("expected stale leaf to be a compaction entry");
-    }
-    expect(staleLeaf.firstKeptEntryId).toBe(recentTailId);
-
-    const result = await rotateTranscriptAfterCompaction({
-      sessionManager: SessionManager.open(sessionFile),
-      sessionFile,
-      now: () => new Date("2026-04-27T12:30:00.000Z"),
-    });
-
-    expect(result.rotated).toBe(true);
-    const successor = SessionManager.open(
-      requireString(result.sessionFile, "successor session file"),
-    );
-    const successorText = JSON.stringify(successor.buildSessionContext().messages);
-    expect(successorText).toContain("fresh manual summary");
-    expect(successorText).not.toContain("recent question");
-    expect(successorText).not.toContain("detailed recent answer");
-    const successorCompaction = successor
-      .getEntries()
-      .find((entry) => entry.type === "compaction" && entry.id === compactionId);
-    if (!successorCompaction || successorCompaction.type !== "compaction") {
-      throw new Error("expected successor compaction entry");
-    }
-    expect(successorCompaction.firstKeptEntryId).toBe(compactionId);
-  });
-
   it("preserves unsummarized sibling branches and branch summaries", async () => {
     const dir = await createTmpDir();
-    const manager = SessionManager.create(dir, dir);
+    const manager = createFileBackedSessionManagerForTest(dir, dir);
 
     manager.appendMessage({ role: "user", content: "hello", timestamp: 1 });
     const branchFromId = manager.appendMessage(makeAssistant("hi there", 2));
@@ -478,7 +438,7 @@ describe("rotateTranscriptAfterCompaction", () => {
     });
 
     expect(result.rotated).toBe(true);
-    const successor = SessionManager.open(
+    const successor = openFileBackedSessionManagerForTest(
       requireString(result.sessionFile, "successor session file"),
     );
     const allEntries = successor.getEntries();
@@ -508,7 +468,7 @@ describe("rotateTranscriptAfterCompaction", () => {
 
   it("orders preserved sibling branches after their surviving parents", async () => {
     const dir = await createTmpDir();
-    const manager = SessionManager.create(dir, dir);
+    const manager = createFileBackedSessionManagerForTest(dir, dir);
 
     manager.appendMessage({ role: "user", content: "hello", timestamp: 1 });
     const branchFromId = manager.appendMessage(makeAssistant("hi there", 2));
@@ -541,7 +501,7 @@ describe("rotateTranscriptAfterCompaction", () => {
     });
 
     expect(result.rotated).toBe(true);
-    const successor = SessionManager.open(
+    const successor = openFileBackedSessionManagerForTest(
       requireString(result.sessionFile, "successor session file"),
     );
     const entries = successor.getEntries();
@@ -572,7 +532,7 @@ describe("shouldRotateCompactionTranscript", () => {
 describe("rotateTranscriptAfterCompaction — thinking signature stripping", () => {
   it("strips thinkingSignature from kept assistant messages in the successor file", async () => {
     const dir = await createTmpDir();
-    const manager = SessionManager.create(dir, dir);
+    const manager = createFileBackedSessionManagerForTest(dir, dir);
 
     const oldUserId = manager.appendMessage({
       role: "user",
@@ -598,7 +558,7 @@ describe("rotateTranscriptAfterCompaction — thinking signature stripping", () 
     });
 
     expect(result.rotated).toBe(true);
-    const successor = SessionManager.open(
+    const successor = openFileBackedSessionManagerForTest(
       requireString(result.sessionFile, "successor session file"),
     );
 

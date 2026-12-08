@@ -138,6 +138,7 @@ export async function createTestSession(
     noTools: "builtin" as const,
     customTools: options.customTools,
     resourceLoader: options.resourceLoader ?? createResourceLoader(),
+    authStorage,
     sessionManager,
     settingsManager,
     modelRegistry,

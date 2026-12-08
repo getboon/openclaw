@@ -422,6 +422,11 @@ export class SettingsManager {
     return this.settings.compaction?.keepRecentTokens ?? 20000;
   }
 
+  /** True only when the operator explicitly set keepRecentTokens, not the default fallback. */
+  hasExplicitCompactionKeepRecentTokens(): boolean {
+    return typeof this.settings.compaction?.keepRecentTokens === "number";
+  }
+
   getCompactionSettings(): {
     enabled: boolean;
     reserveTokens: number;
