@@ -1,11 +1,14 @@
 import type { createTestSession } from "./agent-session-loop-correctness.test-support.js";
-import { createCompactionHandlers } from "./agent-session-loop-resource-loader.test-support.js";
+import {
+  createCompactionHandlers,
+  type TestCompactionPreparation,
+} from "./agent-session-loop-resource-loader.test-support.js";
 import type { AgentSessionEvent } from "./agent-session-types.js";
 
 export function createResultHandlers(
   summary: string,
   firstKeptEntryId?: string,
-  onPreparation?: (preparation: { latestUnresolvedUserRequest?: string }) => void,
+  onPreparation?: (preparation: TestCompactionPreparation) => void,
 ) {
   return createCompactionHandlers(summary, firstKeptEntryId, onPreparation);
 }

@@ -552,15 +552,28 @@ describe("AgentSession compaction", () => {
 
   it("keeps the configured default recent tail on automatic compaction, unlike manual /compact", async () => {
     const sessionManager = SessionManager.inMemory();
-    sessionManager.appendMessage({ role: "user", content: "MARKER_OLD_0 ".repeat(4_000) });
+    sessionManager.appendMessage({
+      role: "user",
+      content: "MARKER_OLD_0 ".repeat(4_000),
+      timestamp: 1,
+    });
     sessionManager.appendMessage(createAssistant(testModel, [{ type: "text", text: "ack 0" }]));
-    sessionManager.appendMessage({ role: "user", content: "MARKER_OLD_1 ".repeat(4_000) });
+    sessionManager.appendMessage({
+      role: "user",
+      content: "MARKER_OLD_1 ".repeat(4_000),
+      timestamp: 2,
+    });
     sessionManager.appendMessage(createAssistant(testModel, [{ type: "text", text: "ack 1" }]));
-    sessionManager.appendMessage({ role: "user", content: "MARKER_OLD_2 ".repeat(4_000) });
+    sessionManager.appendMessage({
+      role: "user",
+      content: "MARKER_OLD_2 ".repeat(4_000),
+      timestamp: 3,
+    });
     sessionManager.appendMessage(createAssistant(testModel, [{ type: "text", text: "ack 2" }]));
     const recentId = sessionManager.appendMessage({
       role: "user",
       content: "MARKER_RECENT most recent question",
+      timestamp: 4,
     });
     let observedFirstKeptEntryId: string | undefined;
     const { session } = await createTestSession({

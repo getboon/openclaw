@@ -41,10 +41,16 @@ export function createResourceLoader(
   };
 }
 
+export type TestCompactionPreparation = {
+  firstKeptEntryId: string;
+  latestUnresolvedUserRequest?: string;
+  tokensBefore: number;
+};
+
 export function createCompactionHandlers(
   summary = "condensed history",
   firstKeptEntryId?: string,
-  onPreparation?: (preparation: { latestUnresolvedUserRequest?: string }) => void,
+  onPreparation?: (preparation: TestCompactionPreparation) => void,
 ) {
   return new Map<string, Array<(...args: unknown[]) => Promise<unknown>>>([
     [
@@ -53,11 +59,7 @@ export function createCompactionHandlers(
         async (event: unknown) => {
           const preparation = (
             event as {
-              preparation: {
-                firstKeptEntryId: string;
-                latestUnresolvedUserRequest?: string;
-                tokensBefore: number;
-              };
+              preparation: TestCompactionPreparation;
             }
           ).preparation;
           onPreparation?.(preparation);

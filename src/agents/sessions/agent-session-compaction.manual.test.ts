@@ -386,13 +386,22 @@ describe("AgentSession compaction (manual)", () => {
 
   it("collapses manual compaction to the summary when keepRecentTokens is unset", async () => {
     const sessionManager = SessionManager.inMemory();
-    sessionManager.appendMessage({ role: "user", content: "MARKER_OLD_1 ".repeat(4_000) });
+    sessionManager.appendMessage({
+      role: "user",
+      content: "MARKER_OLD_1 ".repeat(4_000),
+      timestamp: 1,
+    });
     sessionManager.appendMessage(createAssistant(testModel, [{ type: "text", text: "ack 1" }]));
-    sessionManager.appendMessage({ role: "user", content: "MARKER_OLD_2 ".repeat(4_000) });
+    sessionManager.appendMessage({
+      role: "user",
+      content: "MARKER_OLD_2 ".repeat(4_000),
+      timestamp: 2,
+    });
     sessionManager.appendMessage(createAssistant(testModel, [{ type: "text", text: "ack 2" }]));
     const recentId = sessionManager.appendMessage({
       role: "user",
       content: "MARKER_RECENT most recent question",
+      timestamp: 3,
     });
     let observedFirstKeptEntryId: string | undefined;
     const { session } = await createTestSession({
@@ -412,15 +421,28 @@ describe("AgentSession compaction (manual)", () => {
 
   it("respects an explicitly configured keepRecentTokens on manual compaction", async () => {
     const sessionManager = SessionManager.inMemory();
-    sessionManager.appendMessage({ role: "user", content: "MARKER_OLD_0 ".repeat(4_000) });
+    sessionManager.appendMessage({
+      role: "user",
+      content: "MARKER_OLD_0 ".repeat(4_000),
+      timestamp: 1,
+    });
     sessionManager.appendMessage(createAssistant(testModel, [{ type: "text", text: "ack 0" }]));
-    sessionManager.appendMessage({ role: "user", content: "MARKER_OLD_1 ".repeat(4_000) });
+    sessionManager.appendMessage({
+      role: "user",
+      content: "MARKER_OLD_1 ".repeat(4_000),
+      timestamp: 2,
+    });
     sessionManager.appendMessage(createAssistant(testModel, [{ type: "text", text: "ack 1" }]));
-    sessionManager.appendMessage({ role: "user", content: "MARKER_OLD_2 ".repeat(4_000) });
+    sessionManager.appendMessage({
+      role: "user",
+      content: "MARKER_OLD_2 ".repeat(4_000),
+      timestamp: 3,
+    });
     sessionManager.appendMessage(createAssistant(testModel, [{ type: "text", text: "ack 2" }]));
     const recentId = sessionManager.appendMessage({
       role: "user",
       content: "MARKER_RECENT most recent question",
+      timestamp: 4,
     });
     let observedFirstKeptEntryId: string | undefined;
     const { session } = await createTestSession({
