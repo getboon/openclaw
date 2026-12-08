@@ -65,8 +65,12 @@ export function applyAgentCompactionSettingsFromConfig(params: {
   if (targetReserveTokens !== currentReserveTokens) {
     overrides.reserveTokens = targetReserveTokens;
   }
-  if (targetKeepRecentTokens !== currentKeepRecentTokens) {
-    overrides.keepRecentTokens = targetKeepRecentTokens;
+  // Write whenever the operator configured a value, even if it matches the
+  // current/default value: manual /compact reads explicitness (not just the
+  // number) off the settings manager, and a value-equality skip here would
+  // silently drop that signal for a configured value that equals the default.
+  if (configuredKeepRecentTokens !== undefined) {
+    overrides.keepRecentTokens = configuredKeepRecentTokens;
   }
 
   const shouldApplyEnabled =

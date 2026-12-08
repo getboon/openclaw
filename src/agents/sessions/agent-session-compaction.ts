@@ -67,7 +67,7 @@ export abstract class AgentSessionCompaction extends AgentSessionInspection {
    * @param customInstructions Optional instructions for the compaction summary
    */
   async compact(customInstructions?: string): Promise<CompactionResult> {
-    return await this.compactWithPolicy(customInstructions, "none");
+    return await this.compactWithPolicy(customInstructions, "none", undefined, true);
   }
 
   async [agentSessionAutomaticCompaction](
@@ -75,13 +75,19 @@ export abstract class AgentSessionCompaction extends AgentSessionInspection {
     requestState?: CompactionRequestState,
     summaryOutputPolicy: SummaryOutputPolicy = "retry-invalid-once",
   ): Promise<CompactionResult> {
-    return await this.compactWithPolicy(customInstructions, summaryOutputPolicy, requestState);
+    return await this.compactWithPolicy(
+      customInstructions,
+      summaryOutputPolicy,
+      requestState,
+      false,
+    );
   }
 
   private async compactWithPolicy(
     customInstructions: string | undefined,
     summaryOutputPolicy: SummaryOutputPolicy,
-    requestState?: CompactionRequestState,
+    requestState: CompactionRequestState | undefined,
+    isManualTrigger: boolean,
   ): Promise<CompactionResult> {
     return await this.runWithSessionWriteSettlement(
       async () =>
@@ -89,6 +95,7 @@ export abstract class AgentSessionCompaction extends AgentSessionInspection {
           customInstructions,
           summaryOutputPolicy,
           requestState,
+          isManualTrigger,
         ),
     );
   }
@@ -97,6 +104,7 @@ export abstract class AgentSessionCompaction extends AgentSessionInspection {
     customInstructions?: string,
     summaryOutputPolicy: SummaryOutputPolicy = "none",
     requestState?: CompactionRequestState,
+    isManualTrigger = true,
   ): Promise<CompactionResult> {
     this.disconnectFromAgent();
     await this.abort();
@@ -108,15 +116,18 @@ export abstract class AgentSessionCompaction extends AgentSessionInspection {
       const baseSettings = this.settingsManager.getCompactionSettings();
       // Manual /compact is an explicit checkpoint request: replay should start
       // from the summary itself rather than keeping the default recent-tail
-      // budget alive, unless the operator explicitly configured one.
-      const settings = this.settingsManager.hasExplicitCompactionKeepRecentTokens()
-        ? baseSettings
-        : { ...baseSettings, keepRecentTokens: 0 };
+      // budget alive, unless the operator explicitly configured one. Compaction
+      // reached via [agentSessionAutomaticCompaction] (overflow/threshold
+      // triggers under "default" mode) always keeps the configured recent tail.
+      const settings =
+        !isManualTrigger || this.settingsManager.hasExplicitCompactionKeepRecentTokens()
+          ? baseSettings
+          : { ...baseSettings, keepRecentTokens: 0 };
       let outcome: CompactionWorkOutcome;
       try {
         outcome = await this.runCompactionWork({
           customInstructions,
-          mode: "manual",
+          mode: isManualTrigger ? "manual" : "auto",
           summaryOutputPolicy,
           requestState,
           settings,

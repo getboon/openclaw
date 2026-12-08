@@ -1506,7 +1506,8 @@ describe("compactEmbeddedAgentSessionDirect hooks", () => {
     const workspaceDir = join(TEST_WORKSPACE_DIR, "workspace");
     await compactEmbeddedAgentSessionDirect({
       sessionId: "session-1",
-      sessionFile: TEST_SESSION_FILE,
+      sessionKey: TEST_SESSION_KEY,
+      sessionFile: TEST_SESSION_KEY,
       workspaceDir,
       senderId: "sender-1",
     });

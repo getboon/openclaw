@@ -168,6 +168,19 @@ describe("applyAgentCompactionSettingsFromConfig", () => {
     });
   });
 
+  it("records explicitness even when the configured keepRecentTokens equals the current default", () => {
+    const settingsManager = SettingsManager.inMemory();
+    expect(settingsManager.hasExplicitCompactionKeepRecentTokens()).toBe(false);
+
+    const result = applyAgentCompactionSettingsFromConfig({
+      settingsManager,
+      cfg: { agents: { defaults: { compaction: { keepRecentTokens: 20_000 } } } },
+    });
+
+    expect(result.compaction.keepRecentTokens).toBe(20_000);
+    expect(settingsManager.hasExplicitCompactionKeepRecentTokens()).toBe(true);
+  });
+
   it("preserves current keepRecentTokens when safeguard mode leaves it unset", () => {
     const settingsManager = {
       getCompactionReserveTokens: () => 25_000,

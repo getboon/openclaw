@@ -7,29 +7,7 @@ export function createResultHandlers(
   firstKeptEntryId?: string,
   onPreparation?: (preparation: { latestUnresolvedUserRequest?: string }) => void,
 ) {
-  const handlers = createCompactionHandlers();
-  handlers.set("session_before_compact", [
-    async (event: unknown) => {
-      const preparation = (
-        event as {
-          preparation: {
-            firstKeptEntryId: string;
-            latestUnresolvedUserRequest?: string;
-            tokensBefore: number;
-          };
-        }
-      ).preparation;
-      onPreparation?.(preparation);
-      return {
-        compaction: {
-          summary,
-          firstKeptEntryId: firstKeptEntryId ?? preparation.firstKeptEntryId,
-          tokensBefore: preparation.tokensBefore,
-        },
-      };
-    },
-  ]);
-  return handlers;
+  return createCompactionHandlers(summary, firstKeptEntryId, onPreparation);
 }
 
 export function collectCompactionEnds(
