@@ -49,6 +49,7 @@ const ENFORCED_MAINTENANCE_OVERRIDE = {
   pruneAfterMs: 7 * DAY_MS,
   maxEntries: 500,
   modelRunPruneAfterMs: DAY_MS,
+  archiveDashboardAfterMs: null,
   resetArchiveRetentionMs: 7 * DAY_MS,
   maxDiskBytes: null,
   highWaterBytes: null,
@@ -524,8 +525,8 @@ describe("Integration: explicit session store maintenance and capping", () => {
       };
 
       for (let i = 0; i < 5; i++) {
-        store.hot.updatedAt = Date.now();
-        store.hot.pluginExtensions = { test: { payload: "x".repeat(1000), write: i } };
+        store.hot!.updatedAt = Date.now();
+        store.hot!.pluginExtensions = { test: { payload: "x".repeat(1000), write: i } };
         await saveSessionStore(storePath, store);
       }
     } finally {

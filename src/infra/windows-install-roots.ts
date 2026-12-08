@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { normalizeLowercaseStringOrEmpty } from "@openclaw/normalization-core/string-coerce";
 
-const DEFAULT_WINDOWS_SYSTEM_ROOT = "C:\\Windows";
+export const DEFAULT_WINDOWS_SYSTEM_ROOT = "C:\\Windows";
 const DEFAULT_PROGRAM_FILES = "C:\\Program Files";
 const DEFAULT_PROGRAM_FILES_X86 = "C:\\Program Files (x86)";
 const WINDOWS_NT_CURRENT_VERSION_KEY = "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
@@ -13,6 +13,12 @@ const REG_QUERY_TIMEOUT_MS = 5_000;
 
 type QueryRegistryValue = (key: string, valueName: string) => string | null;
 type IsReadableFile = (filePath: string) => boolean;
+
+type WindowsInstallRootsTestOverrides = {
+  queryRegistryValue?: QueryRegistryValue;
+  isReadableFile?: IsReadableFile;
+};
+
 type WindowsInstallRoots = {
   systemRoot: string;
   programFiles: string;
@@ -20,8 +26,8 @@ type WindowsInstallRoots = {
   programW6432: string | null;
 };
 
-const queryRegistryValueFn: QueryRegistryValue = defaultQueryRegistryValue;
-const isReadableFileFn: IsReadableFile = defaultIsReadableFile;
+let queryRegistryValueFn: QueryRegistryValue = defaultQueryRegistryValue;
+let isReadableFileFn: IsReadableFile = defaultIsReadableFile;
 let cachedProcessInstallRoots: WindowsInstallRoots | null = null;
 
 function defaultIsReadableFile(filePath: string): boolean {
@@ -268,4 +274,16 @@ export function getWindowsWmicExePath(
   env: Record<string, string | undefined> = process.env,
 ): string {
   return path.win32.join(getWindowsInstallRoots(env).systemRoot, "System32", "wbem", "wmic.exe");
+}
+
+// Test-only reset hook: restores the registry/readable-file probes to their real
+// implementations (or an injected override) and drops the cached process-level
+// install roots, so per-test mocks never leak into later tests via the singleton
+// cache in getWindowsInstallRoots.
+export function resetWindowsInstallRootsForTests(
+  overrides: WindowsInstallRootsTestOverrides = {},
+): void {
+  queryRegistryValueFn = overrides.queryRegistryValue ?? defaultQueryRegistryValue;
+  isReadableFileFn = overrides.isReadableFile ?? defaultIsReadableFile;
+  cachedProcessInstallRoots = null;
 }

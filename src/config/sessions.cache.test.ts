@@ -200,14 +200,14 @@ describe("Session Store Cache", () => {
     writeSessionStoreFixture(storePath, testStore);
 
     const loaded1 = loadSessionStoreFromDisk(storePath);
-    loaded1["session:1"].origin = { provider: "mutated" };
-    if (loaded1["session:1"].skillsSnapshot?.skills?.length) {
-      loaded1["session:1"].skillsSnapshot.skills[0].name = "mutated";
+    loaded1["session:1"]!.origin = { provider: "mutated" };
+    if (loaded1["session:1"]!.skillsSnapshot?.skills?.length) {
+      loaded1["session:1"]!.skillsSnapshot!.skills[0]!.name = "mutated";
     }
 
     const loaded2 = loadSessionStoreFromDisk(storePath);
-    expect(loaded2["session:1"].origin?.provider).toBe("openai");
-    expect(loaded2["session:1"].skillsSnapshot?.skills?.[0]?.name).toBe("alpha");
+    expect(loaded2["session:1"]!.origin?.provider).toBe("openai");
+    expect(loaded2["session:1"]!.skillsSnapshot?.skills?.[0]?.name).toBe("alpha");
   });
 
   it("honors explicit clone:false on cache hits", () => {
@@ -226,11 +226,11 @@ describe("Session Store Cache", () => {
     const loaded1 = loadSessionStoreFromDisk(storePath, { clone: false });
     expect(parseSpy).not.toHaveBeenCalled();
 
-    loaded1["session:1"].origin = { provider: "mutated" };
+    loaded1["session:1"]!.origin = { provider: "mutated" };
 
     const loaded2 = loadSessionStoreFromDisk(storePath, { clone: false });
     expect(loaded2).toBe(loaded1);
-    expect(loaded2["session:1"].origin?.provider).toBe("mutated");
+    expect(loaded2["session:1"]!.origin?.provider).toBe("mutated");
     expect(parseSpy).not.toHaveBeenCalled();
 
     parseSpy.mockRestore();
@@ -301,14 +301,14 @@ describe("Session Store Cache", () => {
     writeSessionStoreFixture(storePath, testStore);
 
     const loaded1 = loadSessionStoreFromDisk(storePath);
-    loaded1["session:1"].origin = { provider: "mutated" };
-    if (loaded1["session:1"].skillsSnapshot?.skills?.length) {
-      loaded1["session:1"].skillsSnapshot.skills[0].name = "mutated";
+    loaded1["session:1"]!.origin = { provider: "mutated" };
+    if (loaded1["session:1"]!.skillsSnapshot?.skills?.length) {
+      loaded1["session:1"]!.skillsSnapshot!.skills[0]!.name = "mutated";
     }
 
     const loaded2 = loadSessionStoreFromDisk(storePath);
-    expect(loaded2["session:1"].origin?.provider).toBe("openai");
-    expect(loaded2["session:1"].skillsSnapshot?.skills?.[0]?.name).toBe("alpha");
+    expect(loaded2["session:1"]!.origin?.provider).toBe("openai");
+    expect(loaded2["session:1"]!.skillsSnapshot?.skills?.[0]?.name).toBe("alpha");
     expect(structuredCloneSpy).not.toHaveBeenCalled();
 
     structuredCloneSpy.mockRestore();
@@ -333,10 +333,10 @@ describe("Session Store Cache", () => {
 
       expect(parseSpy).not.toHaveBeenCalled();
 
-      testStore["session:1"].origin = { provider: "mutated" };
+      testStore["session:1"]!.origin = { provider: "mutated" };
       const cached = readSessionStoreCache({ storePath });
 
-      expect(cached?.["session:1"].origin?.provider).toBe("openai");
+      expect(cached?.["session:1"]?.origin?.provider).toBe("openai");
       expect(parseSpy).toHaveBeenCalledOnce();
     } finally {
       parseSpy.mockRestore();
@@ -382,7 +382,7 @@ describe("Session Store Cache", () => {
     writeSessionStoreCache({ storePath, store: testStore });
 
     const cached = readSessionStoreCache({ storePath });
-    const cachedState = cached?.["session:1"].pluginExtensions?.demo?.pluginState as
+    const cachedState = cached?.["session:1"]?.pluginExtensions?.demo?.pluginState as
       | Record<string, unknown>
       | undefined;
 
@@ -414,14 +414,14 @@ describe("Session Store Cache", () => {
     expect(loaded).toEqual(testStore);
     expect(stringifySpy).not.toHaveBeenCalled();
 
-    loaded["session:1"].origin = { provider: "mutated" };
-    if (loaded["session:1"].skillsSnapshot?.skills?.length) {
-      loaded["session:1"].skillsSnapshot.skills[0].name = "mutated";
+    loaded["session:1"]!.origin = { provider: "mutated" };
+    if (loaded["session:1"]!.skillsSnapshot?.skills?.length) {
+      loaded["session:1"]!.skillsSnapshot!.skills[0]!.name = "mutated";
     }
 
     const reloaded = loadSessionStoreFromDisk(storePath, { skipCache: true });
-    expect(reloaded["session:1"].origin?.provider).toBe("openai");
-    expect(reloaded["session:1"].skillsSnapshot?.skills?.[0]?.name).toBe("alpha");
+    expect(reloaded["session:1"]!.origin?.provider).toBe("openai");
+    expect(reloaded["session:1"]!.skillsSnapshot?.skills?.[0]?.name).toBe("alpha");
 
     stringifySpy.mockRestore();
   });
@@ -454,15 +454,15 @@ describe("Session Store Cache", () => {
     expect(afterFirstLoad.stored).toBe(1);
     expect(afterFirstLoad.reused).toBeGreaterThanOrEqual(1);
 
-    if (loaded1["session:1"].skillsSnapshot?.skills?.length) {
-      loaded1["session:1"].skillsSnapshot.skills[0].name = "mutated";
+    if (loaded1["session:1"]!.skillsSnapshot?.skills?.length) {
+      loaded1["session:1"]!.skillsSnapshot!.skills[0]!.name = "mutated";
     }
 
     const loaded2 = loadSessionStoreFromDisk(storePath);
     const afterSecondLoad = getSessionStoreStringInternStatsForTest();
     expect(afterSecondLoad.poolSize).toBe(1);
     expect(afterSecondLoad.reused).toBeGreaterThanOrEqual(afterFirstLoad.reused + 2);
-    expect(loaded2["session:1"].skillsSnapshot?.skills?.[0]?.name).toBe("alpha");
+    expect(loaded2["session:1"]!.skillsSnapshot?.skills?.[0]?.name).toBe("alpha");
   });
 
   it("does not intern short skillsSnapshot prompts", () => {
@@ -510,7 +510,7 @@ describe("Session Store Cache", () => {
 
     const snapshot = readSessionStoreSnapshot(storePath);
 
-    expect(snapshot["session:1"].sessionId).toBe("id-1");
+    expect(snapshot["session:1"]!.sessionId).toBe("id-1");
     expect(parseSpy).toHaveBeenCalledTimes(1);
 
     parseSpy.mockRestore();
@@ -536,7 +536,7 @@ describe("Session Store Cache", () => {
     expect(snapshot2).toBe(snapshot1);
     expect(Object.isFrozen(snapshot1)).toBe(true);
     expect(Object.isFrozen(snapshot1["session:1"])).toBe(true);
-    expect(Object.isFrozen(snapshot1["session:1"].skillsSnapshot?.skills)).toBe(true);
+    expect(Object.isFrozen(snapshot1["session:1"]!.skillsSnapshot?.skills)).toBe(true);
     expect(readSessionEntry(storePath, "session:1")?.sessionId).toBe("id-1");
     expect(readSessionEntries(storePath).map(([key]) => key)).toEqual(["session:1"]);
 
@@ -547,9 +547,9 @@ describe("Session Store Cache", () => {
     }).toThrow(TypeError);
 
     const mutable = loadSessionStoreFromDisk(storePath);
-    mutable["session:1"].origin = { provider: "mutated" };
+    mutable["session:1"]!.origin = { provider: "mutated" };
 
-    expect(readSessionStoreSnapshot(storePath)["session:1"].origin?.provider).toBe("openai");
+    expect(readSessionStoreSnapshot(storePath)["session:1"]!.origin?.provider).toBe("openai");
   });
 
   it("reads immutable single entries without populating whole-store snapshots", () => {
@@ -576,7 +576,7 @@ describe("Session Store Cache", () => {
     expect(() => {
       (entry as SessionEntry).displayName = "mutated returned entry";
     }).toThrow(TypeError);
-    expect(cached["session:1"].displayName).toBe("Test Session 1");
+    expect(cached["session:1"]!.displayName).toBe("Test Session 1");
   });
 
   it("does not tag snapshots with stats from writes racing after a disk read", () => {
@@ -606,12 +606,12 @@ describe("Session Store Cache", () => {
     });
 
     const first = readSessionStoreSnapshot(storePath);
-    expect(first["session:1"].displayName).toBe("Before race");
+    expect(first["session:1"]!.displayName).toBe("Before race");
 
     readSpy.mockRestore();
 
     const second = readSessionStoreSnapshot(storePath);
-    expect(second["session:1"].displayName).toBe("After cross-process race");
+    expect(second["session:1"]!.displayName).toBe("After cross-process race");
   });
 
   it("should refresh cache when store file changes on disk", () => {
@@ -689,7 +689,7 @@ describe("Session Store Cache", () => {
 
     // Warm the cache
     const loaded1 = loadSessionStoreFromDisk(storePath);
-    expect(loaded1["session:1"].displayName).toBe("Original");
+    expect(loaded1["session:1"]!.displayName).toBe("Original");
 
     // Rewrite the file directly with different content but preserve the same
     // mtime so only size changes.

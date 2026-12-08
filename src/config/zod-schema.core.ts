@@ -111,13 +111,28 @@ export const SecretRefSchema = z.discriminatedUnion("source", [
 /** Accepts either legacy inline secret strings or structured secret references. */
 export const SecretInputSchema = z.union([z.string(), SecretRefSchema]);
 
+// Validates against the same canonical exact-host contract used by secret
+// destination bindings, without normalizing the stored value: an entry that
+// can never match a real parsed hostname (empty, wildcard, URL, or path) is
+// rejected at config-parse time instead of silently never matching later.
+const AllowedHostnameEntrySchema = z.string().superRefine((value, ctx) => {
+  try {
+    normalizeExactAllowedHost(value);
+  } catch (err) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: err instanceof Error ? err.message : String(err),
+    });
+  }
+});
+
 /** Canonical operator-configurable SSRF policy shared by network-capable surfaces. */
 export const SsrFPolicyConfigSchema = z
   .object({
     dangerouslyAllowPrivateNetwork: z.boolean().optional(),
     allowRfc2544BenchmarkRange: z.boolean().optional(),
     allowIpv6UniqueLocalRange: z.boolean().optional(),
-    allowedHostnames: z.array(z.string()).optional(),
+    allowedHostnames: z.array(AllowedHostnameEntrySchema).optional(),
   })
   .strict();
 

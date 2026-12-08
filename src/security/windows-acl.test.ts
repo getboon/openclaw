@@ -1,5 +1,6 @@
 // Covers Windows ACL audit, remediation, and permission detection behavior.
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { expectDefined } from "@openclaw/normalization-core";
+import { describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_WINDOWS_SYSTEM_ROOT,
   resetWindowsInstallRootsForTests,
@@ -31,6 +32,79 @@ const principalSidTranslation = {
   ]),
   stderr: "",
 };
+
+function aclEntry(params: {
+  principal: string;
+  rights?: string[];
+  rawRights?: string;
+  canRead?: boolean;
+  canWrite?: boolean;
+}): WindowsAclEntry {
+  return {
+    principal: params.principal,
+    rights: params.rights ?? ["F"],
+    rawRights: params.rawRights ?? "(F)",
+    canRead: params.canRead ?? true,
+    canWrite: params.canWrite ?? true,
+  };
+}
+
+function expectSinglePrincipal(entries: WindowsAclEntry[], principal: string): void {
+  expect(entries).toHaveLength(1);
+  expect(expectDefined(entries[0], "entries[0] test invariant").principal).toBe(principal);
+}
+
+function expectAccessRights(
+  rights: string,
+  expected: { canWrite: boolean; canRead: boolean },
+): void {
+  const output = `C:\\test\\file.txt BUILTIN\\Users:${rights}`;
+  const entries = parseIcaclsOutput(output, "C:\\test\\file.txt");
+  expect(expectDefined(entries[0], "entries[0] test invariant").canWrite, rights).toBe(
+    expected.canWrite,
+  );
+  expect(expectDefined(entries[0], "entries[0] test invariant").canRead, rights).toBe(
+    expected.canRead,
+  );
+}
+
+function expectTrustedOnly(
+  entries: WindowsAclEntry[],
+  options?: { env?: NodeJS.ProcessEnv; expectedTrusted?: number },
+): void {
+  const summary = summarizeWindowsAcl(entries, options?.env);
+  expect(summary.trusted).toHaveLength(options?.expectedTrusted ?? 1);
+  expect(summary.untrustedWorld).toHaveLength(0);
+  expect(summary.untrustedGroup).toHaveLength(0);
+}
+
+function expectInspectSuccess(
+  result: Awaited<ReturnType<typeof inspectWindowsAcl>>,
+  expectedEntries: number,
+): void {
+  expect(result.ok).toBe(true);
+  expect(result.entries).toHaveLength(expectedEntries);
+}
+
+function expectIcaclsResetCommand(
+  result: ReturnType<typeof createIcaclsResetCommand>,
+): NonNullable<ReturnType<typeof createIcaclsResetCommand>> {
+  if (!result) {
+    throw new Error("Expected icacls reset command");
+  }
+  return result;
+}
+
+function expectSummaryCounts(
+  entries: readonly WindowsAclEntry[],
+  expected: { trusted?: number; untrustedWorld?: number; untrustedGroup?: number },
+  env?: NodeJS.ProcessEnv,
+): void {
+  const summary = summarizeWindowsAcl([...entries], env);
+  expect(summary.trusted).toHaveLength(expected.trusted ?? 0);
+  expect(summary.untrustedWorld).toHaveLength(expected.untrustedWorld ?? 0);
+  expect(summary.untrustedGroup).toHaveLength(expected.untrustedGroup ?? 0);
+}
 
 describe("windows ACL remediation", () => {
   it("builds a file reset command for the current principal and SYSTEM", () => {
@@ -134,9 +208,9 @@ Successfully processed 1 files`;
       const output = `C:\\test\\dir BUILTIN\\Users:(OI)(CI)(R)`;
       const entries = parseIcaclsOutput(output, "C:\\test\\dir");
       expect(entries).toHaveLength(1);
-      expect(entries[0].rights).toEqual(["R"]);
-      expect(entries[0].canRead).toBe(true);
-      expect(entries[0].canWrite).toBe(false);
+      expect(expectDefined(entries[0], "entries[0] test invariant").rights).toEqual(["R"]);
+      expect(expectDefined(entries[0], "entries[0] test invariant").canRead).toBe(true);
+      expect(expectDefined(entries[0], "entries[0] test invariant").canWrite).toBe(false);
     });
 
     it("filters out DENY entries", () => {
@@ -162,7 +236,9 @@ Successfully processed 1 files`;
         "\u043d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u043e\u0431\u0440\u0430\u0431\u043e\u0442\u0430\u0442\u044c 0 \u0444\u0430\u0439\u043b\u043e\u0432";
       const entries = parseIcaclsOutput(output, "C:\\Users\\karte\\.openclaw");
       expect(entries).toHaveLength(1);
-      expect(entries[0].principal).toBe("NT AUTHORITY\\\u0421\u0418\u0421\u0422\u0415\u041c\u0410");
+      expect(expectDefined(entries[0], "entries[0] test invariant").principal).toBe(
+        "NT AUTHORITY\\\u0421\u0418\u0421\u0422\u0415\u041c\u0410",
+      );
     });
 
     it("parses SID-format principals", () => {
@@ -171,8 +247,10 @@ Successfully processed 1 files`;
         "                  S-1-5-21-1824257776-4070701511-781240313-1001:(F)";
       const entries = parseIcaclsOutput(output, "C:\\test\\file.txt");
       expect(entries).toHaveLength(2);
-      expect(entries[0].principal).toBe("S-1-5-18");
-      expect(entries[1].principal).toBe("S-1-5-21-1824257776-4070701511-781240313-1001");
+      expect(expectDefined(entries[0], "entries[0] test invariant").principal).toBe("S-1-5-18");
+      expect(expectDefined(entries[1], "entries[1] test invariant").principal).toBe(
+        "S-1-5-21-1824257776-4070701511-781240313-1001",
+      );
     });
 
     it("ignores malformed ACL lines that contain ':' but no rights tokens", () => {
