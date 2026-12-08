@@ -11,7 +11,10 @@ import {
   resolveChannelReactionGuidance,
 } from "../../agents/channel-tools.js";
 import { collectRuntimeChannelCapabilities } from "../../agents/runtime-capabilities.js";
-import { ensureSandboxWorkspaceForSession } from "../../agents/sandbox.js";
+import {
+  ensureSandboxWorkspaceForSession,
+  resolveSandboxRuntimeStatus,
+} from "../../agents/sandbox.js";
 import { detectRuntimeShell } from "../../agents/shell-utils.js";
 import { buildSystemPromptParams } from "../../agents/system-prompt-params.js";
 import { buildAgentSystemPrompt } from "../../agents/system-prompt.js";
@@ -90,12 +93,15 @@ vi.mock("../../agents/bootstrap-files.js", () => ({
 }));
 
 vi.mock("../../agents/sandbox.js", async () => {
-  const { resolveSandboxRuntimeStatus } = await vi.importActual<
-    typeof import("../../agents/sandbox/runtime-status.js")
-  >("../../agents/sandbox/runtime-status.js");
+  const actual = await vi.importActual<typeof import("../../agents/sandbox/runtime-status.js")>(
+    "../../agents/sandbox/runtime-status.js",
+  );
   return {
     ensureSandboxWorkspaceForSession: vi.fn(async () => null),
-    resolveSandboxRuntimeStatus,
+    resolveSandboxRuntimeStatus: vi.fn(
+      (...args: Parameters<typeof actual.resolveSandboxRuntimeStatus>) =>
+        actual.resolveSandboxRuntimeStatus(...args),
+    ),
   };
 });
 
@@ -260,7 +266,9 @@ describe("resolveCommandsSystemPromptBundle", () => {
 
     expect(vi.mocked(resolveSandboxRuntimeStatus)).toHaveBeenCalledWith({
       cfg: params.cfg,
+      agentId: "main",
       sessionKey: "agent:main:telegram:direct:target-session",
+      classificationSessionKey: "agent:main:telegram:direct:target-session",
     });
   });
 

@@ -1711,6 +1711,7 @@ describe("abort detection", () => {
 
       const block = await drainFormattedSystemEvents({
         cfg,
+        agentId: "main",
         sessionKey,
         isMainSession: false,
         isNewSession: false,

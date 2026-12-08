@@ -585,24 +585,26 @@ describe("createAcpReplyProjector", () => {
 
   it("truncates status updates without splitting surrogate pairs", async () => {
     const { deliveries, projector } = createStreamHarness("live", {
-      coalesceIdleMs: 0,
-      maxChunkChars: 256,
-      maxSessionUpdateChars: 64,
       tagVisibility: {
         memory_summary: true,
       },
     });
 
+    // maxSessionUpdateChars is a fixed 320-char default
+    // (DEFAULT_ACP_MAX_SESSION_UPDATE_CHARS in acp-stream-settings.ts); the
+    // config knob that used to size this down for tests was purged upstream,
+    // so place the surrogate pair straddling the real boundary instead.
+    const prefixLength = 318;
     await projector.onEvent({
       type: "status",
       tag: "memory_summary",
-      text: `${"a".repeat(62)}🎉${"b".repeat(10)}`,
+      text: `${"a".repeat(prefixLength)}🎉${"b".repeat(10)}`,
     });
 
     expect(deliveries).toEqual([
       {
         kind: "tool",
-        text: prefixSystemMessage(`${"a".repeat(62)}…`),
+        text: prefixSystemMessage(`${"a".repeat(prefixLength)}…`),
       },
     ]);
   });
@@ -611,18 +613,18 @@ describe("createAcpReplyProjector", () => {
     const { deliveries, projector } = createProjectorHarness({
       acp: {
         enabled: true,
-        stream: {
-          coalesceIdleMs: 0,
-          maxChunkChars: 256,
-          deliveryMode: "live",
-          maxOutputChars: 5,
-        },
+        stream: { deliveryMode: "live" },
       },
     });
 
+    // maxOutputChars is a fixed 24_000-char default (DEFAULT_ACP_MAX_OUTPUT_CHARS
+    // in acp-stream-settings.ts); the config knob that used to size this down for
+    // tests was purged upstream, so exercise the real boundary instead.
+    const maxOutputChars = 24_000;
+    const body = "a".repeat(maxOutputChars - 1);
     await projector.onEvent({
       type: "text_delta",
-      text: "abcd😀 tail",
+      text: `${body}😀 tail`,
       tag: "agent_message_chunk",
     });
     await projector.onEvent({
@@ -632,13 +634,11 @@ describe("createAcpReplyProjector", () => {
     });
     await projector.flush(true);
 
-    expect(deliveries).toEqual([
-      { kind: "block", text: "abcd" },
-      {
-        kind: "tool",
-        text: prefixSystemMessage("output truncated"),
-      },
+    expect(combinedBlockText(deliveries)).toBe(body);
+    expect(deliveries.filter((entry) => entry.kind === "tool")).toEqual([
+      { kind: "tool", text: prefixSystemMessage("output truncated") },
     ]);
+    expect(deliveries.at(-1)?.kind).toBe("tool");
   });
 
   it("supports tagVisibility overrides for tool updates", async () => {

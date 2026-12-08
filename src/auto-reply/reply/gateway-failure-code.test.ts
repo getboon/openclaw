@@ -2,7 +2,7 @@
 // Each class must map to exactly one code so the same failure
 // always yields the same customer-facing copy.
 import { describe, expect, it } from "vitest";
-import { FailoverError } from "../../agents/failover-error.js";
+import { FailoverError, type FallbackAttemptRecord } from "../../agents/failover-error.js";
 import type { FallbackAttempt } from "../../agents/model-fallback.types.js";
 import {
   isBoonCoreUnreachableError,
@@ -23,10 +23,12 @@ function summary(attempts: Array<Partial<FallbackAttempt>>): FailoverError {
   }));
   return new FailoverError("All candidates failed", {
     reason: full.at(-1)?.reason ?? "unknown",
-    attempts: full.map((attempt) => {
-      attempt.reason = attempt.reason ?? "unknown";
-      return attempt;
-    }),
+    attempts: full.map(
+      (attempt): FallbackAttemptRecord => ({
+        ...attempt,
+        reason: attempt.reason ?? "unknown",
+      }),
+    ),
     soonestCooldownExpiry: null,
   });
 }

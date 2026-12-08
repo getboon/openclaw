@@ -40,6 +40,7 @@ import {
 } from "../../plugins/memory-state.test-fixtures.js";
 import { GatewayDrainingError } from "../../process/command-queue.js";
 import { getReplyPayloadMetadata, type ReplyPayload } from "../reply-payload.js";
+import type { TemplateContext } from "../templating.js";
 import type { VerboseLevel } from "../thinking.shared.js";
 import { SILENT_REPLY_TOKEN } from "../tokens.js";
 import {
@@ -47,7 +48,7 @@ import {
   createTestQueuedFollowupRun,
   createTestTemplateContext,
 } from "./agent-runner.test-fixtures.js";
-import type { FollowupRun } from "./queue.js";
+import type { FollowupRun, QueueSettings } from "./queue.js";
 import { enqueueFollowupRun, scheduleFollowupDrain } from "./queue.js";
 import { createReplyOperation, replyRunRegistry } from "./reply-run-registry.js";
 import { testing as replyRunRegistryTesting } from "./reply-run-registry.test-support.js";
@@ -338,6 +339,7 @@ function createBaseRun(options: BaseRunOptions = {}) {
     shouldSteer: false,
     shouldFollowup: false,
     isActive: false,
+    isStreaming: false,
     typing,
     sessionCtx,
     defaultModel: "anthropic/claude-opus-4-6",
@@ -603,10 +605,7 @@ describe("runReplyAgent auto-compaction token update", () => {
         completion: { stopReason: "end_turn", refusal: false },
       },
     });
-    const { typing, sessionCtx, resolvedQueue, followupRun } = createBaseRun({
-      storePath: "",
-      sessionEntry,
-    });
+    const { typing, sessionCtx, resolvedQueue, followupRun } = createBaseRun();
 
     const result = await runReplyAgent({
       commandBody:
@@ -624,7 +623,6 @@ describe("runReplyAgent auto-compaction token update", () => {
       sessionStore: { [sessionKey]: sessionEntry },
       sessionKey,
       defaultModel: "anthropic/claude-opus-4-6",
-      agentCfgContextTokens: 200_000,
       resolvedVerboseLevel: "off",
       isNewSession: false,
       blockStreamingEnabled: false,
@@ -2932,6 +2930,7 @@ describe("runReplyAgent private message_tool_only final warning (#85714)", () =>
         shouldSteer: false,
         shouldFollowup: false,
         isActive: false,
+        isStreaming: false,
         typing: createMockTypingController(),
         sessionCtx,
         sessionEntry,

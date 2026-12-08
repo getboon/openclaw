@@ -9,6 +9,7 @@ import { sessionDeliveryChannel } from "../../utils/delivery-context.shared.js";
 import { DEFAULT_HEARTBEAT_ACK_MAX_CHARS, stripHeartbeatToken } from "../heartbeat.js";
 import { setReplyPayloadMetadata } from "../reply-payload.js";
 import type { ReplyPayload } from "../types.js";
+import { attachAgentDecisionTrace, buildAgentDecisionTrace } from "./agent-decision-trace.js";
 import {
   buildInlinePluginStatusPayload,
   markBeforeAgentRunBlockedPayloads,
@@ -183,6 +184,20 @@ export async function completeReplyAgentRun(input: {
           ...(runResult.meta.stopReason.toLowerCase().includes("refusal") ? { refusal: true } : {}),
         }
       : undefined);
+  if (!isHeartbeat) {
+    // Attach before verbose, raw-trace, and usage decorations so audit facts
+    // stay on the terminal assistant reply instead of diagnostic payloads.
+    finalPayloads = attachAgentDecisionTrace(
+      finalPayloads,
+      buildAgentDecisionTrace({
+        toolSummary,
+        completion,
+        error: runResult.meta?.error,
+        failureSignal: runResult.meta?.failureSignal,
+        payloads: finalPayloads,
+      }),
+    );
+  }
   const contextManagement = {
     ...(typeof activeSessionEntry?.compactionCount === "number"
       ? { sessionCompactions: activeSessionEntry.compactionCount }

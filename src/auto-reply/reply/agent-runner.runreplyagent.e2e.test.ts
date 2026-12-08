@@ -373,6 +373,7 @@ function createMinimalRun(params?: {
   typingMode?: TypingMode;
   blockStreamingEnabled?: boolean;
   isActive?: boolean;
+  isStreaming?: boolean;
   isRunActive?: () => boolean;
   shouldSteer?: boolean;
   shouldFollowup?: boolean;
@@ -513,6 +514,7 @@ function createMinimalRun(params?: {
         shouldSteer: params?.shouldSteer ?? false,
         shouldFollowup: params?.shouldFollowup ?? false,
         isActive: params?.isActive ?? false,
+        isStreaming: params?.isStreaming ?? false,
         isRunActive: params?.isRunActive,
         opts,
         typing,
@@ -1413,7 +1415,7 @@ describe("runReplyAgent MCP App channel action", () => {
       throw finalizerError;
     });
     const { run, typing } = createMinimalRun({
-      opts: { onTurnAdopted },
+      opts: { turnAdoptionLifecycle: { onAdopted: onTurnAdopted } },
       isActive: true,
       isStreaming: true,
       shouldSteer: true,
@@ -1440,7 +1442,7 @@ describe("runReplyAgent MCP App channel action", () => {
     });
     const onTurnAdopted = vi.fn();
     const { run } = createMinimalRun({
-      opts: { onTurnAdopted },
+      opts: { turnAdoptionLifecycle: { onAdopted: onTurnAdopted } },
       isActive: true,
       isStreaming: true,
       shouldSteer: true,
@@ -2476,7 +2478,7 @@ describe("runReplyAgent pending final delivery capture", () => {
     });
 
     const { run } = createMinimalRun({
-      opts: { onTurnAdopted },
+      opts: { turnAdoptionLifecycle: { onAdopted: onTurnAdopted } },
       sessionCtx: {
         Provider: "discord",
         OriginatingChannel: "discord",
@@ -2522,7 +2524,7 @@ describe("runReplyAgent pending final delivery capture", () => {
 
     const { run } = createMinimalRun({
       opts: {
-        onTurnAdopted,
+        turnAdoptionLifecycle: { onAdopted: onTurnAdopted },
         sourceReplyDeliveryMode: "message_tool_only",
       },
       sessionCtx: {
@@ -4301,11 +4303,11 @@ describe("runReplyAgent typing (heartbeat)", () => {
       expect(stored.modelProvider, testCase.name).toBe("openai");
       expect(stored.model, testCase.name).toBe("gpt-5.6-sol");
       // Transition is still persisted (dedupe) and observable via lifecycle events.
-      expect(stored.fallbackNoticeSelectedModel, testCase.name).toBe("openai/gpt-5.6-sol");
-      expect(stored.fallbackNoticeActiveModel, testCase.name).toBe(
+      expect(stored.fallbackNotice?.selectedModel, testCase.name).toBe("openai/gpt-5.6-sol");
+      expect(stored.fallbackNotice?.activeModel, testCase.name).toBe(
         "deepinfra/moonshotai/Kimi-K2.5",
       );
-      expect(stored.fallbackNoticeReason, testCase.name).toBe("rate limit");
+      expect(stored.fallbackNotice?.reason, testCase.name).toBe("rate limit");
       expect(
         phases.filter((phase) => phase === "fallback"),
         testCase.name,

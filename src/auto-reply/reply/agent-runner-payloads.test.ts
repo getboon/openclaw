@@ -437,7 +437,7 @@ describe("buildReplyPayloads media filter integration", () => {
 
     expect(replyPayloads).toHaveLength(1);
     expect(replyPayloads[0]?.text).toBe("source reply");
-    expect(getReplyPayloadMetadata(replyPayloads[0])?.sourceReplyTranscriptMirror).toEqual({
+    expect(getReplyPayloadMetadata(replyPayloads[0]!)?.sourceReplyTranscriptMirror).toEqual({
       sessionKey: "agent:main",
       text: "source reply",
     });
