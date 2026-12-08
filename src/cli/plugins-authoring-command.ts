@@ -462,7 +462,7 @@ function buildScaffoldTsconfig(type: PluginScaffoldType): JsonObject {
       outDir: "dist",
       skipLibCheck: true,
     },
-    include: type === "provider" ? ["src/index.ts"] : ["src/**/*.ts"],
+    include: type === "provider" ? ["src/index.ts", "src/provider-entry.d.ts"] : ["src/**/*.ts"],
   };
 }
 
@@ -639,6 +639,12 @@ function writeProviderPluginScaffold(params: { rootDir: string; id: string; name
   const noteMessageLiteral = jsStringLiteral(
     `Replace https://api.example.com/v1 with your ${params.name} API base URL.`,
   );
+  // `plugin-sdk/provider-entry` ships no public declaration file (private-local
+  // subpath), so the scaffold carries its own minimal ambient type for it.
+  const providerEntryDeclarationSource = `declare module "openclaw/plugin-sdk/provider-entry" {
+  export function defineSingleProviderPluginEntry(options: Record<string, unknown>): unknown;
+}
+`;
   const indexSource = `import { defineSingleProviderPluginEntry } from "openclaw/plugin-sdk/provider-entry";
 
 const PLUGIN_ID = ${idLiteral};
@@ -821,6 +827,10 @@ jobs:
 
   writeJsonFile(path.join(params.rootDir, "package.json"), packageManifest);
   fs.writeFileSync(path.join(params.rootDir, "src/index.ts"), indexSource);
+  fs.writeFileSync(
+    path.join(params.rootDir, "src/provider-entry.d.ts"),
+    providerEntryDeclarationSource,
+  );
   fs.writeFileSync(path.join(params.rootDir, "src/index.test.ts"), testSource);
   fs.writeFileSync(path.join(params.rootDir, "README.md"), readmeSource);
   fs.mkdirSync(path.join(params.rootDir, ".github/workflows"), { recursive: true });

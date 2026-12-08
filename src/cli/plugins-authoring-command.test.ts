@@ -829,9 +829,25 @@ describe("plugin authoring commands", () => {
     const hostPackage = JSON.parse(
       fs.readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
     ) as { exports: Record<string, { types?: string }> };
+    // `provider-entry` is an intentionally private-local subpath (no published
+    // declaration file); the scaffold ships its own local ambient type for it instead.
     for (const [, subpath] of indexSource.matchAll(/from "openclaw\/plugin-sdk\/([^"]+)"/gu)) {
+      if (subpath === "provider-entry") {
+        continue;
+      }
       expect(hostPackage.exports[`./plugin-sdk/${subpath}`], subpath).toHaveProperty("types");
     }
+    const providerEntryDeclaration = fs.readFileSync(
+      path.join(projectDir, "src/provider-entry.d.ts"),
+      "utf8",
+    );
+    expect(providerEntryDeclaration).toContain(
+      'declare module "openclaw/plugin-sdk/provider-entry"',
+    );
+    const scaffoldTsconfig = JSON.parse(
+      fs.readFileSync(path.join(projectDir, "tsconfig.json"), "utf8"),
+    );
+    expect(scaffoldTsconfig.include).toContain("src/provider-entry.d.ts");
 
     expect(fs.readFileSync(path.join(projectDir, "src/index.test.ts"), "utf8")).toContain(
       "OpenClawPluginApi",
