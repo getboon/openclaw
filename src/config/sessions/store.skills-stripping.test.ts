@@ -427,7 +427,8 @@ describe("session store strips resolvedSkills from persistence", () => {
     );
     expect(await fs.readFile(blobPath, "utf-8")).toBe(prompt);
     expect(
-      loadSessionStoreFromDisk(storePath, { skipCache: true })["agent:main:test:1"]?.skillsSnapshot?.prompt,
+      loadSessionStoreFromDisk(storePath, { skipCache: true })["agent:main:test:1"]?.skillsSnapshot
+        ?.prompt,
     ).toBe(prompt);
   });
 

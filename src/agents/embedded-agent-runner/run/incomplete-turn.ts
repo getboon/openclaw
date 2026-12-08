@@ -595,7 +595,8 @@ export function shouldRetrySilentErrorAssistantTurn(params: {
   }
   // Current-attempt evidence avoids blocking on prior committed effects; older
   // harnesses retain the cumulative, fail-closed behavior.
-  const replayMetadata = params.attempt.currentAttemptReplayMetadata ?? params.attempt.replayMetadata;
+  const replayMetadata =
+    params.attempt.currentAttemptReplayMetadata ?? params.attempt.replayMetadata;
   if (!replayMetadata.replaySafe || replayMetadata.hadPotentialSideEffects) {
     return false;
   }
