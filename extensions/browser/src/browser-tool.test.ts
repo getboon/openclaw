@@ -1,5 +1,6 @@
 // Browser tests cover browser tool plugin behavior.
 import { fileURLToPath } from "node:url";
+import type { ImageContent, TextContent } from "openclaw/plugin-sdk/llm";
 import { Value } from "typebox/value";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrowserActionPathResult } from "./browser/client-actions-types.js";
@@ -2390,7 +2391,7 @@ describe("browser tool screenshot scale note", () => {
 
   const SCALED_NOTE =
     "[Screenshot scale: this image is 1200x831 px; the page viewport is 1300x900 CSS px. act kind=clickCoords takes viewport CSS px, not image px. Convert: x = image_x * 1.0833, y = image_y * 1.0830 (example: image point 600,416 -> x=650, y=451). Prefer snapshot refs when the target has one.]";
-  const IMAGE_BLOCK = { type: "image", data: "aW1hZ2U=", mimeType: "image/png" };
+  const IMAGE_BLOCK = { type: "image", data: "aW1hZ2U=", mimeType: "image/png" } as const;
 
   function mockScreenshot(result: Record<string, unknown>) {
     browserActionsMocks.browserScreenshotAction.mockResolvedValueOnce({
@@ -2400,7 +2401,7 @@ describe("browser tool screenshot scale note", () => {
     } as never);
   }
 
-  function mockImageResult(content: unknown[] = [IMAGE_BLOCK]) {
+  function mockImageResult(content: (TextContent | ImageContent)[] = [IMAGE_BLOCK]) {
     toolCommonMocks.imageResultFromFile.mockResolvedValueOnce({
       content,
       details: { path: "/tmp/screen.png" },
@@ -2461,7 +2462,10 @@ describe("browser tool screenshot scale note", () => {
     } as never);
     toolCommonMocks.describeImageFile.mockRejectedValueOnce(new Error("vision unavailable"));
     mockScreenshot({ viewport: { width: 1300, height: 900 } });
-    const failureText = { type: "text", text: "[browser screenshot vision failed: unavailable]" };
+    const failureText = {
+      type: "text",
+      text: "[browser screenshot vision failed: unavailable]",
+    } as const;
     mockImageResult([failureText, IMAGE_BLOCK]);
     toolCommonMocks.getImageMetadata.mockResolvedValueOnce({ width: 1200, height: 831 });
 

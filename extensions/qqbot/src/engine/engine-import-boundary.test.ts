@@ -41,7 +41,9 @@ function findOpenclawImports(source: string): string[] {
   return [
     ...source.matchAll(/from\s+["'](openclaw\/[^"']+)["']/g),
     ...source.matchAll(/import\(\s*["'](openclaw\/[^"']+)["']\s*\)/g),
-  ].map((match) => match[1]);
+  ]
+    .map((match) => match[1])
+    .filter((specifier): specifier is string => specifier !== undefined);
 }
 
 /** Check if an import specifier is an allowed openclaw/plugin-sdk subpath. */

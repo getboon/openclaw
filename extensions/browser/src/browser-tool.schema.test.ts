@@ -116,12 +116,19 @@ describe("browser tool schema", () => {
 
   it("describes clickCoords x/y as viewport CSS pixels on nested and flattened act params", () => {
     const properties = BrowserToolSchema.properties as BrowserSchemaRecord;
-    const requestProperties = properties.request.properties as BrowserSchemaRecord;
+    const requestProperties = requireSchemaProperty(properties, "request", "browser request schema")
+      .properties as BrowserSchemaRecord;
 
     for (const key of ["x", "y"]) {
-      expect(properties[key].description).toContain(`clickCoords ${key} in viewport CSS pixels`);
-      expect(properties[key].description).toContain("apply the scale from the screenshot note");
-      expect(requestProperties[key].description).toBe(properties[key].description);
+      const property = requireSchemaProperty(properties, key, `browser ${key} schema`);
+      const requestProperty = requireSchemaProperty(
+        requestProperties,
+        key,
+        `browser request ${key} schema`,
+      );
+      expect(property.description).toContain(`clickCoords ${key} in viewport CSS pixels`);
+      expect(property.description).toContain("apply the scale from the screenshot note");
+      expect(requestProperty.description).toBe(property.description);
     }
   });
 

@@ -350,6 +350,7 @@ describe("matrix approval reactions", () => {
     registerMatrixApprovalReactionTarget({
       ...target,
       approvalId: "req-123",
+      approvalKind: "exec",
       allowedDecisions: ["deny"],
     });
     const failure = new Error("gateway 503");

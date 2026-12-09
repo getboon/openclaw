@@ -1031,7 +1031,7 @@ function isSameCodexWorkspacePath(left: string, right: string): boolean {
  * Remaps bootstrap file paths from the resolved workspace to the effective Codex
  * workspace while preserving platform path separators.
  */
-function remapCodexContextFilePath(params: {
+export function remapCodexContextFilePath(params: {
   file: EmbeddedContextFile;
   sourceWorkspaceDir: string;
   targetWorkspaceDir: string;

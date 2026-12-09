@@ -1,10 +1,13 @@
 // Browser Profile Mutations facade tests.
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { OpenClawConfig } from "./src/config/config.js";
 
 const createBrowserProfileConfigMock = vi.hoisted(() => vi.fn());
 const deleteBrowserProfileConfigMock = vi.hoisted(() => vi.fn());
 const getRuntimeConfigMock = vi.hoisted(() => vi.fn(() => ({})));
-const getRuntimeConfigSourceSnapshotMock = vi.hoisted(() => vi.fn(() => undefined));
+const getRuntimeConfigSourceSnapshotMock = vi.hoisted(() =>
+  vi.fn<() => OpenClawConfig | null>(() => null),
+);
 
 vi.mock("./src/browser/config-mutations.js", () => ({
   createBrowserProfileConfig: createBrowserProfileConfigMock,
@@ -70,7 +73,7 @@ describe("unregisterRemoteCdpBrowserProfile", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getRuntimeConfigMock.mockReturnValue({});
-    getRuntimeConfigSourceSnapshotMock.mockReturnValue(undefined);
+    getRuntimeConfigSourceSnapshotMock.mockReturnValue(null);
   });
 
   it("delegates to deleteBrowserProfileConfig with the persisted profile as expected", async () => {

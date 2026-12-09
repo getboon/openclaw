@@ -1,5 +1,6 @@
 // Qqbot tests cover active cfg plugin behavior.
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
+import { expectDefined } from "openclaw/plugin-sdk/expect-runtime";
 import { describe, expect, it, vi } from "vitest";
 import { createActiveCfgProvider, resolveActiveCfg, type GatewayCfgLoader } from "./active-cfg.js";
 
@@ -59,7 +60,7 @@ describe("createActiveCfgProvider", () => {
     let index = 0;
     const provider = createActiveCfgProvider({
       fallback,
-      load: () => calls[index++],
+      load: () => expectDefined(calls[index++], "active cfg test fixture"),
     });
 
     expect(provider.getActiveCfg()).toBe(calls[0]);

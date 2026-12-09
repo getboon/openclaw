@@ -577,19 +577,21 @@ describe("dispatchSmsInboundEvent", () => {
     resolveStorePath.mockReturnValue("/tmp/openclaw-sessions");
 
     await dispatchSmsInboundEvent({
-      cfg: { commands: { useAccessGroups: true } },
+      cfg: {},
       account: createAccount({ dmPolicy: "allowlist", allowFrom: ["+15551234567"] }),
       channelRuntime: runtime,
+      receivedAt: 1_700_000_000_123,
       msg: {
         from: "+15551234567",
         to: "+15557654321",
         body: "/status",
         messageSid: "SM-command",
         accountSid: "AC123",
+        media: [],
       },
     });
 
-    const runParams = run.mock.calls[0]?.[0];
+    const runParams = expectDefined(run.mock.calls[0]?.[0], "SMS inbound run parameters");
     const turn = await runParams.adapter.resolveTurn(
       runParams.adapter.ingest({
         from: "+15551234567",
@@ -607,6 +609,6 @@ describe("dispatchSmsInboundEvent", () => {
         extra: expect.objectContaining({ SenderE164: "+15551234567" }),
       }),
     );
-    expect(turn.routeSessionKey).toBe("agent:main:sms:direct:+15551234567");
+    expect(turn.route.sessionKey).toBe("agent:main:sms:direct:+15551234567");
   });
 });

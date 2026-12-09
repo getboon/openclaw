@@ -210,7 +210,7 @@ describe("screenshotWithLabelsViaPlaywright (viewport measurement)", () => {
 
   function evaluateSequence(functionResults: Array<unknown>) {
     let functionCalls = 0;
-    return vi.fn(async (arg: EvaluateArg) => {
+    return vi.fn(async (arg: unknown) => {
       if (typeof arg !== "function") {
         return true;
       }

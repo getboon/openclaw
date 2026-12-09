@@ -260,7 +260,7 @@ describe("Hermes migration config mapping", () => {
   });
 
   it("drops prototype-bearing provider, MCP, and skill keys during apply", async () => {
-    const root = await makeTempRoot();
+    const root = testWorkspace.dir;
     const source = path.join(root, "hermes");
     const workspaceDir = path.join(root, "workspace");
     const stateDir = path.join(root, "state");

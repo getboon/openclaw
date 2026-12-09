@@ -19,6 +19,7 @@ import {
   buildCodexSystemPromptReport,
   readContextEngineThreadBootstrapProjection,
   readMirroredSessionHistoryMessages,
+  remapCodexContextFilePath,
   resolveContextEngineBootstrapProjectionDecision,
 } from "./attempt-context.js";
 import type { CodexDynamicToolSpec } from "./protocol.js";
@@ -172,6 +173,7 @@ describe("Codex app-server attempt context", () => {
         sessionKey: "agent:main:session-1",
         sessionAgentId: "main",
         memoryToolNames: [],
+        ringZeroActive: false,
       });
 
       const userFile = context.bootstrapFiles.find((file) => file.name === "USER.md");
@@ -203,6 +205,7 @@ describe("Codex app-server attempt context", () => {
         sessionKey: "agent:main:session-1",
         sessionAgentId: "main",
         memoryToolNames: ["memory_search", "memory_get"],
+        ringZeroActive: false,
       });
 
       expect(context.memoryToolRouted).toBe(true);

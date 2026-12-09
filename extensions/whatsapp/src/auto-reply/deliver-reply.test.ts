@@ -558,11 +558,11 @@ describe("deliverWebReply", () => {
 
   it("forwards mediaAccess workspaceDir to the media loader for relative paths", async () => {
     const msg = makeMsg();
-    mockLoadedImageMedia();
+    mockLoadedMedia("img", "image/jpeg", "image");
 
     await deliverWebReply({
       replyResult: { text: "pic", mediaUrl: "projects/lazo-lodge/estimate.pdf" },
-      msg,
+      transport: createWhatsAppReplyTransportContext(msg),
       mediaAccess: {
         localRoots: ["/tmp/agent-root"],
         workspaceDir: "/tmp/agent-root/workspace",
@@ -583,12 +583,12 @@ describe("deliverWebReply", () => {
 
   it("forwards mediaAccess.readFile as a host reader instead of silently dropping it", async () => {
     const msg = makeMsg();
-    mockLoadedImageMedia();
+    mockLoadedMedia("img", "image/jpeg", "image");
     const readFile = vi.fn(async () => Buffer.from("fake-image-bytes"));
 
     await deliverWebReply({
       replyResult: { text: "pic", mediaUrl: "projects/lazo-lodge/estimate.pdf" },
-      msg,
+      transport: createWhatsAppReplyTransportContext(msg),
       mediaAccess: {
         localRoots: ["/tmp/agent-root"],
         workspaceDir: "/tmp/agent-root/workspace",

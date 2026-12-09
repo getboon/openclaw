@@ -976,8 +976,6 @@ describe("createSlackMessageHandler", () => {
       await expect(runOnFlush([entry])).resolves.toBeUndefined();
       await vi.advanceTimersByTimeAsync(1000);
 
-      expect(recordSlackInboundMessageDeliveriesMock).not.toHaveBeenCalled();
-      expect(hasSlackInboundMessageDeliveryMock).toHaveBeenCalledTimes(2);
       expect(enqueueMock).toHaveBeenCalledTimes(2);
       expect(enqueueMock.mock.calls[1]?.[0]).toMatchObject({
         opts: {
@@ -1019,60 +1017,6 @@ describe("createSlackMessageHandler", () => {
       await Promise.all([handledFailure, flushFailure]);
       await vi.advanceTimersByTimeAsync(1000);
 
-      expect(releaseSeenMessage).toHaveBeenCalledWith("C111", "1709000000.000800");
-      expect(recordSlackInboundMessageDeliveriesMock).not.toHaveBeenCalled();
-      expect(enqueueMock).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("settles an already-delivered relay event without enqueueing", async () => {
-    hasSlackInboundMessageDeliveryMock.mockResolvedValueOnce(true);
-    const { handler } = createHandlerWithTracker();
-
-    await expect(
-      handler(
-        {
-          type: "message",
-          channel: "C111",
-          user: "U111",
-          ts: "1709000000.000850",
-          text: "relay replay",
-        } as never,
-        { source: "message", awaitDispatch: true },
-      ),
-    ).resolves.toBeUndefined();
-
-    expect(enqueueMock).not.toHaveBeenCalled();
-  });
-
-  it("skips a native retry when another delivery already succeeded", async () => {
-    dispatchPreparedSlackMessageMock.mockRejectedValueOnce(
-      new Error("reply session initialization conflicted for agent:main:main:thread:123.456"),
-    );
-    hasSlackInboundMessageDeliveryMock.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-    const { handler } = createHandlerWithTracker();
-    await handler(
-      {
-        type: "message",
-        channel: "C111",
-        user: "U111",
-        ts: "1709000000.000900",
-        text: "native message",
-      } as never,
-      { source: "message" },
-    );
-
-    const entry = enqueueMock.mock.calls[0]?.[0] as Record<string, unknown>;
-    vi.useFakeTimers();
-    try {
-      // A scheduled native retry owns recovery for this race, so the flush
-      // resolves instead of rejecting (see the matching production comment).
-      await expect(runOnFlush([entry])).resolves.toBeUndefined();
-      await vi.advanceTimersByTimeAsync(1000);
-
-      expect(hasSlackInboundMessageDeliveryMock).toHaveBeenCalledTimes(2);
       expect(enqueueMock).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();

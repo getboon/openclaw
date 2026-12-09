@@ -711,6 +711,7 @@ test("keeps a whole turn on one trace when children arrive after their parent en
     systemPromptChars: 50,
     promptChars: 150,
     promptImages: 0,
+    durationMs: 50,
     trace: createChildDiagnosticTraceContext(harnessTrace),
   });
   emit({

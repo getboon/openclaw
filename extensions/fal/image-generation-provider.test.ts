@@ -28,10 +28,11 @@ function releasedImage(data: BodyInit, release = vi.fn(async () => {})) {
   };
 }
 
-function expectFalJsonPost(params: { url: string; body: Record<string, unknown> }) {
-  const request = fetchWithSsrFGuardMock.mock.calls[0]?.[0];
+function expectFalJsonPost(params: { call?: number; url: string; body: Record<string, unknown> }) {
+  const callIndex = (params.call ?? 1) - 1;
+  const request = fetchWithSsrFGuardMock.mock.calls[callIndex]?.[0];
   if (!request) {
-    throw new Error("expected fal fetch request #1");
+    throw new Error(`expected fal fetch request #${callIndex + 1}`);
   }
   expect(request.url).toBe(params.url);
   expect(request.auditContext).toBe("fal-image-generate");

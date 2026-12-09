@@ -1,8 +1,6 @@
 // OC Path tests cover security and limits plugin behavior.
 import { describe, expect, it } from "vitest";
 import {
-  MAX_PATH_LENGTH,
-  MAX_TRAVERSAL_DEPTH,
   OcPathError,
   findOcPaths,
   formatOcPath,
@@ -12,6 +10,11 @@ import {
 } from "../../index.js";
 import { parseJsonc } from "../../jsonc/parse.js";
 import { parseJsonl } from "../../jsonl/parse.js";
+import { MAX_TRAVERSAL_DEPTH } from "../../oc-path.js";
+
+// Mirrors oc-path.ts's module-private MAX_PATH_LENGTH; not re-exported from
+// the public barrel, so edge-case tests pin the same byte limit locally.
+const MAX_PATH_LENGTH = 4096;
 
 function expectUtf16SafeLimitError(run: () => unknown, expectedInput: string): void {
   try {

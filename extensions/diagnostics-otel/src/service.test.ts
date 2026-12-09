@@ -5053,6 +5053,7 @@ describe("diagnostics-otel service", () => {
       promptImages: 1,
       contextTokenBudget: 128_000,
       reserveTokens: 4096,
+      durationMs: 50,
       trace: createTestTrace(GRANDCHILD_SPAN_ID, SPAN_ID),
     });
 

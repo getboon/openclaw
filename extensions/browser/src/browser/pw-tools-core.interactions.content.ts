@@ -34,6 +34,7 @@ import {
   planAnnotations,
   type RawAnnotationInput,
 } from "./screenshot-annotate.js";
+import { type BrowserViewportSize, measureBrowserViewport } from "./screenshot-viewport.js";
 
 const DEFAULT_UPLOAD_MIME_TYPE = "application/octet-stream";
 const PLAYWRIGHT_FILE_PAYLOAD_SIZE_LIMIT_BYTES = 50 * 1024 * 1024;
@@ -229,6 +230,12 @@ export async function waitForViaPlaywright(
   }
 }
 
+async function readViewportSize(page: Page): Promise<BrowserViewportSize | undefined> {
+  return await measureBrowserViewport(() =>
+    page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight })),
+  );
+}
+
 export async function takeScreenshotViaPlaywright(
   opts: InteractionTargetOptions & {
     ref?: string;
@@ -237,7 +244,7 @@ export async function takeScreenshotViaPlaywright(
     type?: "png" | "jpeg";
     timeoutMs?: number;
   },
-): Promise<{ buffer: Buffer }> {
+): Promise<{ buffer: Buffer; viewport?: BrowserViewportSize }> {
   const page = await getPageForTargetId(opts);
   ensurePageState(page);
   restoreRoleRefsForTarget({ cdpUrl: opts.cdpUrl, targetId: opts.targetId, page });
@@ -259,7 +266,11 @@ export async function takeScreenshotViaPlaywright(
     fullPage: Boolean(opts.fullPage),
     timeout: opts.timeoutMs,
   });
-  return { buffer };
+  // Full-page captures can leave the page at a resized/scrolled state; only
+  // report the CSS viewport (consumed by the clickCoords scale note) for
+  // plain viewport captures, matching takeScreenshotViaCdp's contract.
+  const viewport = opts.fullPage ? undefined : await readViewportSize(page);
+  return viewport ? { buffer, viewport } : { buffer };
 }
 
 export async function screenshotWithLabelsViaPlaywright(
@@ -277,6 +288,7 @@ export async function screenshotWithLabelsViaPlaywright(
   labels: number;
   skipped: number;
   annotations: AnnotationItem[];
+  viewport?: BrowserViewportSize;
 }> {
   const page = await getPageForTargetId(opts);
   ensurePageState(page);
@@ -363,12 +375,13 @@ export async function screenshotWithLabelsViaPlaywright(
     maxLabels,
   });
 
+  let buffer: Buffer;
   try {
     if (plan.overlayItems.length > 0) {
       const captureY = space === "element" ? elementRect?.y : space === "viewport" ? scroll.y : 0;
       await page.evaluate(buildOverlayInjectionScript({ items: plan.overlayItems, captureY }));
     }
-    const buffer =
+    buffer =
       space === "element"
         ? await captureElementScreenshotForLabels(
             page,
@@ -382,18 +395,23 @@ export async function screenshotWithLabelsViaPlaywright(
             fullPage: Boolean(opts.fullPage),
             timeout: opts.timeoutMs,
           });
-    return {
-      // `labels` reports overlay boxes actually drawn on the captured image
-      // (in-viewport, within budget); off-viewport refs are surfaced via
-      // `annotations` but not drawn, and are reflected in `skipped`.
-      buffer,
-      labels: plan.overlayItems.length,
-      skipped: plan.skipped + bboxFailures,
-      annotations: plan.annotations,
-    };
   } finally {
     await page.evaluate(buildOverlayClearScript()).catch(() => {});
   }
+  // The capture can resize/scroll the page (fullPage captures leave the
+  // viewport at content size), so the pre-capture `view` read may be stale;
+  // only plain viewport captures get a fresh post-capture read.
+  const viewport = space === "viewport" ? await readViewportSize(page) : undefined;
+  return {
+    // `labels` reports overlay boxes actually drawn on the captured image
+    // (in-viewport, within budget); off-viewport refs are surfaced via
+    // `annotations` but not drawn, and are reflected in `skipped`.
+    buffer,
+    labels: plan.overlayItems.length,
+    skipped: plan.skipped + bboxFailures,
+    annotations: plan.annotations,
+    ...(viewport ? { viewport } : {}),
+  };
 }
 
 async function resolveElementBoundingBoxForLabels(

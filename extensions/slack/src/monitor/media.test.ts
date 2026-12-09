@@ -803,6 +803,15 @@ describe("resolveSlackMedia", () => {
   it("reports an expired_link failure (not a silent drop) for an HTML auth page for non-HTML files", async () => {
     // This is the customer's actual failure shape: Slack returns 200 with an
     // HTML login page instead of an HTTP error when a file URL has expired.
+    const mockClient = {
+      files: {
+        info: vi.fn().mockResolvedValue({
+          file: {
+            url_private_download: "https://files.slack.com/fresh.jpg",
+          },
+        }),
+      },
+    } as unknown as WebClient & { files: { info: ReturnType<typeof vi.fn> } };
     mockFetch.mockResolvedValueOnce(
       new Response("<!DOCTYPE html><html><body>login</body></html>", {
         status: 200,
@@ -990,9 +999,7 @@ describe("resolveSlackMedia", () => {
     // downloadSlackMediaFile's try/catch — if it escapes, it rejects the
     // worker inside mapLimit's Promise.all and takes down every other
     // attachment in the same resolveSlackMedia call with it.
-    vi.spyOn(mediaRuntime, "saveMediaBuffer").mockResolvedValue(
-      createSavedMedia("/tmp/good.jpg", "image/jpeg"),
-    );
+    saveMediaBufferMock.mockResolvedValue(createSavedMedia("/tmp/good.jpg", "image/jpeg"));
     mockFetch.mockResolvedValueOnce(
       new Response(Buffer.from("image data"), {
         status: 200,
