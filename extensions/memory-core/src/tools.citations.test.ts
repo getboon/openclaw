@@ -146,10 +146,7 @@ describe("memory tools", () => {
       const tool = createMemorySearchToolOrThrow({ config, getConfig: () => live });
       await tool.execute("before", { query: "hello" });
       const before = getMemorySearchManagerMockCalls();
-      live =
-        mode === "missing"
-          ? undefined
-          : { agents: { defaults: { memorySearch: { enabled: false } } } };
+      live = mode === "missing" ? undefined : { memory: { search: { enabled: false } } };
       await expect(tool.execute("after", { query: "hello" })).rejects.toThrow("Memory is disabled");
       expect(getMemorySearchManagerMockCalls()).toBe(before);
     },
