@@ -272,7 +272,9 @@ overrides:
   # see linkify-it below); force transitive resolutions to the same safe
   # version so nothing pulls in an older vulnerable copy.
   markdown-it: 15.0.3
-  ws: 8.21.0
+  # GHSA-37g9-w4hg-h9qr: ws <8.23.0 memory exhaustion DoS via unbounded
+  # automatic pong responses. Fixed at 8.23.0.
+  ws: 8.23.0
   # GHSA-qxg6-89mg-rqv8 / GHSA-xp26-3454-mjgp: @vitest/mocker <4.1.12 manual
   # mock code injection and Windows redirect-allowlist bypass. Keep every
   # vitest/@vitest/* package on the same 4.1.x patch.
