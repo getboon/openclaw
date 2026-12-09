@@ -65,13 +65,16 @@ describe("msteams message handler Graph media recovery", () => {
   ])(
     "dispatches a tagless $label file with instruction text after Graph recovery",
     async (entry) => {
-      inboundMediaMockState.resolve.mockResolvedValue([
-        {
-          path: "/tmp/from-graph.pdf",
-          contentType: "application/pdf",
-          kind: "document",
-        },
-      ]);
+      inboundMediaMockState.resolve.mockResolvedValue({
+        media: [
+          {
+            path: "/tmp/from-graph.pdf",
+            contentType: "application/pdf",
+            kind: "document",
+          },
+        ],
+        failures: [],
+      });
       const { deps, getTeamDetails } = createMessageHandlerDeps(cfg);
       const handler = createMSTeamsMessageHandler(deps);
 
@@ -112,13 +115,16 @@ describe("msteams message handler Graph media recovery", () => {
   );
 
   it("keeps explicit attachment markers working without the opt-in fallback", async () => {
-    inboundMediaMockState.resolve.mockResolvedValue([
-      {
-        path: "/tmp/explicit.pdf",
-        contentType: "application/pdf",
-        kind: "document",
-      },
-    ]);
+    inboundMediaMockState.resolve.mockResolvedValue({
+      media: [
+        {
+          path: "/tmp/explicit.pdf",
+          contentType: "application/pdf",
+          kind: "document",
+        },
+      ],
+      failures: [],
+    });
     const defaultCfg = {
       channels: { msteams: { groupPolicy: "open", requireMention: false } },
     } as OpenClawConfig;
@@ -159,7 +165,7 @@ describe("msteams message handler Graph media recovery", () => {
   });
 
   it("does not dispatch or enqueue a ghost event when Graph recovery is empty", async () => {
-    inboundMediaMockState.resolve.mockResolvedValue([]);
+    inboundMediaMockState.resolve.mockResolvedValue({ media: [], failures: [] });
     const { deps, enqueueSystemEvent, getTeamDetails } = createMessageHandlerDeps(cfg);
     const handler = createMSTeamsMessageHandler(deps);
 
@@ -183,7 +189,10 @@ describe("msteams message handler Graph media recovery", () => {
   });
 
   it("dispatches the exact unavailable notice for a Graph-discovered failed attachment", async () => {
-    inboundMediaMockState.resolve.mockResolvedValue([{ kind: "document" }]);
+    inboundMediaMockState.resolve.mockResolvedValue({
+      media: [{ kind: "document" }],
+      failures: [],
+    });
     const { deps, getTeamDetails } = createMessageHandlerDeps(cfg);
     const handler = createMSTeamsMessageHandler(deps);
 
@@ -207,7 +216,7 @@ describe("msteams message handler Graph media recovery", () => {
   });
 
   it("keeps ordinary text when the Teams API cannot resolve the channel AAD group ID", async () => {
-    inboundMediaMockState.resolve.mockResolvedValue([]);
+    inboundMediaMockState.resolve.mockResolvedValue({ media: [], failures: [] });
     const getTeamDetails = vi.fn(async () => {
       throw new Error("Teams API unavailable");
     });
@@ -238,7 +247,7 @@ describe("msteams message handler Graph media recovery", () => {
   });
 
   it("uses canonical Graph team and channel IDs for ordinary channel action context", async () => {
-    inboundMediaMockState.resolve.mockResolvedValue([]);
+    inboundMediaMockState.resolve.mockResolvedValue({ media: [], failures: [] });
     const { deps, getTeamDetails } = createMessageHandlerDeps(cfg);
     const handler = createMSTeamsMessageHandler(deps);
 
@@ -266,7 +275,7 @@ describe("msteams message handler Graph media recovery", () => {
     const mentionCfg = {
       channels: { msteams: { groupPolicy: "open", requireMention: true } },
     } as OpenClawConfig;
-    inboundMediaMockState.resolve.mockResolvedValue([]);
+    inboundMediaMockState.resolve.mockResolvedValue({ media: [], failures: [] });
     const { deps, enqueueSystemEvent, getTeamDetails } = createMessageHandlerDeps(mentionCfg);
     const handler = createMSTeamsMessageHandler(deps);
 

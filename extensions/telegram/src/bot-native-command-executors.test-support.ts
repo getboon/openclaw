@@ -12,7 +12,6 @@ import { resolveThreadSessionKeys } from "openclaw/plugin-sdk/routing";
 // Telegram tests cover bot native commands.session meta plugin behavior.
 import { createRequireRecord } from "openclaw/plugin-sdk/test-fixtures";
 import { expect, vi } from "vitest";
-import type { RegisterTelegramHandlerParams } from "./bot-handlers.types.js";
 import type { TelegramNativeCommandDeps } from "./bot-native-command-deps.runtime.js";
 import { createConfiguredBindingRoute } from "./bot-native-command-dispatch.test-support.js";
 import {
@@ -291,7 +290,7 @@ export function registerAndResolveStatusHandler(params: {
   groupAllowFrom?: string[];
   storeAllowFrom?: string[];
   telegramCfg?: NativeCommandTestParams["telegramCfg"];
-  resolveTelegramGroupConfig?: RegisterTelegramHandlerParams["resolveTelegramGroupConfig"];
+  resolveTelegramGroupConfig?: NativeCommandTestParams["resolveTelegramGroupConfig"];
 }): {
   handler: TelegramCommandHandler;
   sendMessage: ReturnType<typeof vi.fn>;
@@ -325,7 +324,7 @@ function registerAndResolveCommandHandlerBase(params: {
   groupAllowFrom: string[];
   storeAllowFrom?: string[];
   telegramCfg?: NativeCommandTestParams["telegramCfg"];
-  resolveTelegramGroupConfig?: RegisterTelegramHandlerParams["resolveTelegramGroupConfig"];
+  resolveTelegramGroupConfig?: NativeCommandTestParams["resolveTelegramGroupConfig"];
   pluginCommandSpecs?: TelegramPluginCommandSpecs;
   runModelsAuthLoginFlow?: TelegramLoginFlow;
 }): {
@@ -409,7 +408,7 @@ export function registerAndResolveCommandHandler(params: {
   groupAllowFrom?: string[];
   storeAllowFrom?: string[];
   telegramCfg?: NativeCommandTestParams["telegramCfg"];
-  resolveTelegramGroupConfig?: RegisterTelegramHandlerParams["resolveTelegramGroupConfig"];
+  resolveTelegramGroupConfig?: NativeCommandTestParams["resolveTelegramGroupConfig"];
   pluginCommandSpecs?: TelegramPluginCommandSpecs;
   runModelsAuthLoginFlow?: TelegramLoginFlow;
 }): {

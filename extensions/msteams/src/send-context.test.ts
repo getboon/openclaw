@@ -1,6 +1,6 @@
 // Msteams tests cover send context plugin behavior.
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { MSTeamsConfig, OpenClawConfig } from "../runtime-api.js";
+import type { MSTeamsConfig, MSTeamsReplyStyle, OpenClawConfig } from "../runtime-api.js";
 import type { StoredConversationReference } from "./conversation-store.js";
 import { resolveMSTeamsSendContext } from "./send-context.js";
 import { sendMessageMSTeams } from "./send.js";
@@ -72,6 +72,7 @@ async function resolveMSTeamsProactiveReplyTarget(params: {
   conversationId: string;
   ref: StoredConversationReference;
   conversationType: "personal" | "groupChat" | "channel";
+  replyStyleOverride?: MSTeamsReplyStyle;
 }) {
   sendContextMockState.store.get.mockResolvedValue({
     ...params.ref,
@@ -96,6 +97,7 @@ async function resolveMSTeamsProactiveReplyTarget(params: {
   const context = await resolveMSTeamsSendContext({
     cfg,
     to: `conversation:${params.conversationId}`,
+    replyStyleOverride: params.replyStyleOverride,
   });
   return {
     replyStyle: context.replyStyle,
@@ -430,39 +432,39 @@ describe("resolveMSTeamsProactiveReplyTarget", () => {
   // A per-send override (e.g. a scheduled cron told to post a fresh
   // top-level channel message) must win over the resolved/global replyStyle,
   // WITHOUT changing the global "thread" default that keeps conversations threaded.
-  it("honors an explicit top-level override on a thread-default channel", () => {
-    expect(
-      resolveMSTeamsProactiveReplyStyle({
+  it("honors an explicit top-level override on a thread-default channel", async () => {
+    await expect(
+      resolveMSTeamsProactiveReplyTarget({
         cfg: { replyStyle: "thread" },
         conversationId: "19:channel@thread.tacv2",
         ref: channelRef({ threadId: "thread-root-1" }),
         conversationType: "channel",
         replyStyleOverride: "top-level",
       }),
-    ).toBe("top-level");
+    ).resolves.toEqual({ replyStyle: "top-level", threadActivityId: undefined });
   });
 
-  it("honors an explicit thread override even when config resolves to top-level", () => {
-    expect(
-      resolveMSTeamsProactiveReplyStyle({
+  it("honors an explicit thread override even when config resolves to top-level", async () => {
+    await expect(
+      resolveMSTeamsProactiveReplyTarget({
         cfg: { replyStyle: "top-level" },
         conversationId: "19:channel@thread.tacv2",
         ref: channelRef({ threadId: "thread-root-1" }),
         conversationType: "channel",
         replyStyleOverride: "thread",
       }),
-    ).toBe("thread");
+    ).resolves.toEqual({ replyStyle: "thread", threadActivityId: "thread-root-1" });
   });
 
-  it("ignores an undefined override (no behavior change)", () => {
-    expect(
-      resolveMSTeamsProactiveReplyStyle({
+  it("ignores an undefined override (no behavior change)", async () => {
+    await expect(
+      resolveMSTeamsProactiveReplyTarget({
         cfg: { replyStyle: "thread" },
         conversationId: "19:channel@thread.tacv2",
         ref: channelRef({ threadId: "thread-root-1" }),
         conversationType: "channel",
         replyStyleOverride: undefined,
       }),
-    ).toBe("thread");
+    ).resolves.toEqual({ replyStyle: "thread", threadActivityId: "thread-root-1" });
   });
 });

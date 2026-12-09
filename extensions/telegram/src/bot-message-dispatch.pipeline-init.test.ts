@@ -35,12 +35,10 @@ describeTelegramDispatch("dispatchTelegramMessage pipeline-init", () => {
     await expect(
       dispatchWithContext({
         context: createContext(),
-        turnAdoptionLifecycle: {
-          abortSignal: abortController.signal,
-          onAdopted: vi.fn(),
-          onDeferred: vi.fn(),
-          onAbandoned: vi.fn(),
-        },
+        turnAbortSignal: abortController.signal,
+        onTurnAdopted: vi.fn(),
+        onTurnDeferred: vi.fn(),
+        onTurnAbandoned: vi.fn(),
       }),
     ).resolves.toEqual({ kind: "completed" });
 

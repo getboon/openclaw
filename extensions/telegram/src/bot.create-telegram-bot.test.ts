@@ -7018,9 +7018,9 @@ describe("createTelegramBot", () => {
     if (!stopHandler) {
       throw new Error("stop command handler missing");
     }
-    const downloadStarted = createDeferred();
-    const finishDownload = createDeferred();
-    const downloadFinished = createDeferred();
+    const downloadStarted = createDeferred<void>();
+    const finishDownload = createDeferred<void>();
+    const downloadFinished = createDeferred<void>();
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
       async () =>
         new Response(new Uint8Array([0xff, 0xd8, 0xff, 0x00]), {

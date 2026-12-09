@@ -412,16 +412,30 @@ describe("dispatchTelegramMessage draft streaming", () => {
     return expectRecordFields(mockCallArg(dispatchReplyWithBufferedBlockDispatcher), expected);
   }
 
-  // The collapse bar edits the live window message in place (finalizeToPreview)
-  // instead of deleting it and reposting the bar as a new message.
+  // The collapse bar edits the live window message in place (updatePreview,
+  // the same call the progress window uses) instead of deleting it and
+  // reposting the bar as a new message. The bar is always the LAST
+  // updatePreview call of the turn, since earlier calls carry progress text.
   function expectWindowCollapsedTo(
-    stream: { finalizeToPreview: { mock: { calls: unknown[][] } } },
+    stream: { updatePreview: { mock: { calls: unknown[][] } } },
     barText: string,
   ) {
-    const calls = stream.finalizeToPreview.mock.calls;
+    const calls = stream.updatePreview.mock.calls;
     expect(calls.length).toBeGreaterThan(0);
-    const preview = calls[calls.length - 1][0] as { text?: string };
+    const preview = calls[calls.length - 1]![0] as { text?: string };
     expect(preview.text).toBe(barText);
+  }
+
+  // Indexes of updatePreview calls that carried the exact bar text — used to
+  // isolate the single collapse edit from the (possibly many) earlier
+  // progress-window updatePreview calls sharing the same mock.
+  function windowCollapseCallIndexes(
+    stream: { updatePreview: { mock: { calls: unknown[][] } } },
+    barText: string,
+  ): number[] {
+    return stream.updatePreview.mock.calls
+      .map((call, index) => ((call[0] as { text?: string }).text === barText ? index : -1))
+      .filter((index) => index >= 0);
   }
 
   function createContext(overrides?: Partial<TelegramMessageContext>): TelegramMessageContext {
@@ -1384,38 +1398,6 @@ describe("dispatchTelegramMessage draft streaming", () => {
     expect(JSON.stringify(outboundCtxPayload.UntrustedStructuredContext)).not.toContain(
       "topic request",
     );
-  });
-
-  it("keeps retained overflow draft previews", async () => {
-    const draftStream = createDraftStream();
-    const bot = createBot();
-    createTelegramDraftStream.mockReturnValue(draftStream);
-    dispatchReplyWithBufferedBlockDispatcher.mockImplementation(
-      async ({ dispatcherOptions, replyOptions }) => {
-        await replyOptions?.onPartialReply?.({ text: "Hello" });
-        await dispatcherOptions.deliver({ text: "Hello" }, { kind: "final" });
-        return { queuedFinal: true };
-      },
-    );
-    deliverReplies.mockResolvedValue({ delivered: true });
-
-    await dispatchWithContext({ context: createContext(), bot });
-
-    const streamParams = mockCallArg(createTelegramDraftStream) as Parameters<
-      NonNullable<TelegramBotDeps["createTelegramDraftStream"]>
-    >[0];
-    streamParams.onSupersededPreview?.({
-      messageId: 17,
-      textSnapshot: "first page",
-      retain: true,
-    });
-    expect(bot.api["deleteMessage"]).not.toHaveBeenCalled();
-
-    streamParams.onSupersededPreview?.({
-      messageId: 18,
-      textSnapshot: "stale page",
-    });
-    await vi.waitFor(() => expect(bot.api["deleteMessage"]).toHaveBeenCalledWith(123, 18));
   });
 
   it("queues final Telegram replies through outbound delivery when available", async () => {
@@ -3122,8 +3104,12 @@ describe("dispatchTelegramMessage draft streaming", () => {
     // The final answer is SENT before the window collapses into the bar: sending
     // first keeps the final at the bottom of the anchored viewport, so shrinking
     // the tall window above it never drops the final off screen.
+    const collapseCallIndex = windowCollapseCallIndexes(
+      answerDraftStream,
+      "🛠️ 1 tool call · ⏱️ 1s",
+    )[0]!;
     expect(deliverReplies.mock.invocationCallOrder[0]!).toBeLessThan(
-      answerDraftStream.finalizeToPreview.mock.invocationCallOrder[0]!,
+      answerDraftStream.updatePreview.mock.invocationCallOrder[collapseCallIndex]!,
     );
     expect(editMessageTelegram).not.toHaveBeenCalled();
   });
@@ -3159,12 +3145,16 @@ describe("dispatchTelegramMessage draft streaming", () => {
     // the collapse edit.
     expectDeliveredReply(0, { text: "All done" });
     expectWindowCollapsedTo(answerDraftStream, "🛠️ 1 tool call · ⏱️ 1s");
+    const collapseCallIndexes = windowCollapseCallIndexes(
+      answerDraftStream,
+      "🛠️ 1 tool call · ⏱️ 1s",
+    );
     expect(deliverReplies.mock.invocationCallOrder[0]!).toBeLessThan(
-      answerDraftStream.finalizeToPreview.mock.invocationCallOrder[0]!,
+      answerDraftStream.updatePreview.mock.invocationCallOrder[collapseCallIndexes[0]!]!,
     );
     // The bar counters are snapshotted before the final send, so the count is
     // stable (one tool call — the final's own delivery does not perturb it).
-    expect(answerDraftStream.finalizeToPreview).toHaveBeenCalledTimes(1);
+    expect(collapseCallIndexes).toHaveLength(1);
     expect(answerDraftStream.clear).not.toHaveBeenCalled();
   });
 
@@ -3500,7 +3490,7 @@ describe("dispatchTelegramMessage draft streaming", () => {
     expect(answerDraftStream.clear).not.toHaveBeenCalled();
     expectWindowCollapsedTo(answerDraftStream, "🛠️ 1 tool call · ⏱️ 1s");
     // The bar edit is the only send/edit that finalizes the window (one message).
-    expect(answerDraftStream.finalizeToPreview).toHaveBeenCalledTimes(1);
+    expect(windowCollapseCallIndexes(answerDraftStream, "🛠️ 1 tool call · ⏱️ 1s")).toHaveLength(1);
   });
 
   it("uses one stationary window message across a multi-boundary turn (commentary→tool→commentary→tool→final)", async () => {
@@ -3539,11 +3529,15 @@ describe("dispatchTelegramMessage draft streaming", () => {
     expect(answerDraftStream.rotateToNewMessageDeferringDelete).not.toHaveBeenCalled();
     expect(answerDraftStream.clear).not.toHaveBeenCalled();
     // The bar edit is the single finalize, and it happens AFTER the final send.
-    expect(answerDraftStream.finalizeToPreview).toHaveBeenCalledTimes(1);
+    const collapseCallIndexes = windowCollapseCallIndexes(
+      answerDraftStream,
+      "💬 2 notes · 🛠️ 2 tool calls · ⏱️ 1s",
+    );
+    expect(collapseCallIndexes).toHaveLength(1);
     expectWindowCollapsedTo(answerDraftStream, "💬 2 notes · 🛠️ 2 tool calls · ⏱️ 1s");
     expectDeliveredReply(0, { text: "Final answer" });
     expect(deliverReplies.mock.invocationCallOrder[0]!).toBeLessThan(
-      answerDraftStream.finalizeToPreview.mock.invocationCallOrder[0]!,
+      answerDraftStream.updatePreview.mock.invocationCallOrder[collapseCallIndexes[0]!]!,
     );
   });
 
@@ -3583,7 +3577,7 @@ describe("dispatchTelegramMessage draft streaming", () => {
   });
 
   it("posts the collapse bar durably with no delete when the window has no live message", async () => {
-    // When finalizeToPreview cannot edit in place (no live window message id),
+    // When updatePreview cannot edit in place (no live window message id),
     // the bar is still surfaced — as a durable post — and the window is NOT
     // cleared/deleted (nothing to delete; never a bare clear when a bar exists).
     const answerDraftStream = createTestDraftStream({}); // no messageId -> edit fails
@@ -3613,7 +3607,7 @@ describe("dispatchTelegramMessage draft streaming", () => {
 
   it("keeps the turn alive when the no-live-message fallback bar send throws", async () => {
     // Sibling of the F3 cleanup-throw guard: applyProgressCollapseSummary posts
-    // the bar durably when finalizeToPreview cannot edit in place. That fallback
+    // the bar durably when updatePreview cannot edit in place. That fallback
     // send is cosmetic and runs AFTER the in-band final, so a flood-wait/network
     // throw must be swallowed (postCosmeticSummaryBar), never failing the turn.
     const answerDraftStream = createTestDraftStream({}); // no messageId -> edit fails -> durable post
@@ -3675,8 +3669,9 @@ describe("dispatchTelegramMessage draft streaming", () => {
 
     // No tool line ever rendered to the window (verbose owns it durably), so the
     // window never streamed and there is no collapse bar to count it.
+    // The collapse bar is applied via the same updatePreview call used for
+    // ordinary progress rendering; asserting it was never called covers both.
     expect(answerDraftStream.updatePreview).not.toHaveBeenCalled();
-    expect(answerDraftStream.finalizeToPreview).not.toHaveBeenCalled();
     const texts = allDeliveredReplyTexts();
     expect(texts.some((text) => text.includes("tool call"))).toBe(false);
   });
@@ -4566,7 +4561,6 @@ describe("dispatchTelegramMessage draft streaming", () => {
         "<b>Shelling</b>\n<b>🔎 Web Search</b> <code>docs lookup</code>\n<b>Update</b> <code>tests passed</code>",
       ),
     );
-    expect(draftStream.materialize).not.toHaveBeenCalled();
     // A tool-progress-only window with nothing to summarize is torn down via the
     // deferred-delete reposition (new content first, delete later), not a bare
     // immediate clear/delete or forceNewMessage.

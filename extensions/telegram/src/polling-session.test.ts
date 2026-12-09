@@ -230,7 +230,9 @@ function installPollingStallWatchdogHarness(dateNowSequence: readonly number[] =
         }
         realClearTimeout(waiter.timeout);
         watchdogWaiters.splice(index, 1);
-        waiter.resolve(watchdogs[waiter.count - 1]);
+        // watchdogs.length >= waiter.count was just checked above, so the
+        // 0-indexed slot at waiter.count - 1 is always populated.
+        waiter.resolve(watchdogs[waiter.count - 1]!);
       }
     }
     return 1 as unknown as ReturnType<typeof setInterval>;

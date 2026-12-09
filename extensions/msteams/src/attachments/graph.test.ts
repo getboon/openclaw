@@ -383,6 +383,7 @@ describe("downloadMSTeamsGraphMedia hosted content $value fallback", () => {
       return {
         path: "/tmp/file.docx",
         contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        kind: "document",
         placeholder: "[file]",
       };
     });
@@ -458,6 +459,7 @@ describe("downloadMSTeamsGraphMedia attachment sourcing and error logging", () =
     vi.mocked(downloadAndStoreMSTeamsRemoteMedia).mockResolvedValue({
       path: "/tmp/inline.pdf",
       contentType: "application/pdf",
+      kind: "document",
       placeholder: "[file]",
     });
 

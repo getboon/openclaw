@@ -673,7 +673,10 @@ export async function dispatchWithContext(params: {
   retryDispatchErrors?: boolean;
   suppressFailureFallback?: boolean;
   textLimit?: number;
-  turnAdoptionLifecycle?: Parameters<typeof dispatchTelegramMessage>[0]["turnAdoptionLifecycle"];
+  turnAbortSignal?: Parameters<typeof dispatchTelegramMessage>[0]["turnAbortSignal"];
+  onTurnAdopted?: Parameters<typeof dispatchTelegramMessage>[0]["onTurnAdopted"];
+  onTurnDeferred?: Parameters<typeof dispatchTelegramMessage>[0]["onTurnDeferred"];
+  onTurnAbandoned?: Parameters<typeof dispatchTelegramMessage>[0]["onTurnAbandoned"];
   runtime?: Parameters<typeof dispatchTelegramMessage>[0]["runtime"];
   opts?: Parameters<typeof dispatchTelegramMessage>[0]["opts"];
 }) {
@@ -691,7 +694,10 @@ export async function dispatchWithContext(params: {
     opts: params.opts ?? { token: "token" },
     retryDispatchErrors: params.retryDispatchErrors,
     suppressFailureFallback: params.suppressFailureFallback,
-    turnAdoptionLifecycle: params.turnAdoptionLifecycle,
+    turnAbortSignal: params.turnAbortSignal,
+    onTurnAdopted: params.onTurnAdopted,
+    onTurnDeferred: params.onTurnDeferred,
+    onTurnAbandoned: params.onTurnAbandoned,
   });
 }
 

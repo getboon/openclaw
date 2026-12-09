@@ -49,7 +49,7 @@ function firstInboundMediaParams(): Record<string, unknown> {
 describe("msteams personal media identifier routing", () => {
   beforeEach(() => {
     inboundMediaMockState.resolve.mockReset();
-    inboundMediaMockState.resolve.mockResolvedValue([]);
+    inboundMediaMockState.resolve.mockResolvedValue({ media: [], failures: [] });
   });
 
   it("preserves the raw Bot Framework ID for personal attachment recovery", async () => {

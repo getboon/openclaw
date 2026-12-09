@@ -539,6 +539,7 @@ describe("sendMessageMSTeams", () => {
     mockState.resolveMSTeamsSendContext.mockResolvedValue(
       createSharePointSendContext({
         conversationId: graphConversationId,
+        graphChatId: null,
         siteId: "site-456",
       }),
     );

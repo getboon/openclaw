@@ -189,8 +189,15 @@ export function createNativeCommandsHarness(params?: {
     readChannelAllowFromStore:
       readChannelAllowFromStore as TelegramNativeCommandDeps["readChannelAllowFromStore"],
     dispatchChannelInboundTurn: dispatchChannelInboundTurnForTest,
+    dispatchReplyWithBufferedBlockDispatcher:
+      replyPipelineMocks.dispatchReplyWithBufferedBlockDispatcher,
     listSkillCommandsForAgents: vi.fn(() => []),
     syncTelegramMenuCommands: vi.fn(),
+    editMessageTelegram: vi.fn(async () => ({
+      ok: true as const,
+      messageId: "999",
+      chatId: "100",
+    })),
     sendMessageTelegram: vi.fn(async (_to, text) => {
       await sendMessage(100, text, {});
       return { messageId: "999", chatId: "100" };
