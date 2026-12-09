@@ -1,6 +1,5 @@
 // Sends a best-effort plain-text notice after a crash/restart may have lost a
-// message. Modeled on deliverSessionMaintenanceWarning's durable-send
-// fallback pattern (session-maintenance-warning.ts).
+// message.
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { createSubsystemLogger } from "../logging/subsystem.js";
 import { isDeliverableMessageChannel, normalizeMessageChannel } from "../utils/message-channel.js";
@@ -17,7 +16,7 @@ export type CrashRecoveryNoticeTarget = {
 };
 
 /**
- * Send a plain-text crash-recovery notice through the durable outbound path.
+ * Send a plain-text crash-recovery notice directly, without a delivery-queue entry.
  * Never throws — returns false on any failure (missing routing, unsupported
  * channel, or a send error) so callers can decide whether to retry.
  */
@@ -47,6 +46,9 @@ export async function sendCrashRecoveryNotice(params: {
       threadId: target.threadId,
       payloads: [{ text: params.text }],
       ...(outboundSession ? { session: outboundSession } : {}),
+      // A queued notice to a dead recipient is abandoned by the next startup
+      // recovery, which then sends another notice: one per restart, forever.
+      skipQueue: true,
     });
     return send.status !== "failed" && send.status !== "partial_failed";
   } catch (err) {
