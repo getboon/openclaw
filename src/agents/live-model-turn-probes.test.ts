@@ -30,21 +30,6 @@ function createImageProbeRunner(responses: string[]) {
   };
 }
 
-function createImageProbeRunner(responses: string[]) {
-  const attempts: Array<1 | 2> = [];
-  return {
-    attempts,
-    run: async (attempt: 1 | 2) => {
-      attempts.push(attempt);
-      const response = responses[attempt - 1];
-      if (response === undefined) {
-        throw new Error(`Unexpected image probe attempt ${attempt}`);
-      }
-      return response;
-    },
-  };
-}
-
 describe("live model turn probes", () => {
   it("defaults probes on and accepts common opt-out values", () => {
     expect(isLiveModelProbeEnabled({}, "OPENCLAW_LIVE_MODEL_IMAGE_PROBE")).toBe(true);

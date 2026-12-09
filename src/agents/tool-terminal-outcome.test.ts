@@ -98,7 +98,7 @@ describe("tool terminal outcome observer", () => {
   it("uses settled pre-execution evidence after active tracking is released", () => {
     const runId = "run-3";
     const toolCallId = "call-blocked";
-    preExecutionBlockedToolCallIds.add(buildAdjustedParamsKey({ runId, toolCallId }));
+    preExecutionBlockedToolCallIds.set(buildAdjustedParamsKey({ runId, toolCallId }), undefined);
 
     const resolution = createToolTerminalObserver(runId)({
       toolCallId,

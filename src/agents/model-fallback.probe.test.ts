@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 // Verifies fallback cooldown probe decisions and diagnostic records.
+import { expectDefined } from "@openclaw/normalization-core";
 import { createRequireRecord } from "openclaw/plugin-sdk/test-fixtures";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenClawConfig } from "../config/config.js";
@@ -1208,12 +1209,12 @@ describe("runWithModelFallback – scrapeable failover metric", () => {
     const outcomes = failoverEvents.map((event) => event.outcome);
     expect(outcomes).toEqual(["next_fallback", "succeeded"]);
 
-    const nextFallback = failoverEvents[0];
+    const nextFallback = expectDefined(failoverEvents[0], "next_fallback event");
     expect(nextFallback.fromProvider).toBe("openai");
     expect(nextFallback.toProvider).toBe("anthropic");
     expect(nextFallback.cascadeDepth).toBe(1);
 
-    const succeeded = failoverEvents[1];
+    const succeeded = expectDefined(failoverEvents[1], "succeeded event");
     expect(succeeded.fromProvider).toBe("openai");
     expect(succeeded.toProvider).toBe("anthropic");
     expect(succeeded.cascadeDepth).toBe(2);
@@ -1269,6 +1270,10 @@ describe("runWithModelFallback – scrapeable failover metric", () => {
       sessionId: "test-session",
       provider: "anthropic",
       model: "claude-haiku-3-5",
+      // Must match what resolveAuthProfileOrder resolves for anthropic below
+      // (mocked to `${provider}-profile-1`), or the skip-cache lookup's scope
+      // check misses and the fallback runs instead of being skipped.
+      authScope: "anthropic-profile-1",
       reason: "auth",
       now: NOW,
       ttlMs: 60_000,

@@ -196,6 +196,34 @@ async function runWithModelFallbackInternal<T>(
   let exhaustionResult: ModelFallbackExhaustionResult<T> | undefined;
   const cooldownProbeUsedProviders = new Set<string>();
   const tlsFailedProviders = new Set<string>();
+  // Set once a terminal `chain_exhausted` metric has been emitted so neither
+  // the unclassified-final-candidate throw nor the post-loop exit
+  // double-counts a hard-failed final candidate (which already emits
+  // chain_exhausted inside observeFailedCandidate).
+  let chainExhaustedEmitted = false;
+  // Terminal chain-exhaustion emit shared by the unclassified-last-candidate
+  // throw and the post-loop exits. `cascadeDepth` is the full chain length
+  // because, by construction, every tier has now been consumed.
+  const emitTerminalChainExhausted = (from: {
+    provider?: string;
+    model?: string;
+    reason?: string;
+  }) => {
+    chainExhaustedEmitted = true;
+    if (!params.sessionId) {
+      return;
+    }
+    emitFailoverEvent({
+      sessionId: params.sessionId,
+      sessionKey: params.sessionKey,
+      lane: params.lane,
+      fromProvider: from.provider,
+      fromModel: from.model,
+      reason: from.reason ?? "unknown",
+      cascadeDepth: candidates.length,
+      outcome: "chain_exhausted",
+    });
+  };
   const observeDecision = async (decision: ModelFallbackDecisionParams) => {
     if (!params.onFallbackStep && !isModelFallbackDecisionLogEnabled()) {
       return;
@@ -216,9 +244,13 @@ async function runWithModelFallbackInternal<T>(
         await params.onFallbackStep?.(fallbackStep);
       }
     }
-    // Emit only real candidate-to-candidate transitions. Terminal candidates
-    // have no destination; cooldown suspension has its own diagnostic path.
-    if (params.sessionId && failedAttempt.nextCandidate) {
+    // A failed candidate with no next candidate is itself the chain-exhaustion
+    // event; the operator `exhausted` alert is built on the `chain_exhausted`
+    // outcome, so it must fire even when warn-level decision logging is off.
+    if (!failedAttempt.nextCandidate) {
+      chainExhaustedEmitted = true;
+    }
+    if (params.sessionId) {
       const described = describeFailoverError(failedAttempt.error);
       emitFailoverEvent({
         sessionId: params.sessionId,
@@ -226,10 +258,11 @@ async function runWithModelFallbackInternal<T>(
         lane: params.lane,
         fromProvider: failedAttempt.candidate.provider,
         fromModel: failedAttempt.candidate.model,
-        toProvider: failedAttempt.nextCandidate.provider,
-        toModel: failedAttempt.nextCandidate.model,
+        toProvider: failedAttempt.nextCandidate?.provider,
+        toModel: failedAttempt.nextCandidate?.model,
         reason: described.reason ?? "unknown",
-        cascadeDepth: failedAttempt.attempt - 1,
+        cascadeDepth: failedAttempt.attempt,
+        outcome: failedAttempt.nextCandidate ? "next_fallback" : "chain_exhausted",
         suspended: false,
       });
     }
@@ -520,6 +553,26 @@ async function runWithModelFallbackInternal<T>(
           previousAttempts: attempts,
         });
       }
+      // Fallback recovered: record the transition from the last failed
+      // candidate to the one that succeeded so the dashboard can show
+      // recovery rate, not just failure rate. Only a real prior failure is a
+      // recovery — a clean cooldown-probe success on the primary has no
+      // recoveredFrom, so it must not inflate the succeeded series.
+      const recoveredFrom = attempts.at(-1);
+      if (recoveredFrom && params.sessionId) {
+        emitFailoverEvent({
+          sessionId: params.sessionId,
+          sessionKey: params.sessionKey,
+          lane: params.lane,
+          fromProvider: recoveredFrom.provider,
+          fromModel: recoveredFrom.model,
+          toProvider: candidate.provider,
+          toModel: candidate.model,
+          reason: recoveredFrom.reason ?? "unknown",
+          cascadeDepth: i + 1,
+          outcome: "succeeded",
+        });
+      }
       const notFoundAttempt =
         i > 0 ? attempts.find((a) => a.reason === "model_not_found") : undefined;
       if (notFoundAttempt) {
@@ -682,6 +735,14 @@ async function runWithModelFallbackInternal<T>(
     // (handled above) are truly non-retryable.
     const isKnownFailover = isFailoverError(normalized);
     if (!isKnownFailover && !hasRemainingCandidate) {
+      // Unclassified failure on the final candidate: the chain is exhausted
+      // even though this exit throws before the post-loop emit, so record
+      // the terminal series here.
+      emitTerminalChainExhausted({
+        provider: candidate.provider,
+        model: candidate.model,
+        reason: describeFailoverError(err).reason ?? "unknown",
+      });
       throw err;
     }
 
@@ -727,6 +788,22 @@ async function runWithModelFallbackInternal<T>(
     if (failedNextCandidateIndex > i + 1) {
       i = failedNextCandidateIndex - 1;
     }
+  }
+
+  // The chain is exhausted at both terminal exits below (graceful exhaustion
+  // return and the failure-summary throw). When the final candidate was
+  // skipped, suspended, or probe-exhausted rather than hard-failing, no
+  // per-candidate `chain_exhausted` fired inside the loop, so the operator
+  // `exhausted` alert would miss these unavailable-chain outcomes. Emit one
+  // terminal event here, guarded so a hard-failed final attempt is not
+  // double-counted.
+  if (!chainExhaustedEmitted) {
+    const terminalAttempt = attempts.at(-1);
+    emitTerminalChainExhausted({
+      provider: terminalAttempt?.provider,
+      model: terminalAttempt?.model,
+      reason: terminalAttempt?.reason,
+    });
   }
 
   if (exhaustionResult) {

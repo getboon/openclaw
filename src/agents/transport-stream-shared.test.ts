@@ -237,11 +237,7 @@ describe("transport stream shared helpers", () => {
   it("captures a numeric HTTP status from the thrown transport error", () => {
     const push = vi.fn();
     const end = vi.fn();
-    const output: {
-      stopReason: string;
-      errorMessage?: string;
-      errorStatus?: number;
-    } = { stopReason: "stop" };
+    const output = createTransportOutput();
 
     const error = Object.assign(
       new Error(
@@ -259,7 +255,7 @@ describe("transport stream shared helpers", () => {
   it("omits errorStatus when the thrown error has no numeric status", () => {
     const push = vi.fn();
     const end = vi.fn();
-    const output: { stopReason: string; errorStatus?: number } = { stopReason: "stop" };
+    const output = createTransportOutput();
 
     failTransportStream({ stream: { push, end }, output, error: new Error("boom") });
 

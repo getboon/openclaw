@@ -77,24 +77,6 @@ function appendToolResultWithTail(
   } as ToolResultMessage);
 }
 
-function appendToolResultWithTail(
-  sm: ReturnType<typeof SessionManager.inMemory>,
-  tail: string,
-): void {
-  const appendMessage = sm.appendMessage.bind(sm) as unknown as (message: AgentMessage) => void;
-  appendMessage({
-    role: "assistant",
-    content: [{ type: "toolCall", id: "call_1", name: "exec", arguments: {} }],
-  } as AgentMessage);
-  appendMessage({
-    role: "toolResult",
-    toolCallId: "call_1",
-    isError: false,
-    content: [{ type: "text", text: "visible output stays small" }],
-    details: { status: "completed", tail },
-  } as any);
-}
-
 function getPersistedToolResult(sm: ReturnType<typeof SessionManager.inMemory>) {
   const messages = sm
     .getEntries()

@@ -28,6 +28,8 @@ const hoisted = vi.hoisted(() => ({
     vi.fn<
       typeof import("../plugins/current-plugin-metadata-snapshot.js").getCurrentPluginMetadataSnapshot
     >(),
+  prepareModelForSimpleCompletionMock: vi.fn((params: { model: unknown }) => params.model),
+  completeMock: vi.fn(),
 }));
 
 vi.mock("./prepared-model-runtime.js", () => ({
@@ -81,6 +83,18 @@ vi.mock("../plugins/provider-runtime.runtime.js", () => ({
   prepareProviderRuntimeAuth: hoisted.prepareProviderRuntimeAuthMock,
 }));
 
+vi.mock("../llm/stream.js", () => ({
+  completeSimple: hoisted.completeMock,
+}));
+
+// prepareModelForSimpleCompletion now ships from the externalized @openclaw/ai
+// transports barrel; preserve its other real exports via importOriginal so
+// unrelated transport-matrix helpers stay live for this file's module graph.
+vi.mock("@openclaw/ai/transports", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@openclaw/ai/transports")>()),
+  prepareModelForSimpleCompletion: hoisted.prepareModelForSimpleCompletionMock,
+}));
+
 import {
   completeWithPreparedSimpleCompletionModel,
   prepareSimpleCompletionModel,
@@ -98,6 +112,13 @@ beforeEach(() => {
   hoisted.prepareProviderRuntimeAuthMock.mockReset();
   hoisted.ensureAuthProfileStoreMock.mockReset();
   hoisted.getCurrentPluginMetadataSnapshotMock.mockReset();
+  hoisted.prepareModelForSimpleCompletionMock.mockReset();
+  hoisted.completeMock.mockReset();
+
+  hoisted.prepareModelForSimpleCompletionMock.mockImplementation(
+    (params: { model: unknown }) => params.model,
+  );
+  hoisted.completeMock.mockResolvedValue({ content: [{ type: "text", text: "ok" }] });
   hoisted.acquireRuntimeLeaseMock.mockResolvedValue({
     snapshot: {
       agentDir: "/tmp/openclaw-agent",
@@ -970,7 +991,12 @@ describe("completeWithPreparedSimpleCompletionModel", () => {
       },
     });
 
-    expect(hoisted.prepareModelForSimpleCompletionMock).toHaveBeenCalledWith({ model, cfg });
+    // apiRegistry defaults to the process-wide registry when the model carries
+    // no bound llm runtime; assert the call shape without coupling to that
+    // singleton instance.
+    expect(hoisted.prepareModelForSimpleCompletionMock).toHaveBeenCalledWith(
+      expect.objectContaining({ model, cfg }),
+    );
     expect(hoisted.completeMock).toHaveBeenCalledWith(
       preparedModel,
       {

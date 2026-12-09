@@ -162,7 +162,12 @@ export async function handleToolExecutionEnd(
       : {};
   const adjustedArgs = consumeAdjustedParamsForToolCall(toolCallId, runId);
   const trackedExecutionStarted = consumeTrackedToolExecutionStarted(toolCallId, runId);
-  const executionPrevented = consumePreExecutionBlockedToolCall(toolCallId, runId);
+  // consumePreExecutionBlockedToolCall carries an optional real pre-execution
+  // failure detail alongside the blocked flag (absent for a plain policy veto);
+  // destructure rather than testing the result object directly, which is always
+  // truthy and would defeat the `!executionPrevented` check below.
+  const { blocked: executionPrevented, detail: preExecutionBlockDetail } =
+    consumePreExecutionBlockedToolCall(toolCallId, runId);
   const structuredReplaySafe = consumeStructuredReplaySafeToolCall(toolCallId, runId);
   const startArgs =
     adjustedArgs && typeof adjustedArgs === "object"
@@ -184,6 +189,12 @@ export async function handleToolExecutionEnd(
   const meta = callSummary.meta;
   const asyncStarted = !isToolError && isAsyncStartedToolResult(sanitizedResult);
   const asyncTaskIds = asyncStarted ? readAsyncStartedTaskIds(sanitizedResult) : {};
+  // The tool itself reported incomplete coverage (e.g. a long PDF read cut
+  // short) without erroring; surface it as a non-terminal "partial" status
+  // distinct from a policy "blocked" status (fix(pdf): report incomplete
+  // long-document reads).
+  const partialResult =
+    !isToolError && readToolResultDetails(sanitizedResult)?.status === "partial";
   // A Code Mode exec that returns "waiting" parked a run the model resumes via
   // `wait`; record that here so recovery can tell parked nested work apart
   // from any other still-active lifecycle item.
@@ -202,6 +213,18 @@ export async function handleToolExecutionEnd(
     meta,
     replaySafe: callSummary.replaySafe,
     isError: observerIsError,
+    // Tag each call's outcome so the non-terminal continuation status can count
+    // only successfully-completed tools, even when multiple calls errored in
+    // the turn (cubic P2 follow-up).
+    errored: isToolError,
+    ...(approvalUnavailable || !executionStarted
+      ? { status: "blocked" as const }
+      : partialResult
+        ? { status: "partial" as const }
+        : {}),
+    // real pre-execution failure detail, present for any thrown pre-execution
+    // failure (before_tool_call handler or surrounding pipeline), never a veto.
+    ...(preExecutionBlockDetail ? { detail: preExecutionBlockDetail } : {}),
     ...(terminate ? { terminate: true } : {}),
     ...(asyncStarted ? { asyncStarted: true, ...asyncTaskIds } : {}),
     ...(codeModeSuspended ? { codeModeSuspended: true } : {}),

@@ -71,8 +71,8 @@ describe("buildBootstrapContextFiles", () => {
     const cases = [
       {
         file: makeFile({
-          name: "TOOLS.md",
-          path: "/tmp/TOOLS.md",
+          name: "IDENTITY.md",
+          path: "/tmp/IDENTITY.md",
           content: `${"h".repeat(73)}😀${"m".repeat(200)}😀${"t".repeat(23)}`,
         }),
         maxChars: 200,

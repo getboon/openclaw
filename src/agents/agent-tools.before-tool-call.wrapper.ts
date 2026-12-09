@@ -271,16 +271,19 @@ export function isPreExecutionBlockedToolResult(result: unknown): boolean {
 export function buildBlockedToolResult(params: {
   reason: string;
   deniedReason?: HookBlockedReason;
+  /** Real pre-execution failure error text; set only for a thrown-failure block, never a veto. */
+  detail?: string;
   toolCallId?: string;
   runId?: string;
 }) {
-  recordPreExecutionBlockedToolCall(params.toolCallId, params.runId);
+  recordPreExecutionBlockedToolCall(params.toolCallId, params.runId, params.detail);
   const result = {
     content: [{ type: "text" as const, text: params.reason }],
     details: {
       status: "blocked",
       deniedReason: params.deniedReason ?? "plugin-before-tool-call",
       reason: params.reason,
+      ...(params.detail ? { detail: params.detail } : {}),
     },
   };
   preExecutionBlockedToolResults.add(result);
@@ -733,15 +736,19 @@ export function rewrapToolWithBeforeToolCallHook(
   return wrapToolWithBeforeToolCallHook(rewrapSource, ctx ?? preservedContext, wrapperOptions);
 }
 
-function recordPreExecutionBlockedToolCall(toolCallId?: string, runId?: string): void {
+function recordPreExecutionBlockedToolCall(
+  toolCallId?: string,
+  runId?: string,
+  detail?: string,
+): void {
   if (!toolCallId) {
     return;
   }
-  // No detail available at this call site: a thrown pre-execution failure's
-  // message is recorded only where the error itself is in scope (see the
-  // tool.execution.error diagnostic paths above); a plain policy veto records
-  // no detail by design (see the field comment on preExecutionBlockedToolCallIds).
-  preExecutionBlockedToolCallIds.set(buildAdjustedParamsKey({ runId, toolCallId }), undefined);
+  // detail is present for ANY thrown pre-execution failure (before_tool_call
+  // handler or surrounding trusted-policy/approval/skill-workshop pipeline
+  // work) and absent for a plain policy veto, matching the Map's field
+  // contract on preExecutionBlockedToolCallIds.
+  preExecutionBlockedToolCallIds.set(buildAdjustedParamsKey({ runId, toolCallId }), detail);
   while (preExecutionBlockedToolCallIds.size > MAX_TRACKED_ADJUSTED_PARAMS) {
     const oldest = preExecutionBlockedToolCallIds.keys().next().value;
     if (!oldest) {

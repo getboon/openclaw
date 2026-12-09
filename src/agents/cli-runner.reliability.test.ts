@@ -9,6 +9,7 @@ import { createSolidPngBuffer } from "../../test/helpers/image-fixtures.js";
 import { useAutoCleanupTempDirTracker } from "../../test/helpers/temp-dir.js";
 import { getReplyPayloadMetadata } from "../auto-reply/reply-payload.js";
 import { createReplyOperation, replyRunRegistry } from "../auto-reply/reply/reply-run-registry.js";
+import { getAttachedBackend } from "../auto-reply/reply/reply-run-registry.state.js";
 import { testing as replyRunTesting } from "../auto-reply/reply/reply-run-registry.test-support.js";
 import { SILENT_REPLY_TOKEN } from "../auto-reply/tokens.js";
 import {
@@ -337,6 +338,14 @@ function makeRunExit(overrides: Partial<RunExit> = {}): RunExit {
 
 function makeManagedRun(overrides: Partial<RunExit> = {}) {
   return createManagedRun(makeRunExit(overrides));
+}
+
+// ReplyRunRegistry has no public streaming query; read the attached CLI
+// backend handle directly (white-box, matching this file's e2e intent of
+// proving the real reply-operation wiring, not just the wrapper in isolation).
+function isReplyBackendStreaming(sessionKey: string): boolean {
+  const operation = replyRunRegistry.get(sessionKey);
+  return operation ? (getAttachedBackend(operation)?.isStreaming?.() ?? false) : false;
 }
 
 const requireRecord = createRequireRecord("object", "expected-label");
@@ -2586,7 +2595,7 @@ describe("runCliAgent reliability", () => {
     });
 
     await vi.waitFor(() => {
-      expect(replyRunRegistry.isStreaming("agent:main:main")).toBe(true);
+      expect(isReplyBackendStreaming("agent:main:main")).toBe(true);
     });
     recordActivity.mockClear();
     onStderr?.("still working\n");

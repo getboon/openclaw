@@ -8,6 +8,7 @@ import {
   prepareTransportAwareSimpleModel,
   resolveTransportAwareSimpleApi,
 } from "@openclaw/ai/transports";
+import { expectDefined } from "@openclaw/normalization-core";
 import OpenAI from "openai";
 import type { ChatCompletionChunk } from "openai/resources/chat/completions.js";
 import type { Api, Model } from "openclaw/plugin-sdk/llm";
@@ -5348,14 +5349,15 @@ describe("openai transport stream", () => {
     ) as typeof params;
 
     expect(stripped).not.toBe(params);
-    expect(stripped.input[0]).toMatchObject({
+    const strippedFirst = expectDefined(stripped.input[0], "stripped reasoning item");
+    expect(strippedFirst).toMatchObject({
       type: "reasoning",
       id: "rs_prior",
       summary: [{ type: "summary_text", text: "checked" }],
       nested: { keep: "value" },
     });
-    expect(stripped.input[0]).not.toHaveProperty("encrypted_content");
-    expect(stripped.input[0].nested).not.toHaveProperty("encrypted_content");
+    expect(strippedFirst).not.toHaveProperty("encrypted_content");
+    expect(strippedFirst.nested).not.toHaveProperty("encrypted_content");
     expect(stripped.input[1]).toEqual(params.input[1]);
   });
 
@@ -7162,7 +7164,7 @@ describe("openai transport stream", () => {
     ) as { reasoning_effort?: unknown; tools?: unknown };
 
     expect(params.tools).toHaveLength(1);
-    const tool = (params.tools as Array<Record<string, unknown>>)[0];
+    const tool = expectDefined((params.tools as Array<Record<string, unknown>>)[0], "first tool");
     expectRecordFields(tool, { type: "function" });
     expectRecordFields(tool.function, { name: "lookup_weather" });
     expect(params).not.toHaveProperty("reasoning_effort");
@@ -11003,8 +11005,8 @@ describe("openai transport stream", () => {
 
     await testing.processOpenAICompletionsStream(mockStream(), output, model, stream);
 
-    const thinkingBlock = output.content[0] as { type: string; thinking: string };
-    const textBlock = output.content[1] as { type: string; text: string };
+    const thinkingBlock = output.content[0] as unknown as { type: string; thinking: string };
+    const textBlock = output.content[1] as unknown as { type: string; text: string };
 
     expect(output.content.length).toBe(2);
     expect(thinkingBlock.type).toBe("thinking");

@@ -2049,16 +2049,14 @@ describe("sessions tools", () => {
         return {};
       });
 
+      // Ping-pong turns are forced to 0 for cron-sourced requesters by
+      // isIsolatedCronRequester (sessions-send-tool.ts), so no config
+      // override is needed; session.agentToAgent.maxPingPongTurns itself
+      // was retired (legacy-config-migrations.runtime.retired-media.ts).
       const tool = createOpenClawTools({
         agentSessionKey: "agent:re-portal:main",
         agentChannel: "telegram",
-        config: {
-          ...TEST_CONFIG,
-          session: {
-            ...TEST_CONFIG.session,
-            agentToAgent: { maxPingPongTurns: 0 },
-          },
-        },
+        config: TEST_CONFIG,
       }).find((candidate) => candidate.name === "sessions_send");
       if (!tool) {
         throw new Error("missing sessions_send tool");

@@ -678,7 +678,10 @@ describe("runWithModelFallback + runEmbeddedAgent failover behavior", () => {
         await writeFallbackAuthStore(agentDir);
         mockPrimaryFailureThenFallbackSuccess(() =>
           makeEmbeddedRunnerAttempt({
-            aborted: true,
+            // "timeout" + aborted:true matches the real run.ts shape for a
+            // timeout whose handling also aborted the live harness run (see
+            // AgentRunAttemptTerminal's third "timeout" variant).
+            terminal: { kind: "timeout", phase: "prompt", source: "runtime", aborted: true },
             timedOut: true,
             ...(timedOutByRunDeadline ? { timedOutByRunDeadline: true } : {}),
             assistantTexts: [],
