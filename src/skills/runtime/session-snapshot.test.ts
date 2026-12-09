@@ -68,7 +68,12 @@ describe("resolveReusableWorkspaceSkillSnapshot", () => {
     vi.resetModules();
     ({ resolveReusableWorkspaceSkillSnapshot } = await import("./session-snapshot.js"));
     vi.clearAllMocks();
-    buildWorkspaceSkillSnapshotMock.mockReturnValue({ prompt: "", skills: [], resolvedSkills: [] });
+    buildWorkspaceSkillSnapshotMock.mockReturnValue({
+      prompt: "",
+      skills: [],
+      resolvedSkills: [],
+      commandSkills: [],
+    });
     ensureSkillsWatcherMock.mockImplementation(() => undefined);
     getSkillsSnapshotVersionMock.mockReturnValue(1);
     shouldRefreshSnapshotForVersionMock.mockImplementation((cached = 0, next = 0) =>
@@ -100,6 +105,7 @@ describe("resolveReusableWorkspaceSkillSnapshot", () => {
       prompt: "cached skills prompt",
       skills: [{ name: "cached-skill" }],
       resolvedSkills: [{ name: "cached-skill" }],
+      commandSkills: [{ name: "cached-skill" }],
     });
     const params = { workspaceDir: TEST_WORKSPACE_DIR, config: {} };
 

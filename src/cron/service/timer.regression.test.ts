@@ -17,6 +17,8 @@ import {
   HEARTBEAT_SKIP_PREEMPTED,
   type HeartbeatRunResult,
 } from "../../infra/heartbeat-wake.js";
+import { enqueueCommandInLane } from "../../process/command-queue.js";
+import { CommandLane } from "../../process/lanes.js";
 import { openOpenClawStateDatabase } from "../../state/openclaw-state-db.js";
 import { CRON_TASK_KIND } from "../../tasks/cron-task-contract.js";
 import { cancelTaskById, listTaskRecords } from "../../tasks/task-registry.js";
@@ -35,7 +37,11 @@ import * as schedule from "../schedule.js";
 import { loadCronStore, saveCronStore } from "../store.js";
 import { cronStoreKey } from "../store/key.js";
 import { readCronTaskRunHistoryPage } from "../task-run-history.js";
-import type { CronAgentExecutionPhaseUpdate, CronJob } from "../types.js";
+import type {
+  CronAgentExecutionPhaseUpdate,
+  CronAgentExecutionStarted,
+  CronJob,
+} from "../types.js";
 import { cancelActiveCronTaskRun } from "./active-run-cancellation.js";
 import { resetActiveCronTaskRunsForTests } from "./active-run-cancellation.test-support.js";
 import { computeJobNextRunAtMs, recomputeNextRunsForMaintenance } from "./jobs-scheduling.js";
@@ -76,6 +82,24 @@ function requireTimestamp(value: number | undefined, label: string): number {
     throw new Error(`expected ${label} timestamp`);
   }
   return value;
+}
+
+function requireRecord(value: unknown): Record<string, unknown> {
+  if (!value) {
+    throw new Error("expected record");
+  }
+  expect(typeof value).toBe("object");
+  expect(Array.isArray(value)).toBe(false);
+  return value as Record<string, unknown>;
+}
+
+function firstMockArg(mock: unknown): unknown {
+  const calls = (mock as { mock: { calls: readonly (readonly unknown[])[] } }).mock.calls;
+  const call = calls[0];
+  if (!call) {
+    throw new Error("Expected mock to have at least one call");
+  }
+  return call[0];
 }
 
 function findCronTaskByBaseRunId(baseRunId: string) {

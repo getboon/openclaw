@@ -4,6 +4,7 @@ import { vi, type Mock } from "vitest";
 import { resolveFastModeState as resolveFastModeStateImpl } from "../../agents/fast-mode.js";
 import { LiveSessionModelSwitchError } from "../../agents/live-model-switch-error.js";
 import { resolveAgentModelFallbackValues } from "../../config/model-input.js";
+import type { SessionEntry } from "../../config/sessions/types.js";
 import { createPluginMetadataSnapshotFixture } from "../../plugins/plugin-metadata.test-support.js";
 import { createEmptyPluginRegistry } from "../../plugins/registry-empty.js";
 
@@ -25,6 +26,9 @@ type CronSession = {
   lifecycleRevision: string;
   systemSent: boolean;
   isNewSession: boolean;
+  previousSessionId?: string;
+  resetBoundaryPending?: { reason: "cron-stale"; sessionFile: string };
+  initialSessionEntry?: SessionEntry;
   [key: string]: unknown;
 };
 

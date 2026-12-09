@@ -253,7 +253,7 @@ describe("normalizeCronJobCreate", () => {
   });
 
   it("normalizes delivery replyStyle and drops invalid values", () => {
-    const topLevel = normalizeIsolatedAgentTurnCreateJob({
+    const topLevel = createAgent({
       name: "reply style top-level",
       delivery: {
         mode: "announce",
@@ -264,7 +264,7 @@ describe("normalizeCronJobCreate", () => {
     });
     expect((topLevel.delivery as Record<string, unknown>).replyStyle).toBe("top-level");
 
-    const invalid = normalizeIsolatedAgentTurnCreateJob({
+    const invalid = createAgent({
       name: "reply style invalid",
       delivery: {
         mode: "announce",
