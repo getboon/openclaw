@@ -1,5 +1,6 @@
 // Coverage for subagent runs that were stopped before their attempt became active.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgentMessage, StreamFn } from "../../runtime/index.js";
 import { SUBAGENT_ENDED_REASON_KILLED } from "../../subagents/registry/subagent-lifecycle-events.js";
 import { markSubagentRunTerminated } from "../../subagents/registry/subagent-registry.js";
 import {
@@ -13,7 +14,7 @@ import {
   createContextEngineAttemptRunner,
   preloadRunEmbeddedAttemptForTests,
   resetEmbeddedAttemptHarness,
-} from "./attempt.spawn-workspace.test-support.js";
+} from "./attempt-spawn-workspace.test-support.js";
 
 const runId = "run-killed-before-start";
 const childSessionKey = "agent:main:subagent:rand-printer";
@@ -60,14 +61,16 @@ describe("runEmbeddedAttempt killed subagent gate", () => {
   async function runAttempt(sessionKey: string, options?: { killDuringAssemble?: boolean }) {
     const session = createDefaultEmbeddedSession();
     const baseStreamFn = session.agent.streamFn;
-    const streamFn = vi.fn(async () => await baseStreamFn?.());
+    const streamFn = vi.fn(async (...args: Parameters<StreamFn>) => await baseStreamFn?.(...args));
     session.agent.streamFn = streamFn;
     const contextEngine = createContextEngineBootstrapAndAssemble();
     if (options?.killDuringAssemble) {
-      contextEngine.assemble.mockImplementation(async ({ messages }) => {
-        markSubagentRunTerminated({ runId, childSessionKey, reason: "killed" });
-        return { messages, estimatedTokens: 1 };
-      });
+      contextEngine.assemble.mockImplementation(
+        async ({ messages }: { messages: AgentMessage[] }) => {
+          markSubagentRunTerminated({ runId, childSessionKey, reason: "killed" });
+          return { messages, estimatedTokens: 1 };
+        },
+      );
     }
     const result = await createContextEngineAttemptRunner({
       contextEngine,
@@ -84,7 +87,7 @@ describe("runEmbeddedAttempt killed subagent gate", () => {
 
     const { result, streamFn } = await runAttempt(childSessionKey);
 
-    expect(result.aborted).toBe(true);
+    expect(result.externalAbort).toBe(true);
     expect(streamFn).not.toHaveBeenCalled();
   });
 
@@ -93,7 +96,7 @@ describe("runEmbeddedAttempt killed subagent gate", () => {
 
     const { result, streamFn } = await runAttempt(childSessionKey, { killDuringAssemble: true });
 
-    expect(result.aborted).toBe(true);
+    expect(result.externalAbort).toBe(true);
     expect(streamFn).not.toHaveBeenCalled();
   });
 
@@ -102,7 +105,7 @@ describe("runEmbeddedAttempt killed subagent gate", () => {
 
     const { result, streamFn } = await runAttempt("agent:main:main");
 
-    expect(result.aborted).toBe(false);
+    expect(result.externalAbort).toBe(false);
     expect(streamFn).toHaveBeenCalledTimes(1);
   });
 
@@ -111,7 +114,7 @@ describe("runEmbeddedAttempt killed subagent gate", () => {
 
     const { result, streamFn } = await runAttempt(childSessionKey);
 
-    expect(result.aborted).toBe(false);
+    expect(result.externalAbort).toBe(false);
     expect(streamFn).toHaveBeenCalledTimes(1);
   });
 });

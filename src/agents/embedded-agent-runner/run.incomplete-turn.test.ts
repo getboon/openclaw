@@ -1,13 +1,15 @@
 // Coverage for incomplete-turn safety, retry instructions, and liveness states.
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { RETRY_NUDGE_TEXT } from "../../auto-reply/reply/commands-retry.js";
 import type { OpenClawConfig } from "../../config/config.js";
+import type { OpenClawTestState } from "../../test-utils/openclaw-test-state.js";
 import {
   hasCommittedMessagingToolDeliveryEvidence,
   hasOutboundDeliveryEvidence,
 } from "./delivery-evidence.js";
 import { makeAttemptResult } from "./run.overflow-compaction.fixture.js";
 import {
+  createOverflowRunParams,
   loadRunOverflowCompactionHarness,
   mockedBuildEmbeddedRunPayloads,
   mockedClassifyFailoverReason,
@@ -18,7 +20,6 @@ import {
   mockedRunEmbeddedAttempt,
   mockedResolveModelAsync,
   mockedSleepWithAbort,
-  overflowBaseRunParams,
   resetRunOverflowCompactionHarnessMocks,
   warmRunOverflowCompactionHarness,
 } from "./run.overflow-compaction.harness.js";
@@ -65,19 +66,30 @@ function resolveIncompleteTurnPayloadText(
   return resolveIncompleteTurnPayloadTextCore({ externalAbort: false, ...params });
 }
 
+let state: OpenClawTestState;
+
 describe("runEmbeddedAgent incomplete-turn safety", () => {
   beforeAll(async () => {
     ({ runEmbeddedAgent } = await loadRunOverflowCompactionHarness());
     ({ setReplyPayloadMetadata } = await import("../../auto-reply/reply-payload.js"));
-    await warmRunOverflowCompactionHarness(runEmbeddedAgent);
+    const { withOpenClawTestState } = await import("../../test-utils/openclaw-test-state.js");
+    await withOpenClawTestState({ label: "incomplete-turn-warmup" }, async (warmupState) => {
+      await warmRunOverflowCompactionHarness(runEmbeddedAgent, warmupState);
+    });
     ({ addSubagentRunForTests, resetSubagentRegistryForTests } =
       await import("../subagents/registry/subagent-registry.test-helpers.js"));
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     resetRunOverflowCompactionHarnessMocks();
     mockedGlobalHookRunner.hasHooks.mockImplementation(() => false);
     resetSubagentRegistryForTests({ persist: false });
+    const { createOpenClawTestState } = await import("../../test-utils/openclaw-test-state.js");
+    state = await createOpenClawTestState({ label: "run.incomplete-turn" });
+  });
+
+  afterEach(async () => {
+    await state?.cleanup();
   });
 
   function warnMessages(): string[] {
@@ -122,7 +134,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       runId: "run-before-agent-run-hook-block",
     });
 
@@ -158,7 +170,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "openai",
       model: "gpt-4.1",
       runId: "run-incomplete-turn-messaging-warning",
@@ -189,7 +201,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "openai",
       model: "gpt-5.5",
       runId: "run-internal-abort-tool-use-incomplete",
@@ -296,7 +308,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       trigger: "cron",
       provider: "openai",
       model: "gpt-5.4",
@@ -341,7 +353,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     });
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "openai",
       model: "gpt-5.4",
       runId: "run-structured-terminal-presentation",
@@ -398,7 +410,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     });
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "openai",
       model: "gpt-5.4",
       runId: "run-read-only-cron-terminal-presentation",
@@ -460,7 +472,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "openai",
       model: "gpt-5.4",
       runId: "run-preserved-terminal-presentation",
@@ -518,7 +530,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     });
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "openai",
       model: "gpt-5.4",
       runId: "run-stale-terminal-presentation",
@@ -567,7 +579,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     });
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "openai",
       model: "gpt-5.4",
       runId: "run-side-effect-terminal-presentation",
@@ -599,7 +611,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "openai",
       model: "gpt-5.5",
       runId: "run-prompt-timeout-final-assistant-recovered",
@@ -663,7 +675,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "openai",
       model: "gpt-5.5",
       runId: "run-same-model-rate-limit-trace",
@@ -723,7 +735,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "openai",
       model: "gpt-5.4",
       runId: "run-reasoning-only-continuation",
@@ -757,8 +769,9 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       allowEmptyAssistantReplyAsSilent: true,
+      terminalReplyExpectation: "optional",
       provider: "openai",
       model: "gpt-5.5",
       runId: "run-reasoning-only-silent",
@@ -798,7 +811,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "openai",
       model: "gpt-5.4",
       runId: "run-reasoning-only-after-side-effects",
@@ -845,7 +858,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "openai",
       model: "gpt-5.4",
       runId: "run-reasoning-only-assistant-error",
@@ -880,7 +893,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "anthropic",
       model: "sonnet-4.6",
       runId: "run-reasoning-only-provider-mismatch",
@@ -940,7 +953,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "kimi",
       model: "kimi-for-coding",
       runId: "run-kimi-anthropic-reasoning-only-continuation",
@@ -999,7 +1012,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "openai",
       model: "gpt-5.4",
       runId: "run-implicit-yield-continuation",
@@ -1037,7 +1050,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "openai",
       model: "gpt-5.4",
       runId: "run-completed-spawn-no-forced-continuation",
@@ -1067,7 +1080,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "openai",
       model: "gpt-5.4",
       runId: "run-explicit-yield-no-forced-continuation",
@@ -1106,7 +1119,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "openai",
       model: "gpt-5.4",
       runId: "run-empty-response-continuation",
@@ -1143,7 +1156,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "openai",
       model: "gpt-5.5",
       runId: "run-missing-assistant-retry",
@@ -1199,7 +1212,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "anthropic",
       model: "claude-opus-4.7",
       runId: "run-empty-zero-usage-claude-continuation",
@@ -1268,7 +1281,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "llamacpp",
       model: "qwen3.6-27b",
       runId: "run-empty-openai-compatible-stop-continuation",
@@ -1337,7 +1350,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "sub2api",
       model: "claude-opus-4-7",
       runId: "run-empty-anthropic-compatible-stop-continuation",
@@ -1365,7 +1378,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "openai",
       model: "gpt-5.4",
       runId: "run-empty-response-exhausted",
@@ -1402,7 +1415,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "openai",
       model: "gpt-5.4",
       reasoningLevel: "on",
@@ -1458,7 +1471,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     mockedRunEmbeddedAttempt.mockImplementation(reasoningOnlyAttempt);
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "openai",
       model: "gpt-5.4",
       reasoningLevel: "on",
@@ -1524,7 +1537,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
         hasAssistantVisibleText: true,
         lastAssistant: { stopReason: "length" },
       }),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       isIncompleteTerminalAssistantTurn({
         hasAssistantVisibleText: true,
@@ -1794,7 +1807,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     mockedBuildEmbeddedRunPayloads.mockReturnValueOnce([{ text: "All done." }]);
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       runId: "run-unfinished-steps-auto-retry",
     });
 
@@ -1817,7 +1830,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     ]);
 
     await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       runId: "run-unfinished-steps-budget-exhausted",
     });
 
@@ -1844,7 +1857,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     ]);
 
     await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       runId: "run-unfinished-steps-side-effects-no-retry",
     });
 
@@ -1871,7 +1884,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     ]);
 
     await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       runId: "run-unfinished-steps-session-spawn-no-retry",
     });
 
@@ -1892,7 +1905,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     ]);
 
     await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       runId: "run-unfinished-steps-cron-add-no-retry",
     });
 
@@ -2085,7 +2098,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "anthropic",
       model: "sonnet-4.6",
       runId: "run-tool-use-dropped-final-text",
@@ -2125,7 +2138,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "openai",
       model: "gpt-5.5",
       runId: "run-current-assistant-after-tool-use",
@@ -2692,7 +2705,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "openai",
       model: "gpt-5.4",
       runId: "run-timeout-after-accepted-spawn",
@@ -3001,7 +3014,10 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     expect(incompleteTurnText).toContain("couldn't generate a response");
   });
 
-  it("surfaces incomplete-turn text for token-limited partial answers", () => {
+  it("keeps token-limited partial answers with visible text complete, not incomplete (#76477)", () => {
+    // A length stop that did produce visible text is a partial answer, not an
+    // incomplete turn (run/incomplete-turn.ts:251-253) — unlike a tool-use stop,
+    // which always expects a post-tool continuation regardless of visible text.
     const incompleteTurnText = resolveIncompleteTurnPayloadText({
       payloadCount: 1,
       aborted: false,
@@ -3018,7 +3034,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
       }),
     });
 
-    expect(incompleteTurnText).toContain("couldn't generate a response");
+    expect(incompleteTurnText).toBeNull();
   });
 
   it("keeps complete visible stop turns successful", () => {
@@ -3385,6 +3401,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     expect(
       shouldTreatEmptyAssistantReplyAsSilent({
         allowEmptyAssistantReplyAsSilent: true,
+        terminalReplyExpectation: "optional",
         payloadCount: 0,
         aborted: false,
         timedOut: false,
@@ -3423,6 +3440,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     expect(
       shouldTreatEmptyAssistantReplyAsSilent({
         allowEmptyAssistantReplyAsSilent: true,
+        terminalReplyExpectation: "optional",
         payloadCount: 0,
         aborted: false,
         timedOut: false,
@@ -3596,8 +3614,9 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       allowEmptyAssistantReplyAsSilent: true,
+      terminalReplyExpectation: "optional",
       provider: "openai",
       model: "gpt-5.5",
       runId: "run-empty-assistant-silent",
@@ -3635,7 +3654,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       allowEmptyAssistantReplyAsSilent: true,
       provider: "openai",
       model: "gpt-5.5",
@@ -3697,7 +3716,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       allowEmptyAssistantReplyAsSilent: true,
       provider: "stepfun",
       model: "step-router-v1",
@@ -3752,7 +3771,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
       );
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "openai",
       model: "gpt-5.5",
       runId: "run-settled-write-empty-stop",
@@ -3801,7 +3820,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "openai",
       model: "gpt-5.5",
       runId: "run-native-settled-write-empty-stop",
@@ -3842,7 +3861,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       allowEmptyAssistantReplyAsSilent: true,
       provider: "stepfun",
       model: "step-router-v1",
@@ -3875,7 +3894,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: "openai",
       model: "gpt-5.4",
       runId: "run-empty-assistant-error",
@@ -3959,7 +3978,7 @@ describe("runEmbeddedAgent incomplete-turn safety", () => {
     );
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       prompt:
         "made a bunch of improvements to the student's source code (openclaw) this weekend, along with a few other maintainers. hopefully he will be more proactive now",
       provider: "openai",

@@ -81,6 +81,24 @@ describe("buildEmbeddedRunPayloads", () => {
     expect(payloads[0]?.isError).toBe(expected.isError);
   }
 
+  function expectNoPayloads(params: Parameters<typeof buildPayloads>[0]) {
+    // Many suppression cases should produce no channel reply at all; keep the
+    // assertion explicit so accidental fallback text is obvious.
+    const payloads = buildPayloads(params);
+    expect(payloads).toHaveLength(0);
+  }
+
+  function expectNoSyntheticCompletionForSession(sessionKey: string) {
+    expectNoPayloads({
+      sessionKey,
+      lastAssistant: makeAssistant({
+        stopReason: "stop",
+        errorMessage: undefined,
+        content: [],
+      }),
+    });
+  }
+
   it("suppresses raw API error JSON when the assistant errored", () => {
     const payloads = buildPayloads({
       assistantTexts: [errorJson],

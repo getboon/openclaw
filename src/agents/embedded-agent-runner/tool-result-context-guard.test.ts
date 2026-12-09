@@ -633,10 +633,14 @@ describe("installToolResultContextGuard", () => {
       1_000,
     )) as AgentMessage[];
 
-    expect(getToolResultText(transformed[0])).toBe(
+    expect(getToolResultText(expectDefined(transformed[0], "transformed[0] test invariant"))).toBe(
       "a".repeat(439) + formatContextLimitTruncationNotice(1_002),
     );
-    expect(getToolResultText(contextForNextCall[0])).toBe(text);
+    expect(
+      getToolResultText(
+        expectDefined(contextForNextCall[0], "contextForNextCall[0] test invariant"),
+      ),
+    ).toBe(text);
   });
 
   it("raises a structured mid-turn precheck signal after a new tool result overflows", async () => {
@@ -769,7 +773,7 @@ describe("installToolResultContextGuard", () => {
         [makeUser("list the records"), original],
         new AbortController().signal,
       )) as AgentMessage[];
-      return { original, guarded: transformed[1] };
+      return { original, guarded: expectDefined(transformed[1], "transformed[1] test invariant") };
     }
 
     it("caps a tool result's text to the live cap in the guard clone only", async () => {
@@ -827,10 +831,11 @@ describe("installToolResultContextGuard", () => {
         [makeUser("read the drawings"), original],
         new AbortController().signal,
       )) as AgentMessage[];
-      const content = (transformed[1] as { content: Array<{ type: string }> }).content;
+      const guarded = expectDefined(transformed[1], "transformed[1] test invariant");
+      const content = (guarded as { content: Array<{ type: string }> }).content;
 
       expect(content.filter((block) => block.type === "image")).toHaveLength(3);
-      expect(textLength(transformed[1])).toBeLessThanOrEqual(LIVE_CAP);
+      expect(textLength(guarded)).toBeLessThanOrEqual(LIVE_CAP);
     });
 
     it("does not raise a mid-turn precheck for results the persisted cap already fits", async () => {

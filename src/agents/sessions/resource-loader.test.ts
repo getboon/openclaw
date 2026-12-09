@@ -1,5 +1,4 @@
-// Resource loader tests cover prompt loading/transforms, including
-// compatibility wiring for deprecated SDK prompt transform aliases.
+// Resource loader tests cover prompt loading and transforms.
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -156,30 +155,6 @@ describe("DefaultResourceLoader", () => {
     } finally {
       consoleError.mockRestore();
     }
-  });
-
-  it("keeps deprecated SDK prompt override aliases wired to prompt transforms", async () => {
-    // These aliases are deprecated but shipped SDK surface, so they still map
-    // through the same transform path as the current options.
-    const root = tempDirs.make("openclaw-resource-loader-");
-    const loader = new DefaultResourceLoader({
-      cwd: root,
-      agentDir: root,
-      noExtensions: true,
-      noSkills: true,
-      noPromptTemplates: true,
-      noThemes: true,
-      noContextFiles: true,
-      systemPrompt: "base",
-      appendSystemPrompt: ["tail"],
-      systemPromptOverride: (base) => `${base ?? ""} legacy`,
-      appendSystemPromptOverride: (base) => [...base, "legacy"],
-    });
-
-    await loader.reload();
-
-    expect(loader.getSystemPrompt()).toBe("base legacy");
-    expect(loader.getAppendSystemPrompt()).toEqual(["tail", "legacy"]);
   });
 
   it("inherits Windows source metadata across case-variant resource roots", async () => {

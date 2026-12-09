@@ -1,14 +1,15 @@
 // Coverage for retrying a generation cut off mid-stream in runEmbeddedAgent: one same-model retry
 // that asks for the step in smaller pieces, instead of model fallback / sub-agent re-spawn
 // re-sending the same oversized call.
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { OpenClawTestState } from "../../test-utils/openclaw-test-state.js";
 import { makeAttemptResult } from "./run.overflow-compaction.fixture.js";
 import {
+  createOverflowRunParams,
   loadRunOverflowCompactionHarness,
   mockedClassifyFailoverReason,
   mockedGlobalHookRunner,
   mockedRunEmbeddedAttempt,
-  overflowBaseRunParams,
   resetRunOverflowCompactionHarnessMocks,
 } from "./run.overflow-compaction.harness.js";
 import { withStreamCutoffRetryBudget } from "./run/stream-cutoff-retry-budget.js";
@@ -56,15 +57,23 @@ function completedAttempt(text: string): EmbeddedRunAttemptResult {
   });
 }
 
+let state: OpenClawTestState;
+
 describe("runEmbeddedAgent retry of a cut-off generation", () => {
   beforeAll(async () => {
     ({ runEmbeddedAgent } = await loadRunOverflowCompactionHarness());
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     resetRunOverflowCompactionHarnessMocks();
     mockedGlobalHookRunner.hasHooks.mockImplementation(() => false);
     mockedClassifyFailoverReason.mockReturnValue(null);
+    const { createOpenClawTestState } = await import("../../test-utils/openclaw-test-state.js");
+    state = await createOpenClawTestState({ label: "run.stream-cutoff-retry" });
+  });
+
+  afterEach(async () => {
+    await state?.cleanup();
   });
 
   it("retries the same model in smaller steps after a mid-output cut-off and completes", async () => {
@@ -73,7 +82,7 @@ describe("runEmbeddedAgent retry of a cut-off generation", () => {
       .mockResolvedValueOnce(completedAttempt("Workbook complete."));
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: PROVIDER,
       model: MODEL,
       runId: "run-stream-cutoff-retry",
@@ -99,7 +108,7 @@ describe("runEmbeddedAgent retry of a cut-off generation", () => {
     }
 
     const result = await runEmbeddedAgent({
-      ...overflowBaseRunParams,
+      ...createOverflowRunParams(state),
       provider: PROVIDER,
       model: MODEL,
       runId: "run-stream-cutoff-retry-ceiling",
@@ -121,7 +130,7 @@ describe("runEmbeddedAgent retry of a cut-off generation", () => {
     await withStreamCutoffRetryBudget(async () => {
       for (const model of [MODEL, FALLBACK_MODEL]) {
         await runEmbeddedAgent({
-          ...overflowBaseRunParams,
+          ...createOverflowRunParams(state),
           provider: PROVIDER,
           model,
           runId: "run-stream-cutoff-retry-fallback-chain",
@@ -144,7 +153,7 @@ describe("runEmbeddedAgent retry of a cut-off generation", () => {
     for (let execution = 0; execution < 2; execution += 1) {
       await withStreamCutoffRetryBudget(() =>
         runEmbeddedAgent({
-          ...overflowBaseRunParams,
+          ...createOverflowRunParams(state),
           provider: PROVIDER,
           model: MODEL,
           runId: "cron-session-id",

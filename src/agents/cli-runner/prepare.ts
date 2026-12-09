@@ -277,6 +277,7 @@ function prependCliSessionDriftUserContext(
 }
 
 async function loadCliSkillRuntimeInputs(params: {
+  agentId: string;
   config: RunCliAgentParams["config"];
   sessionKey: string;
   skillsSnapshot: RunCliAgentParams["skillsSnapshot"];
@@ -284,6 +285,7 @@ async function loadCliSkillRuntimeInputs(params: {
 }): Promise<CliSkillRuntimeInputs> {
   const sandboxWorkspace = await ensureSandboxWorkspaceForSession({
     config: params.config,
+    agentId: params.agentId,
     sessionKey: params.sessionKey,
     workspaceDir: params.workspaceDir,
   });
@@ -359,6 +361,7 @@ async function resolveCliSkillsPrompt(params: {
   const skillRuntimeInputs =
     params.skillRuntimeInputs ??
     (await loadCliSkillRuntimeInputs({
+      agentId: params.agentId,
       config: params.config,
       sessionKey: params.sessionKey,
       skillsSnapshot: params.skillsSnapshot,
@@ -1007,6 +1010,7 @@ export async function prepareCliRunContext(
   const skillRuntimeInputs =
     !isSideQuestion && params.explicitSkillName
       ? await loadCliSkillRuntimeInputs({
+          agentId: sessionAgentId,
           config: params.config,
           sessionKey: skillSessionKey,
           skillsSnapshot: params.skillsSnapshot,

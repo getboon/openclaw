@@ -272,8 +272,7 @@ describe("handleAssistantFailover", () => {
 
     it("retries the same model on a status-prefixed 429 with no window wording", async () => {
       const maybeRetrySameModelRateLimit = vi.fn(async () => true);
-      const maybeEscalateRateLimitProfileFallback = vi.fn();
-      const advanceAuthProfile = vi.fn(async () => true);
+      const advanceRateLimitAuthProfile = vi.fn(async () => true);
 
       const outcome = await handleAssistantFailover(
         makeParams({
@@ -285,8 +284,7 @@ describe("handleAssistantFailover", () => {
             errorMessage: "429 Provider returned error",
           } as Params["lastAssistant"],
           maybeRetrySameModelRateLimit,
-          maybeEscalateRateLimitProfileFallback,
-          advanceAuthProfile,
+          advanceRateLimitAuthProfile,
         }),
       );
 
@@ -297,8 +295,7 @@ describe("handleAssistantFailover", () => {
       expect(outcome.retryKind).toBe("same_model_rate_limit");
       expect(maybeRetrySameModelRateLimit).toHaveBeenCalledTimes(1);
       expect(maybeRetrySameModelRateLimit).toHaveBeenCalledWith({});
-      expect(maybeEscalateRateLimitProfileFallback).not.toHaveBeenCalled();
-      expect(advanceAuthProfile).not.toHaveBeenCalled();
+      expect(advanceRateLimitAuthProfile).not.toHaveBeenCalled();
     });
 
     it("does not spend same-model retry budget when Retry-After is long", async () => {

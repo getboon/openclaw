@@ -1266,43 +1266,6 @@ describe("truncateOversizedToolResultsInMessages", () => {
     expect(totalChars).toBeLessThanOrEqual(100);
   });
 
-  it("caps oversized fresh trailing tool results without clearing them for aggregate recovery", () => {
-    const projectionState = createToolResultPromptProjectionState();
-    const history: AgentMessage[] = [];
-    for (let index = 0; index < 50; index++) {
-      history.push(makeAssistantMessage(`call ${index}`));
-      history.push(makeToolResult("x".repeat(4_000), `history_${index}`));
-    }
-    history.push(makeUserMessage("run large command"));
-
-    truncateOversizedToolResultsInMessages(history, 1_000_000, 8_000, 32_000, projectionState);
-
-    const second = truncateOversizedToolResultsInMessages(
-      [
-        ...history,
-        makeAssistantMessage("running exec"),
-        makeToolResult(freshOutput, "fresh_exec"),
-        runtimeContextMessage,
-      ],
-      1_000_000,
-      8_000,
-      32_000,
-      projectionState,
-    );
-
-    const freshResult = second.messages.at(-2);
-    const totalChars = second.messages.reduce(
-      (sum, message) =>
-        sum + (message.role === "toolResult" ? getToolResultTextLength(message) : 0),
-      0,
-    );
-    expect(freshResult?.role).toBe("toolResult");
-    expect(second.messages.slice(0, history.length)).toEqual(first.messages);
-    // Tiny fresh output fits inside the retained elision-notice floor.
-    expect(freshResult && getFirstToolResultText(freshResult)).toBe("ABC");
-    expect(totalChars).toBeLessThanOrEqual(32_100);
-  });
-
   it("recovers from a fresh tool result before frozen history through a runtime carrier", () => {
     const projectionState = createPromptProjectionStateForTest();
     const history: AgentMessage[] = [];

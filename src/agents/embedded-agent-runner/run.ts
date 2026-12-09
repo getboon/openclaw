@@ -4125,6 +4125,7 @@ async function runEmbeddedAgentInternal(
           const afterSettledToolContinuation = settledToolContinuationAttempts > 0;
           const emptyAssistantReplyIsSilent = shouldTreatEmptyAssistantReplyAsSilent({
             allowEmptyAssistantReplyAsSilent: params.allowEmptyAssistantReplyAsSilent,
+            terminalReplyExpectation: params.terminalReplyExpectation,
             payloadCount,
             aborted,
             timedOut,

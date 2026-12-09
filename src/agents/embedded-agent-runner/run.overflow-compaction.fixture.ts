@@ -2,7 +2,10 @@
  * Test fixtures for embedded-run overflow compaction scenarios.
  */
 import type { ContextEngineSessionTarget } from "../../context-engine/types.js";
-import { normalizeAgentRunAttemptTerminal } from "../agent-run-terminal-outcome.js";
+import {
+  normalizeAgentRunAttemptTerminal,
+  projectAgentRunAttemptTerminal,
+} from "../agent-run-terminal-outcome.js";
 import { isAgentToolReplaySafe } from "../tool-replay-safety.js";
 import type { EmbeddedRunAttemptWithReceiptEvidence } from "./run/attempt-result.js";
 import { buildAttemptReplayMetadata } from "./run/incomplete-turn.js";
@@ -59,6 +62,13 @@ export function makeAttemptResult(
   const messagingToolSentTargets = overrides.messagingToolSentTargets ?? [];
   const successfulCronAdds = overrides.successfulCronAdds;
   const acceptedSessionSpawns = overrides.acceptedSessionSpawns ?? [];
+  const terminal = resolveFixtureTerminal(overrides);
+  // These flat legacy flags only steer `terminal`'s construction above; the
+  // returned attempt's own copies are re-derived from `terminal` via
+  // `projectAgentRunAttemptTerminal` below, mirroring production's
+  // completeEmbeddedAttemptResult/attempt-finalize.ts. Without this, a caller
+  // passing e.g. `timedOutDuringCompaction: true` would see it silently
+  // vanish from the returned attempt instead of surfacing through `terminal`.
   const {
     aborted: _aborted,
     externalAbort: _externalAbort,
@@ -72,7 +82,8 @@ export function makeAttemptResult(
     ...canonicalOverrides
   } = overrides;
   return {
-    terminal: resolveFixtureTerminal(overrides),
+    terminal,
+    ...projectAgentRunAttemptTerminal(terminal),
     sessionIdUsed: "test-session",
     assistantTexts: ["Hello!"],
     acceptedSessionSpawns,

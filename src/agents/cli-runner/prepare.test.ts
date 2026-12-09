@@ -12,10 +12,6 @@ import type { ChannelPlugin } from "../../channels/plugins/types.plugin.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import { registerContextEngineForOwner } from "../../context-engine/registry.js";
 import type { ContextEngine } from "../../context-engine/types.js";
-import type {
-  McpLoopbackClientGrant,
-  McpLoopbackRequestContext,
-} from "../../gateway/mcp-grant-store.js";
 import { CliBackendAuthProfilePreparationError } from "../../plugins/cli-backend-errors.js";
 import type { CliBackendPlugin } from "../../plugins/cli-backend.types.js";
 import { getGlobalHookRunner } from "../../plugins/hook-runner-global.js";
@@ -164,33 +160,6 @@ let defaultTestCliBackend = buildDefaultTestCliBackend();
 function createCliBackendConfig(params: TestCliBackendParams = {}): OpenClawConfig {
   defaultTestCliBackend = buildDefaultTestCliBackend(params);
   return {};
-}
-
-function createTestMcpLoopbackServerConfig(port: number) {
-  // Mirrors the runtime loopback config shape so tests cover env placeholder
-  // substitution without starting the real MCP HTTP server.
-  return {
-    mcpServers: {
-      openclaw: {
-        type: "http",
-        url: `http://127.0.0.1:${port}/mcp`,
-        alwaysLoad: true,
-        headers: {
-          Authorization: "Bearer ${OPENCLAW_MCP_TOKEN}",
-          "x-openclaw-cli-capture-key": "${OPENCLAW_MCP_CLI_CAPTURE_KEY}",
-        },
-      },
-    },
-  } as const;
-}
-
-function createTestMcpLoopbackClientGrant(params: {
-  context: McpLoopbackRequestContext;
-}): McpLoopbackClientGrant {
-  return {
-    token: "loopback-token",
-    context: structuredClone(params.context),
-  };
 }
 
 const SHARED_CHAT_MESSAGE_TOOL_ETIQUETTE =

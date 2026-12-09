@@ -1,6 +1,7 @@
 // Coverage for embedded attempt tool construction and runtime allowlists.
 import { describe, expect, it, vi } from "vitest";
-import { CORE_TOOL_FACTORY_DESCRIPTORS } from "../../core-tool-factory-descriptors.js";
+import type { CoreToolFactoryFamily } from "../../core-tool-factory-descriptors.js";
+import { listCoreToolFactoryDescriptors } from "../../core-tool-factory-descriptors.js";
 import { attachToolAllowlistIntersection } from "../../tool-policy.js";
 import {
   applyEmbeddedAttemptToolsAllow,
@@ -227,14 +228,14 @@ describe("applyEmbeddedAttemptToolsAllow", () => {
 
 describe("resolveEmbeddedAttemptToolConstructionPlan", () => {
   it("keeps factory descriptor names unique", () => {
-    const names = CORE_TOOL_FACTORY_DESCRIPTORS.map((descriptor) => descriptor.name);
+    const names = listCoreToolFactoryDescriptors().map((descriptor) => descriptor.name);
 
     expect(new Set(names).size).toBe(names.length);
   });
 
-  it.each(CORE_TOOL_FACTORY_DESCRIPTORS)(
+  it.each(listCoreToolFactoryDescriptors())(
     "routes $name through its $family factory",
-    ({ name, family }) => {
+    ({ name, family }: { name: string; family: CoreToolFactoryFamily }) => {
       const plan = resolveEmbeddedAttemptToolConstructionPlan({ toolsAllow: [name] });
 
       expect(plan.codingToolConstructionPlan).toMatchObject({

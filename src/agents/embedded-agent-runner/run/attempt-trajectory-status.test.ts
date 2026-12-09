@@ -311,11 +311,10 @@ describe("attempt trajectory status", () => {
   it("classifies a caller's external timeout abort as interrupted, not error (ENG-21233)", () => {
     // Exact shape produced once isExternalTimeoutAbortRejection leaves
     // promptError unset for a channel plugin's own wall-clock turn-budget
-    // abort: aborted + externalAbort + timedOut, no promptError.
+    // abort: projectAgentRunAttemptTerminal's externalAbort/timedOut project to
+    // interrupted:true, failed:false (no promptError was ever stamped).
     expect(
-      resolveAttemptTrajectoryTerminal(
-        baseParams({ promptError: undefined, aborted: true, externalAbort: true, timedOut: true }),
-      ),
+      resolveAttemptTrajectoryTerminal(baseParams({ failed: false, interrupted: true })),
     ).toEqual({ status: "interrupted" });
   });
 });

@@ -16,6 +16,7 @@ import {
 } from "../../logging/diagnostic-session-state.js";
 import { diagnosticLogger } from "../../logging/diagnostic.js";
 import { createUserTurnTranscriptRecorder } from "../../sessions/user-turn-transcript.js";
+import { createTestUserTurnTranscriptTarget } from "../../sessions/user-turn-transcript.test-support.js";
 import { createDeferredCore } from "../../shared/deferred.js";
 import { MAX_TIMER_TIMEOUT_MS } from "../../shared/number-coercion.js";
 import { prepareEmbeddedRunPermissionChange } from "./run-permissions.js";
@@ -593,7 +594,7 @@ describe("embedded-agent runner run registry", () => {
         }, 1_000);
       });
       const queueMessage = vi.fn(async () => {});
-      const handle: RunHandle = {
+      const handle: ReturnType<typeof createEmbeddedRunHandle> = {
         ...createEmbeddedRunHandle({ abort }),
         queueMessage,
       };
@@ -924,7 +925,7 @@ describe("embedded-agent runner run registry", () => {
     operation.setPhase("running");
     const recorder = createUserTurnTranscriptRecorder({
       input: { text: "visible group prompt", sender: { id: "user-42" } },
-      target: { transcriptPath: "/tmp/unused-session.jsonl" },
+      target: createTestUserTurnTranscriptTarget({ sessionId: "unused-session" }),
     });
 
     const outcome = await queueEmbeddedAgentMessageWithOutcomeAsync(

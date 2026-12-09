@@ -497,6 +497,7 @@ describe("edit tool", () => {
       access: async () => {},
       readFile,
       writeFile: async () => {},
+      statFile: async () => null,
     };
     const tool = createEditToolDefinition("/workspace", { operations });
     const args = {

@@ -2,6 +2,7 @@
 // profile rotation, fallback model escalation, and user-visible errors.
 import { describe, expect, it } from "vitest";
 import type { AssistantMessage } from "../../../llm/types.js";
+import { normalizeAgentRunAttemptTerminal } from "../../agent-run-terminal-outcome.js";
 import {
   classifyAssistantFailoverReason,
   isFailoverAssistantError,
@@ -281,15 +282,10 @@ describe("resolveRunFailoverDecision", () => {
     expect(
       resolveRunFailoverDecision({
         stage: "assistant",
-        aborted: false,
-        externalAbort: false,
+        terminal: { kind: "ok" },
         fallbackConfigured: true,
         failoverFailure: true,
         failoverReason: "edge_blocked",
-        timedOut: false,
-        idleTimedOut: false,
-        timedOutDuringCompaction: false,
-        timedOutDuringToolExecution: false,
         profileRotated: false,
       }),
     ).toEqual({
@@ -869,15 +865,10 @@ describe("ENG-16815 gateway-relayed Bedrock 503 walks the fallback ladder", () =
     expect(
       resolveRunFailoverDecision({
         stage: "assistant",
-        aborted: false,
-        externalAbort: false,
+        terminal: { kind: "ok" },
         fallbackConfigured: true,
         failoverFailure,
         failoverReason,
-        timedOut: false,
-        idleTimedOut: false,
-        timedOutDuringCompaction: false,
-        timedOutDuringToolExecution: false,
         profileRotated: true,
       }),
     ).toEqual({
@@ -898,15 +889,10 @@ describe("ENG-16815 gateway-relayed Bedrock 503 walks the fallback ladder", () =
     expect(
       resolveRunFailoverDecision({
         stage: "assistant",
-        aborted: false,
-        externalAbort: false,
+        terminal: { kind: "ok" },
         fallbackConfigured: true,
         failoverFailure,
         failoverReason,
-        timedOut: false,
-        idleTimedOut: false,
-        timedOutDuringCompaction: false,
-        timedOutDuringToolExecution: false,
         profileRotated: true,
       }),
     ).toEqual({
@@ -958,15 +944,10 @@ describe("truncated stream (missing message_stop) walks the fallback ladder", ()
     expect(
       resolveRunFailoverDecision({
         stage: "assistant",
-        aborted: false,
-        externalAbort: false,
+        terminal: { kind: "ok" },
         fallbackConfigured: true,
         failoverFailure,
         failoverReason,
-        timedOut: false,
-        idleTimedOut: false,
-        timedOutDuringCompaction: false,
-        timedOutDuringToolExecution: false,
         profileRotated: true,
       }),
     ).toEqual({
@@ -979,15 +960,17 @@ describe("truncated stream (missing message_stop) walks the fallback ladder", ()
 describe("resolveRunFailoverDecision after the run deadline timer fired", () => {
   const deadlineTimeout = {
     stage: "assistant",
-    aborted: true,
-    externalAbort: false,
+    terminal: normalizeAgentRunAttemptTerminal({
+      aborted: true,
+      externalAbort: false,
+      timedOut: true,
+      idleTimedOut: false,
+      timedOutDuringCompaction: false,
+      timedOutDuringToolExecution: false,
+    }),
     fallbackConfigured: true,
     failoverFailure: false,
     failoverReason: "timeout",
-    timedOut: true,
-    idleTimedOut: false,
-    timedOutDuringCompaction: false,
-    timedOutDuringToolExecution: false,
     profileRotated: false,
   } as const;
 
@@ -1017,7 +1000,17 @@ describe("resolveRunFailoverDecision after the run deadline timer fired", () => 
   });
 
   it("keeps the compaction-timeout decision unchanged", () => {
-    const duringCompaction = { ...deadlineTimeout, timedOutDuringCompaction: true };
+    const duringCompaction = {
+      ...deadlineTimeout,
+      terminal: normalizeAgentRunAttemptTerminal({
+        aborted: true,
+        externalAbort: false,
+        timedOut: true,
+        idleTimedOut: false,
+        timedOutDuringCompaction: true,
+        timedOutDuringToolExecution: false,
+      }),
+    };
     expect(
       resolveRunFailoverDecision({ ...duringCompaction, timedOutByRunDeadline: true }),
     ).toEqual(resolveRunFailoverDecision(duringCompaction));

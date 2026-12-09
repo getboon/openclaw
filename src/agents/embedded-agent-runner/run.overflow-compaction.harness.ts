@@ -213,7 +213,9 @@ export const mockedAcquireAgentRunPreparedModelRuntime = vi.fn(
   },
 );
 const mockedRunPostCompactionSideEffects = vi.fn(async () => {});
-const mockedSleepWithAbort = vi.fn(async (_ms: number, _abortSignal?: AbortSignal) => undefined);
+export const mockedSleepWithAbort = vi.fn(
+  async (_ms: number, _abortSignal?: AbortSignal) => undefined,
+);
 function createMockAgentDiscoveryStores(): MockAgentDiscoveryStores {
   return {
     authStorage: {
@@ -317,7 +319,7 @@ const mockedDescribeFailoverError = vi.fn<MockDescribeFailoverError>(
 );
 const mockedResolveFailoverStatus = vi.fn<MockResolveFailoverStatus>();
 
-const mockedLog: {
+export const mockedLog: {
   debug: Mock<(...args: unknown[]) => void>;
   info: Mock<(...args: unknown[]) => void>;
   warn: Mock<(...args: unknown[]) => void>;
@@ -488,7 +490,7 @@ function resetMockAgentHarness(): void {
 }
 
 /** Reset every mocked runner dependency to the default successful no-op state. */
-function resetRunOverflowCompactionHarnessMocks(): void {
+export function resetRunOverflowCompactionHarnessMocks(): void {
   // Loading and warmup can run inside an already-owned environment. Only the
   // per-test reset restores stubbed env, before the next fixture applies it.
   resetCommandQueueStateForTest();
@@ -758,6 +760,10 @@ export async function loadRunOverflowCompactionHarness(): Promise<{
     getGlobalHookRunner: vi.fn(() => mockedGlobalHookRunner),
     initializeGlobalHookRunner: vi.fn(),
     getGlobalPluginRegistry: vi.fn(() => null),
+    // Real plugin loading can run on failure-recovery paths (e.g.
+    // activatePluginRegistry's catch) that call this directly; an absent
+    // export throws instead of the plugin-load error it is rolling back from.
+    resetGlobalHookRunner: vi.fn(),
   }));
 
   vi.doMock("../../context-engine/init.js", () => ({
@@ -769,6 +775,10 @@ export async function loadRunOverflowCompactionHarness(): Promise<{
   vi.doMock("../../context-engine/registry.js", () => ({
     resolveContextEngine: mockedResolveContextEngine,
     resolveContextEngineOwnerPluginId: mockedResolveContextEngineOwnerPluginId,
+    // Cold (uncached) real plugin-registry activation calls this directly, independent
+    // of any provider/harness mocked here; an absent export throws before the mocked
+    // runner behavior is reached. Only runs on a worker's first real plugin load.
+    activateContextEngineRegistrations: vi.fn(),
     resolveLogicalTurnContextEngines: async () => {
       const engine = await mockedResolveContextEngine();
       const ref = { engine, registeredId: "legacy" };

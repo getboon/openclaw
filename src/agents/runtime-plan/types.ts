@@ -317,6 +317,8 @@ type AgentRuntimeReplyPayload = {
   isCommentary?: boolean;
   isReasoningSnapshot?: boolean;
   isCompactionNotice?: boolean;
+  /** Marks this payload as a model-fallback transition/recovery notice. */
+  isFallbackNotice?: boolean;
   isStatusNotice?: boolean;
   auditTrace?: AgentRuntimeDecisionTrace;
   channelData?: Record<string, unknown>;

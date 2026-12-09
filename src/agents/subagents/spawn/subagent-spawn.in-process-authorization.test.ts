@@ -4,7 +4,7 @@
 import os from "node:os";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { GatewayRequestContext } from "../../../gateway/server-methods/types.js";
-import type { PluginRuntimeGatewayRequestScope } from "../../../plugins/runtime/gateway-request-scope.js";
+import type { withPluginRuntimeGatewayRequestScope } from "../../../plugins/runtime/gateway-request-scope.js";
 import {
   createSubagentSpawnTestConfig,
   loadSubagentSpawnModuleForTest,
@@ -32,7 +32,9 @@ function createGatewayContext(cfg: Record<string, unknown>): GatewayRequestConte
   } as unknown as GatewayRequestContext;
 }
 
-function createPluginScope(context: GatewayRequestContext): PluginRuntimeGatewayRequestScope {
+function createPluginScope(
+  context: GatewayRequestContext,
+): Parameters<typeof withPluginRuntimeGatewayRequestScope>[0] {
   return {
     context,
     client: {
@@ -65,14 +67,12 @@ beforeAll(async () => {
 
 afterEach(() => {
   agentHandler.mockReset();
-  serverPlugins.clearFallbackGatewayContext();
 });
 
 describe("subagent spawn in-process gateway authorization", () => {
   it("rejects the unpinned scope-less dispatch and accepts the pinned spawn", async () => {
     const cfg = createSubagentSpawnTestConfig(os.tmpdir());
     const context = createGatewayContext(cfg);
-    serverPlugins.setFallbackGatewayContext(context);
     agentHandler.mockImplementation(async ({ respond }) => {
       respond(true, { runId: "run-real-dispatch", status: "accepted" });
     });

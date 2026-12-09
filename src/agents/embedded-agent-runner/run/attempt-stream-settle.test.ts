@@ -146,7 +146,7 @@ describe("settleEmbeddedAttemptStream liveness", () => {
         timedOut: true,
         timedOutDuringCompaction: false,
       }),
-    } as Partial<SettleInput>);
+    } as unknown as Partial<SettleInput>);
     const result = await settleEmbeddedAttemptStream(input);
     expect(result.promptError).toBeNull();
     expect(result.promptErrorSource).toBeNull();
