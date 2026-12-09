@@ -1114,27 +1114,16 @@ describe("Discord native plugin command dispatch", () => {
       acceptsArgs: false,
     };
     const interaction = createInteraction();
-    const pluginMatch = {
-      command: {
-        name: "cron_jobs",
-        description: "List cron jobs",
-        pluginId: "cron-jobs",
-        acceptsArgs: false,
-        handler: vi.fn().mockResolvedValue({ text: "jobs" }),
-      },
-      args: undefined,
-    };
 
-    runtimeModuleMocks.matchPluginCommand.mockReturnValue(pluginMatch as never);
     runtimeModuleMocks.loadWebMedia.mockResolvedValue({
       buffer: Buffer.from("report"),
       fileName: "report.pdf",
     });
-    runtimeModuleMocks.executePluginCommand.mockResolvedValue({
+    runtimeModuleMocks.pluginCommandHandler.mockResolvedValue({
       text: "direct plugin output",
       mediaUrl: "projects/report.pdf",
     });
-    const command = await createNativeCommand(cfg, commandSpec);
+    const command = await createMockPluginNativeCommand(cfg, commandSpec);
 
     await (command as { run: (interaction: unknown) => Promise<void> }).run(interaction as unknown);
 
@@ -1175,7 +1164,6 @@ describe("Discord native plugin command dispatch", () => {
       ...createConfig(),
       agents: { defaults: { workspace: "/tmp/eng-21758-agent-reply-fixture" } },
     };
-    runtimeModuleMocks.matchPluginCommand.mockReturnValue(null);
     runtimeModuleMocks.loadWebMedia.mockResolvedValue({
       buffer: Buffer.from("report"),
       fileName: "report.pdf",
