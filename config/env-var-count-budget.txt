@@ -9,4 +9,6 @@
 # option removed its OPENCLAW_DOCTOR_DISABLE_CROSS_STATE_DIR_IMPORTS name again.
 # The base-budget-growth gate skips prior-value comparison when this file is
 # absent from the selected base; this value must match the actual current count.
-529
+# PR #349 cluster A-F restorations deleted several stale test-only OPENCLAW_*
+# references during cleanup, dropping the live count to 523 (downward drift).
+523
