@@ -443,8 +443,8 @@ vi.mock("../commands/doctor-browser.js", () => ({
   maybeRepairOwnedChromeExtensionNativeHosts: mocks.maybeRepairOwnedChromeExtensionNativeHosts,
 }));
 
-vi.mock("../commands/doctor-state-migrations.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../commands/doctor-state-migrations.js")>()),
+vi.mock("../infra/state-migrations.doctor.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../infra/state-migrations.doctor.js")>()),
   detectLegacyStateMigrations: mocks.detectLegacyStateMigrations,
   runLegacyStateMigrations: mocks.runLegacyStateMigrations,
 }));

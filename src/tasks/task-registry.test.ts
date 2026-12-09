@@ -1471,8 +1471,7 @@ describe("task-registry", () => {
 
   describe("rekeySubagentTaskRunId", () => {
     const createSubagentTask = (runId: string, status: TaskRecord["status"] = "running") =>
-      createTaskRecord({
-        runtime: "subagent",
+      createTaskFixture("subagent", {
         ownerKey: "agent:main:main",
         scopeKind: "session",
         childSessionKey: "agent:main:subagent:child",
@@ -1485,7 +1484,7 @@ describe("task-registry", () => {
 
     it("moves a running sub-agent task to the resumed run so its end settles the task", async () => {
       await withTaskRegistryTempDir(async () => {
-        resetTaskRegistryMemoryForTest();
+        resetTaskRegistryForTests({ persist: false });
         const task = createSubagentTask("run-before-resume");
 
         rekeySubagentTaskRunId({
@@ -1509,10 +1508,9 @@ describe("task-registry", () => {
 
     it("leaves terminal and non-sub-agent tasks on their run", async () => {
       await withTaskRegistryTempDir(async () => {
-        resetTaskRegistryMemoryForTest();
+        resetTaskRegistryForTests({ persist: false });
         createSubagentTask("run-cancelled-by-steer", "cancelled");
-        createTaskRecord({
-          runtime: "cli",
+        createTaskFixture("cli", {
           ownerKey: "agent:main:subagent:child",
           scopeKind: "session",
           childSessionKey: "agent:main:subagent:child",
@@ -1544,8 +1542,7 @@ describe("task-registry", () => {
 
   describe("closing gateway sub-agent interruptions", () => {
     const createSubagentAndCliTasks = (runId: string) => {
-      createTaskRecord({
-        runtime: "subagent",
+      createTaskFixture("subagent", {
         ownerKey: "agent:main:main",
         scopeKind: "session",
         childSessionKey: "agent:main:subagent:child",
@@ -1555,8 +1552,7 @@ describe("task-registry", () => {
         deliveryStatus: "pending",
         startedAt: 100,
       });
-      createTaskRecord({
-        runtime: "cli",
+      createTaskFixture("cli", {
         ownerKey: "agent:main:subagent:child",
         scopeKind: "session",
         childSessionKey: "agent:main:subagent:child",
@@ -1584,7 +1580,7 @@ describe("task-registry", () => {
 
     it("keeps the sub-agent task running and cancels the cli task", async () => {
       await withTaskRegistryTempDir(async () => {
-        resetTaskRegistryMemoryForTest();
+        resetTaskRegistryForTests({ persist: false });
         setRuntimeConfigSnapshot({});
         createSubagentAndCliTasks("run-close-restart");
         markGatewayClosing();
@@ -1601,7 +1597,7 @@ describe("task-registry", () => {
 
     it("still cancels the sub-agent task on a user abort while closing", async () => {
       await withTaskRegistryTempDir(async () => {
-        resetTaskRegistryMemoryForTest();
+        resetTaskRegistryForTests({ persist: false });
         setRuntimeConfigSnapshot({});
         createSubagentAndCliTasks("run-close-user-abort");
         markGatewayClosing();
@@ -1619,7 +1615,7 @@ describe("task-registry", () => {
 
     it("keeps today's cancellation outside of close and with the switch off", async () => {
       await withTaskRegistryTempDir(async () => {
-        resetTaskRegistryMemoryForTest();
+        resetTaskRegistryForTests({ persist: false });
         setRuntimeConfigSnapshot({});
         createSubagentAndCliTasks("run-open-restart");
         emitRestartEnd("run-open-restart");

@@ -43,6 +43,7 @@ let markGatewayDraining: CommandQueueModule["markGatewayDraining"];
 let resetAllLanes: CommandQueueModule["resetAllLanes"];
 let resetCommandLane: CommandQueueModule["resetCommandLane"];
 let setCommandLaneConcurrency: CommandQueueModule["setCommandLaneConcurrency"];
+let waitForActiveTasks: CommandQueueModule["waitForActiveTasks"];
 
 function mockCallArg(
   mock: { mock: { calls: readonly unknown[][] } },
@@ -102,6 +103,7 @@ describe("command queue", () => {
       resetAllLanes,
       resetCommandLane,
       setCommandLaneConcurrency,
+      waitForActiveTasks,
     } = await import("./command-queue.js"));
   });
 

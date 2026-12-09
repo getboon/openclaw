@@ -1,10 +1,15 @@
 import path from "node:path";
+import { MAX_TIMER_TIMEOUT_MS } from "@openclaw/normalization-core/number-coercion";
 // Image runtime tests cover model-backed image routing, auth/profile handling,
 // provider payload transforms, and MiniMax/Copilot special paths.
 import { createRequireRecord } from "openclaw/plugin-sdk/test-fixtures";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { attachModelProviderRequestTransport } from "../agents/provider-request-config.js";
-import { mintSecretSentinel } from "../secrets/sentinel.js";
+import {
+  looksLikeSecretSentinel,
+  mintSecretSentinel,
+  resolveSecretSentinel,
+} from "../secrets/sentinel.js";
 
 const API_KEY_FIELD = ["api", "Key"].join("") as "apiKey";
 const REQUIRE_API_KEY_FIELD = ["require", "ApiKey"].join("");
@@ -42,7 +47,7 @@ const hoisted = vi.hoisted(() => ({
   resolveModelAsyncMock: vi.fn(),
   resolveModelWithRegistryMock: vi.fn(),
   shouldPreferProviderRuntimeResolvedModelMock: vi.fn(() => false),
-  unwrapSecretSentinelsForProviderEgressMock: vi.fn((value: string) => value),
+  unwrapSecretSentinelsForProviderEgressMock: vi.fn((value: string, _boundary: string) => value),
 }));
 const {
   completeMock,
@@ -1007,7 +1012,7 @@ describe("describeImageWithModelCore", () => {
     });
 
     await expect(
-      describeImageWithModel({
+      describeImageWithModelCore({
         cfg: {},
         agentDir: "/tmp/openclaw-agent",
         provider: "lmstudio",
@@ -1043,7 +1048,7 @@ describe("describeImageWithModelCore", () => {
       content: [{ type: "text", text: "codex ok" }],
     });
 
-    const result = await describeImageWithModel({
+    const result = await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "openai",
@@ -1109,7 +1114,7 @@ describe("describeImageWithModelCore", () => {
       content: [{ type: "text", text: "codex ok" }],
     });
 
-    const result = await describeImageWithModel({
+    const result = await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "openai",
@@ -1157,7 +1162,7 @@ describe("describeImageWithModelCore", () => {
       content: [{ type: "text", text: "openrouter ok" }],
     });
 
-    const result = await describeImageWithModel({
+    const result = await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "openrouter",
@@ -1210,7 +1215,7 @@ describe("describeImageWithModelCore", () => {
       content: [{ type: "text", text: "dashscope ok" }],
     });
 
-    const result = await describeImageWithModel({
+    const result = await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "qwen",
@@ -1329,7 +1334,7 @@ describe("describeImageWithModelCore", () => {
           content: [{ type: "text", text: "retry ok" }],
         });
 
-      const result = await describeImageWithModel({
+      const result = await describeImageWithModelCore({
         cfg: {},
         agentDir: "/tmp/openclaw-agent",
         provider,
@@ -1376,7 +1381,7 @@ describe("describeImageWithModelCore", () => {
     });
     completeMock.mockImplementation(() => new Promise(() => {}));
 
-    const result = describeImageWithModel({
+    const result = describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "openai",
@@ -1426,7 +1431,7 @@ describe("describeImageWithModelCore", () => {
         }),
     );
 
-    const result = describeImageWithModel({
+    const result = describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "openai",
@@ -1471,7 +1476,7 @@ describe("describeImageWithModelCore", () => {
         }),
     );
 
-    const result = describeImageWithModel({
+    const result = describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "openai",
@@ -1525,7 +1530,7 @@ describe("describeImageWithModelCore", () => {
     );
     completeMock.mockImplementation(() => new Promise(() => {}));
 
-    const result = describeImageWithModel({
+    const result = describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "openai",
@@ -1569,7 +1574,7 @@ describe("describeImageWithModelCore", () => {
     vi.useFakeTimers();
     resolveModelAsyncMock.mockImplementationOnce(() => new Promise(() => {}));
 
-    const result = describeImageWithModel({
+    const result = describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "openai",
@@ -1611,7 +1616,7 @@ describe("describeImageWithModelCore", () => {
       content: [{ type: "text", text: "flash ok" }],
     });
 
-    const result = await describeImageWithModel({
+    const result = await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "google",
@@ -1656,7 +1661,7 @@ describe("describeImageWithModelCore", () => {
       content: [{ type: "text", text: "flash lite ok" }],
     });
 
-    const result = await describeImageWithModel({
+    const result = await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "google",
@@ -1703,7 +1708,7 @@ describe("describeImageWithModelCore", () => {
       })),
     });
 
-    await describeImageWithModel({
+    await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "github-copilot",
@@ -1717,22 +1722,37 @@ describe("describeImageWithModelCore", () => {
 
     expect(completeMock).not.toHaveBeenCalled();
     expect(providerStreamFn).toHaveBeenCalledOnce();
-    expect(resolveCopilotApiTokenMock).toHaveBeenCalledWith({
-      githubToken: "oauth-test",
-    });
-    expect(setRuntimeApiKeyMock).toHaveBeenCalledWith("github-copilot", "copilot-api-token");
+    // Image understanding bypasses the chat-stream auth path, so Copilot's
+    // OAuth-token -> runtime-auth exchange runs through the same generic
+    // prepareProviderRuntimeAuth plugin hook the embedded agent runner uses
+    // (see extensions/github-copilot/index.ts prepareRuntimeAuth).
+    expect(prepareProviderRuntimeAuthMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: "github-copilot",
+        context: expect.objectContaining({ apiKey: "test-api-key" }),
+      }),
+    );
+    const storedToken = setRuntimeApiKeyMock.mock.calls[0]?.[1] as string;
+    expect(looksLikeSecretSentinel(storedToken)).toBe(true);
+    expect(resolveSecretSentinel(storedToken)).toBe("test-api-key");
     const [completionModel, context, options] = providerStreamFn.mock.calls[0] as unknown as [
-      { baseUrl?: string },
+      { baseUrl?: string; headers?: Record<string, string> },
       { systemPrompt?: string; messages?: Array<{ role: string; content: unknown[] }> },
       { apiKey?: string; headers?: Record<string, string> },
     ];
     expect(completionModel.baseUrl).toBe("https://api.githubcopilot.com");
-    expect(options.apiKey).toBe("copilot-api-token");
-    expect(options.headers).toMatchObject({
-      "Copilot-Integration-Id": "vscode-chat",
+    // Header sentinels are unwrapped back to plain values before the provider
+    // request boundary (unwrapModelHeaderSentinelsForProviderEgress); the
+    // runtime apiKey itself stays opaque until the real egress fetch.
+    expect(completionModel.headers).toMatchObject({
+      "Copilot-Integration-Id": "copilot-developer-cli",
+      "Openai-Organization": "github-copilot",
+    });
+    expect(looksLikeSecretSentinel(options.apiKey!)).toBe(true);
+    expect(resolveSecretSentinel(options.apiKey!)).toBe("test-api-key");
+    expect(options.headers).toEqual({
+      "x-initiator": "user",
       "Copilot-Vision-Request": "true",
-      "Editor-Version": "vscode/1.107.0",
-      "User-Agent": "GitHubCopilotChat/0.35.0",
     });
     expect(context.systemPrompt).toBeUndefined();
     const userMessage = context.messages?.find((m) => m.role === "user");
@@ -1753,6 +1773,18 @@ describe("describeImageWithModelCore", () => {
       mode: "token",
     });
     unwrapSecretSentinelsForProviderEgressMock.mockReturnValueOnce(sourceSecret);
+    // Mirrors the real provider-runtime.ts prepareProviderRuntimeAuth wrapper,
+    // which unwraps the inbound apiKey sentinel before handing the real
+    // secret to the provider's own auth-exchange hook.
+    prepareProviderRuntimeAuthMock.mockImplementationOnce(
+      async (params: { context: { apiKey: string } }) => {
+        unwrapSecretSentinelsForProviderEgressMock(
+          params.context.apiKey,
+          "provider runtime auth exchange",
+        );
+        return { apiKey: "copilot-api-token" };
+      },
+    );
     const providerStreamFn = vi.fn((_model: unknown, _context: unknown, _options: unknown) => ({
       result: vi.fn(async () => ({
         role: "assistant",
@@ -1774,7 +1806,7 @@ describe("describeImageWithModelCore", () => {
       })),
     });
 
-    await describeImageWithModel({
+    await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "github-copilot",
@@ -1785,7 +1817,10 @@ describe("describeImageWithModelCore", () => {
       timeoutMs: 1000,
     });
 
-    expect(resolveCopilotApiTokenMock).toHaveBeenCalledWith({ githubToken: sourceSecret });
+    expect(unwrapSecretSentinelsForProviderEgressMock).toHaveBeenCalledWith(
+      sourceSentinel,
+      "provider runtime auth exchange",
+    );
     const storedToken = setRuntimeApiKeyMock.mock.calls[0]?.[1] as string;
     expect(looksLikeSecretSentinel(storedToken)).toBe(true);
     expect(resolveSecretSentinel(storedToken)).toBe("copilot-api-token");
@@ -1803,12 +1838,12 @@ describe("describeImageWithModelCore", () => {
         baseUrl: "https://api.githubcopilot.com",
       })),
     });
-    resolveCopilotApiTokenMock.mockRejectedValueOnce(
+    prepareProviderRuntimeAuthMock.mockRejectedValueOnce(
       new Error("Copilot token exchange failed: HTTP 401"),
     );
 
     await expect(
-      describeImageWithModel({
+      describeImageWithModelCore({
         cfg: {},
         agentDir: "/tmp/openclaw-agent",
         provider: "github-copilot",
@@ -1845,7 +1880,7 @@ describe("describeImageWithModelCore", () => {
       content: [{ type: "text", text: "A solid red square." }],
     });
 
-    await describeImageWithModel({
+    await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "openai",
@@ -1891,7 +1926,7 @@ describe("describeImageWithModelCore", () => {
       content: [{ type: "text", text: "ok" }],
     });
 
-    await describeImageWithModel({
+    await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "agent-plan",
@@ -1928,7 +1963,7 @@ describe("describeImageWithModelCore", () => {
       content: [{ type: "text", text: "ok" }],
     });
 
-    await describeImageWithModel({
+    await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "fake",

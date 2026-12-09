@@ -1554,7 +1554,7 @@ describe("task-executor", () => {
         task: "successor",
         cleanup: "keep",
         createdAt: 20,
-        startedAt: 20,
+        execution: { status: "running", startedAt: 20 },
       });
       reloadTaskRegistryFromStore();
       const cancelled = await cancelFlowById({ cfg: {}, flowId: flow.flowId });

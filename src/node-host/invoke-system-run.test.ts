@@ -1441,7 +1441,7 @@ describe("handleSystemRunInvoke mac app exec host routing", () => {
       },
     });
     expect(runCommand).toHaveBeenCalledOnce();
-    expectInvokeErrorMessage(sendInvokeResult, { message: "approval cwd changed" });
+    expectInvokeErrorMessage(sendInvokeResult, "approval cwd changed");
     expect(sendExecFinishedEvent).not.toHaveBeenCalled();
   });
 
