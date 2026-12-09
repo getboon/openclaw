@@ -147,12 +147,10 @@ function installSpeechProviders(providers: SpeechProviderPlugin[]): void {
 
 function createTtsConfig(prefsName: string): OpenClawConfig {
   return {
-    messages: {
-      tts: {
-        enabled: true,
-        provider: "mock",
-        prefsPath: `/tmp/${prefsName}.json`,
-      },
+    tts: {
+      enabled: true,
+      provider: "mock",
+      prefsPath: `/tmp/${prefsName}.json`,
     },
   };
 }
@@ -1052,19 +1050,17 @@ describe("speech-core native voice-note routing", () => {
 
   it("selects persona preferred provider before config fallback", () => {
     const cfg: OpenClawConfig = {
-      messages: {
-        tts: {
-          enabled: true,
-          provider: "other",
-          persona: "alfred",
-          personas: {
-            alfred: {
-              label: "Alfred",
-              provider: "mock",
-              providers: {
-                mock: {
-                  voice: "Algieba",
-                },
+      tts: {
+        enabled: true,
+        provider: "other",
+        persona: "alfred",
+        personas: {
+          alfred: {
+            label: "Alfred",
+            provider: "mock",
+            providers: {
+              mock: {
+                voice: "Algieba",
               },
             },
           },
@@ -1080,26 +1076,24 @@ describe("speech-core native voice-note routing", () => {
 
   it("merges active persona provider binding into synthesis config", async () => {
     const cfg: OpenClawConfig = {
-      messages: {
-        tts: {
-          enabled: true,
-          provider: "mock",
-          prefsPath: "/tmp/openclaw-speech-core-persona-merge.json",
-          providers: {
-            mock: {
-              model: "base-model",
-              voice: "base-voice",
-            },
+      tts: {
+        enabled: true,
+        provider: "mock",
+        prefsPath: "/tmp/openclaw-speech-core-persona-merge.json",
+        providers: {
+          mock: {
+            model: "base-model",
+            voice: "base-voice",
           },
-          persona: "alfred",
-          personas: {
-            alfred: {
-              provider: "mock",
-              providers: {
-                mock: {
-                  voice: "persona-voice",
-                  style: "dry",
-                },
+        },
+        persona: "alfred",
+        personas: {
+          alfred: {
+            provider: "mock",
+            providers: {
+              mock: {
+                voice: "persona-voice",
+                style: "dry",
               },
             },
           },
@@ -1140,17 +1134,15 @@ describe("speech-core native voice-note routing", () => {
     const result = await synthesizeSpeech({
       text: "Use fallback provider.",
       cfg: {
-        messages: {
-          tts: {
-            enabled: true,
-            provider: "missing",
-            persona: "alfred",
-            personas: {
-              alfred: {
-                providers: {
-                  missing: {
-                    voice: "configured-but-unregistered",
-                  },
+        tts: {
+          enabled: true,
+          provider: "missing",
+          persona: "alfred",
+          personas: {
+            alfred: {
+              providers: {
+                missing: {
+                  voice: "configured-but-unregistered",
                 },
               },
             },
@@ -1172,17 +1164,15 @@ describe("speech-core native voice-note routing", () => {
     const result = await textToSpeechTelephony({
       text: "Use telephony provider.",
       cfg: {
-        messages: {
-          tts: {
-            enabled: true,
-            provider: "mock",
-            persona: "alfred",
-            personas: {
-              alfred: {
-                providers: {
-                  mock: {
-                    voice: "persona-voice",
-                  },
+        tts: {
+          enabled: true,
+          provider: "mock",
+          persona: "alfred",
+          personas: {
+            alfred: {
+              providers: {
+                mock: {
+                  voice: "persona-voice",
                 },
               },
             },
@@ -1215,15 +1205,13 @@ describe("speech-core native voice-note routing", () => {
     const result = await textToSpeechTelephony({
       text: "Use a directed telephony voice.",
       cfg: {
-        messages: {
-          tts: {
-            enabled: true,
-            provider: "mock",
-            providers: {
-              mock: {
-                modelId: "telephony-model",
-                voiceId: "default-voice",
-              },
+        tts: {
+          enabled: true,
+          provider: "mock",
+          providers: {
+            mock: {
+              modelId: "telephony-model",
+              voiceId: "default-voice",
             },
           },
         },
@@ -1256,18 +1244,13 @@ describe("speech-core native voice-note routing", () => {
     await synthesizeSpeech({
       text: "Use neutral provider defaults.",
       cfg: {
-        messages: {
-          tts: {
-            enabled: true,
-            provider: "mock",
-            persona: "alfred",
-            personas: {
-              alfred: {
-                fallbackPolicy: "provider-defaults",
-                prompt: {
-                  profile: "A precise butler.",
-                },
-              },
+        tts: {
+          enabled: true,
+          provider: "mock",
+          persona: "alfred",
+          personas: {
+            alfred: {
+              fallbackPolicy: "provider-defaults",
             },
           },
         },
@@ -1287,18 +1270,12 @@ describe("speech-core native voice-note routing", () => {
     await synthesizeSpeech({
       text: "Use persona prompt.",
       cfg: {
-        messages: {
-          tts: {
-            enabled: true,
-            provider: "mock",
-            persona: "alfred",
-            personas: {
-              alfred: {
-                prompt: {
-                  profile: "A precise butler.",
-                },
-              },
-            },
+        tts: {
+          enabled: true,
+          provider: "mock",
+          persona: "alfred",
+          personas: {
+            alfred: {},
           },
         },
       },
@@ -1323,18 +1300,16 @@ describe("speech-core native voice-note routing", () => {
     const result = await synthesizeSpeech({
       text: "Use the first persona-bound provider.",
       cfg: {
-        messages: {
-          tts: {
-            enabled: true,
-            provider: "mock",
-            persona: "alfred",
-            personas: {
-              alfred: {
-                fallbackPolicy: "fail",
-                providers: {
-                  fallback: {
-                    voice: "fallback-voice",
-                  },
+        tts: {
+          enabled: true,
+          provider: "mock",
+          persona: "alfred",
+          personas: {
+            alfred: {
+              fallbackPolicy: "fail",
+              providers: {
+                fallback: {
+                  voice: "fallback-voice",
                 },
               },
             },
@@ -1362,18 +1337,16 @@ describe("speech-core native voice-note routing", () => {
 });
 
 describe("speech-core per-agent TTS config", () => {
-  it("deep-merges the active agent TTS override over messages.tts", () => {
+  it("deep-merges the active agent TTS override over top-level tts", () => {
     const cfg = {
-      messages: {
-        tts: {
-          enabled: true,
-          provider: "openai",
-          providers: {
-            openai: {
-              apiKey: "${OPENAI_API_KEY}",
-              voice: "coral",
-              speed: 1,
-            },
+      tts: {
+        enabled: true,
+        provider: "openai",
+        providers: {
+          openai: {
+            apiKey: "${OPENAI_API_KEY}",
+            voice: "coral",
+            speed: 1,
           },
         },
       },
@@ -1408,32 +1381,30 @@ describe("speech-core per-agent TTS config", () => {
 
   it("composes per-agent TTS overrides with active persona bindings", async () => {
     const cfg = {
-      messages: {
-        tts: {
-          enabled: true,
-          provider: "mock",
-          providers: {
-            mock: {
-              model: "base-model",
-              voice: "base-voice",
-            },
+      tts: {
+        enabled: true,
+        provider: "mock",
+        providers: {
+          mock: {
+            model: "base-model",
+            voice: "base-voice",
           },
-          persona: "alfred",
-          personas: {
-            alfred: {
-              provider: "mock",
-              providers: {
-                mock: {
-                  voice: "alfred-voice",
-                },
+        },
+        persona: "alfred",
+        personas: {
+          alfred: {
+            provider: "mock",
+            providers: {
+              mock: {
+                voice: "alfred-voice",
               },
             },
-            jarvis: {
-              provider: "mock",
-              providers: {
-                mock: {
-                  style: "jarvis-style",
-                },
+          },
+          jarvis: {
+            provider: "mock",
+            providers: {
+              mock: {
+                style: "jarvis-style",
               },
             },
           },
