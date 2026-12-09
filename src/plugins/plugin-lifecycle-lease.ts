@@ -44,6 +44,16 @@ function resolveLifecycleLeaseEnv(env: NodeJS.ProcessEnv | undefined): NodeJS.Pr
     VITEST: process.env.VITEST,
     VITEST_WORKER_ID: process.env.VITEST_WORKER_ID,
     VITEST_POOL_ID: process.env.VITEST_POOL_ID,
+    // Callers under Vitest frequently pass a bare env object that carries only
+    // the field(s) their scenario cares about. Without HOME/OPENCLAW_TEST_FAST,
+    // state-dir resolution falls through to the isolated worker's real home
+    // directory: worker-thread pools don't propagate JS-side process.env
+    // mutations to the native os.homedir() binding, so this would silently
+    // read/write the operator's actual ~/.openclaw instead of the per-test
+    // temp home installTestEnv() already isolated.
+    HOME: process.env.HOME,
+    USERPROFILE: process.env.USERPROFILE,
+    OPENCLAW_TEST_FAST: process.env.OPENCLAW_TEST_FAST,
   };
 }
 

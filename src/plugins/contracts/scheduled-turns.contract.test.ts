@@ -830,7 +830,9 @@ describe("plugin scheduled turns", () => {
       // An unrelated registry displaces ownerRegistry while BOTH calls are
       // still pending -- both calls' pending-operation pins protect it.
       setActivePluginRegistry(unrelatedRegistry);
-      resolveCronAdd[0](makeCronJob({ id: "job-a" }));
+      // Both resolvers were pushed synchronously by the two mockImplementation
+      // calls above, so indices 0 and 1 are always present here.
+      resolveCronAdd[0]!(makeCronJob({ id: "job-a" }));
       const handleA = await scheduleA;
       expectSessionTurnHandle(handleA, "job-a");
       // Call A released its own pin, but B's is still held -- ownerRegistry
@@ -838,7 +840,7 @@ describe("plugin scheduled turns", () => {
       // the mechanism this test targets.
       expect(isPluginRegistryRetired(ownerRegistry)).toBe(false);
 
-      resolveCronAdd[1](makeCronJob({ id: "job-b" }));
+      resolveCronAdd[1]!(makeCronJob({ id: "job-b" }));
       const handleB = await withRetirementSettled(() => scheduleB);
       expectSessionTurnHandle(handleB, "job-b");
       // B is the last call to release the pin, so its retirement check is

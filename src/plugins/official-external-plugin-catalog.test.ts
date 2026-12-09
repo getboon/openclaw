@@ -1854,7 +1854,7 @@ describe("official external plugin catalog", () => {
     const arrayBuffer = vi.fn(response.arrayBuffer.bind(response));
     Object.defineProperty(response, "arrayBuffer", { value: arrayBuffer });
 
-    const result = await loadHostedOfficialExternalPluginCatalogEntries({
+    const result = await loadHostedCatalog({
       snapshotStore: null,
       maxBytes: 4096,
       fetchImpl: vi.fn(async () => response),
@@ -1878,7 +1878,7 @@ describe("official external plugin catalog", () => {
     const response = new Response(body, { status: 200 });
     Object.defineProperty(response, "body", { value: null });
 
-    const result = await loadHostedOfficialExternalPluginCatalogEntries({
+    const result = await loadHostedCatalog({
       snapshotStore: null,
       fetchImpl: vi.fn(async () => response),
     });
@@ -1903,7 +1903,7 @@ describe("official external plugin catalog", () => {
       },
     });
 
-    const result = await loadHostedOfficialExternalPluginCatalogEntries({
+    const result = await loadHostedCatalog({
       snapshotStore: null,
       maxBytes: 1024 * 1024,
       fetchImpl: vi.fn(

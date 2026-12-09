@@ -14,6 +14,7 @@ import {
   type PluginApprovalRequestPayload,
 } from "../infra/plugin-approvals.js";
 import { createEmptyPluginRegistry } from "../plugins/registry-empty.js";
+import type { PluginRegistry } from "../plugins/registry-types.js";
 import { resetPluginRuntimeStateForTest, setActivePluginRegistry } from "../plugins/runtime.js";
 import type { OpenClawPluginNodeInvokePolicyContext } from "../plugins/types.js";
 import { closeOpenClawStateDatabaseForTest } from "../state/openclaw-state-db.js";
@@ -39,6 +40,15 @@ import {
 import { listPendingOperatorApprovals } from "./operator-approval-store.js";
 
 const tempDirs: string[] = [];
+
+// Only this suite needs a registry built but not yet activated (the "grant
+// revocation" case below mutates it before calling setActivePluginRegistry
+// itself); every other test can activate directly via setDangerousDemoCommandRegistry.
+function createPolicyRegistry(handle: Parameters<typeof createDemoPolicy>[0]): PluginRegistry {
+  const registry = createEmptyPluginRegistry();
+  registry.nodeInvokePolicies.push(createDemoPolicy(handle));
+  return registry;
+}
 
 const hasApprovalTurnSourceRouteMock = vi.hoisted(() =>
   vi.fn(
@@ -69,12 +79,17 @@ describe("applyPluginNodeInvokePolicy", () => {
     "rejects %s revocation after preflight before final transport",
     async (mode) => {
       const { context, invoke } = createContext();
-      let config = {};
+      // Seed the demo command's allowlist so the preflight call clears
+      // command authorization and reaches real dispatch; without it every
+      // invokeNode call (including preflight) fails NODE_COMMAND_REVOKED
+      // before the mode-specific revocation below is ever exercised.
+      let config: ReturnType<typeof nodeCommandsConfig> & { plugins?: { enabled: boolean } } =
+        nodeCommandsConfig({ allow: [DEMO_COMMAND] });
       context.getRuntimeConfig = () => config;
       const registry = createPolicyRegistry(async (ctx) => {
         await ctx.invokeNode({ params: { preflightOnly: true } });
         if (mode === "config") {
-          config = { plugins: { enabled: false } };
+          config = { ...config, plugins: { enabled: false } };
         } else if (mode === "registry") {
           setActivePluginRegistry(createEmptyPluginRegistry());
         } else {
@@ -453,14 +468,14 @@ describe("applyPluginNodeInvokePolicy", () => {
 
     const result = await invokeDemoPolicy(context);
 
+    // The allow/deny flip changes the snapshotted `gateway.nodes` config
+    // shape, which dispatchNode's broader policy-config identity recheck
+    // (node_plugin_config_changed) now catches before the narrower
+    // command-allowlist recheck below it ever runs.
     expect(result).toMatchObject({
       ok: false,
-      code: "NODE_COMMAND_REVOKED",
-      details: {
-        command: DEMO_COMMAND,
-        reason: "command not allowlisted",
-        nodeCommandDispatched: false,
-      },
+      code: "PLUGIN_POLICY_CHANGED",
+      details: { nodeCommandDispatched: false },
     });
     expect(invoke).not.toHaveBeenCalled();
   });

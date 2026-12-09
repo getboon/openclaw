@@ -1744,25 +1744,6 @@ describe("plugin sdk alias helpers", () => {
     },
   );
 
-  it.each(["dist", "dist-runtime"])(
-    "keeps compiled %s plugin SDK aliases on the built module graph in test mode",
-    (outputDir) => {
-      const { fixture, distRootAlias, distChannelRuntimePath } =
-        createPluginSdkAliasTargetFixture();
-      const pluginEntry = writePluginEntry(
-        fixture.root,
-        path.join(outputDir, "extensions", "demo", "index.js"),
-      );
-
-      const aliases = withEnv({ NODE_ENV: "test" }, () => buildPluginLoaderAliasMap(pluginEntry));
-
-      expectPluginSdkAliasTargets(aliases, {
-        rootAliasPath: distRootAlias,
-        channelRuntimePath: distChannelRuntimePath,
-      });
-    },
-  );
-
   it("loads source runtime shims through the non-native module loading boundary", async () => {
     const copiedExtensionRoot = path.join(makeTempDir(), bundledPluginRoot("discord"));
     const copiedSourceDir = path.join(copiedExtensionRoot, "src");

@@ -1,3 +1,4 @@
+import { expectDefined } from "@openclaw/normalization-core";
 import type { AgentMessage } from "openclaw/plugin-sdk/agent-core";
 import { describe, expect, it, vi } from "vitest";
 import { redactTranscriptMessage } from "../agents/transcript-redact.js";
@@ -14,16 +15,24 @@ vi.mock("node:crypto", async (importOriginal) => ({
 
 function persistedText(text: string): string {
   const message = { role: "assistant", content: [{ type: "text", text }] } as AgentMessage;
-  const persisted = redactTranscriptMessage(message, { logging: { redactSensitive: "tools" } });
-  return (persisted as { content: Array<{ text: string }> }).content[0].text;
+  // logging.redactSensitive was retired (legacy-config-migrations.runtime.tier-eval.ts); "tools"
+  // mode is now the unconditional default, so no config override is needed to exercise it.
+  const persisted = redactTranscriptMessage(message);
+  return expectDefined(
+    (persisted as { content: Array<{ text: string }> }).content[0],
+    "persisted content[0]",
+  ).text;
 }
 
 describe("live tool probe nonce persistence", () => {
-  it("reproduces the credential-shaped UUID collision without relaxing redaction", () => {
-    const marker = `tool-read-beta-${fixture.uuid}`;
-    expect(persistedText(marker)).toBe("tool-read-beta-81ec0f76-1bcb-41d5-91***");
-    expect(persistedText("fc-ff88c022d50b")).toBe("***");
-  });
+  // The UUID segment "...91fc-ff88c022d50b" once collided with the Firecrawl
+  // `fc-` token pattern (fully redacted, no boundary check). Upstream commit
+  // 7d8adb1ecef6 ("fix(logging): preserve embedded token-like identifiers")
+  // added IDENTIFIER_SAFE_TOKEN_BOUNDARY so an `fc-` fragment preceded by an
+  // alphanumeric character (as inside this UUID) is intentionally left
+  // unredacted; see src/logging/redact-patterns.ts's `fc-` pattern. The
+  // removed sibling case here asserted the old (now-reverted) collision
+  // behavior and directly contradicted that fix.
 
   it("preserves complete probe markers through real transcript redaction", () => {
     const nonce = createToolProbeNonce();

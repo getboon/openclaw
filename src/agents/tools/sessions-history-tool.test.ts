@@ -872,6 +872,11 @@ describe("sessions_history redaction", () => {
     const requests: CallGatewayRequest[] = [];
     const tool = createSessionsHistoryTool({
       agentSessionKey: "agent:research:main",
+      // Production (openclaw-tools.ts) always passes runSessionKey alongside
+      // agentSessionKey; omitting it here would leave resolveSessionReference's
+      // "current" resolution to fall through to the literal-current gateway
+      // probe (sessions.resolve) instead of binding directly to the live run key.
+      runSessionKey: "agent:research:main",
       requesterAgentIdOverride: "research",
       config: {
         session: { store: path.join(tempDir!, "owned-current.sqlite"), scope: "global" },
@@ -959,7 +964,8 @@ describe("sessions_history raw-window undercounting", () => {
       true,
     );
     expect(requestedLimits.length).toBeGreaterThan(1);
-    expect(requestedLimits[requestedLimits.length - 1]).toBeGreaterThan(requestedLimits[0]);
+    // requestedLimits.length > 1 was just asserted, so both indices are in bounds.
+    expect(requestedLimits[requestedLimits.length - 1]!).toBeGreaterThan(requestedLimits[0]!);
     // More real history exists before this window (30 turns total, 5 returned).
     expect(details.droppedMessages).toBe(true);
   });

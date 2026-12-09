@@ -336,13 +336,13 @@ describe("createPdfTool", () => {
     });
   });
 
-  it("clamps a configured pdfMaxBytesMb down to the engine ceiling", async () => {
+  it("clamps a configured pdfMaxMb down to the engine ceiling", async () => {
     // The fleet configures 1024MB, which PDFium's 2GiB WASM heap cannot honor.
     await withTempPdfAgentDir(async (agentDir) => {
       const { loadSpy } = await stubPdfToolInfra(agentDir, { provider: "anthropic" });
       vi.spyOn(pdfNativeProviders, "anthropicAnalyzePdf").mockResolvedValue("native summary");
       const cfg = {
-        agents: { defaults: { pdfModel: { primary: ANTHROPIC_PDF_MODEL }, pdfMaxBytesMb: 1024 } },
+        agents: { defaults: { pdfModel: { primary: ANTHROPIC_PDF_MODEL }, pdfMaxMb: 1024 } },
       } as OpenClawConfig;
       const tool = requirePdfTool((await loadCreatePdfTool())({ config: cfg, agentDir }));
 
@@ -380,7 +380,7 @@ describe("createPdfTool", () => {
 
       const cfg = {
         agents: {
-          defaults: { pdfModel: { primary: ANTHROPIC_PDF_MODEL }, pdfMaxBytesMb: 512 },
+          defaults: { pdfModel: { primary: ANTHROPIC_PDF_MODEL }, pdfMaxMb: 512 },
         },
       } as OpenClawConfig;
       const tool = requirePdfTool((await loadCreatePdfTool())({ config: cfg, agentDir }));
@@ -1068,7 +1068,8 @@ describe("createPdfTool", () => {
       vi.spyOn(pdfExtractModule, "extractPdfContent").mockImplementation(
         async ({ pageNumbers }) => {
           const thisCall = callIndex++;
-          await deferreds[thisCall].promise;
+          // thisCall is bounded by the 6 deferreds created above (one per batch); safe to assert.
+          await deferreds[thisCall]!.promise;
           const requestedPages = pageNumbers ?? [];
           return {
             text: `Sheets ${requestedPages.at(0)}-${requestedPages.at(-1)}`,
@@ -1118,14 +1119,14 @@ describe("createPdfTool", () => {
       // multi-batch extraction (let alone the analysis phase) finishes.
       for (let batch = 0; batch < 5; batch++) {
         expect(onUpdateMock).toHaveBeenCalledTimes(batch);
-        deferreds[batch].resolve();
+        deferreds[batch]!.resolve();
         // Don't guess the microtask depth between the deferred resolving
         // and onUpdate firing -- poll until it happens (or the default
         // vi.waitFor timeout fails the test).
         await vi.waitFor(() => {
           expect(onUpdateMock).toHaveBeenCalledTimes(batch + 1);
         });
-        expect(onUpdateMock.mock.calls[batch][0]).toMatchObject({
+        expect(onUpdateMock.mock.calls[batch]![0]).toMatchObject({
           details: { status: "extracting" },
         });
       }
@@ -1136,9 +1137,9 @@ describe("createPdfTool", () => {
       // execute() settle and check the 6th extraction update landed where
       // expected, at index 5.
       expect(onUpdateMock).toHaveBeenCalledTimes(5);
-      deferreds[5].resolve();
+      deferreds[5]!.resolve();
       await executePromise;
-      expect(onUpdateMock.mock.calls[5][0]).toMatchObject({
+      expect(onUpdateMock.mock.calls[5]![0]).toMatchObject({
         details: { status: "extracting" },
       });
     });

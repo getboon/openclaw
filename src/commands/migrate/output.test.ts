@@ -52,10 +52,6 @@ function fakeSecret(label: string): string {
   return ["sk", label, "secret", "12345678"].join("-");
 }
 
-function fakeSecret(label: string): string {
-  return ["sk", label, "secret", "12345678"].join("-");
-}
-
 function plan(items: MigrationItem[]): MigrationPlan {
   return {
     providerId: "codex",

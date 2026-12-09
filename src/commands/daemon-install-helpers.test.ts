@@ -382,14 +382,14 @@ describe("buildGatewayInstallPlan", () => {
       env: { HOME: isolatedHome },
       port: 3000,
       runtime: "node",
-      nodePath: "/usr/local/bin/node24",
+      runtimePath: "/usr/local/bin/node24",
       existingEnvironment: {
         BLOGWATCHER_HOME: "/Users/test/.blogwatcher",
       },
     });
 
     expect(mocks.resolveGatewayProgramArguments).toHaveBeenCalledWith(
-      expect.objectContaining({ nodePath: "/usr/local/bin/node24" }),
+      expect.objectContaining({ runtimePath: "/usr/local/bin/node24" }),
     );
     expect(plan.environment).toEqual(
       expect.objectContaining({

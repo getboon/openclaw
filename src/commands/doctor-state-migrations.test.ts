@@ -109,75 +109,6 @@ const mockedLegacyMigrationDetectors = vi.hoisted(() => ({
   }>,
 }));
 
-vi.mock("../channels/plugins/bundled.js", async () => {
-  const actual = await vi.importActual<typeof import("../channels/plugins/bundled.js")>(
-    "../channels/plugins/bundled.js",
-  );
-  function fileExists(filePath: string): boolean {
-    try {
-      return fs.existsSync(filePath) && fs.statSync(filePath).isFile();
-    } catch {
-      return false;
-    }
-  }
-
-  function detectWhatsAppLegacyStateMigrations(params: { oauthDir: string }) {
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(params.oauthDir, { withFileTypes: true });
-    } catch {
-      return [];
-    }
-    return entries.flatMap((entry) => {
-      const isLegacyAuthFile =
-        entry.name === "creds.json" ||
-        entry.name === "creds.json.bak" ||
-        (/^(app-state-sync|session|sender-key|pre-key)-/.test(entry.name) &&
-          entry.name.endsWith(".json"));
-      if (!entry.isFile() || entry.name === "oauth.json" || !isLegacyAuthFile) {
-        return [];
-      }
-      const sourcePath = path.join(params.oauthDir, entry.name);
-      const targetPath = path.join(params.oauthDir, "whatsapp", "default", entry.name);
-      return fileExists(targetPath)
-        ? []
-        : [{ kind: "move" as const, label: `WhatsApp auth ${entry.name}`, sourcePath, targetPath }];
-    });
-  }
-
-  mockedLegacyMigrationDetectors.entries = [
-    {
-      pluginId: "whatsapp",
-      detector: ({ oauthDir }: { oauthDir: string }) =>
-        detectWhatsAppLegacyStateMigrations({ oauthDir }),
-    },
-    {
-      pluginId: "test-channel",
-      detector: () => mockedChannelMigrationPlans.plans,
-    },
-  ];
-  return {
-    ...actual,
-    listBundledChannelLegacySessionSurfaces: vi.fn(() => [
-      {
-        isLegacyGroupSessionKey: (key: string) => /^group:.+@g\.us$/i.test(key.trim()),
-        canonicalizeLegacySessionKey: ({ key, agentId }: { key: string; agentId: string }) =>
-          /^group:.+@g\.us$/i.test(key.trim())
-            ? `agent:${agentId}:whatsapp:${key.trim().toLowerCase()}`
-            : null,
-      },
-    ]),
-    listBundledChannelLegacyStateMigrationDetectors: vi.fn(() =>
-      Promise.resolve([
-        ({ oauthDir }: { oauthDir: string }) => detectWhatsAppLegacyStateMigrations({ oauthDir }),
-        ({ cfg, env }: { cfg: OpenClawConfig; env: NodeJS.ProcessEnv }) =>
-          detectTelegramAllowFromMigration({ cfg, env }),
-        () => mockedChannelMigrationPlans.plans,
-      ]),
-    ),
-  };
-});
-
 vi.mock("../config/sessions.js", () => ({
   saveSessionStore: async (storePath: string, store: Record<string, unknown>) => {
     await fs.promises.mkdir(path.dirname(storePath), { recursive: true });
@@ -214,6 +145,55 @@ vi.mock("../plugins/doctor-contract-registry.js", async (importOriginal) => {
   const { definePluginDoctorMigrationFromPlans } = await vi.importActual<
     typeof import("../plugin-sdk/runtime-doctor-migrations.js")
   >("../plugin-sdk/runtime-doctor-migrations.js");
+
+  function fileExists(filePath: string): boolean {
+    try {
+      return fs.existsSync(filePath) && fs.statSync(filePath).isFile();
+    } catch {
+      return false;
+    }
+  }
+
+  function detectWhatsAppLegacyStateMigrations(params: { oauthDir: string }) {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(params.oauthDir, { withFileTypes: true });
+    } catch {
+      return [];
+    }
+    return entries.flatMap((entry) => {
+      const isLegacyAuthFile =
+        entry.name === "creds.json" ||
+        entry.name === "creds.json.bak" ||
+        (/^(app-state-sync|session|sender-key|pre-key)-/.test(entry.name) &&
+          entry.name.endsWith(".json"));
+      if (!entry.isFile() || entry.name === "oauth.json" || !isLegacyAuthFile) {
+        return [];
+      }
+      const sourcePath = path.join(params.oauthDir, entry.name);
+      const targetPath = path.join(params.oauthDir, "whatsapp", "default", entry.name);
+      return fileExists(targetPath)
+        ? []
+        : [{ kind: "move" as const, label: `WhatsApp auth ${entry.name}`, sourcePath, targetPath }];
+    });
+  }
+
+  // Telegram/WhatsApp allowFrom migration now runs through the generic
+  // channel-pairing scan (state-migrations.channel-pairing.ts), not a
+  // per-channel detector, so only the WhatsApp creds-file move and the
+  // synthetic test-channel plans need a plugin doctor migration entry here.
+  mockedLegacyMigrationDetectors.entries = [
+    {
+      pluginId: "whatsapp",
+      detector: ({ oauthDir }: { oauthDir: string }) =>
+        detectWhatsAppLegacyStateMigrations({ oauthDir }),
+    },
+    {
+      pluginId: "test-channel",
+      detector: () => mockedChannelMigrationPlans.plans,
+    },
+  ];
+
   return {
     ...actual,
     collectRelevantDoctorPluginIds: vi.fn(() => []),

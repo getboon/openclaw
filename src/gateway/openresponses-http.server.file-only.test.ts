@@ -127,7 +127,7 @@ describe("OpenResponses file-only input that renders to images", () => {
       text: "page text",
       textNotice: notice,
     });
-    agentCommand.mockResolvedValueOnce({ payloads: [{ text: "ok" }] } as never);
+    agentCommandMock.mockResolvedValueOnce({ payloads: [{ text: "ok" }] } as never);
 
     const res = await postResponses({
       model: "openclaw",
@@ -152,7 +152,7 @@ describe("OpenResponses file-only input that renders to images", () => {
 
     const body = await res.text();
     expect(res.status, body).toBe(200);
-    const opts = agentCommand.mock.calls[0]?.[0] as { extraSystemPrompt?: string } | undefined;
+    const opts = agentCommandMock.mock.calls[0]?.[0] as { extraSystemPrompt?: string } | undefined;
     const prompt = opts?.extraSystemPrompt ?? "";
     const endMarker = prompt.lastIndexOf("<<<END_EXTERNAL_UNTRUSTED_CONTENT");
     expect(endMarker).toBeGreaterThan(-1);
@@ -171,7 +171,7 @@ describe("OpenResponses file-only input that renders to images", () => {
         { type: "image", data: Buffer.alloc(8, 1).toString("base64"), mimeType: "image/png" },
       ],
     });
-    agentCommand.mockResolvedValueOnce({ payloads: [{ text: "ok" }] } as never);
+    agentCommandMock.mockResolvedValueOnce({ payloads: [{ text: "ok" }] } as never);
 
     const res = await postResponses({
       model: "openclaw",
@@ -196,7 +196,7 @@ describe("OpenResponses file-only input that renders to images", () => {
 
     const body = await res.text();
     expect(res.status, body).toBe(200);
-    const opts = agentCommand.mock.calls[0]?.[0] as { extraSystemPrompt?: string } | undefined;
+    const opts = agentCommandMock.mock.calls[0]?.[0] as { extraSystemPrompt?: string } | undefined;
     const prompt = opts?.extraSystemPrompt ?? "";
     expect(prompt).toContain(`[PDF content rendered to images]\n${notice}`);
     expect(prompt.indexOf(notice)).toBeLessThan(prompt.lastIndexOf("</file>"));

@@ -657,6 +657,7 @@ describe("plugin registry runtime config scope", () => {
     };
     const typedEntries = entries as unknown as Record<string, SessionEntry>;
     const subagent = {
+      registerCompletionOwner: vi.fn(() => ({ dispose: vi.fn() })),
       run: vi.fn(async () => ({ runId: "subagent-run" })),
       waitForRun: vi.fn(async () => ({ status: "ok" as const })),
       getSessionMessages: vi.fn(async () => ({ messages: [] })),

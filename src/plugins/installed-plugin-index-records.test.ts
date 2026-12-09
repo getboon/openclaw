@@ -476,7 +476,7 @@ describe("plugin index install records store", () => {
   });
 
   it("does not recover a managed npm package retained by an explicit uninstall", async () => {
-    const stateDir = makeStateDir();
+    const stateDir = tempDirs.make("openclaw-plugin-index-records-");
     const pluginDir = writeManagedNpmPlugin({
       stateDir,
       packageName: "@openclaw/retained-plugin",

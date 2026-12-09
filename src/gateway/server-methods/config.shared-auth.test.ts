@@ -101,6 +101,13 @@ vi.mock("../../infra/restart-sentinel.js", async () => {
 
 const { configHandlers } = await import("./config.js");
 
+// createConfigHandlerHarness's default context.configRevisionProjector is an
+// identity stub (baseHash must equal the raw snapshot hash). Any test that
+// instead computes baseHash through the real HMAC projector must also inject
+// this same instance via contextOverrides, or the handler's identity-stub
+// comparison will reject every write as a stale base hash.
+const realConfigRevisionProjector = loadGatewayConfigRevisionProjector();
+
 const GATEWAY_CONFIG_WRITE_OPTIONS = {
   auditOrigin: "config-rpc",
   runtimeRefresh: {
@@ -173,12 +180,13 @@ async function runConfigPatch(
   const { options, disconnectClientsUsingSharedGatewayAuth } = createConfigHandlerHarness({
     method: "config.patch",
     params: {
-      baseHash: loadGatewayConfigRevisionProjector().projectRawHash("base-hash"),
+      baseHash: realConfigRevisionProjector.projectRawHash("base-hash"),
       raw: typeof raw === "string" ? raw : JSON.stringify(raw),
       restartDelayMs: params.restartDelayMs ?? 1_000,
       ...(params.sessionKey ? { sessionKey: params.sessionKey } : {}),
       ...(params.replacePaths ? { replacePaths: params.replacePaths } : {}),
     },
+    contextOverrides: { configRevisionProjector: realConfigRevisionProjector },
   });
 
   await expectDefined(
@@ -239,8 +247,9 @@ describe("config shared auth disconnects", () => {
       method: "config.set",
       params: {
         raw: JSON.stringify(submittedConfig, null, 2),
-        baseHash: loadGatewayConfigRevisionProjector().projectRawHash("base-hash"),
+        baseHash: realConfigRevisionProjector.projectRawHash("base-hash"),
       },
+      contextOverrides: { configRevisionProjector: realConfigRevisionProjector },
     });
 
     await expectDefined(
@@ -255,8 +264,9 @@ describe("config shared auth disconnects", () => {
       {
         ok: true,
         path: "/tmp/openclaw.json",
-        // Ack hash from the persisted write; equals what config.get reports.
-        hash: "next-hash",
+        // Ack hash from the persisted write; equals what config.get reports
+        // (both run through the same configRevisionProjector.projectRawHash).
+        hash: realConfigRevisionProjector.projectRawHash("next-hash"),
         config: persistedConfig,
       },
       undefined,
@@ -409,8 +419,9 @@ describe("config shared auth disconnects", () => {
       method: "config.set",
       params: {
         raw: JSON.stringify(nextConfig, null, 2),
-        baseHash: loadGatewayConfigRevisionProjector().projectRawHash("base-hash"),
+        baseHash: realConfigRevisionProjector.projectRawHash("base-hash"),
       },
+      contextOverrides: { configRevisionProjector: realConfigRevisionProjector },
     });
 
     await expectDefined(
@@ -576,8 +587,13 @@ describe("config revision confidentiality", () => {
     const snapshot = createConfigWriteSnapshot(tokenAuthConfig("secret-token")).snapshot;
     readConfigFileSnapshotMock.mockResolvedValue(snapshot);
     readConfigFileSnapshotForWriteMock.mockResolvedValue({ snapshot, writeOptions: {} });
-    const get = createConfigHandlerHarness();
-    await configHandlers["config.get"](get.options);
+    const get = createConfigHandlerHarness({
+      contextOverrides: { configRevisionProjector: realConfigRevisionProjector },
+    });
+    await expectDefined(
+      configHandlers["config.get"],
+      'configHandlers["config.get"] test invariant',
+    )(get.options);
     const published = get.respond.mock.calls[0]?.[1] as { hash: string };
     expect(published.hash).toMatch(/^hmac-sha256:v1:/u);
     expect(published.hash).not.toBe(snapshot.hash);
@@ -585,8 +601,12 @@ describe("config revision confidentiality", () => {
       const write = createConfigHandlerHarness({
         method,
         params: { baseHash: snapshot.hash, raw: "{}" },
+        contextOverrides: { configRevisionProjector: realConfigRevisionProjector },
       });
-      await configHandlers[method](write.options);
+      await expectDefined(
+        configHandlers[method],
+        `configHandlers["${method}"] test invariant`,
+      )(write.options);
       expect(write.respond).toHaveBeenCalledWith(
         false,
         undefined,
@@ -595,6 +615,6 @@ describe("config revision confidentiality", () => {
         }),
       );
     }
-    expect(published.hash).toBe(loadGatewayConfigRevisionProjector().projectRawHash(snapshot.hash));
+    expect(published.hash).toBe(realConfigRevisionProjector.projectRawHash(snapshot.hash));
   });
 });

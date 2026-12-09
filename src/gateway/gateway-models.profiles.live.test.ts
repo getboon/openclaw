@@ -6599,6 +6599,10 @@ async function runGatewayModelSuite(params: GatewayModelSuiteParams) {
                 const capturedRequestCount = assertOpenAIUltraWireEffort({
                   expectedModel: model.id,
                   observations: ultraWireCapture.observations.slice(wireObservationStart),
+                  ultraRuns: expectDefined(
+                    openAIUltraRunsByClient.get(client),
+                    "Ultra admission receipts",
+                  ),
                 });
                 logProgress(
                   `${progressLabel}: ultra wire effort=max captured_requests=${capturedRequestCount}`,
