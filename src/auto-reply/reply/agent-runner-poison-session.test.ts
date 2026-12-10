@@ -301,6 +301,39 @@ describe("classifyReplyTurnOutcome", () => {
     expect(timedOut({ text: "partial answer" })).toBe("neutral");
   });
 
+  it("leaves failures neutral after visible output", () => {
+    const delivered = { delivered: true, quiet: false };
+    const classify = (
+      result: ReplyOperationResult | null,
+      operationAbortSignal: AbortSignal,
+      reply: ReplyPayload | ReplyPayload[] | undefined,
+      runEvidence?: { delivered: boolean; quiet: boolean },
+    ) => classifyReplyTurnOutcome({ result, operationAbortSignal, reply, runEvidence });
+    const signal = new AbortController().signal;
+    const malformed = codedFailure("provider_malformed_history");
+
+    expect(classify(failed("run_failed"), signal, [{ text: "partial answer" }, malformed])).toBe(
+      "neutral",
+    );
+    expect(classify(failed("run_failed"), signal, malformed, delivered)).toBe("neutral");
+    expect(classify(failed("run_failed"), signal, malformed)).toBe("failed");
+    expect(classify(failed("run_failed"), signal, undefined, delivered)).toBe("neutral");
+    expect(classify(failed("turn_deadline"), signal, undefined, delivered)).toBe("neutral");
+    expect(
+      classify(
+        userAborted,
+        abortedSignal(createAgentRunStuckRecoveryAbortError()),
+        { text: SILENT_REPLY_TOKEN },
+        delivered,
+      ),
+    ).toBe("neutral");
+    expect(
+      classify(null, abortedSignal(createAgentRunStuckRecoveryAbortError()), {
+        text: "partial answer",
+      }),
+    ).toBe("neutral");
+  });
+
   it("classifies completed turns by visible output", () => {
     const signal = new AbortController().signal;
     const quietless = { delivered: false, quiet: false };
@@ -377,6 +410,29 @@ describe("resolveReplyTurnRunEvidence", () => {
         delivered: false,
       }),
     ).toEqual({ delivered: false, quiet: false });
+  });
+
+  it("counts an exhausted context-overflow give-up whose final text is the error", () => {
+    const text = "Context overflow: this conversation reached the model's context limit.";
+    const runEvidence = resolveReplyTurnRunEvidence({
+      runResult: runResult({
+        finalAssistantVisibleText: text,
+        finalAssistantRawText: text,
+        error: { kind: "context_overflow", message: "prompt is too long" },
+      }),
+      followupRun: createTestFollowupRun(),
+      delivered: false,
+    });
+
+    expect(runEvidence).toEqual({ delivered: false, quiet: false });
+    expect(
+      classifyReplyTurnOutcome({
+        result: { kind: "failed", code: "run_failed", cause: new Error(text) },
+        operationAbortSignal: new AbortController().signal,
+        reply: { text, isError: true },
+        runEvidence,
+      }),
+    ).toBe("failed");
   });
 
   it("treats deliberate silence, yields, and pending tool calls as quiet", () => {

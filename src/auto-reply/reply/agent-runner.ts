@@ -90,6 +90,7 @@ import {
   resetPoisonedSessionIfNeeded,
   resolvePoisonSessionBackstopTarget,
   resolveReplyTurnRunEvidence,
+  type ReplyTurnOutcome,
 } from "./agent-runner-poison-session.js";
 import {
   appendUnscheduledReminderNote,
@@ -2819,15 +2820,22 @@ export async function runReplyAgent(params: {
     returnWithQueuedFollowupDrain(undefined);
     throw error;
   } finally {
-    const turnOutcome = poisonSessionTarget
-      ? classifyReplyTurnOutcome({
+    let turnOutcome: ReplyTurnOutcome | undefined;
+    if (poisonSessionTarget) {
+      try {
+        turnOutcome = classifyReplyTurnOutcome({
           result: replyOperation.result,
           operationAbortSignal: replyOperation.abortSignal,
           upstreamAbortSignal: opts?.abortSignal,
           reply: turnReply,
           runEvidence: turnRunEvidence,
-        })
-      : undefined;
+        });
+      } catch (error) {
+        logVerbose(
+          `failed to classify turn outcome for ${poisonSessionTarget.sessionKey}: ${String(error)}`,
+        );
+      }
+    }
     try {
       await clearRestartRecoveryDeliveryContext();
     } catch (error) {

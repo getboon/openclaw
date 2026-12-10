@@ -107,6 +107,7 @@ export async function resetReplyRunSession(params: {
       agentId,
       cleanupPreviousTranscript: params.options.cleanupTranscripts,
       replay: params.options.replay,
+      requirePersisted: params.options.requirePersisted,
       nextEntry,
       nextSessionFile,
       previousEntry: prevEntry,

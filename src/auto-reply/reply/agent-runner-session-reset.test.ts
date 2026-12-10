@@ -352,6 +352,26 @@ describe("resetReplyRunSession", () => {
       );
     });
 
+    it("forwards the persist requirement to the reset lifecycle", async () => {
+      const persistSessionResetLifecycle = vi.fn(async () => ({ replayedMessages: 0 }));
+      setAgentRunnerSessionResetTestDeps({
+        generateSecureUuid: () => "00000000-0000-0000-0000-000000000123",
+        persistSessionResetLifecycle,
+        refreshQueuedFollowupSession: refreshQueuedFollowupSessionMock as never,
+        error: errorMock,
+      });
+
+      const { result } = await reset({
+        requirePersisted: true,
+        activeSessionStore: { main: sessionEntry },
+      });
+
+      expect(result).toBe(true);
+      expect(persistSessionResetLifecycle).toHaveBeenCalledWith(
+        expect.objectContaining({ requirePersisted: true, replay: false }),
+      );
+    });
+
     it("still rotates in memory when the reset need not persist", async () => {
       failPersist();
       const activeSessionStore: Record<string, SessionEntry> = { main: sessionEntry };

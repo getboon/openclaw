@@ -35,6 +35,8 @@ const runMemoryFlushIfNeededMock = vi.fn();
 const runAgentTurnWithFallbackMock = vi.fn();
 const resetReplyRunSessionMock = vi.fn();
 const enqueueFollowupRunMock = vi.fn();
+const scheduleFollowupDrainMock = vi.fn();
+const classifyReplyTurnOutcomeMock = vi.fn();
 
 vi.mock("./agent-runner-utils.js", async () => {
   const actual =
@@ -99,9 +101,24 @@ vi.mock("./queue.js", async () => {
   return {
     ...actual,
     enqueueFollowupRun: (...args: unknown[]) => enqueueFollowupRunMock(...args),
+    scheduleFollowupDrain: (...args: unknown[]) => scheduleFollowupDrainMock(...args),
   };
 });
 
+vi.mock("./agent-runner-poison-session.js", async () => {
+  const actual = await vi.importActual<typeof import("./agent-runner-poison-session.js")>(
+    "./agent-runner-poison-session.js",
+  );
+  return {
+    ...actual,
+    classifyReplyTurnOutcome: (...args: unknown[]) => classifyReplyTurnOutcomeMock(...args),
+  };
+});
+
+const actualQueue = await vi.importActual<typeof import("./queue.js")>("./queue.js");
+const actualPoisonSession = await vi.importActual<
+  typeof import("./agent-runner-poison-session.js")
+>("./agent-runner-poison-session.js");
 const { runReplyAgent } = await import("./agent-runner.js");
 
 function createTelegramSessionCtx(): TemplateContext {
@@ -236,7 +253,11 @@ describe("runReplyAgent runtime config", () => {
     runAgentTurnWithFallbackMock.mockReset();
     resetReplyRunSessionMock.mockReset();
     enqueueFollowupRunMock.mockReset();
+    scheduleFollowupDrainMock.mockReset();
+    classifyReplyTurnOutcomeMock.mockReset();
 
+    scheduleFollowupDrainMock.mockImplementation(actualQueue.scheduleFollowupDrain);
+    classifyReplyTurnOutcomeMock.mockImplementation(actualPoisonSession.classifyReplyTurnOutcome);
     resolveQueuedReplyExecutionConfigMock.mockResolvedValue(freshCfg);
     resolveReplyToModeMock.mockReturnValue("all");
     createReplyToModeFilterForChannelMock.mockReturnValue((payload: unknown) => payload);
@@ -842,6 +863,20 @@ describe("runReplyAgent runtime config", () => {
         "auto-compaction could not recover",
       );
       expect(await readStreak()).toBe(2);
+    });
+
+    it("still returns the reply and drains queued follow-ups when classification throws", async () => {
+      const { replyParams } = await prepare({ consecutiveFailedTurns: 1 });
+      classifyReplyTurnOutcomeMock.mockImplementationOnce(() => {
+        throw new Error("classifier failed");
+      });
+
+      await expect(runReplyAgent(replyParams)).resolves.toEqual({ text: "main reply" });
+
+      expect(classifyReplyTurnOutcomeMock).toHaveBeenCalledOnce();
+      expect(scheduleFollowupDrainMock).toHaveBeenCalledWith("main", expect.any(Function));
+      expect(replyParams.typing.markRunComplete).toHaveBeenCalled();
+      expect(await readStreak()).toBe(1);
     });
 
     it.each([

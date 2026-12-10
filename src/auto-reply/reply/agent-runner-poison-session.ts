@@ -102,7 +102,8 @@ export function resolveReplyTurnRunEvidence(params: {
     (meta.pendingToolCalls?.length ?? 0) > 0 ||
     params.followupRun.run.silentExpected === true ||
     params.followupRun.run.allowEmptyAssistantReplyAsSilent === true;
-  const hasFinalText = !silent && Boolean(meta.finalAssistantVisibleText?.trim());
+  // Errored runs can carry their error copy as the final text; that is not an answer.
+  const hasFinalText = !silent && !meta.error && Boolean(meta.finalAssistantVisibleText?.trim());
   return { delivered: params.delivered || hasFinalText, quiet };
 }
 
@@ -151,44 +152,43 @@ export function classifyReplyTurnOutcome(params: {
     return "neutral";
   }
   const payloads = listReplyPayloads(params.reply);
+  const deliveredVisibleOutput =
+    params.runEvidence?.delivered === true || payloads.some(isVisibleAnswerPayload);
+  // Visible output proves the session can still answer, so a failure after it does not count.
+  const failed: ReplyTurnOutcome = deliveredVisibleOutput ? "neutral" : "failed";
   if (
     params.upstreamAbortSignal?.aborted === true &&
     isSignalTimeoutReason(params.upstreamAbortSignal.reason)
   ) {
-    const delivered =
-      params.runEvidence?.delivered === true || payloads.some(isVisibleAnswerPayload);
-    return delivered ? "neutral" : "failed";
+    return failed;
   }
   if (isAgentRunStuckRecoveryAbortReason(params.operationAbortSignal.reason)) {
-    return "failed";
+    return failed;
   }
   if (result?.kind === "aborted") {
     return "neutral";
   }
   if (result?.kind === "failed" && result.code === "turn_deadline") {
-    return "failed";
+    return failed;
   }
   const failureCode = payloads
     .map((payload) => getReplyPayloadMetadata(payload)?.gatewayFailureCode)
     .find((code) => code !== undefined);
   if (failureCode) {
-    return COUNTED_FAILURE_CODES.has(failureCode) ? "failed" : "neutral";
+    return COUNTED_FAILURE_CODES.has(failureCode) ? failed : "neutral";
   }
   if (result?.kind === "failed") {
     if (result.code !== "run_failed") {
       return "neutral";
     }
-    return isUncountedFailureCause(result.cause) ? "neutral" : "failed";
+    return isUncountedFailureCause(result.cause) ? "neutral" : failed;
   }
-  if (payloads.some(isVisibleAnswerPayload)) {
+  if (deliveredVisibleOutput) {
     return "success";
   }
   const evidence = params.runEvidence;
   if (!evidence) {
     return "neutral";
-  }
-  if (evidence.delivered) {
-    return "success";
   }
   return evidence.quiet ? "neutral" : "failed";
 }

@@ -2142,6 +2142,7 @@ export async function persistSessionResetLifecycle(params: {
   agentId?: string;
   cleanupPreviousTranscript?: boolean;
   replay?: boolean;
+  requirePersisted?: boolean;
   nextEntry: SessionEntry;
   nextSessionFile: string;
   previousEntry: SessionEntry;
@@ -2156,6 +2157,10 @@ export async function persistSessionResetLifecycle(params: {
     });
   } catch (err) {
     persistError = err instanceof Error ? err : new Error(String(err));
+    // The caller keeps the old session on failure, so its transcript must stay in place.
+    if (params.requirePersisted) {
+      throw persistError;
+    }
   }
 
   const replayedMessages =
