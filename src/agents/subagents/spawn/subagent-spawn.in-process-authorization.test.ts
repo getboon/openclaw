@@ -3,6 +3,7 @@
 // pinned dispatch succeeds through the actual in-process Gateway plumbing.
 import os from "node:os";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import type { createInternalAgentTurnFacade } from "../../../gateway/agent-turn/internal-facade.js";
 import type { GatewayRequestContext } from "../../../gateway/server-methods/types.js";
 import type { withPluginRuntimeGatewayRequestScope } from "../../../plugins/runtime/gateway-request-scope.js";
 import {
@@ -10,12 +11,17 @@ import {
   loadSubagentSpawnModuleForTest,
 } from "./subagent-spawn.test-helpers.js";
 
-const agentHandler = vi.fn();
+// The facade routes "agent" through createAgentTurnService.startTurn (the new agent-turn
+// pipeline), not the old flat method-registry handler, so that is the seam to stub — see
+// gateway/agent-turn/internal-facade.test.ts for the same pattern.
+const startTurn = vi.hoisted(() => vi.fn());
 
-vi.doMock("../../../gateway/server-methods/agent.js", () => ({
-  agentHandlers: {
-    agent: agentHandler,
-  },
+vi.doMock("../../../gateway/agent-turn/agent-turn-service.js", () => ({
+  createAgentTurnService: () => ({ startTurn, waitForTurn: vi.fn() }),
+}));
+
+vi.doMock("../../../gateway/agent-turn/agent-request-preflight.js", () => ({
+  prepareAgentRequestPreflight: ({ request }: { request: unknown }) => ({ request }),
 }));
 
 type SpawnSubagentDirect = typeof import("./subagent-spawn.js").spawnSubagentDirect;
@@ -25,11 +31,27 @@ type GatewayRequestScopeModule = typeof import("../../../plugins/runtime/gateway
 let spawnSubagentDirect: SpawnSubagentDirect;
 let serverPlugins: ServerPluginsModule;
 let gatewayRequestScope: GatewayRequestScopeModule;
+let createFacade: typeof createInternalAgentTurnFacade;
 
 function createGatewayContext(cfg: Record<string, unknown>): GatewayRequestContext {
-  return {
+  const context = {
     getRuntimeConfig: () => cfg,
+    logGateway: { error: vi.fn(), warn: vi.fn() },
+    dedupe: new Map(),
+    chatAbortControllers: new Map(),
   } as unknown as GatewayRequestContext;
+  // The real facade is what actually enforces scope on the "agent" method (it calls
+  // authorizeGatewayRequestPreDispatch before dispatching) and then routes to the real
+  // handler the test mocks above, so this must be the live implementation, not a stub.
+  // Imported dynamically (via createFacade, resolved in beforeAll) rather than statically:
+  // a static import would load internal-facade.js, and transitively the real
+  // agent-turn-service.js, before the vi.doMock calls above can intercept it.
+  context.createAgentTurnFacade = (principal) =>
+    createFacade({
+      ...principal,
+      getContext: () => context,
+    });
+  return context;
 }
 
 function createPluginScope(
@@ -63,18 +85,22 @@ beforeAll(async () => {
   spawnSubagentDirect = loaded.spawnSubagentDirect;
   serverPlugins = await import("../../../gateway/server-plugins.js");
   gatewayRequestScope = await import("../../../plugins/runtime/gateway-request-scope.js");
+  createFacade = (await import("../../../gateway/agent-turn/internal-facade.js"))
+    .createInternalAgentTurnFacade;
 });
 
 afterEach(() => {
-  agentHandler.mockReset();
+  startTurn.mockReset();
 });
 
 describe("subagent spawn in-process gateway authorization", () => {
   it("rejects the unpinned scope-less dispatch and accepts the pinned spawn", async () => {
     const cfg = createSubagentSpawnTestConfig(os.tmpdir());
     const context = createGatewayContext(cfg);
-    agentHandler.mockImplementation(async ({ respond }) => {
-      respond(true, { runId: "run-real-dispatch", status: "accepted" });
+    startTurn.mockImplementation(async ({ io }) => {
+      io.emitAcceptance([true, { runId: "run-real-dispatch", status: "accepted" }, undefined], {
+        runId: "run-real-dispatch",
+      });
     });
 
     await gatewayRequestScope.withPluginRuntimeGatewayRequestScope(
@@ -98,8 +124,8 @@ describe("subagent spawn in-process gateway authorization", () => {
       },
     );
 
-    expect(agentHandler).toHaveBeenCalledTimes(1);
-    const pinnedClient = agentHandler.mock.calls[0]?.[0]?.client;
-    expect(pinnedClient?.connect?.scopes).toEqual(["operator.write"]);
+    expect(startTurn).toHaveBeenCalledTimes(1);
+    const pinnedPrincipal = startTurn.mock.calls[0]?.[0]?.principal;
+    expect(pinnedPrincipal?.connect?.scopes).toEqual(["operator.write"]);
   });
 });
