@@ -347,27 +347,23 @@ describe("speech-core native voice-note routing", () => {
 
   it("uses the active runtime snapshot when source config still contains TTS SecretRefs", async () => {
     const sourceConfig = {
-      messages: {
-        tts: {
-          enabled: true,
-          provider: "mock",
-          providers: {
-            mock: {
-              apiKey: { source: "exec", provider: "mockexec", id: "minimax/tts/apiKey" },
-            },
+      tts: {
+        enabled: true,
+        provider: "mock",
+        providers: {
+          mock: {
+            apiKey: { source: "exec", provider: "mockexec", id: "minimax/tts/apiKey" },
           },
         },
       },
     } as unknown as OpenClawConfig;
     const runtimeConfig = {
-      messages: {
-        tts: {
-          enabled: true,
-          provider: "mock",
-          providers: {
-            mock: {
-              apiKey: "resolved-minimax-key",
-            },
+      tts: {
+        enabled: true,
+        provider: "mock",
+        providers: {
+          mock: {
+            apiKey: "resolved-minimax-key",
           },
         },
       },
@@ -405,11 +401,9 @@ describe("speech-core native voice-note routing", () => {
     const result = await synthesizeSpeech({
       text: "Use provider timeout.",
       cfg: {
-        messages: {
-          tts: {
-            enabled: true,
-            provider: "mock",
-          },
+        tts: {
+          enabled: true,
+          provider: "mock",
         },
       } as OpenClawConfig,
       disableFallback: true,
@@ -428,11 +422,9 @@ describe("speech-core native voice-note routing", () => {
     const result = await synthesizeSpeech({
       text: "Use capped provider timeout.",
       cfg: {
-        messages: {
-          tts: {
-            enabled: true,
-            provider: "mock",
-          },
+        tts: {
+          enabled: true,
+          provider: "mock",
         },
       } as OpenClawConfig,
       disableFallback: true,
@@ -449,11 +441,9 @@ describe("speech-core native voice-note routing", () => {
     const result = await synthesizeSpeech({
       text: "Use fallback timeout.",
       cfg: {
-        messages: {
-          tts: {
-            enabled: true,
-            provider: "mock",
-          },
+        tts: {
+          enabled: true,
+          provider: "mock",
         },
       } as OpenClawConfig,
       disableFallback: true,
@@ -470,12 +460,10 @@ describe("speech-core native voice-note routing", () => {
     await synthesizeSpeech({
       text: "Use configured timeout.",
       cfg: {
-        messages: {
-          tts: {
-            enabled: true,
-            provider: "mock",
-            timeoutMs: 45_000,
-          },
+        tts: {
+          enabled: true,
+          provider: "mock",
+          timeoutMs: 45_000,
         },
       } as OpenClawConfig,
       disableFallback: true,
@@ -498,11 +486,9 @@ describe("speech-core native voice-note routing", () => {
             voiceModel: { primary: "mock/mock-tts", timeoutMs: Number.MAX_SAFE_INTEGER },
           },
         },
-        messages: {
-          tts: {
-            enabled: true,
-            provider: "mock",
-          },
+        tts: {
+          enabled: true,
+          provider: "mock",
         },
       } as OpenClawConfig,
       disableFallback: true,
@@ -538,11 +524,9 @@ describe("speech-core native voice-note routing", () => {
             voiceModel: { primary: "openai/gpt-4o-mini-tts", timeoutMs: 12_345 },
           },
         },
-        messages: {
-          tts: {
-            enabled: true,
-            prefsPath: "/tmp/openclaw-speech-core-voice-model-default-test.json",
-          },
+        tts: {
+          enabled: true,
+          prefsPath: "/tmp/openclaw-speech-core-voice-model-default-test.json",
         },
       } as OpenClawConfig,
       disableFallback: true,
@@ -578,15 +562,13 @@ describe("speech-core native voice-note routing", () => {
             voiceModel: { primary: "openrouter/default-model" },
           },
         },
-        messages: {
-          tts: {
-            enabled: true,
-            provider: "openrouter",
-            prefsPath: "/tmp/openclaw-speech-core-explicit-model-alias-test.json",
-            providers: {
-              openrouter: {
-                modelId: "explicit-model",
-              },
+        tts: {
+          enabled: true,
+          provider: "openrouter",
+          prefsPath: "/tmp/openclaw-speech-core-explicit-model-alias-test.json",
+          providers: {
+            openrouter: {
+              modelId: "explicit-model",
             },
           },
         },
@@ -628,11 +610,9 @@ describe("speech-core native voice-note routing", () => {
             },
           },
         },
-        messages: {
-          tts: {
-            enabled: true,
-            prefsPath: "/tmp/openclaw-speech-core-voice-model-fallback-test.json",
-          },
+        tts: {
+          enabled: true,
+          prefsPath: "/tmp/openclaw-speech-core-voice-model-fallback-test.json",
         },
       } as OpenClawConfig,
     });
@@ -674,11 +654,9 @@ describe("speech-core native voice-note routing", () => {
             },
           },
         },
-        messages: {
-          tts: {
-            enabled: true,
-            prefsPath: "/tmp/openclaw-speech-core-same-provider-voice-model-fallback-test.json",
-          },
+        tts: {
+          enabled: true,
+          prefsPath: "/tmp/openclaw-speech-core-same-provider-voice-model-fallback-test.json",
         },
       } as OpenClawConfig,
     });
@@ -718,12 +696,10 @@ describe("speech-core native voice-note routing", () => {
             voiceModel: { primary: "openai/gpt-realtime-2" },
           },
         },
-        messages: {
-          tts: {
-            enabled: true,
-            provider: "openai",
-            prefsPath: "/tmp/openclaw-speech-core-realtime-voice-model-ignored-test.json",
-          },
+        tts: {
+          enabled: true,
+          provider: "openai",
+          prefsPath: "/tmp/openclaw-speech-core-realtime-voice-model-ignored-test.json",
         },
       } as OpenClawConfig,
       disableFallback: true,
@@ -762,11 +738,9 @@ describe("speech-core native voice-note routing", () => {
             },
           },
         },
-        messages: {
-          tts: {
-            enabled: true,
-            prefsPath: "/tmp/openclaw-speech-core-supported-voice-model-provider-test.json",
-          },
+        tts: {
+          enabled: true,
+          prefsPath: "/tmp/openclaw-speech-core-supported-voice-model-provider-test.json",
         },
       } as OpenClawConfig,
     });
@@ -781,18 +755,16 @@ describe("speech-core native voice-note routing", () => {
     const result = await synthesizeSpeech({
       text: "Use the configured speaker.",
       cfg: {
-        messages: {
-          tts: {
-            enabled: true,
-            provider: "mock",
-            providers: {
-              mock: {
-                speakerVoice: "cedar",
-                speakerVoiceId: "voice-123",
-                voice: "legacy-voice",
-                voiceName: "legacy-name",
-                voiceId: "legacy-id",
-              },
+        tts: {
+          enabled: true,
+          provider: "mock",
+          providers: {
+            mock: {
+              speakerVoice: "cedar",
+              speakerVoiceId: "voice-123",
+              voice: "legacy-voice",
+              voiceName: "legacy-name",
+              voiceId: "legacy-id",
             },
           },
         },
@@ -826,13 +798,11 @@ describe("speech-core native voice-note routing", () => {
     const result = await synthesizeSpeech({
       text: "Use alias provider config.",
       cfg: {
-        messages: {
-          tts: {
-            enabled: true,
-            provider: "xiaomi",
-            providers: {
-              mimo: { apiKey: "mimo-key" },
-            },
+        tts: {
+          enabled: true,
+          provider: "xiaomi",
+          providers: {
+            mimo: { apiKey: "mimo-key" },
           },
         },
       } as OpenClawConfig,
@@ -848,17 +818,15 @@ describe("speech-core native voice-note routing", () => {
     const result = await synthesizeSpeech({
       text: "Use the persona speaker.",
       cfg: {
-        messages: {
-          tts: {
-            enabled: true,
-            provider: "mock",
-            persona: "narrator",
-            personas: {
-              narrator: {
-                providers: {
-                  mock: {
-                    speakerVoice: "marin",
-                  },
+        tts: {
+          enabled: true,
+          provider: "mock",
+          persona: "narrator",
+          personas: {
+            narrator: {
+              providers: {
+                mock: {
+                  speakerVoice: "marin",
                 },
               },
             },
@@ -1454,13 +1422,11 @@ describe("speech-core per-agent TTS config", () => {
 
   it("ignores prototype-pollution keys in agent TTS overrides", () => {
     const cfg = {
-      messages: {
-        tts: {
-          provider: "openai",
-          providers: {
-            openai: {
-              voice: "coral",
-            },
+      tts: {
+        provider: "openai",
+        providers: {
+          openai: {
+            voice: "coral",
           },
         },
       },
