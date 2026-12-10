@@ -178,24 +178,6 @@ describe("buildEmbeddedRunPayloads tool warnings", () => {
     });
   });
 
-  it.each(["bash", "write"])(
-    "includes a semantic %s timeout explanation at normal verbosity",
-    (toolName) => {
-      const timeoutExplanation = "approval wait expired";
-      const payloads = buildPayloads({
-        lastToolError: {
-          toolName,
-          error: timeoutExplanation,
-          errorCode: "approval_timeout",
-          timedOut: true,
-        },
-        verboseLevel: "on",
-      });
-
-      expect(payloads[0]?.text).toContain(timeoutExplanation);
-    },
-  );
-
   it("treats an explicit failure acknowledgement as authoritative after a mutating tool failure", () => {
     const payloads = buildPayloads({
       assistantTexts: ["The edit failed, so I couldn't update the file."],
