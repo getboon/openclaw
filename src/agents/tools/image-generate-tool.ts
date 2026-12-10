@@ -633,6 +633,7 @@ async function loadReferenceImages(params: {
               maxBytes: params.maxBytes,
               sandboxValidated: true,
               readFile: createSandboxBridgeReadFile({ sandbox: params.sandboxConfig }),
+              ...(params.signal ? { requestInit: { signal: params.signal } } : {}),
             })
           : await loadWebMedia(resolvedPath ?? resolvedImage, {
               maxBytes: params.maxBytes,
@@ -642,6 +643,7 @@ async function loadReferenceImages(params: {
               ...(params.workspaceDir ? { workspaceDir: params.workspaceDir } : {}),
               ssrfPolicy: params.ssrfPolicy,
               ...(isHttpUrl ? { readIdleTimeoutMs: REMOTE_MEDIA_READ_IDLE_TIMEOUT_MS } : {}),
+              ...(params.signal ? { requestInit: { signal: params.signal } } : {}),
             });
     } catch (err) {
       // Same reasoning as the image tool's identical guard: a reference

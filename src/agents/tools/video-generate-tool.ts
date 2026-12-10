@@ -510,7 +510,7 @@ async function loadReferenceAssets(params: {
     );
     const media = isDataUrl
       ? params.expectedKind === "image"
-        ? decodeDataUrl(resolvedInput)
+        ? decodeDataUrl(resolvedInput, { maxBytes: params.maxBytes })
         : (() => {
             throw new ToolInputError(
               `${params.expectedKind} data: URLs are not supported for video_generate.`,
@@ -521,6 +521,7 @@ async function loadReferenceAssets(params: {
             maxBytes: params.maxBytes,
             sandboxValidated: true,
             readFile: createSandboxBridgeReadFile({ sandbox: params.sandboxConfig }),
+            ...(params.signal ? { requestInit: { signal: params.signal } } : {}),
           })
         : await loadWebMedia(resolvedPath ?? resolvedInput, {
             maxBytes: params.maxBytes,
@@ -529,6 +530,7 @@ async function loadReferenceAssets(params: {
             // the gateway process cwd, matching the image tool.
             ...(params.workspaceDir ? { workspaceDir: params.workspaceDir } : {}),
             ssrfPolicy: params.ssrfPolicy,
+            ...(params.signal ? { requestInit: { signal: params.signal } } : {}),
           });
     if (media.kind !== params.expectedKind) {
       throw new ToolInputError(`Unsupported media type: ${media.kind ?? "unknown"}`);

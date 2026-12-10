@@ -343,11 +343,12 @@ async function loadReferenceImages(params: {
       resolvedPath ? [resolvedPath] : undefined,
     );
     const media = isDataUrl
-      ? decodeDataUrl(resolvedInput)
+      ? decodeDataUrl(resolvedInput, { maxBytes: params.maxBytes })
       : params.sandboxConfig
         ? await loadWebMedia(resolvedPath ?? resolvedInput, {
             sandboxValidated: true,
             readFile: createSandboxBridgeReadFile({ sandbox: params.sandboxConfig }),
+            ...(params.signal ? { requestInit: { signal: params.signal } } : {}),
           })
         : await (async () => {
             const referenceTarget = resolvedPath ?? resolvedInput;
@@ -355,6 +356,7 @@ async function loadReferenceImages(params: {
             const { signal, cleanup } = buildTimeoutAbortSignal({
               timeoutMs: params.timeoutMs ?? DEFAULT_REFERENCE_FETCH_TIMEOUT_MS,
               operation: "music-generate.reference-fetch",
+              signal: params.signal,
               ...(isRemoteReference ? { url: referenceTarget } : {}),
             });
             try {
