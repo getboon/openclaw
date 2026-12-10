@@ -462,7 +462,21 @@ function queuePendingToolMedia(
   mediaReply: NonNullable<ReturnType<typeof extractToolResultMediaArtifact>>,
   allowedMediaUrls: string[],
   autoDeliveryMediaUrls: ReadonlySet<string>,
+  hostOwned: boolean,
 ) {
+  if (hostOwned) {
+    // image_generate writes its output to a host-local temp file the agent
+    // never sees a path for; track it separately so run completion can clean
+    // up or re-attach the file without conflating it with agent-trusted media.
+    const hostOwnedMedia = new Set(ctx.state.hostOwnedToolMediaUrls);
+    for (const mediaUrl of allowedMediaUrls) {
+      const normalized = mediaUrl.trim();
+      if (normalized && !hostOwnedMedia.has(normalized)) {
+        hostOwnedMedia.add(normalized);
+        ctx.state.hostOwnedToolMediaUrls.push(normalized);
+      }
+    }
+  }
   const indexByUrl = new Map(
     ctx.state.pendingToolMediaUrls.map((url, index) => [url.trim(), index]),
   );
@@ -724,5 +738,7 @@ export async function emitToolResultOutput(params: {
   const autoDeliveryMediaUrls = new Set(
     mediaReply.trustedLocalMedia === true ? getCoreTtsToolResultMediaUrls(result) : [],
   );
-  queuePendingToolMedia(ctx, mediaReply, mediaUrls, autoDeliveryMediaUrls);
+  const hostOwned =
+    rawToolName === "image_generate" && ctx.builtinToolNames?.has(rawToolName) === true;
+  queuePendingToolMedia(ctx, mediaReply, mediaUrls, autoDeliveryMediaUrls, hostOwned);
 }
