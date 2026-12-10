@@ -1658,12 +1658,14 @@ export async function runReplyAgent(params: {
     buildLogMessage: (nextSessionId: string) => string;
     cleanupTranscripts?: boolean;
     replay?: boolean;
+    requirePersisted?: boolean;
   };
   const resetSession = async ({
     failureLabel,
     buildLogMessage,
     cleanupTranscripts,
     replay,
+    requirePersisted,
   }: SessionResetOptions): Promise<boolean> =>
     await resetReplyRunSession({
       options: {
@@ -1671,6 +1673,7 @@ export async function runReplyAgent(params: {
         buildLogMessage,
         cleanupTranscripts,
         replay,
+        requirePersisted,
       },
       sessionKey,
       queueKey,

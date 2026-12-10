@@ -251,6 +251,7 @@ type PoisonedSessionResetOptions = {
   buildLogMessage: (nextSessionId: string) => string;
   cleanupTranscripts: boolean;
   replay: boolean;
+  requirePersisted: boolean;
 };
 
 export async function resetPoisonedSessionIfNeeded(params: {
@@ -270,10 +271,11 @@ export async function resetPoisonedSessionIfNeeded(params: {
       `Session ${sessionKey} failed ${streak} consecutive turns. Reset ${params.sessionId} -> ${nextSessionId} without replay.`,
     cleanupTranscripts: true,
     replay: false,
+    requirePersisted: true,
   });
   if (!reset) {
     log.warn(
-      `Session ${sessionKey} failed ${streak} consecutive turns but could not be reset; running the turn.`,
+      `Session ${sessionKey} failed ${streak} consecutive turns but the reset was not persisted; running the turn.`,
     );
     return undefined;
   }

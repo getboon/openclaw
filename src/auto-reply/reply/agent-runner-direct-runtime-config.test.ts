@@ -732,6 +732,35 @@ describe("runReplyAgent runtime config", () => {
       expect(runAgentTurnWithFallbackMock).toHaveBeenCalledOnce();
     });
 
+    it("runs the turn on the old session when the reset cannot be persisted", async () => {
+      const actual = await vi.importActual<typeof import("./agent-runner-session-reset.js")>(
+        "./agent-runner-session-reset.js",
+      );
+      actual.setAgentRunnerSessionResetTestDeps({
+        persistSessionResetLifecycle: async () => {
+          throw new Error("store write failed");
+        },
+        error: () => {},
+      });
+      resetReplyRunSessionMock.mockImplementation(actual.resetReplyRunSession);
+      try {
+        const { replyParams, followupRun, updateSessionIdSpy } = await prepare({
+          consecutiveFailedTurns: 3,
+        });
+
+        await expect(runReplyAgent(replyParams)).resolves.toEqual({ text: "main reply" });
+
+        expect(resetReplyRunSessionMock.mock.calls[0]?.[0]).toMatchObject({
+          options: { requirePersisted: true },
+        });
+        expect(runAgentTurnWithFallbackMock).toHaveBeenCalledOnce();
+        expect(followupRun.run.sessionId).toBe("session-1");
+        expect(updateSessionIdSpy).not.toHaveBeenCalled();
+      } finally {
+        actual.setAgentRunnerSessionResetTestDeps();
+      }
+    });
+
     it("runs the turn normally below the threshold and clears the streak on success", async () => {
       const { replyParams } = await prepare({ consecutiveFailedTurns: 2 });
 
