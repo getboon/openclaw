@@ -383,7 +383,6 @@ async function convertAnthropicMessages(
   isOAuthToken: boolean,
   options: {
     allowReasoningContentReplay?: boolean;
-    cacheBreakpointOptOutBlocks: Set<object>;
     compaction?: AnthropicCompactionBlock;
     replayThinkingEnabled?: boolean;
     cacheBreakpointOptOutMessageIndexes?: Set<number>;
@@ -391,30 +390,14 @@ async function convertAnthropicMessages(
 ): Promise<Array<Record<string, unknown>>> {
   const params: Array<Record<string, unknown>> = [];
   const imageBudget = createAnthropicInlineImageBudget();
-  let previousUserMessageParam: Record<string, unknown> | undefined;
+  // A transient runtime-context carrier is still its own wire turn — only excluded from
+  // cache_control breakpoint selection (see cacheBreakpointOptOutMessageIndexes below) so the
+  // deepest breakpoint anchors on the last stable user turn, not the volatile carrier.
   const pushUserParam = (content: string | object[], isRuntimeContextCarrier: boolean) => {
-    const previous = previousUserMessageParam;
-    // Claude 5.x on non-direct routes can answer a standalone trailing carrier turn instead of
-    // the user, so the carrier rides the preceding user turn as uncached trailing text blocks.
-    if (isRuntimeContextCarrier && previous) {
-      const carrierBlocks =
-        typeof content === "string" ? [{ type: "text", text: content }] : content;
-      const previousContent = previous.content as string | object[];
-      const previousBlocks =
-        typeof previousContent === "string"
-          ? [{ type: "text", text: previousContent }]
-          : previousContent;
-      previous.content = [...previousBlocks, ...carrierBlocks];
-      for (const block of carrierBlocks) {
-        options.cacheBreakpointOptOutBlocks.add(block);
-      }
-      return;
-    }
     if (isRuntimeContextCarrier) {
       options.cacheBreakpointOptOutMessageIndexes?.add(params.length);
     }
-    previousUserMessageParam = { role: "user", content };
-    params.push(previousUserMessageParam);
+    params.push({ role: "user", content });
   };
   const allowReasoningContentReplay = options.allowReasoningContentReplay === true;
   const replayThinkingEnabled = options.replayThinkingEnabled !== false;
@@ -573,7 +556,6 @@ async function convertAnthropicMessages(
           });
         }
         params.push(assistantMsg);
-        previousUserMessageParam = undefined;
       }
       continue;
     }
@@ -606,7 +588,6 @@ async function convertAnthropicMessages(
         role: "user",
         content: toolResults,
       });
-      previousUserMessageParam = undefined;
     }
   }
   return params;
@@ -1024,13 +1005,11 @@ async function buildAnthropicParams(
     authProfileId: options?.authProfileId,
     sessionId: options?.sessionId,
   });
-  // Transient runtime-context carrier indexes and merged carrier blocks skip cache anchoring so
-  // the breakpoint stays on the last stable user turn; conversion-to-policy must not splice messages.
+  // Transient runtime-context carrier indexes skip cache anchoring so the breakpoint
+  // stays on the last stable user turn instead of the volatile carrier.
   const cacheBreakpointOptOutMessageIndexes = new Set<number>();
-  const cacheBreakpointOptOutBlocks = new Set<object>();
   const messages = await convertAnthropicMessages(replayPlan.messages, model, isOAuthToken, {
     allowReasoningContentReplay: supportsReasoningContentReplay(model),
-    cacheBreakpointOptOutBlocks,
     compaction: replayPlan.compaction,
     replayThinkingEnabled,
     cacheBreakpointOptOutMessageIndexes,
@@ -1132,12 +1111,7 @@ async function buildAnthropicParams(
       params.tool_choice = projectedToolChoice;
     }
   }
-  applyAnthropicPayloadPolicyToParams(
-    params,
-    payloadPolicy,
-    cacheBreakpointOptOutMessageIndexes,
-    cacheBreakpointOptOutBlocks,
-  );
+  applyAnthropicPayloadPolicyToParams(params, payloadPolicy, cacheBreakpointOptOutMessageIndexes);
   return { params, toolProjection, usedCompactionReplay: replayPlan.compaction !== undefined };
 }
 

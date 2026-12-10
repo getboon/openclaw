@@ -201,74 +201,17 @@ function stripAnthropicSystemPromptBoundary(system: unknown): void {
   }
 }
 
-function findLastStableUserBlock(
-  content: unknown[],
-  cacheBreakpointOptOutBlocks: ReadonlySet<object>,
-): Record<string, unknown> | undefined {
-  for (let j = content.length - 1; j >= 0; j--) {
-    const block = content[j];
-    if (!block || typeof block !== "object" || cacheBreakpointOptOutBlocks.has(block)) {
-      continue;
-    }
-    const blockRecord = block as Record<string, unknown>;
-    if (blockRecord.type === "text" || blockRecord.type === "image") {
-      return blockRecord;
-    }
-  }
-  return undefined;
-}
-
-// Anthropic looks back at most 20 blocks from a breakpoint. After a long tool loop the
-// active user marker cannot reach the previous turn's cache entry, so anchor it directly.
-function applyAnthropicCacheControlToPreviousUserTurn(
-  messages: unknown[],
-  activeUserIndex: number,
-  cacheControl: AnthropicEphemeralCacheControl,
-  cacheBreakpointOptOutMessageIndexes: ReadonlySet<number>,
-  cacheBreakpointOptOutBlocks: ReadonlySet<object>,
-): void {
-  for (let i = activeUserIndex + 1; i < messages.length; i++) {
-    if (!cacheBreakpointOptOutMessageIndexes.has(i)) {
-      return;
-    }
-  }
-
-  for (let i = activeUserIndex - 1; i >= 0; i--) {
-    const message = messages[i];
-    if (!message || typeof message !== "object" || cacheBreakpointOptOutMessageIndexes.has(i)) {
-      continue;
-    }
-    const record = message as Record<string, unknown>;
-    if (record.role !== "user") {
-      continue;
-    }
-    if (typeof record.content === "string") {
-      record.content = [{ type: "text", text: record.content, cache_control: cacheControl }];
-      return;
-    }
-    const block = Array.isArray(record.content)
-      ? findLastStableUserBlock(record.content, cacheBreakpointOptOutBlocks)
-      : undefined;
-    if (block) {
-      block.cache_control ??= cacheControl;
-      return;
-    }
-  }
-}
-
 /** Apply one shared deepest-stable-message cache breakpoint policy. */
 export function applyAnthropicCacheControlToMessages(
   messages: unknown,
   cacheControl: AnthropicEphemeralCacheControl,
   markerLimit: number,
   cacheBreakpointOptOutMessageIndexes: ReadonlySet<number>,
-  cacheBreakpointOptOutBlocks: ReadonlySet<object>,
 ): void {
   if (!Array.isArray(messages) || messages.length === 0 || markerLimit <= 0) {
     return;
   }
 
-  const previousUserMarkerLimit = markerLimit - countAnthropicMessageCacheControlMarkers(messages);
   let fallbackToolResult: Record<string, unknown> | undefined;
 
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -295,16 +238,8 @@ export function applyAnthropicCacheControlToMessages(
           cache_control: cacheControl,
         },
       ];
-      if (fallbackToolResult) {
+      if (fallbackToolResult && markerLimit > 1) {
         fallbackToolResult.cache_control = cacheControl;
-      } else if (previousUserMarkerLimit > 1) {
-        applyAnthropicCacheControlToPreviousUserTurn(
-          messages,
-          i,
-          cacheControl,
-          cacheBreakpointOptOutMessageIndexes,
-          cacheBreakpointOptOutBlocks,
-        );
       }
       return;
     }
@@ -315,7 +250,7 @@ export function applyAnthropicCacheControlToMessages(
 
     for (let j = content.length - 1; j >= 0; j--) {
       const block = content[j];
-      if (!block || typeof block !== "object" || cacheBreakpointOptOutBlocks.has(block)) {
+      if (!block || typeof block !== "object") {
         continue;
       }
 
@@ -326,16 +261,8 @@ export function applyAnthropicCacheControlToMessages(
           return;
         }
         blockRecord.cache_control = cacheControl;
-        if (fallbackToolResult) {
+        if (fallbackToolResult && markerLimit > 1) {
           fallbackToolResult.cache_control = cacheControl;
-        } else if (previousUserMarkerLimit > 1) {
-          applyAnthropicCacheControlToPreviousUserTurn(
-            messages,
-            i,
-            cacheControl,
-            cacheBreakpointOptOutMessageIndexes,
-            cacheBreakpointOptOutBlocks,
-          );
         }
         return;
       }
@@ -427,7 +354,6 @@ export function applyAnthropicPayloadPolicyToParams(
   payloadObj: Record<string, unknown>,
   policy: AnthropicPayloadPolicy,
   cacheBreakpointOptOutMessageIndexes: ReadonlySet<number>,
-  cacheBreakpointOptOutBlocks: ReadonlySet<object> = new Set(),
 ): void {
   if (
     policy.allowsServiceTier &&
@@ -466,7 +392,6 @@ export function applyAnthropicPayloadPolicyToParams(
     policy.cacheControl,
     ANTHROPIC_CACHE_CONTROL_LIMIT - usedMarkers,
     cacheBreakpointOptOutMessageIndexes,
-    cacheBreakpointOptOutBlocks,
   );
 }
 
