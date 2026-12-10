@@ -9,6 +9,7 @@ import {
   parseSessionDeliveryRoute,
   parseThreadSessionSuffix,
 } from "../../sessions/session-key-utils.js";
+import { normalizeDeliveryContext } from "../../utils/delivery-context.shared.js";
 import type { AgentToolGatewayRequestCaller } from "./in-process-gateway.js";
 import type { GatewaySessionListRow } from "./sessions-helpers.js";
 import type { AnnounceTarget } from "./sessions-send-helpers.js";
@@ -64,7 +65,17 @@ export async function resolveAnnounceTarget(params: {
           entry?.key === params.displayKey && (!params.agentId || entry.agentId === params.agentId),
       );
 
-    const context = match?.deliveryContext;
+    // Older gateways predating the deliveryContext field still emit only the
+    // flat last* fields over the wire; fall back to normalizing those so a
+    // newer client stays compatible with an unupgraded gateway's response.
+    const context =
+      match?.deliveryContext ??
+      normalizeDeliveryContext({
+        channel: match?.lastChannel,
+        to: match?.lastTo,
+        accountId: match?.lastAccountId,
+        threadId: match?.lastThreadId,
+      });
     const threadId = normalizeOptionalStringifiedId(context?.threadId ?? fallbackThreadId);
     if (context?.channel && context.to) {
       return { channel: context.channel, to: context.to, accountId: context.accountId, threadId };
