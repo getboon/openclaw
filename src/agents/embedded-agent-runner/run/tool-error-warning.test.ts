@@ -196,16 +196,28 @@ describe("buildEmbeddedRunPayloads tool warnings", () => {
     },
   );
 
-  it("treats a user-facing reply as authoritative after a mutating tool failure", () => {
+  it("treats an explicit failure acknowledgement as authoritative after a mutating tool failure", () => {
+    const payloads = buildPayloads({
+      assistantTexts: ["The edit failed, so I couldn't update the file."],
+      lastAssistant: { stopReason: "end_turn" } as unknown as AssistantMessage,
+      lastToolError: { toolName: "edit", error: "file missing" },
+    });
+
+    expectSinglePayloadSummary(payloads, {
+      text: "The edit failed, so I couldn't update the file.",
+    });
+  });
+
+  it("still surfaces a mutating tool failure when the reply reads as success (#53 confabulation guard)", () => {
     const payloads = buildPayloads({
       assistantTexts: ["No issues found. The update is complete."],
       lastAssistant: { stopReason: "end_turn" } as unknown as AssistantMessage,
       lastToolError: { toolName: "edit", error: "file missing" },
     });
 
-    expectSinglePayloadSummary(payloads, {
-      text: "No issues found. The update is complete.",
-    });
+    expect(payloads).toHaveLength(2);
+    expect(payloads[0]?.text).toBe("No issues found. The update is complete.");
+    expect(payloads[1]?.text).toBe("⚠️ 📝 Edit failed");
   });
 
   it("hides exec command and cwd metadata without full verbosity", () => {

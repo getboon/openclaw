@@ -436,7 +436,11 @@ export function buildEmbeddedRunPayloads(params: {
   let hasUserFacingAssistantReply =
     completedSourceReplyViaMessageTool || params.heartbeatToolResponse?.notify === true;
   const hasUserFacingErrorReply = replyItems.some((item) => item.isError === true);
-  let hasUserFacingFailureAcknowledgement = false;
+  // The model-authored "blocked" outcome from the dedicated heartbeat_respond
+  // tool is an explicit, structured acknowledgement of the mutating failure —
+  // stronger evidence than free-text pattern matching — so it must not also
+  // trigger a duplicate "<tool> failed" banner below.
+  let hasUserFacingFailureAcknowledgement = params.heartbeatToolResponse?.outcome === "blocked";
   // In message_tool_only, plain assistant prose is private by contract and is
   // dropped at dispatch (only payloads marked deliverDespiteSourceSuppression
   // survive). Text the user will never see cannot count as a delivered reply

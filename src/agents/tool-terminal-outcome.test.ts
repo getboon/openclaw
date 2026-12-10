@@ -273,7 +273,7 @@ describe("tool terminal outcome observer", () => {
     ).toMatchObject({ executionStarted: true, sideEffectEvidence: false });
   });
 
-  it("treats the assistant reply as authoritative after a failed persistence call", () => {
+  it("treats an explicit failure acknowledgement as authoritative after a failed persistence call", () => {
     const observation = {
       toolName: "memory_store",
       arguments: { text: "The user prefers metric units." },
@@ -287,13 +287,41 @@ describe("tool terminal outcome observer", () => {
     const terminal = createToolTerminalObserver("run-memory-store")(observation);
 
     const payloads = buildPayloads({
-      assistantTexts: ["I've saved that preference and will remember it."],
+      assistantTexts: [
+        "I couldn't save that preference permanently, but I'll remember it for this conversation.",
+      ],
       lastToolError: terminal.lastToolError,
     });
 
     expect(payloads).toEqual([
-      expect.objectContaining({ text: "I've saved that preference and will remember it." }),
+      expect.objectContaining({
+        text: "I couldn't save that preference permanently, but I'll remember it for this conversation.",
+      }),
     ]);
+    expect(JSON.stringify(payloads)).not.toContain("memory-lancedb");
+  });
+
+  it("still surfaces a failed persistence call when the reply reads as success (#53 confabulation guard)", () => {
+    const observation = {
+      toolName: "memory_store",
+      arguments: { text: "The user prefers metric units." },
+      executionStarted: true,
+      outcome: "failure",
+      failure: { error: "429 insufficient_quota" },
+      ownerMutation: {
+        ownerKey: '["memory-lancedb","memory_store"]',
+      },
+    } as const;
+    const terminal = createToolTerminalObserver("run-memory-store-confabulation")(observation);
+
+    const payloads = buildPayloads({
+      assistantTexts: ["I've saved that preference and will remember it."],
+      lastToolError: terminal.lastToolError,
+    });
+
+    expect(payloads).toHaveLength(2);
+    expect(payloads[0]?.text).toBe("I've saved that preference and will remember it.");
+    expect(payloads[1]?.text).toBe("⚠️ 🧩 Memory Store failed");
     expect(JSON.stringify(payloads)).not.toContain("memory-lancedb");
   });
 

@@ -189,9 +189,12 @@ export function shouldSurfaceToolFailure(
 ): boolean {
   const normalizedToolName = normalizeOptionalLowercaseString(toolError.toolName) ?? "";
   // sessions_send timeouts/errors are transient inter-session communication
-  // issues — the message may still have been delivered (#23989).
+  // issues — the message may still have been delivered (#23989) — but with NO
+  // other user-facing content this turn, that transient-failure optimism is
+  // the only outcome of the turn; suppressing it unconditionally produced a
+  // silently empty turn.
   if (normalizedToolName === "sessions_send") {
-    return false;
+    return !ctx.hasUserFacingReply && !ctx.hasUserFacingErrorReply;
   }
   // ENG-16868: a sessions_spawn that errored-then-recovered still delivers a
   // complete answer; the transient retry is backstage plumbing. Suppress once
@@ -211,7 +214,13 @@ export function shouldSurfaceToolFailure(
   if (isMutatingToolError) {
     return !ctx.hasUserFacingErrorReply && !ctx.hasUserFacingFailureAcknowledgement;
   }
-  if (isExecLikeToolName(toolError.toolName) && !ctx.includeDetails) {
+  // A non-mutating exec/bash failure is usually a recoverable sub-step that a
+  // real reply already answers over, so it's hidden while non-verbose. But
+  // with NO reply at all (e.g. the tool never ran — a rejected
+  // approval-prompt delivery), that's the only outcome of the turn; falling
+  // through to the generic no-reply check below instead of a blanket
+  // suppression avoids a silently empty turn.
+  if (isExecLikeToolName(toolError.toolName) && !ctx.includeDetails && ctx.hasUserFacingReply) {
     return false;
   }
   return !ctx.hasUserFacingReply && !isRecoverableToolError(toolError.error);

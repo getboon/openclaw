@@ -702,7 +702,7 @@ describe("buildEmbeddedRunPayloads tool-error warnings", () => {
     }
   });
 
-  it("marks plain-text heartbeat replies with unresolved mutating failures", () => {
+  it("still surfaces an unresolved mutating failure behind a plain-text heartbeat reply (#53 confabulation guard)", () => {
     const payloads = buildPayloads({
       assistantTexts: ["The heartbeat check completed."],
       isHeartbeatTrigger: true,
@@ -713,8 +713,12 @@ describe("buildEmbeddedRunPayloads tool-error warnings", () => {
       },
     });
 
-    expect(payloads).toHaveLength(1);
+    expect(payloads).toHaveLength(2);
     expect(payloads[0]?.text).toBe("The heartbeat check completed.");
+    expect(payloads[1]).toMatchObject({
+      isError: true,
+      text: expect.stringContaining("Message failed"),
+    });
     for (const payload of payloads) {
       expect(getReplyPayloadMetadata(payload)?.heartbeatTerminalToolFailure).toEqual({
         toolName: "message",

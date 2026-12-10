@@ -22,6 +22,7 @@ import { TOOL_LOOP_RUN_ENDED_CODE } from "../../tool-loop-detection.js";
 type ToolErrorWarningPolicy = {
   showWarning: boolean;
   includeDetails: boolean;
+  includeRawError: boolean;
 };
 
 const MUTATING_FAILURE_ACTION_PATTERN =
@@ -70,6 +71,23 @@ export function hasExplicitMutatingToolFailureAcknowledgement(text: string): boo
 
 function isVerboseToolDetailEnabled(level?: VerboseLevel): boolean {
   return level === "full";
+}
+
+// Whether the raw `error` text itself (arbitrary tool stderr — can embed
+// resolved paths, secrets, or other operator-only content) is safe to quote
+// verbatim. Separate from `shouldIncludeToolErrorDetails`'s broader
+// "unlock the exec subject/command" gate: the cron/heartbeat carve-out below
+// exists because there's no other reply channel to say *what ran*, not
+// because raw stderr becomes safe to expose — only full verbosity or the
+// fixed authored TOOL_LOOP_RUN_ENDED_CODE copy clears that bar.
+function shouldIncludeRawToolErrorText(params: {
+  lastToolError: ToolErrorSummary;
+  verboseLevel?: VerboseLevel;
+}): boolean {
+  return (
+    isVerboseToolDetailEnabled(params.verboseLevel) ||
+    params.lastToolError.errorCode === TOOL_LOOP_RUN_ENDED_CODE
+  );
 }
 
 function shouldIncludeToolErrorDetails(params: {
@@ -408,9 +426,13 @@ function formatTerminalToolFailureText(params: {
   meta?: string;
   error?: string;
   includeDetails: boolean;
+  includeRawError: boolean;
   useMarkdown: boolean;
+  /** False when the tool never ran (e.g. rejected approval); renders "blocked" instead of "failed". */
+  executionStarted?: boolean;
 }): string {
-  const errorSuffix = params.includeDetails && params.error ? `: ${params.error}` : "";
+  const verb = params.executionStarted === false ? "blocked" : "failed";
+  const errorSuffix = params.includeRawError && params.error ? `: ${params.error}` : "";
   if (!isExecLikeToolName(params.toolName)) {
     const toolSummary = formatToolAggregate(
       params.toolName,
@@ -419,16 +441,30 @@ function formatTerminalToolFailureText(params: {
         markdown: params.useMarkdown,
       },
     );
-    return `⚠️ ${toolSummary} failed${errorSuffix}`;
+    return `⚠️ ${toolSummary} ${verb}${errorSuffix}`;
   }
   const toolLabel = formatToolAggregate(params.toolName, undefined, {
     markdown: params.useMarkdown,
   });
+  // Non-verbose callers never see the literal command/cwd subject, even when
+  // one is available on lastToolError.meta — only the exit-code suffix.
+  // `meta` is captured at raw/full tool-progress detail and is redacted here
+  // at render time based on the *reply's* verbosity, not the capture-time
+  // setting.
+  if (!params.includeDetails) {
+    return `⚠️ ${toolLabel} ${verb}${formatConciseExecExitSuffix(params.error)}`;
+  }
   const subject = formatExecLikeFailureSubject(params.meta, params.useMarkdown);
-  const conciseExitSuffix = params.includeDetails ? "" : formatConciseExecExitSuffix(params.error);
-  return subject
-    ? `⚠️ ${toolLabel} failed: ${subject}${conciseExitSuffix}${errorSuffix}`
-    : `⚠️ ${toolLabel} failed${conciseExitSuffix}${errorSuffix}`;
+  if (subject) {
+    return `⚠️ ${toolLabel} ${verb}: ${subject}${errorSuffix}`;
+  }
+  // `includeDetails` unlocked the subject (e.g. the cron/heartbeat carve-out),
+  // but there was no meta to show one — fall back to the same concise
+  // exit-code suffix compact callers get, instead of a bare, uninformative
+  // label, unless the raw error text is itself cleared for exposure.
+  return errorSuffix
+    ? `⚠️ ${toolLabel} ${verb}${errorSuffix}`
+    : `⚠️ ${toolLabel} ${verb}${formatConciseExecExitSuffix(params.error)}`;
 }
 
 /**
@@ -458,16 +494,21 @@ function resolveToolErrorWarningPolicy(params: {
   } else {
     toolErrorWarningOverride = params.suppressToolErrorWarnings;
   }
+  const resolvedVerboseLevel = dynamicToolErrorWarningsDisabled ? "off" : params.verboseLevel;
   const includeDetails = shouldIncludeToolErrorDetails({
     ...params,
-    verboseLevel: dynamicToolErrorWarningsDisabled ? "off" : params.verboseLevel,
+    verboseLevel: resolvedVerboseLevel,
+  });
+  const includeRawError = shouldIncludeRawToolErrorText({
+    lastToolError: params.lastToolError,
+    verboseLevel: resolvedVerboseLevel,
   });
   const suppressToolErrorWarnings = toolErrorWarningOverride === true;
   // These are turn-wide overrides, not per-failure decisions — they must
   // win before any failure-shape check runs, and the digest builder applies
   // them the same way (as a single upfront gate) for the same reason.
   if (suppressToolErrorWarnings || params.suppressToolErrors || params.yieldHandoff) {
-    return { showWarning: false, includeDetails };
+    return { showWarning: false, includeDetails, includeRawError };
   }
   // Per-failure classification (sessions_send, sessions_spawn, middlewareError,
   // mutating, exec-like) lives once in the shared `shouldSurfaceToolFailure`
@@ -481,6 +522,7 @@ function resolveToolErrorWarningPolicy(params: {
       includeDetails,
     }),
     includeDetails,
+    includeRawError,
   };
 }
 
@@ -553,14 +595,16 @@ export function buildFailureWarning(params: {
     isNonTerminalWarning && digest
       ? buildNonTerminalToolStatusText({
           digest,
-          detailSuffix: warningPolicy.includeDetails ? params.lastToolError.error : undefined,
+          detailSuffix: warningPolicy.includeRawError ? params.lastToolError.error : undefined,
         })
       : formatTerminalToolFailureText({
           toolName: params.lastToolError.toolName,
           meta: params.lastToolError.meta,
           error: params.lastToolError.error,
           includeDetails: warningPolicy.includeDetails,
+          includeRawError: warningPolicy.includeRawError,
           useMarkdown: params.useMarkdown,
+          executionStarted: params.lastToolError.executionStarted,
         });
   return {
     text,

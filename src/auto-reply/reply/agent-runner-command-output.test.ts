@@ -40,8 +40,11 @@ describe("buildCommandOutputFromToolResultEvent", () => {
     const built = buildFromCliResult({ isError: true, result: "some noisy stderr" });
 
     // The title drives the visible progress line; without it the line would
-    // replace the request with the tool's output.
-    expect(built?.title).toContain("nope-not-a-command");
+    // replace the request with the tool's output. "nope-not-a-command" is an
+    // unrecognized command, so the explain-mode generic label is what should
+    // appear — not the tool's raw stderr output.
+    expect(built?.title).toBe("run command");
+    expect(built?.title).not.toContain("noisy stderr");
   });
 
   it("marks a successful CLI command completed", () => {

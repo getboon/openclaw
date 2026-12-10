@@ -5,9 +5,10 @@ import {
   peekPreExecutionBlockedToolCall,
 } from "./agent-tools.before-tool-call.state.js";
 import type { EmbeddedRunAttemptParams } from "./embedded-agent-runner/run/types.js";
+import { isBenignHousekeepingShellCommand } from "./tool-display-exec-shell.js";
 import { buildToolEffectReceipt } from "./tool-effect-receipt.js";
 import { createToolErrorState } from "./tool-error-state.js";
-import type { ToolErrorSummary } from "./tool-error-summary.js";
+import { isExecLikeToolName, type ToolErrorSummary } from "./tool-error-summary.js";
 import { buildToolMutationState } from "./tool-mutation.js";
 
 /** Build one attempt-scoped facts-in/state-out terminal observer for every harness. */
@@ -39,12 +40,23 @@ export function createToolTerminalObserver(
     let lastToolError: ToolErrorSummary | undefined;
     if (observation.outcome === "failure") {
       const mutatingAction = executionStarted && mutation.mutatingAction;
+      // A fused shell chain (e.g. `mkdir -p scratch && find / -name "x*"`)
+      // reports one exit code for every stage; if every stage is benign
+      // housekeeping, the recovered-error note shouldn't blame the task for
+      // bookkeeping noise like a permission-denied `find`.
+      const execCommand =
+        typeof executedArguments?.command === "string" ? executedArguments.command : undefined;
+      const benignHousekeepingError =
+        executionStarted &&
+        isExecLikeToolName(observation.toolName) &&
+        isBenignHousekeepingShellCommand(execCommand);
       const failure: ToolErrorSummary = {
         toolName: observation.toolName,
         ...(observation.meta ? { meta: observation.meta } : {}),
         ...observation.failure,
         executionStarted,
         mutatingAction,
+        ...(benignHousekeepingError ? { benignHousekeepingError } : {}),
       };
       lastToolError = errors.recordFailure(failure).lastToolError;
     } else {
