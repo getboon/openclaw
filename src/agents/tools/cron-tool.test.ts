@@ -167,6 +167,11 @@ describe("cron tool", () => {
       channel: "matrix",
       to: "room:!AbCdEf1234567890:example.org",
       threadId: "$RootEvent:Example.Org",
+      // Captured alongside the inherited target so a later explicit retarget
+      // can be checked against the originating turn (cross-channel guard).
+      turnSourceChannel: "matrix",
+      turnSourceTo: "room:!AbCdEf1234567890:example.org",
+      turnSourceThreadId: "$RootEvent:Example.Org",
     });
 
     await tool.execute("call-promote-test-run", {
