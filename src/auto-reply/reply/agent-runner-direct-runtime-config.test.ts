@@ -600,19 +600,27 @@ describe("runReplyAgent runtime config", () => {
     });
 
     async function prepare(params: { sessionKey?: string; consecutiveFailedTurns?: number }) {
-      const { replyParams, followupRun } = createDirectRuntimeReplyParams({
-        shouldFollowup: false,
-        isActive: false,
-      });
       const sessionKey = params.sessionKey ?? threadKey;
-      const sessionEntry: SessionEntry = {
+      await writeTestSessionStore(storePath, sessionKey, {
         sessionId: "session-1",
         updatedAt: 1,
         ...(params.consecutiveFailedTurns !== undefined
           ? { consecutiveFailedTurns: params.consecutiveFailedTurns }
           : {}),
-      };
-      await writeTestSessionStore(storePath, sessionKey, sessionEntry);
+      });
+      return await loadTurn(sessionKey);
+    }
+
+    async function readStore(): Promise<Record<string, SessionEntry>> {
+      return JSON.parse(await fs.readFile(storePath, "utf8")) as Record<string, SessionEntry>;
+    }
+
+    async function loadTurn(sessionKey = threadKey) {
+      const { replyParams, followupRun } = createDirectRuntimeReplyParams({
+        shouldFollowup: false,
+        isActive: false,
+      });
+      const sessionEntry = (await readStore())[sessionKey];
       replyParams.sessionKey = sessionKey;
       replyParams.storePath = storePath;
       replyParams.sessionEntry = sessionEntry;
@@ -625,11 +633,7 @@ describe("runReplyAgent runtime config", () => {
     }
 
     async function readStreak(sessionKey = threadKey): Promise<number | undefined> {
-      const store = JSON.parse(await fs.readFile(storePath, "utf8")) as Record<
-        string,
-        SessionEntry
-      >;
-      return store[sessionKey]?.consecutiveFailedTurns;
+      return (await readStore())[sessionKey]?.consecutiveFailedTurns;
     }
 
     function mockRotation() {
@@ -683,6 +687,40 @@ describe("runReplyAgent runtime config", () => {
       });
       expect(runMemoryFlushIfNeededMock).not.toHaveBeenCalled();
       expect(runAgentTurnWithFallbackMock).not.toHaveBeenCalled();
+    });
+
+    it("resets after three counted failed turns in a row on the same session", async () => {
+      const { resetReplyRunSession } = await vi.importActual<
+        typeof import("./agent-runner-session-reset.js")
+      >("./agent-runner-session-reset.js");
+      resetReplyRunSessionMock.mockImplementation(resetReplyRunSession);
+      runAgentTurnWithFallbackMock.mockImplementation(async () => ({
+        kind: "final",
+        payload: setReplyPayloadMetadata(
+          { text: "history broken", isError: true },
+          { gatewayFailureCode: "provider_malformed_history" },
+        ),
+      }));
+      await prepare({});
+
+      for (const expectedStreak of [1, 2, 3]) {
+        await runReplyAgent((await loadTurn()).replyParams);
+        expect(await readStreak()).toBe(expectedStreak);
+      }
+      expect(runAgentTurnWithFallbackMock).toHaveBeenCalledTimes(3);
+
+      const result = await runReplyAgent((await loadTurn()).replyParams);
+
+      expect(runAgentTurnWithFallbackMock).toHaveBeenCalledTimes(3);
+      if (!result || Array.isArray(result)) {
+        throw new Error("expected a single notice payload");
+      }
+      expect(getReplyPayloadMetadata(result)).toMatchObject({
+        gatewayFailureCode: "session_reset_after_repeated_failures",
+      });
+      const rotated = (await readStore())[threadKey];
+      expect(rotated?.sessionId).not.toBe("session-1");
+      expect(rotated?.consecutiveFailedTurns).toBeUndefined();
     });
 
     it("runs the turn normally when the reset cannot rotate the session", async () => {

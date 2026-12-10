@@ -1,7 +1,10 @@
 // Covers safety timeouts around embedded-agent compaction calls.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CompactResult, ContextEngine } from "../context-engine/types.js";
-import { setDiagnosticsEnabledForProcess } from "../infra/diagnostic-events.js";
+import {
+  areDiagnosticsEnabledForProcess,
+  setDiagnosticsEnabledForProcess,
+} from "../infra/diagnostic-events.js";
 import {
   getDiagnosticSessionActivitySnapshot,
   resetDiagnosticRunActivityForTest,
@@ -115,14 +118,17 @@ describe("compactWithSafetyTimeout", () => {
 
 describe("compactWithSafetyTimeout progress heartbeat", () => {
   const progressSession = { sessionId: "s1", sessionKey: "agent:main:thread:t1" };
+  let diagnosticsWereEnabled = false;
 
   beforeEach(() => {
     vi.useFakeTimers();
+    diagnosticsWereEnabled = areDiagnosticsEnabledForProcess();
     setDiagnosticsEnabledForProcess(true);
     resetDiagnosticRunActivityForTest();
   });
 
   afterEach(() => {
+    setDiagnosticsEnabledForProcess(diagnosticsWereEnabled);
     resetDiagnosticRunActivityForTest();
     vi.clearAllTimers();
     vi.useRealTimers();
