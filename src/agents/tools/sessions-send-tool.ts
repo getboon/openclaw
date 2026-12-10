@@ -972,11 +972,14 @@ export function createSessionsSendTool(opts?: {
           // The actual live run session key. opts.agentSessionKey may be a
           // sandbox/policy key (e.g. a direct-message peer key scoped only for
           // permission checks) that was never itself persisted as a transcript
-          // session. When present, this is the real key to report as the actor
-          // identity and inter-session provenance sender below — otherwise a
-          // receiving session is told to address a reply to a key nothing can
-          // resume. Mirrors the same fix applied to session_status/goal tools.
-          const liveRunRequesterSessionKey = opts?.runSessionKey ?? opts?.agentSessionKey;
+          // session, so falling back to it directly would report/address a key
+          // nothing can resume. replyRequesterSessionKey already folds that same
+          // class of non-resumable legacy DM key back to the monitored main
+          // session (see its derivation above), so it -- not the raw
+          // agentSessionKey -- is the correct fallback when no explicit
+          // runSessionKey is known. Mirrors the same fix applied to
+          // session_status/goal tools.
+          const liveRunRequesterSessionKey = opts?.runSessionKey ?? replyRequesterSessionKey;
           if (visibleSession.missing) {
             const createdSession = await createConfiguredAgentMainSession({
               cfg,
@@ -1065,10 +1068,10 @@ export function createSessionsSendTool(opts?: {
           });
           const inputProvenance = {
             kind: "inter_session" as const,
-            // The live run session key (not the DM-normalized reply address) is
-            // the real resumable identity to report here; see the comment above
-            // liveRunRequesterSessionKey.
-            sourceSessionKey: liveRunRequesterSessionKey ?? replyRequesterSessionKey,
+            // liveRunRequesterSessionKey already prefers an explicit live run
+            // session over the non-resumable raw requester key; see its
+            // derivation above.
+            sourceSessionKey: liveRunRequesterSessionKey,
             sourceChannel: requesterChannel,
             sourceTool: "sessions_send",
           };
@@ -1164,6 +1167,7 @@ export function createSessionsSendTool(opts?: {
                     roundOneReply,
                     waitRunId,
                     notifyRequesterOnWaitFailure,
+                    usageAttribution: opts?.requesterUsageAttribution,
                   }),
                 ),
               "session:a2a-send",
