@@ -401,7 +401,6 @@ export async function loadSubagentSpawnModuleForTest(params: {
     completeCollectorLaunchCleanup: params.completeCollectorLaunchCleanupMock ?? vi.fn(),
     countActiveRunsForSession: params.countActiveRunsForSession ?? (() => 0),
     getSubagentDeliveryBacklogPressure: () => ({ suspended: 0, blocked: false }),
-    listSubagentRunsForRequester: params.listSubagentRunsForRequester ?? (() => []),
     listSwarmRunsForGroup: params.listSwarmRunsForGroup ?? vi.fn(() => []),
     registerSubagentRun:
       params.registerSubagentRunMock ?? vi.fn((_record: Record<string, unknown>) => undefined),
@@ -409,6 +408,13 @@ export async function loadSubagentSpawnModuleForTest(params: {
     settleFailedQueuedSubagentLaunch:
       params.settleFailedQueuedSubagentLaunchMock ?? vi.fn(() => true),
     startQueuedSubagentRun: params.startQueuedSubagentRunMock ?? vi.fn(() => true),
+  }));
+
+  // listSubagentRunsForRequester moved here from subagent-registry.js during the registry
+  // split; override only that binding so other read-index helpers keep their real behavior.
+  vi.doMock("../registry/subagent-registry-read.js", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../registry/subagent-registry-read.js")>()),
+    listSubagentRunsForRequester: params.listSubagentRunsForRequester ?? (() => []),
   }));
 
   const subagentSpawnModule = await import("./subagent-spawn.js");
