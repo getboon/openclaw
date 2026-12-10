@@ -119,7 +119,18 @@ export async function writeExternalFileWithinRoot(
   const result = await writeExternalFileWithinRootBase({
     rootDir: options.rootDir,
     path: options.path,
-    write: options.write,
+    // fs-safe only registers (and later unlinks) the sibling temp file once it
+    // has opened and identity-verified it *after* the write callback returns;
+    // a callback that fails partway through writing would otherwise leak a
+    // half-written temp file next to the real target. Clean it up ourselves.
+    write: async (tempPath) => {
+      try {
+        return await options.write(tempPath);
+      } catch (error) {
+        await fs.rm(tempPath, { force: true }).catch(() => {});
+        throw error;
+      }
+    },
     staging: "sibling",
     fallbackFileName: options.fallbackFileName ?? options.tempPrefix,
   });

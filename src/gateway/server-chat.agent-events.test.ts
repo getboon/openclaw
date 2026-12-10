@@ -4708,12 +4708,23 @@ describe("agent event handler", () => {
         clearRegisteredAgentRunContext(runId);
       }
       const received = expectDefined(event, "owner-scoped runtime event");
-      expect(received.sessionKey).toBeUndefined();
+      // Tool/item streams preserve the owning sessionKey even for hidden runs so
+      // internal observers (e.g. the progress-nudge runner) can still associate
+      // progress with the active reply run. The assistant stream stays bare, and
+      // the lifecycle case here never registers a hidden run context at all.
+      if (stream === "tool") {
+        expect(received.sessionKey).toBe("agent:work:shared");
+      } else {
+        expect(received.sessionKey).toBeUndefined();
+      }
 
       handler(received);
 
+      // A preserved event sessionKey (tool stream) short-circuits the handler's
+      // own resolveSessionKeyForRun lookup, so it is never called for "tool".
+      const expectedResolveCalls = stream === "lifecycle" ? 2 : stream === "tool" ? 0 : 1;
       expect(resolveSessionKeyForRun.mock.calls).toEqual(
-        Array.from({ length: stream === "lifecycle" ? 2 : 1 }, () => [runId, { agentId: "work" }]),
+        Array.from({ length: expectedResolveCalls }, () => [runId, { agentId: "work" }]),
       );
       if (hidden) {
         expect(broadcast).not.toHaveBeenCalled();

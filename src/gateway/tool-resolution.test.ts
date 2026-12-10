@@ -98,8 +98,11 @@ describe("resolveGatewayScopedTools", () => {
     expect(result.tools.some((tool) => tool.name === "sessions_list")).toBe(true);
   });
 
-  it("passes loopback yield context into sessions_yield", async () => {
+  it("refuses a loopback sessions_yield with no runId to claim against", async () => {
     const onYield = vi.fn();
+    // No runId means there is no tracked turn to claim a pending child
+    // completion against, so the tool must refuse rather than silently honor
+    // an unverifiable yield (see openclaw-tools.requester-yield.ts).
     const result = resolveGatewayScopedTools({
       cfg: { tools: { profile: "minimal", alsoAllow: ["sessions_yield"] } } as OpenClawConfig,
       sessionKey: "agent:main:telegram:group:-100123",
@@ -116,11 +119,8 @@ describe("resolveGatewayScopedTools", () => {
       message: "waiting on subagents",
     });
 
-    expect(onYield).toHaveBeenCalledWith("waiting on subagents");
-    expect(toolResult.details).toEqual({
-      status: "yielded",
-      message: "waiting on subagents",
-    });
+    expect(onYield).not.toHaveBeenCalled();
+    expect(toolResult.details).toMatchObject({ status: "error" });
   });
 
   it("keeps default-agent credentials out of unbound gateway calls", () => {
