@@ -268,6 +268,7 @@ let gatewayRequestScopeModule: GatewayRequestScopeModule;
 let methodScopesModule: MethodScopesModule;
 let getActivePluginRegistryWorkspaceDirFromState: typeof import("../plugins/runtime-state.js").getActivePluginRegistryWorkspaceDirFromState;
 let resolveTestGatewayContext: () => GatewayRequestContext | undefined = () => undefined;
+let hasFallbackGatewayContext = false;
 
 function createTestLog() {
   return {
@@ -374,13 +375,16 @@ async function loadTestModules() {
   serverPluginsModule = {
     ...actualServerPlugins,
     clearFallbackGatewayContext: () => {
+      hasFallbackGatewayContext = false;
       resolveTestGatewayContext = () => undefined;
     },
     setFallbackGatewayContext: (context) => {
       bindTestAgentTurns(context);
+      hasFallbackGatewayContext = true;
       resolveTestGatewayContext = () => context;
       return () => {
         if (resolveTestGatewayContext() === context) {
+          hasFallbackGatewayContext = false;
           resolveTestGatewayContext = () => undefined;
         }
       };
@@ -390,27 +394,40 @@ async function loadTestModules() {
         const context = resolve();
         return context ? bindTestAgentTurns(context) : undefined;
       };
+      hasFallbackGatewayContext = true;
       resolveTestGatewayContext = boundResolve;
       return () => {
         if (resolveTestGatewayContext === boundResolve) {
+          hasFallbackGatewayContext = false;
           resolveTestGatewayContext = () => undefined;
         }
       };
     },
+    // No fallback configured must stay indistinguishable from "unset" so an
+    // explicit scope-bound resolver (which may itself legitimately resolve to
+    // undefined) isn't shadowed by this harness's own fallback plumbing.
     dispatchGatewayMethodInProcess: (method, params, options) =>
       actualServerPlugins.dispatchGatewayMethodInProcess(method, params, {
         ...options,
-        resolveGatewayContext: resolveTestGatewayContext,
+        resolveGatewayContext:
+          options?.resolveGatewayContext ??
+          (hasFallbackGatewayContext ? resolveTestGatewayContext : undefined),
       }),
     dispatchGatewayMethodInProcessRaw: (method, params, options) =>
       actualServerPlugins.dispatchGatewayMethodInProcessRaw(method, params, {
         ...options,
-        resolveGatewayContext: resolveTestGatewayContext,
+        resolveGatewayContext:
+          options?.resolveGatewayContext ??
+          (hasFallbackGatewayContext ? resolveTestGatewayContext : undefined),
       }),
     getInProcessGatewayRequestContext: () =>
-      actualServerPlugins.getInProcessGatewayRequestContext(resolveTestGatewayContext),
+      actualServerPlugins.getInProcessGatewayRequestContext(
+        hasFallbackGatewayContext ? resolveTestGatewayContext : undefined,
+      ),
     hasInProcessGatewayContext: () =>
-      actualServerPlugins.hasInProcessGatewayContext(resolveTestGatewayContext),
+      actualServerPlugins.hasInProcessGatewayContext(
+        hasFallbackGatewayContext ? resolveTestGatewayContext : undefined,
+      ),
   } as ServerPluginsModule;
   serverPluginBootstrapModule = await import("./server-plugin-bootstrap.js");
   runtimeModule = await import("../plugins/runtime/index.js");

@@ -112,6 +112,19 @@ export function mergePluginRuntimeClientInternal(
   };
 }
 
+// Request scopes flow through AsyncLocalStorage into the runs a handler starts, so a
+// nested dispatch would otherwise inherit an outer core-built request's trust flag.
+// The flag must describe only the params of the dispatch that sets it.
+export function withoutInheritedInProcessDispatch(
+  client: GatewayRequestOptions["client"] | undefined,
+): GatewayRequestOptions["client"] | undefined {
+  if (!client?.internal?.inProcessDispatch) {
+    return client;
+  }
+  const { inProcessDispatch: _inherited, ...internal } = client.internal;
+  return { ...client, internal };
+}
+
 export function resolvePluginSubagentToolsAlsoAllow(params: {
   pluginId?: string;
   toolsAlsoAllow?: string[];

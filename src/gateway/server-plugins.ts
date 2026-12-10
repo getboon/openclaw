@@ -335,6 +335,9 @@ export function createGatewaySubagentRuntime(
           ...(pluginSubagentRequester ? { pluginSubagentRequester } : {}),
           ...(runtimePluginToolGrant ? { runtimePluginToolGrant } : {}),
           ...(params.disableTools === true ? { pluginSubagentToolsAllow: [] } : {}),
+          // usageAttribution above is forwarded from a host-trusted SubagentRunParams
+          // field, so mark this dispatch in-process to let the trust gate honor it.
+          inProcessDispatch: true,
           resolveGatewayContext,
         },
       );

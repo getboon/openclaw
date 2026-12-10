@@ -27,6 +27,7 @@ import type {
 import {
   createSyntheticPluginRuntimeClient,
   mergePluginRuntimeClientInternal,
+  withoutInheritedInProcessDispatch,
 } from "./server-plugin-runtime-client.js";
 import {
   cancelSubagentCompletionToolHandoff,
@@ -245,13 +246,14 @@ function resolveInProcessGatewayDispatch(
         }
       : baseSyntheticClient;
   const scopedClient = mergePluginRuntimeClientInternal(
-    scope?.client,
+    withoutInheritedInProcessDispatch(scope?.client),
     pluginRuntimeOwnerId ||
       options?.agentRunTracking ||
       options?.pluginSubagentRequester ||
       options?.runtimePluginToolGrant ||
       options?.pluginSubagentToolsAllow ||
       options?.delegatedToolPolicyHandoff ||
+      options?.inProcessDispatch ||
       scope?.client?.internal?.delegatedToolPolicyHandoffId
       ? {
           ...(options?.agentRunTracking ? { agentRunTracking: options.agentRunTracking } : {}),
@@ -262,6 +264,7 @@ function resolveInProcessGatewayDispatch(
           runtimePluginToolGrant: options?.runtimePluginToolGrant,
           pluginSubagentToolsAllow: options?.pluginSubagentToolsAllow,
           delegatedToolPolicyHandoffId,
+          ...(options?.inProcessDispatch === true ? { inProcessDispatch: true } : {}),
         }
       : undefined,
   );
