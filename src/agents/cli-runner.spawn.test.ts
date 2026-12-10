@@ -68,9 +68,11 @@ type SupervisorSpawnFn = ReturnType<typeof getProcessSupervisor>["spawn"];
 // ReplyRunRegistry has no public streaming query; read the attached CLI
 // backend handle directly (white-box, matching this file's e2e intent of
 // proving the real reply-operation wiring, not just the wrapper in isolation).
+// The CLI backend handle never sets the deprecated isStreaming field (it was
+// migrated to messageInjection); attachment itself is what signals an active run.
 function isReplyBackendStreaming(sessionKey: string): boolean {
   const operation = replyRunRegistry.get(sessionKey);
-  return operation ? (getAttachedBackend(operation)?.isStreaming?.() ?? false) : false;
+  return operation ? getAttachedBackend(operation) !== undefined : false;
 }
 
 // Approval behavior is injected below; loading its gateway/tool graph here is incidental.

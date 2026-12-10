@@ -343,9 +343,11 @@ function makeManagedRun(overrides: Partial<RunExit> = {}) {
 // ReplyRunRegistry has no public streaming query; read the attached CLI
 // backend handle directly (white-box, matching this file's e2e intent of
 // proving the real reply-operation wiring, not just the wrapper in isolation).
+// The CLI backend handle never sets the deprecated isStreaming field (it was
+// migrated to messageInjection); attachment itself is what signals an active run.
 function isReplyBackendStreaming(sessionKey: string): boolean {
   const operation = replyRunRegistry.get(sessionKey);
-  return operation ? (getAttachedBackend(operation)?.isStreaming?.() ?? false) : false;
+  return operation ? getAttachedBackend(operation) !== undefined : false;
 }
 
 const requireRecord = createRequireRecord("object", "expected-label");
@@ -2594,14 +2596,18 @@ describe("runCliAgent reliability", () => {
       },
     });
 
-    await vi.waitFor(() => {
-      expect(isReplyBackendStreaming("agent:main:main")).toBe(true);
-    });
-    recordActivity.mockClear();
-    onStderr?.("still working\n");
-    expect(recordActivity).toHaveBeenCalledOnce();
-
-    finishRun?.();
+    try {
+      await vi.waitFor(() => {
+        expect(isReplyBackendStreaming("agent:main:main")).toBe(true);
+      });
+      recordActivity.mockClear();
+      onStderr?.("still working\n");
+      expect(recordActivity).toHaveBeenCalledOnce();
+    } finally {
+      // Guarantees waitForExit resolves even when an assertion above throws,
+      // so a failure here never leaves the next test's managed-run mock hanging.
+      finishRun?.();
+    }
     const result = await run;
     expect(result.text).toBe("hello from cli");
     operation.complete();
