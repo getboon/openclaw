@@ -110,7 +110,7 @@ describe("openclaw-exec-approval", () => {
       ),
     ).toEqual(["Allow once", "Deny"]);
     expect(container.querySelector(".exec-approval-warning")?.textContent?.trim()).toBe(
-      "Allow Always is unavailable for this command.",
+      "The effective approval policy requires approval every time, so Allow Always is unavailable.",
     );
   });
 

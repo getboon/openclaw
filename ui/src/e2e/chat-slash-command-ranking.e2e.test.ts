@@ -170,7 +170,7 @@ suite.define(() => {
                 .locator(".slash-menu-name")
                 .evaluateAll((names) => names.slice(0, 3).map((name) => name.textContent?.trim())),
           )
-          .toEqual(["/pair", "/pair-device", "/openclaw"]);
+          .toEqual(["/pair", "/pair-device", "/crestodian"]);
 
         await composer.press("ArrowDown");
         await expect.poll(() => options.nth(1).getAttribute("aria-selected")).toBe("true");

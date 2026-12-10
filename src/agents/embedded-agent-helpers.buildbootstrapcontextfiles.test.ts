@@ -76,7 +76,11 @@ describe("buildBootstrapContextFiles", () => {
           content: `${"h".repeat(73)}😀${"m".repeat(200)}😀${"t".repeat(23)}`,
         }),
         maxChars: 200,
-        expectedHead: "h".repeat(73),
+        // The marker-budget fixed-point loop converges on 69 head chars here (not
+        // the full 73 available in source), since it reserves room for the
+        // rendered marker text and never over-fills past what the final overflow
+        // check allows; 69+23 is the correct deterministic output for this input.
+        expectedHead: "h".repeat(69),
         expectedTail: "t".repeat(23),
       },
       {

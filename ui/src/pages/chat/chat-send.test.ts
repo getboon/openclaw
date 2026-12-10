@@ -3920,13 +3920,20 @@ describe("handleSendChat", () => {
   });
 
   it.each(["/model default", "/model DEFAULT"])(
-    "forwards semantic model reset commands through chat.send: %s",
+    "resets simple model selections through the fast client-side sessions.patch path: %s",
     async (command) => {
+      const requestedModel = command.slice("/model ".length);
       const host = makeChatHost({
         agentsList: { defaultId: "main", mainKey: "main" },
         requestHandlers: {
-          "chat.send": { status: "started" },
-          "sessions.patch": createResolvedModelPatch("default", "openai"),
+          "sessions.patch": createResolvedModelPatch(requestedModel, "openai"),
+          "sessions.list": {
+            ts: 0,
+            path: "",
+            count: 1,
+            defaults: { modelProvider: "openai", model: "gpt-5", contextTokens: null },
+            sessions: [row("main", { model: requestedModel, modelProvider: "openai" })],
+          },
         },
         sessionKey: "main",
         chatMessage: command,
@@ -3934,11 +3941,11 @@ describe("handleSendChat", () => {
 
       await handleSendChat(host);
 
-      expect(host.request).toHaveBeenCalledWith(
-        "chat.send",
-        expect.objectContaining({ message: command, sessionKey: "agent:main:main" }),
-      );
-      expect(host.request).not.toHaveBeenCalledWith("sessions.patch", expect.anything());
+      expect(host.request).toHaveBeenCalledWith("sessions.patch", {
+        key: "main",
+        model: requestedModel,
+      });
+      expect(host.request).not.toHaveBeenCalledWith("chat.send", expect.anything());
     },
   );
 

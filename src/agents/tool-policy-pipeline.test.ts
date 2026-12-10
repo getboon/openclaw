@@ -847,7 +847,7 @@ describe("tool-policy-pipeline", () => {
     const labelPrefix = "a".repeat(159);
 
     applyToolPolicyPipeline({
-      tools: tools as any,
+      tools: asPolicyTools(tools),
       toolMeta: () => undefined,
       warn: () => {},
       steps: [
