@@ -27,6 +27,7 @@ const BUNDLED_TYPED_HOOK_REGISTRATION_FILES = [
   "extensions/memory-lancedb/index.ts",
   "extensions/onepassword/index.ts",
   "extensions/sentry-monitor/src/register.ts",
+  "extensions/thread-ownership/index.ts",
   "extensions/visitor-access/index.ts",
   "extensions/workboard/index.ts",
 ] as const;
@@ -55,6 +56,7 @@ const BUNDLED_TYPED_HOOK_REGISTRATION_GUARDS = {
     "session_end",
     "subagent_ended",
   ],
+  "extensions/thread-ownership/index.ts": ["message_received", "message_sending"],
   "extensions/visitor-access/index.ts": ["gateway_start"],
   "extensions/workboard/index.ts": ["agent_end", "gateway_start", "gateway_stop", "subagent_ended"],
 } as const satisfies Record<
