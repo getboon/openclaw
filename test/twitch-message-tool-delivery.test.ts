@@ -238,6 +238,7 @@ describe("Twitch message-tool delivery", () => {
             args,
             result,
             isError: false,
+            executionStarted: true,
             context: { systemPrompt: "", messages: [], tools: [] },
             assistantMessage: {
               role: "assistant",

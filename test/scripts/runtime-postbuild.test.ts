@@ -1229,7 +1229,7 @@ describe("runtime dependency ownership build contract", () => {
           extensions: ["example"],
         });
       }
-      expect(updated.chunks[sharedChunk!].sha256).not.toBe(ownership.chunks[sharedChunk!].sha256);
+      expect(updated.chunks[sharedChunk!]!.sha256).not.toBe(ownership.chunks[sharedChunk!]!.sha256);
     },
   );
 

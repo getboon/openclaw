@@ -1407,20 +1407,41 @@ describe("package-openclaw-for-docker", () => {
       const tarball = await packOpenClawPackageForDocker("/repo", outputDir, {
         ...skipDocsMapLifecycle,
         ...skipTarballModeNormalization,
-        pnpmPack: true,
+        outputName: "openclaw-current.tgz",
+        packJsonPath,
         prepareBundledAiRuntime: skipBundledAiRuntime,
         prepareChangelog: async () => {},
         restoreChangelog: async () => {},
-        runCaptureImpl: async (command: string, args: string[], cwd: string) => {
-          calls.push(`${command}:${args.join(" ")}:${cwd}`);
-          fs.writeFileSync(packedPath, "package");
-          return `${packedPath}\n`;
+        runCaptureImpl: async (_command, _args, _cwd, options) => {
+          if (!options.stdoutFilePath) {
+            fs.writeFileSync(path.join(outputDir, "openclaw-2026.5.28.tgz"), "package");
+            return "openclaw-2026.5.28.tgz\n";
+          }
+          fs.writeFileSync(
+            options.stdoutFilePath,
+            JSON.stringify([
+              {
+                entryCount: 1,
+                filename: "openclaw-2026.5.28.tgz",
+                size: 7,
+                unpackedSize: 7,
+                version: "2026.5.28",
+              },
+            ]),
+          );
+          return "";
         },
       });
 
-      expect(tarball).toBe(packedPath);
-      expect(calls).toEqual([
-        `pnpm:pack --silent --config.ignore-scripts=true --pack-destination ${outputDir}:/repo`,
+      expect(tarball).toBe(path.join(outputDir, "openclaw-current.tgz"));
+      expect(JSON.parse(fs.readFileSync(packJsonPath, "utf8"))).toEqual([
+        {
+          entryCount: 1,
+          filename: "openclaw-current.tgz",
+          size: 7,
+          unpackedSize: 7,
+          version: "2026.5.28",
+        },
       ]);
     } finally {
       fs.rmSync(outputDir, { force: true, recursive: true });

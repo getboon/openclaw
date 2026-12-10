@@ -203,18 +203,6 @@ describe("run-opengrep.sh", () => {
       path.join(repo, ".github/actions/ensure-base-commit/action.yml"),
       "# changed\n",
     );
-    const argsPath = path.join(repo, "opengrep-args.txt");
-    const binDir = path.join(repo, "bin");
-    fs.mkdirSync(binDir);
-    writeFile(
-      path.join(binDir, "opengrep"),
-      [
-        "#!/usr/bin/env bash",
-        `printf '%s\\n' "$@" > ${JSON.stringify(argsPath)}`,
-        "exit 0",
-        "",
-      ].join("\n"),
-    );
     const { argsPath, binDir } = installOpengrepStub(repo);
 
     execFileSync("bash", ["scripts/run-opengrep.sh", "--changed", "--sarif", "--error"], {

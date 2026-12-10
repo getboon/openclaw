@@ -7,6 +7,7 @@ import {
   parsePnpmPackageKey,
   readNpmLockOverrides,
 } from "../scripts/generate-npm-package-lock.mts";
+import { collectPnpmLockViolations } from "../scripts/generate-npm-shrinkwrap.mjs";
 import { pnpmLockfileDocuments } from "../scripts/lib/pnpm-lockfile-documents.mjs";
 
 type PnpmBuildConfig = {

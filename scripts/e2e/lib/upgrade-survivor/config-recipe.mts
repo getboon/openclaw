@@ -296,7 +296,7 @@ function selectedScenario() {
   return process.env.OPENCLAW_UPGRADE_SURVIVOR_SCENARIO || "base";
 }
 
-function adaptStepForBaseline(
+export function adaptStepForBaseline(
   step: ConfigStep,
   baselineVersion: string | null,
   summary: BaselineAdaptationSummary,

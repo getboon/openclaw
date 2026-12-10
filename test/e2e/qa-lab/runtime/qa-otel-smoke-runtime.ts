@@ -643,6 +643,7 @@ async function runDirectTelemetryProducer(params: {
       systemPromptChars: 32,
       promptChars: 64,
       promptImages: 0,
+      durationMs: 12,
       trace: runTrace,
     });
     emitTrustedDiagnosticEvent({

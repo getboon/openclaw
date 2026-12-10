@@ -1286,8 +1286,7 @@ ${command}
   });
 
   it("serves tarball dependencies using the request-visible registry origin", async () => {
-    const tempDirs: string[] = [];
-    const root = makeTempDir(tempDirs, "openclaw-plugin-npm-fixture-package-");
+    const root = autoCleanupTempDirs.make("openclaw-plugin-npm-fixture-package-");
     const packageDir = path.join(root, "package");
     const portFile = path.join(root, "port");
     const tarballPath = path.join(root, "openclaw.tgz");
@@ -1348,13 +1347,11 @@ ${command}
           child.once("close", resolve);
         });
       }
-      cleanupTempDirs(tempDirs);
     }
   });
 
   it("recomputes proxied content length after fetch decodes the response", async () => {
-    const tempDirs: string[] = [];
-    const root = makeTempDir(tempDirs, "openclaw-plugin-npm-fixture-proxy-");
+    const root = autoCleanupTempDirs.make("openclaw-plugin-npm-fixture-proxy-");
     const portFile = path.join(root, "port");
     const tarballPath = path.join(root, "demo-plugin.tgz");
     const upstreamBody = JSON.stringify({ payload: "x".repeat(1_000) });
@@ -1413,13 +1410,11 @@ ${command}
       await new Promise<void>((resolve) => {
         upstream.close(() => resolve());
       });
-      cleanupTempDirs(tempDirs);
     }
   });
 
   it("does not let absolute-form request targets escape the configured upstream", async () => {
-    const tempDirs: string[] = [];
-    const root = makeTempDir(tempDirs, "openclaw-plugin-npm-fixture-proxy-origin-");
+    const root = autoCleanupTempDirs.make("openclaw-plugin-npm-fixture-proxy-origin-");
     const portFile = path.join(root, "port");
     const tarballPath = path.join(root, "demo-plugin.tgz");
     let configuredUpstreamHits = 0;
@@ -1510,7 +1505,6 @@ ${command}
           escapeServer.close(() => resolve());
         }),
       ]);
-      cleanupTempDirs(tempDirs);
     }
   });
 

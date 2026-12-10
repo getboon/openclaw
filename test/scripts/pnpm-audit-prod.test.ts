@@ -734,20 +734,20 @@ snapshots:
         const stderrChunks: string[] = [];
         const exitCode = await runPnpmAuditProd({
           rootDir: tempDir,
-          fetchImpl: async (_url: string, init: RequestInit) => {
-            requestedPayloads.push(JSON.parse(init.body as string));
+          fetchImpl: async (_url, init) => {
+            requestedPayloads.push(JSON.parse(init?.body as string));
             return new Response(JSON.stringify({}), {
               status: 200,
               headers: { "content-type": "application/json" },
             });
           },
-          stdout: { write: () => true } as NodeJS.WriteStream,
+          stdout: { write: () => true },
           stderr: {
             write(chunk: string) {
               stderrChunks.push(chunk);
               return true;
             },
-          } as NodeJS.WriteStream,
+          },
         });
 
         expect(exitCode).toBe(0);
@@ -798,7 +798,7 @@ snapshots:
               status: 200,
               headers: { "content-type": "application/json" },
             }),
-          stdout: { write: () => true } as NodeJS.WriteStream,
+          stdout: { write: () => true },
           stderr: {
             write(chunk: string) {
               stderrChunks.push(chunk);
@@ -848,7 +848,7 @@ snapshots:
               return true;
             },
           } as NodeJS.WriteStream,
-          stderr: { write: () => true } as NodeJS.WriteStream,
+          stderr: { write: () => true },
         });
 
         expect(exitCode).toBe(0);

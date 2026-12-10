@@ -691,6 +691,8 @@ process.exit(2);
           }),
           drainUpdates: async () => ({
             drained: 0,
+            pendingAfter: undefined,
+            pendingBefore: undefined,
             webhookUrlSet: false,
           }),
         },
@@ -754,6 +756,8 @@ process.exit(2);
             }),
             drainUpdates: async () => ({
               drained: 0,
+              pendingAfter: undefined,
+              pendingBefore: undefined,
               webhookUrlSet: false,
             }),
             waitForOutputReady: async (child, _pattern, output, label) => {
