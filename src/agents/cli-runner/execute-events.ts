@@ -84,6 +84,7 @@ export function createCliEventHandlers(params: {
     failures: Array.from(toolSummaryById.values()).filter((entry) => entry.failed).length,
   });
   const emitCliToolUseStart = (event: CliToolUseStartDelta) => {
+    runParams.replyOperation?.recordActivity();
     observedCliActivity = true;
     recordToolStart(event);
     if (!signaledToolExecutionStarted) {
@@ -110,6 +111,7 @@ export function createCliEventHandlers(params: {
     }
   };
   const emitCliToolResult = (event: CliToolResult) => {
+    runParams.replyOperation?.recordActivity();
     observedCliActivity = true;
     recordToolResult(event);
     params.toolTracking.handleCliToolResult(event);
@@ -299,6 +301,7 @@ export function createCliEventHandlers(params: {
     }
   };
   const emitCliCommentaryText = (text: string) => {
+    runParams.replyOperation?.recordActivity();
     if (!emitLiveEvents) {
       return;
     }
@@ -321,6 +324,7 @@ export function createCliEventHandlers(params: {
   };
   const emitCliAssistantDelta = ({ text, delta }: CliStreamingDelta) => {
     if (text || delta) {
+      runParams.replyOperation?.recordActivity();
       observedCliActivity = true;
       if (!signaledAssistantOutputStarted) {
         signaledAssistantOutputStarted = true;

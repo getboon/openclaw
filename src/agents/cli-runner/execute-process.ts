@@ -141,6 +141,7 @@ export async function executeCliProcess(params: {
   const stderrHash = crypto.createHash("sha256");
   let stderrParseExceeded = false;
   const consumeStdout = (chunk: string) => {
+    runParams.replyOperation?.recordActivity();
     const chunkBytes = Buffer.byteLength(chunk);
     params.diagnostics?.observeCliOutput(chunk, "stdout", chunkBytes);
     stdoutBytes += chunkBytes;
@@ -154,6 +155,7 @@ export async function executeCliProcess(params: {
     streamingParser?.push(chunk);
   };
   const consumeStderr = (chunk: string) => {
+    runParams.replyOperation?.recordActivity();
     params.diagnostics?.observeCliOutput(chunk, "stderr");
     stderrBytes += Buffer.byteLength(chunk);
     stderrHash.update(chunk);
