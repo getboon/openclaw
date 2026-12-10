@@ -596,7 +596,17 @@ export async function resolveMediaToolReferenceAccess(params: {
   };
   return {
     resolvedPath,
-    localRoots: resolveMediaToolLocalRoots(params.workspaceDir, rootOptions),
+    // Forward the resolved reference itself as a root-expansion source: when
+    // rootExpansionAllowed is set, this lets a file the agent already wrote
+    // outside its workspace/default roots (e.g. a /tmp page render) resolve
+    // via its own parent directory instead of failing closed. Mirrors every
+    // other appendLocalMediaParentRoots caller (outbound send path, gateway
+    // reply/source finalization).
+    localRoots: resolveMediaToolLocalRoots(
+      params.workspaceDir,
+      rootOptions,
+      resolvedPath ? [resolvedPath] : undefined,
+    ),
     ...(pathInfo.rewrittenFrom ? { rewrittenFrom: pathInfo.rewrittenFrom } : {}),
   };
 }

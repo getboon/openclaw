@@ -120,7 +120,7 @@ export function buildSkillWorkshopToolSchema(collectionOnly: boolean, proposalRe
       proposal_content: Type.Optional(
         Type.String({
           description:
-            "Complete final skill body for action=create or action=update, or when action=revise changes the body. Must be the full skill content ready to become the active SKILL.md — not a plan, diff, change description, or implementation notes. On revise, omit this field to preserve the current body. On update/revise, preserve all existing content except changes the user explicitly requested. Proposal frontmatter is added automatically. Keep under configured skills.workshop.maxSkillBytes; default max is 40000 bytes.",
+            "Complete final skill body for action=create or action=update, or when action=revise changes the body. Must be the full skill content ready to become the active SKILL.md — not a plan, diff, change description, or implementation notes. Start with ## TLDR after the optional title, then one plain-English summary sentence, the exact line 'When you run this, the agent will:', 3-6 plain-English journey bullets, and a final **Output:** deliverable line before detailed instructions. Keep tool names, schemas, and implementation jargon out of the TLDR. On revise, omit this field to preserve the current body. On update/revise, preserve all existing content except changes the user explicitly requested. Proposal frontmatter is added automatically. Keep under configured skills.workshop.maxSkillBytes; default max is 40000 bytes.",
         }),
       ),
       support_files: Type.Optional(
