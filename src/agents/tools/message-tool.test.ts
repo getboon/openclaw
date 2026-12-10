@@ -2771,7 +2771,9 @@ describe("message tool explicit target guard", () => {
       clearSink();
     }
 
-    expect(consumePreExecutionBlockedToolCall(toolCallId)).toBe(true);
+    // consumePreExecutionBlockedToolCall returns { blocked, detail? }; detail is
+    // only set for a thrown pre-execution failure, not a plain policy veto.
+    expect(consumePreExecutionBlockedToolCall(toolCallId)).toEqual({ blocked: true });
     expect(mocks.runMessageAction).not.toHaveBeenCalled();
     expect(receipts).toEqual([
       expect.objectContaining({

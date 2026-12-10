@@ -1578,7 +1578,7 @@ describe("image tool implicit imageModel config", () => {
 
         const result = (await tool.execute("t1", {
           prompt: "Describe the image.",
-          image: imagePath,
+          path: imagePath,
         })) as ToolTextResult;
 
         expect(result.details).toMatchObject({
@@ -1630,7 +1630,7 @@ describe("image tool implicit imageModel config", () => {
         // level of `.cause` rather than only handling the single-model case.
         const result = (await tool.execute("t1", {
           prompt: "Describe the image.",
-          image: imagePath,
+          path: imagePath,
         })) as ToolTextResult;
 
         expect(result.details).toMatchObject({
@@ -3109,7 +3109,7 @@ describe("image tool MiniMax VLM routing", () => {
 
     const result = await tool.execute("t1", {
       prompt: "Describe the image.",
-      image,
+      path: image,
     });
 
     expect(fetch).not.toHaveBeenCalled();
@@ -3143,7 +3143,7 @@ describe("image tool MiniMax VLM routing", () => {
 
     const result = await tool.execute("t1", {
       prompt: "Describe the image.",
-      image: imagePath,
+      path: imagePath,
     });
 
     expect(fetch).not.toHaveBeenCalled();
