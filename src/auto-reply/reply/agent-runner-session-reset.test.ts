@@ -81,6 +81,7 @@ describe("resetReplyRunSession", () => {
       memoryFlushFailureCount: 3,
       memoryFlushLastFailedAt: 456,
       memoryFlushLastFailureError: "provider crashed",
+      consecutiveFailedTurns: 3,
       systemPromptReport: {
         source: "run",
         generatedAt: 1,
@@ -133,6 +134,7 @@ describe("resetReplyRunSession", () => {
     expect(activeSessionEntry?.memoryFlushFailureCount).toBeUndefined();
     expect(activeSessionEntry?.memoryFlushLastFailedAt).toBeUndefined();
     expect(activeSessionEntry?.memoryFlushLastFailureError).toBeUndefined();
+    expect(activeSessionEntry?.consecutiveFailedTurns).toBeUndefined();
     expect(activeSessionEntry?.systemPromptReport).toBeUndefined();
     expect(refreshQueuedFollowupSessionMock).toHaveBeenCalledWith({
       key: "main",
@@ -152,6 +154,64 @@ describe("resetReplyRunSession", () => {
     expect(persisted.main.memoryFlushFailureCount).toBeUndefined();
     expect(persisted.main.memoryFlushLastFailedAt).toBeUndefined();
     expect(persisted.main.memoryFlushLastFailureError).toBeUndefined();
+    expect(persisted.main.consecutiveFailedTurns).toBeUndefined();
+  });
+
+  it("skips the transcript tail replay when replay is disabled", async () => {
+    const storePath = path.join(rootDir, "sessions.json");
+    const oldTranscriptPath = path.join(rootDir, "old-session.jsonl");
+    await fs.writeFile(
+      oldTranscriptPath,
+      [
+        JSON.stringify({ type: "session", id: "old-session" }),
+        JSON.stringify({
+          id: "msg-user",
+          message: { role: "user", content: "poisoned request" },
+          parentId: null,
+          timestamp: "2026-06-16T00:00:00.000Z",
+          type: "message",
+        }),
+        JSON.stringify({
+          id: "msg-assistant",
+          message: { role: "assistant", content: "poisoned reply" },
+          parentId: "msg-user",
+          timestamp: "2026-06-16T00:00:01.000Z",
+          type: "message",
+        }),
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    const sessionEntry: SessionEntry = {
+      sessionId: "old-session",
+      updatedAt: 1,
+      sessionFile: oldTranscriptPath,
+    };
+    const sessionStore = { main: sessionEntry };
+    await writeTestSessionStore(storePath, "main", sessionEntry);
+
+    let nextSessionFile: string | undefined;
+    await resetReplyRunSession({
+      options: {
+        failureLabel: "poisoned session",
+        cleanupTranscripts: true,
+        replay: false,
+        buildLogMessage: (next) => `reset ${next}`,
+      },
+      sessionKey: "main",
+      queueKey: "main",
+      activeSessionEntry: sessionEntry,
+      activeSessionStore: sessionStore,
+      storePath,
+      followupRun: createTestFollowupRun(),
+      onActiveSessionEntry: (entry) => {
+        nextSessionFile = entry.sessionFile;
+      },
+      onNewSession: () => {},
+    });
+
+    expect(nextSessionFile).toBeDefined();
+    await expectPathMissing(nextSessionFile ?? "");
+    await expectPathMissing(oldTranscriptPath);
   });
 
   it("cleans up the old transcript when requested", async () => {

@@ -13,6 +13,7 @@ type ResetSessionOptions = {
   failureLabel: string;
   buildLogMessage: (nextSessionId: string) => string;
   cleanupTranscripts?: boolean;
+  replay?: boolean;
 };
 
 const deps = {
@@ -88,6 +89,7 @@ export async function resetReplyRunSession(params: {
     memoryFlushFailureCount: undefined,
     memoryFlushLastFailedAt: undefined,
     memoryFlushLastFailureError: undefined,
+    consecutiveFailedTurns: undefined,
   };
   const agentId = resolveAgentIdFromSessionKey(params.sessionKey);
   const nextSessionFile = resolveSessionTranscriptPath(
@@ -101,6 +103,7 @@ export async function resetReplyRunSession(params: {
     await deps.persistSessionResetLifecycle({
       agentId,
       cleanupPreviousTranscript: params.options.cleanupTranscripts,
+      replay: params.options.replay,
       nextEntry,
       nextSessionFile,
       previousEntry: prevEntry,

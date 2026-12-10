@@ -1,9 +1,13 @@
 // Tests direct runtime config overrides passed into agent runner execution.
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getReplyPayloadMetadata } from "../reply-payload.js";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SessionEntry } from "../../config/sessions.js";
+import { getReplyPayloadMetadata, setReplyPayloadMetadata } from "../reply-payload.js";
 import type { TemplateContext } from "../templating.js";
 import { SILENT_REPLY_TOKEN } from "../tokens.js";
-import { createTestFollowupRun } from "./agent-runner.test-fixtures.js";
+import { createTestFollowupRun, writeTestSessionStore } from "./agent-runner.test-fixtures.js";
 import type { QueueSettings } from "./queue.js";
 import type { ReplyOperation } from "./reply-run-registry.js";
 import { createMockTypingController } from "./test-helpers.js";
@@ -578,6 +582,219 @@ describe("runReplyAgent runtime config", () => {
     expect(result.text).toContain("/new");
     const metadata = getReplyPayloadMetadata(result);
     expect(metadata?.deliverDespiteSourceReplySuppression).toBe(true);
+  });
+
+  describe("repeated failed turns", () => {
+    const threadKey = "agent:main:telegram:default:direct:test";
+    let rootDir = "";
+    let storePath = "";
+
+    beforeEach(async () => {
+      rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-runner-poison-"));
+      storePath = path.join(rootDir, "sessions.json");
+      runPreflightCompactionIfNeededMock.mockResolvedValue(undefined);
+    });
+
+    afterEach(async () => {
+      await fs.rm(rootDir, { recursive: true, force: true });
+    });
+
+    async function prepare(params: { sessionKey?: string; consecutiveFailedTurns?: number }) {
+      const { replyParams, followupRun } = createDirectRuntimeReplyParams({
+        shouldFollowup: false,
+        isActive: false,
+      });
+      const sessionKey = params.sessionKey ?? threadKey;
+      const sessionEntry: SessionEntry = {
+        sessionId: "session-1",
+        updatedAt: 1,
+        ...(params.consecutiveFailedTurns !== undefined
+          ? { consecutiveFailedTurns: params.consecutiveFailedTurns }
+          : {}),
+      };
+      await writeTestSessionStore(storePath, sessionKey, sessionEntry);
+      replyParams.sessionKey = sessionKey;
+      replyParams.storePath = storePath;
+      replyParams.sessionEntry = sessionEntry;
+      replyParams.sessionStore = { [sessionKey]: sessionEntry };
+      const updateSessionIdSpy = vi.fn();
+      const replyOperation = createReplyOperation();
+      replyOperation.updateSessionId = updateSessionIdSpy;
+      replyParams.replyOperation = replyOperation;
+      return { replyParams, followupRun, updateSessionIdSpy, sessionKey };
+    }
+
+    async function readStreak(sessionKey = threadKey): Promise<number | undefined> {
+      const store = JSON.parse(await fs.readFile(storePath, "utf8")) as Record<
+        string,
+        SessionEntry
+      >;
+      return store[sessionKey]?.consecutiveFailedTurns;
+    }
+
+    function mockRotation() {
+      resetReplyRunSessionMock.mockImplementation(async (params: unknown) => {
+        const resetParams = params as {
+          activeSessionEntry?: SessionEntry;
+          onActiveSessionEntry: (entry: SessionEntry) => void;
+          onNewSession: (sessionId: string, sessionFile: string) => void;
+        };
+        const nextEntry = {
+          ...resetParams.activeSessionEntry,
+          sessionId: "session-rotated",
+          updatedAt: 2,
+          consecutiveFailedTurns: undefined,
+        };
+        resetParams.onActiveSessionEntry(nextEntry);
+        resetParams.onNewSession(nextEntry.sessionId, "/tmp/session-rotated.jsonl");
+        return true;
+      });
+    }
+
+    it("resets the session and returns the fresh-thread notice without running the model", async () => {
+      const { replyParams, updateSessionIdSpy, sessionKey } = await prepare({
+        consecutiveFailedTurns: 3,
+      });
+      replyParams.opts = { sourceReplyDeliveryMode: "message_tool_only" };
+      mockRotation();
+
+      const result = await runReplyAgent(replyParams);
+
+      expect(resetReplyRunSessionMock).toHaveBeenCalledOnce();
+      expect(resetReplyRunSessionMock.mock.calls[0]?.[0]).toMatchObject({
+        options: {
+          failureLabel: "poisoned session",
+          cleanupTranscripts: true,
+          replay: false,
+        },
+        sessionKey,
+      });
+      expect(updateSessionIdSpy).toHaveBeenCalledWith("session-rotated");
+      if (!result || Array.isArray(result)) {
+        throw new Error("expected a single notice payload");
+      }
+      expect(result.text).toBe(
+        "Something in this conversation kept failing on my end, so I reset it. Quickest fix: start a fresh thread and send your last message again.",
+      );
+      expect(result.isError).toBeUndefined();
+      expect(getReplyPayloadMetadata(result)).toMatchObject({
+        deliverDespiteSourceReplySuppression: true,
+        gatewayFailureCode: "session_reset_after_repeated_failures",
+      });
+      expect(runMemoryFlushIfNeededMock).not.toHaveBeenCalled();
+      expect(runAgentTurnWithFallbackMock).not.toHaveBeenCalled();
+    });
+
+    it("runs the turn normally when the reset cannot rotate the session", async () => {
+      const { replyParams } = await prepare({ consecutiveFailedTurns: 3 });
+
+      await expect(runReplyAgent(replyParams)).resolves.toEqual({ text: "main reply" });
+
+      expect(resetReplyRunSessionMock).toHaveBeenCalledOnce();
+      expect(runAgentTurnWithFallbackMock).toHaveBeenCalledOnce();
+    });
+
+    it("runs the turn normally below the threshold and clears the streak on success", async () => {
+      const { replyParams } = await prepare({ consecutiveFailedTurns: 2 });
+
+      await expect(runReplyAgent(replyParams)).resolves.toEqual({ text: "main reply" });
+
+      expect(resetReplyRunSessionMock).not.toHaveBeenCalled();
+      expect(runAgentTurnWithFallbackMock).toHaveBeenCalledOnce();
+      expect(await readStreak()).toBe(0);
+    });
+
+    it.each([
+      ["the agent main session", { sessionKey: "agent:main:main" }],
+      ["heartbeat turns", { isHeartbeat: true }],
+      ["inter-session input", { inputProvenance: { kind: "inter_session" as const } }],
+      ["room events", { roomEvent: true }],
+    ])("does not reset %s", async (_name, variant) => {
+      const { replyParams, followupRun } = await prepare({
+        sessionKey: "sessionKey" in variant ? variant.sessionKey : undefined,
+        consecutiveFailedTurns: 3,
+      });
+      if ("isHeartbeat" in variant) {
+        replyParams.opts = { isHeartbeat: true };
+      }
+      if ("inputProvenance" in variant) {
+        followupRun.run.inputProvenance = variant.inputProvenance;
+      }
+      if ("roomEvent" in variant) {
+        followupRun.currentInboundEventKind = "room_event";
+      }
+
+      await runReplyAgent(replyParams);
+
+      expect(resetReplyRunSessionMock).not.toHaveBeenCalled();
+      expect(runAgentTurnWithFallbackMock).toHaveBeenCalledOnce();
+      expect(await readStreak(replyParams.sessionKey)).toBe(3);
+    });
+
+    it("counts a malformed-history failure and ignores a transient provider failure", async () => {
+      const { replyParams } = await prepare({ consecutiveFailedTurns: 1 });
+      runAgentTurnWithFallbackMock.mockResolvedValueOnce({
+        kind: "final",
+        payload: setReplyPayloadMetadata(
+          { text: "history broken", isError: true },
+          { gatewayFailureCode: "provider_malformed_history" },
+        ),
+      });
+
+      await runReplyAgent(replyParams);
+      expect(await readStreak()).toBe(2);
+
+      const next = await prepare({ consecutiveFailedTurns: 2 });
+      runAgentTurnWithFallbackMock.mockResolvedValueOnce({
+        kind: "final",
+        payload: setReplyPayloadMetadata(
+          { text: "try again", isError: true },
+          { gatewayFailureCode: "agent_failed_transient_after_retries" },
+        ),
+      });
+
+      await runReplyAgent(next.replyParams);
+      expect(await readStreak()).toBe(2);
+    });
+
+    it("counts a preflight compaction timeout surfaced as a failure reply", async () => {
+      const { replyParams } = await prepare({ consecutiveFailedTurns: 1 });
+      const operation = replyParams.replyOperation as ReplyOperation;
+      let operationResult: ReplyOperation["result"] = null;
+      Object.defineProperty(operation, "result", { get: () => operationResult });
+      operation.fail = vi.fn((code, cause) => {
+        operationResult = { kind: "failed", code, cause };
+      });
+      runPreflightCompactionIfNeededMock.mockRejectedValueOnce(
+        new Error("Preflight compaction required but failed: Compaction timed out"),
+      );
+
+      const result = await runReplyAgent(replyParams);
+
+      expect(Array.isArray(result) ? undefined : result?.text).toContain(
+        "auto-compaction could not recover",
+      );
+      expect(await readStreak()).toBe(2);
+    });
+
+    it.each([
+      ["a held streak that the store already cleared", { held: 3, stored: 0 }],
+      ["a held streak below the threshold", { held: 2, stored: 3 }],
+    ])("does not reset on %s", async (_name, streaks) => {
+      const { replyParams } = await prepare({ consecutiveFailedTurns: streaks.stored });
+      replyParams.sessionEntry = {
+        ...replyParams.sessionEntry,
+        sessionId: "session-1",
+        updatedAt: 1,
+        consecutiveFailedTurns: streaks.held,
+      };
+      mockRotation();
+
+      await runReplyAgent(replyParams);
+
+      expect(resetReplyRunSessionMock).not.toHaveBeenCalled();
+      expect(runAgentTurnWithFallbackMock).toHaveBeenCalledOnce();
+    });
   });
 
   it("does not resolve secrets before the enqueue-followup queue path", async () => {

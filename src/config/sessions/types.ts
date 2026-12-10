@@ -443,6 +443,8 @@ export type SessionEntry = {
   memoryFlushLastFailedAt?: number;
   /** Last memory flush failure error message, truncated for durable metadata. */
   memoryFlushLastFailureError?: string;
+  /** Consecutive failed user turns since the last successful turn in this session. */
+  consecutiveFailedTurns?: number;
   cliSessionIds?: Record<string, string>;
   cliSessionBindings?: Record<string, CliSessionBinding>;
   claudeCliSessionId?: string;

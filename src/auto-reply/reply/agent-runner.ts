@@ -85,6 +85,13 @@ import {
 import { runMemoryFlushIfNeeded, runPreflightCompactionIfNeeded } from "./agent-runner-memory.js";
 import { buildReplyPayloads } from "./agent-runner-payloads.js";
 import {
+  classifyReplyTurnOutcome,
+  recordReplyTurnOutcome,
+  resetPoisonedSessionIfNeeded,
+  resolvePoisonSessionBackstopTarget,
+  resolveReplyTurnRunEvidence,
+} from "./agent-runner-poison-session.js";
+import {
   appendUnscheduledReminderNote,
   hasSessionRelatedCronJobs,
   hasUnbackedReminderCommitment,
@@ -1546,10 +1553,23 @@ export async function runReplyAgent(params: {
   }
   let runFollowupTurn = queuedRunFollowupTurn;
   let shouldDrainQueuedFollowupsAfterClear = false;
-  const returnWithQueuedFollowupDrain = <T>(value: T): T => {
+  let turnReply: ReplyPayload | ReplyPayload[] | undefined;
+  let turnRunEvidence: ReturnType<typeof resolveReplyTurnRunEvidence> | undefined;
+  const returnWithQueuedFollowupDrain = <T extends ReplyPayload | ReplyPayload[] | undefined>(
+    value: T,
+  ): T => {
     shouldDrainQueuedFollowupsAfterClear = true;
+    turnReply = value;
     return value;
   };
+  const poisonSessionTarget = resolvePoisonSessionBackstopTarget({
+    cfg,
+    sessionKey,
+    storePath,
+    isHeartbeat,
+    inputProvenance: followupRun.run.inputProvenance,
+    inboundEventKind: followupRun.currentInboundEventKind,
+  });
   const restartRecoveryDeliveryRunId = crypto.randomUUID();
   let trackedRestartRecoveryDeliveryContext = false;
   const persistRestartRecoveryDeliveryContext = async (): Promise<void> => {
@@ -1637,17 +1657,20 @@ export async function runReplyAgent(params: {
     failureLabel: string;
     buildLogMessage: (nextSessionId: string) => string;
     cleanupTranscripts?: boolean;
+    replay?: boolean;
   };
   const resetSession = async ({
     failureLabel,
     buildLogMessage,
     cleanupTranscripts,
+    replay,
   }: SessionResetOptions): Promise<boolean> =>
     await resetReplyRunSession({
       options: {
         failureLabel,
         buildLogMessage,
         cleanupTranscripts,
+        replay,
       },
       sessionKey,
       queueKey,
@@ -1674,6 +1697,21 @@ export async function runReplyAgent(params: {
   let preflightCompactionApplied;
 
   try {
+    const poisonedSessionNotice =
+      poisonSessionTarget &&
+      (await resetPoisonedSessionIfNeeded({
+        target: poisonSessionTarget,
+        sessionEntry: activeSessionEntry,
+        sessionId: replyOperation.sessionId,
+        resetSession,
+      }));
+    if (poisonedSessionNotice) {
+      if (activeSessionEntry?.sessionId) {
+        replyOperation.updateSessionId(activeSessionEntry.sessionId);
+      }
+      return returnWithQueuedFollowupDrain(poisonedSessionNotice);
+    }
+
     await typingSignals.signalRunStart();
 
     // Preserve the one-flush-per-compaction-cycle gate: an earlier same-cycle
@@ -2061,6 +2099,11 @@ export async function runReplyAgent(params: {
       committedMessagingToolSourceReplyDelivery ||
       hasVisibleOutboundDeliveryEvidence(runResult) ||
       runResult.didSendDeterministicApprovalPrompt === true;
+    turnRunEvidence = resolveReplyTurnRunEvidence({
+      runResult,
+      followupRun,
+      delivered: successfulSideEffectDelivery || successfulTerminalDelivery,
+    });
     // Compaction notices are progress, not a terminal reply. Dispatcher-backed
     // delivery settles after this run returns, so it cannot prove turn completion here.
     const shouldDeliverTerminalFailure = Boolean(
@@ -2773,6 +2816,15 @@ export async function runReplyAgent(params: {
     returnWithQueuedFollowupDrain(undefined);
     throw error;
   } finally {
+    const turnOutcome = poisonSessionTarget
+      ? classifyReplyTurnOutcome({
+          result: replyOperation.result,
+          operationAbortSignal: replyOperation.abortSignal,
+          upstreamAbortSignal: opts?.abortSignal,
+          reply: turnReply,
+          runEvidence: turnRunEvidence,
+        })
+      : undefined;
     try {
       await clearRestartRecoveryDeliveryContext();
     } catch (error) {
@@ -2781,6 +2833,13 @@ export async function runReplyAgent(params: {
           error,
         )}`,
       );
+    }
+    if (poisonSessionTarget && turnOutcome) {
+      await recordReplyTurnOutcome({
+        ...poisonSessionTarget,
+        sessionId: replyOperation.sessionId,
+        outcome: turnOutcome,
+      });
     }
     if (shouldDrainQueuedFollowupsAfterClear) {
       scheduleFollowupDrainAfterReplyOperationClear({
