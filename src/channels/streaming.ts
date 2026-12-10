@@ -661,7 +661,10 @@ export function buildChannelProgressDraftLine(
         input.event,
         input.name,
         [
-          options?.commandText !== "raw" && commandBearing
+          // "status" mode means a correlated status update will supply the
+          // detail later; any other mode (including raw, and the default
+          // explain mode when unset) renders it now.
+          options?.commandText === "status" && commandBearing
             ? undefined
             : inferToolMeta(input.name, input.args, options?.detailMode),
           input.phase && !input.name ? input.phase : undefined,
@@ -675,10 +678,16 @@ export function buildChannelProgressDraftLine(
     }
     case "item": {
       const name = input.name ?? itemKindToToolName(input.itemKind);
-      const meta =
-        options?.commandText !== "raw" && isCommandProgressItem(input)
-          ? undefined
-          : (input.meta ?? input.summary ?? input.progressText);
+      // Known gap (ENG-18810): extension item handlers do not forward detailMode,
+      // so channel item previews redact paths even when toolProgressDetail is raw.
+      const meta = redactChannelProgressDetail(
+        input.meta ??
+          input.summary ??
+          (options?.commandText === "status" && isCommandProgressItem(input)
+            ? undefined
+            : input.progressText),
+        options?.detailMode,
+      );
       if (isEmptyReasoningProgressItem(input, meta)) {
         return undefined;
       }

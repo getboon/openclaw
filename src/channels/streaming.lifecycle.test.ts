@@ -427,7 +427,7 @@ describe("channel-streaming", () => {
         },
         { commandText: "raw" },
       ),
-    ).toBe("🛠️ print lines 1-80 from extensions/discord/src/draft-stream.ts");
+    ).toBe("🛠️ print lines 1-80 from draft-stream.ts");
     expect(
       formatChannelProgressDraftLine({
         event: "tool",
