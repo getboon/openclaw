@@ -371,7 +371,7 @@ async function resolveCliSkillsPrompt(params: {
     skillRuntimeInputs;
   const skillsSnapshotForRun =
     skillRuntimeInputs.skillsSnapshot === undefined ? undefined : params.skillsSnapshot;
-  const { shouldLoadSkillEntries, skillEntries, preserveEntryOrder } =
+  const { shouldLoadSkillEntries, skillEntries, loadSkillEntries, preserveEntryOrder } =
     resolveEmbeddedRunSkillEntries({
       workspaceDir: skillsWorkspaceDir,
       config: params.config,
@@ -389,6 +389,7 @@ async function resolveCliSkillsPrompt(params: {
   return resolveSkillsPrompt({
     skillsSnapshot: skillsSnapshotForRun,
     entries: promptSkillEntries,
+    loadEntries: loadSkillEntries,
     workspaceDir: skillsPromptWorkspaceDir,
     config: params.config,
     agentId: params.agentId,
