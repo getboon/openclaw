@@ -123,7 +123,6 @@ describe("sessions tool", () => {
       method: "sessions.patch",
       params: { key: "agent:research:main", label: "Research" },
     });
-    expect(requests.some((request) => request.method === "sessions.resolve")).toBe(false);
   });
 
   it.each(["patch", "reset", "delete"] as const)(

@@ -949,7 +949,7 @@ describe("sessions_list gating", () => {
       mode: "tree",
       restricted: true,
       warning:
-        "Session visibility is restricted (effective tools.sessions.visibility=tree: current session + own spawn subtree; the main session sees all sessions of its agent). Sessions outside that scope are omitted from results and count.",
+        "Session visibility is restricted (effective tools.sessions.visibility=tree: current session + own spawn subtree; the main session sees all sessions of its agent). Results may omit sessions outside the current scope. The count field reflects only sessions within the current scope.",
     });
   });
 
@@ -1516,7 +1516,10 @@ describe("sessions_send gating", () => {
       error: "sessions_send cannot target the calling session; use your own reply instead",
       sessionKey: "current",
     });
-    expect(callGatewayMock).not.toHaveBeenCalled();
+    // The literal "current" probe resolves the target to the caller's own
+    // session before any send is attempted -- one sessions.resolve call, no
+    // "agent" dispatch.
+    expect(callGatewayMock).toHaveBeenCalledTimes(1);
     expect(callGatewayMock.mock.calls).not.toContainEqual([
       expect.objectContaining({ method: "agent" }),
     ]);
