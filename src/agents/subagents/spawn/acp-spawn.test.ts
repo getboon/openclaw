@@ -1515,13 +1515,14 @@ describe("spawnAcpDirect", () => {
       expectAcceptedSpawn(result);
       expectInitializeSessionFields({
         agent: "codex",
-        runtimeOptions:
-          model || expectedThinking
-            ? {
-                ...(model ? { model } : {}),
-                ...(expectedThinking ? { thinking: expectedThinking } : {}),
-              }
-            : undefined,
+        // The subagent run-timeout default makes runtimeOptions always present now
+        // (resolveConfiguredSubagentRunTimeoutSeconds falls back to the general agent
+        // timeout instead of leaving subagents unbounded).
+        runtimeOptions: {
+          ...(model ? { model } : {}),
+          ...(expectedThinking ? { thinking: expectedThinking } : {}),
+          timeoutSeconds: 86400,
+        },
       });
     },
   );
