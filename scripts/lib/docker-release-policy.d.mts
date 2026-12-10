@@ -13,3 +13,8 @@ export type DockerReleasePolicy = {
 };
 
 export function resolveDockerReleasePolicy(version: string): DockerReleasePolicy;
+
+export function resolveCurrentDockerReleaseTags(tags: Iterable<string>): {
+  stable: { tag: string; version: string };
+  extendedStable: { tag: string; version: string };
+};

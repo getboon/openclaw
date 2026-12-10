@@ -171,14 +171,6 @@ type WorkflowMatrixEntry = {
   timeout_minutes?: number;
 };
 
-type WorkflowMatrixEntry = {
-  advisory?: boolean;
-  command?: string;
-  profiles?: string;
-  suite_group?: string;
-  suite_id?: string;
-};
-
 type WorkflowJob = {
   "continue-on-error"?: boolean | string;
   concurrency?: {
@@ -8587,6 +8579,7 @@ printf '%s\\n' "$DEEPSEEK_API_KEY" "$DEEPINFRA_API_KEY"`,
     const publishReleaseCall = releaseWorkflow.lastIndexOf("\n  finalize_github_release:\n");
     expect(createDraftCall).toBeGreaterThan(-1);
     expect(promoteWindowsCall).toBeGreaterThan(createDraftCall);
+    expect(publishReleaseCall).toBeGreaterThan(promoteWindowsCall);
     expect(releaseWorkflow).toContain("finalize_github_release:");
 
     expect(windowsWorkflow).not.toContain("default: latest");

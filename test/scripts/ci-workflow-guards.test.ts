@@ -1845,7 +1845,7 @@ NODE
       "release_gate cannot be combined with historical_target_tag",
     );
     const historicalTargetStep = preflightSteps.find(
-      (step) => step.name === "Validate historical release target",
+      (step: WorkflowStep) => step.name === "Validate historical release target",
     );
     expect(historicalTargetStep.run).toContain(
       "Historical release tag ${HISTORICAL_TARGET_TAG} does not resolve to ${EXPECTED_SHA}.",
@@ -1856,7 +1856,7 @@ NODE
     );
     expect(historicalTargetStep.run).not.toContain("git ls-remote");
     const releaseCandidateStep = preflightSteps.find(
-      (step) => step.name === "Validate release candidate target",
+      (step: WorkflowStep) => step.name === "Validate release candidate target",
     );
     expect(releaseCandidateStep.run).toContain(
       "Release candidate branch ${RELEASE_CANDIDATE_REF} does not resolve to ${EXPECTED_SHA}.",
@@ -6339,9 +6339,17 @@ server.listen(0, "127.0.0.1", () => {
   it("keeps manual source checkouts authenticated, scoped, and bounded", () => {
     const workflow = readCiWorkflow();
 
-    const sourceCheckouts = Object.entries(workflow.jobs)
-      .map(([jobName, job]) => [jobName, job.steps.find((step) => step.name === "Checkout")])
-      .filter(([, step]) => step?.env?.CHECKOUT_REPO);
+    const workflowJobEntries = Object.entries(workflow.jobs) as Array<
+      [string, { steps?: WorkflowStep[] }]
+    >;
+    const sourceCheckouts = workflowJobEntries
+      .map(([jobName, job]): [string, WorkflowStep | undefined] => [
+        jobName,
+        job.steps?.find((step) => step.name === "Checkout"),
+      ])
+      .filter((entry): entry is [string, WorkflowStep & { env: Record<string, unknown> }] =>
+        Boolean(entry[1]?.env?.CHECKOUT_REPO),
+      );
     expect(sourceCheckouts).toHaveLength(29);
 
     for (const [jobName, checkoutStep] of sourceCheckouts) {
@@ -6350,7 +6358,7 @@ server.listen(0, "127.0.0.1", () => {
 
     const workflowSanity = readWorkflowSanityWorkflow();
     const workflowAuditStep = workflowSanity.jobs.actionlint.steps.find(
-      (step) => step.name === "Prepare trusted workflow audit configs",
+      (step: WorkflowStep) => step.name === "Prepare trusted workflow audit configs",
     );
     expect(workflowAuditStep.env.CHECKOUT_TOKEN).toBe("${{ github.token }}");
     expect(workflowAuditStep.run).toContain(
@@ -6364,11 +6372,17 @@ server.listen(0, "127.0.0.1", () => {
   it("keeps security-fast scanner hooks local and its PR policy immutable", () => {
     const workflow = readCiWorkflow();
     const steps = workflow.jobs["security-fast"].steps;
-    const prepareStep = steps.find((step) => step.name === "Prepare trusted scanner config");
-    const installStep = steps.find((step) => step.name === "Install security scanners");
-    const privateKeyStep = steps.find((step) => step.name === "Detect committed private keys");
+    const prepareStep = steps.find(
+      (step: WorkflowStep) => step.name === "Prepare trusted scanner config",
+    );
+    const installStep = steps.find(
+      (step: WorkflowStep) => step.name === "Install security scanners",
+    );
+    const privateKeyStep = steps.find(
+      (step: WorkflowStep) => step.name === "Detect committed private keys",
+    );
     const zizmorStep = steps.find(
-      (step) => step.name === "Audit changed GitHub workflows with zizmor",
+      (step: WorkflowStep) => step.name === "Audit changed GitHub workflows with zizmor",
     );
 
     expect(prepareStep.run).toContain('git show "${BASE_SHA}:.github/zizmor.yml"');
@@ -6982,12 +6996,12 @@ server.listen(0, "127.0.0.1", () => {
   it("runs the plugin SDK surface drift check in workflow sanity", () => {
     const workflow = readWorkflowSanityWorkflow();
     const steps = workflow.jobs["generated-doc-baselines"].steps;
-    const stepNames = steps.map((step) => step.name);
+    const stepNames = steps.map((step: WorkflowStep) => step.name);
 
     expect(stepNames).toContain("Check plugin SDK surface budget");
-    expect(steps.find((step) => step.name === "Check plugin SDK surface budget").run).toBe(
-      "pnpm plugin-sdk:surface:check",
-    );
+    expect(
+      steps.find((step: WorkflowStep) => step.name === "Check plugin SDK surface budget").run,
+    ).toBe("pnpm plugin-sdk:surface:check");
   });
 
   it("pins workflow sanity's typed Git policy after Python setup", () => {
@@ -7223,9 +7237,11 @@ server.listen(0, "127.0.0.1", () => {
     const workflow = readCiWorkflow();
     const installSteps = [
       workflow.jobs["macos-swift"].steps.find(
-        (step) => step.name === "Install XcodeGen / SwiftLint / SwiftFormat",
+        (step: WorkflowStep) => step.name === "Install XcodeGen / SwiftLint / SwiftFormat",
       ),
-      workflow.jobs["ios-build"].steps.find((step) => step.name === "Install iOS Swift tooling"),
+      workflow.jobs["ios-build"].steps.find(
+        (step: WorkflowStep) => step.name === "Install iOS Swift tooling",
+      ),
     ];
 
     for (const install of installSteps) {

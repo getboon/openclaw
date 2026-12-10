@@ -1264,9 +1264,10 @@ printf '%s\\n' \
       'echo "${KOVA_ARCHIVE_SHA256}  ${kova_archive}" | sha256sum -c -',
     );
     expect(install.run).toContain('tar -xzf "$kova_archive" --strip-components=1');
+    const installRun = install.run ?? "";
     expect(
-      install.run.indexOf('echo "${KOVA_ARCHIVE_SHA256}  ${kova_archive}" | sha256sum -c -'),
-    ).toBeLessThan(install.run.indexOf('tar -xzf "$kova_archive" --strip-components=1'));
+      installRun.indexOf('echo "${KOVA_ARCHIVE_SHA256}  ${kova_archive}" | sha256sum -c -'),
+    ).toBeLessThan(installRun.indexOf('tar -xzf "$kova_archive" --strip-components=1'));
     expect(install.run).toContain(
       'git -C "$KOVA_SRC" fetch --filter=blob:none --depth 1 origin "$KOVA_REF"',
     );
