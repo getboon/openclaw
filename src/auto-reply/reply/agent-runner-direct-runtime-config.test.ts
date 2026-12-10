@@ -620,11 +620,16 @@ describe("runReplyAgent runtime config", () => {
       await fs.rm(rootDir, { recursive: true, force: true });
     });
 
-    async function prepare(params: { sessionKey?: string; consecutiveFailedTurns?: number }) {
+    async function prepare(params: {
+      sessionKey?: string;
+      consecutiveFailedTurns?: number;
+      sessionFile?: string;
+    }) {
       const sessionKey = params.sessionKey ?? threadKey;
       await writeTestSessionStore(storePath, sessionKey, {
         sessionId: "session-1",
         updatedAt: 1,
+        ...(params.sessionFile !== undefined ? { sessionFile: params.sessionFile } : {}),
         ...(params.consecutiveFailedTurns !== undefined
           ? { consecutiveFailedTurns: params.consecutiveFailedTurns }
           : {}),
@@ -722,7 +727,20 @@ describe("runReplyAgent runtime config", () => {
           { gatewayFailureCode: "provider_malformed_history" },
         ),
       }));
-      await prepare({});
+      const transcriptDir = await fs.realpath(rootDir);
+      const transcriptPath = path.join(transcriptDir, "session-1.jsonl");
+      const transcriptContents =
+        [
+          JSON.stringify({ type: "session", id: "session-1" }),
+          JSON.stringify({
+            type: "message",
+            id: "msg-poison-user",
+            parentId: null,
+            message: { role: "user", content: "poison transcript marker" },
+          }),
+        ].join("\n") + "\n";
+      await fs.writeFile(transcriptPath, transcriptContents, "utf8");
+      await prepare({ sessionFile: transcriptPath });
 
       for (const expectedStreak of [1, 2, 3]) {
         await runReplyAgent((await loadTurn()).replyParams);
@@ -742,6 +760,16 @@ describe("runReplyAgent runtime config", () => {
       const rotated = (await readStore())[threadKey];
       expect(rotated?.sessionId).not.toBe("session-1");
       expect(rotated?.consecutiveFailedTurns).toBeUndefined();
+      expect(rotated?.sessionFile).toBeDefined();
+      expect(rotated?.sessionFile).not.toBe(transcriptPath);
+      await expect(fs.access(transcriptPath)).rejects.toThrow();
+      const archivedNames = (await fs.readdir(transcriptDir)).filter((name) =>
+        name.startsWith("session-1.jsonl.reset."),
+      );
+      expect(archivedNames).toHaveLength(1);
+      await expect(
+        fs.readFile(path.join(transcriptDir, archivedNames[0] ?? ""), "utf8"),
+      ).resolves.toBe(transcriptContents);
     });
 
     it("runs the turn normally when the reset cannot rotate the session", async () => {
