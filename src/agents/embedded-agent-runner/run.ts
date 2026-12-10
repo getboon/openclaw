@@ -140,6 +140,7 @@ import {
   resolveContextConfigProviderForRuntime,
   resolveSelectedOpenAIRuntimeProvider,
 } from "../openai-routing.js";
+import { resolveProjectKey } from "../project-memory-scope.js";
 import { resolveProviderIdForAuth } from "../provider-auth-aliases.js";
 import { hasOnlyAssistantReasoningContent } from "../replay-turn-classification.js";
 import { runAgentCleanupStep } from "../run-cleanup-timeout.js";
@@ -160,6 +161,7 @@ import {
 import { SessionManager } from "../sessions/session-manager.js";
 import { getSubagentRunByChildSessionKey } from "../subagents/registry/subagent-registry-read.js";
 import { isLiveUnendedSubagentRun } from "../subagents/registry/subagent-run-liveness.js";
+import { resolveSystemPromptRepoRoot } from "../system-prompt-params.js";
 import { resolveCandidateThinkingLevel } from "../thinking-runtime.js";
 import { DEFAULT_AGENT_TIMEOUT_MS } from "../timeout.js";
 import { classifyToolFailureReason, type ToolErrorSummary } from "../tool-error-summary.js";
@@ -272,6 +274,7 @@ import {
 } from "./run/stream-cutoff-retry.js";
 import { mergeAttemptToolMediaPayloads } from "./run/tool-media-payloads.js";
 import type { EmbeddedRunFastModeParam } from "./run/types.js";
+import { prepareEmbeddedSessionActiveProjectKeys } from "./session-prompt-state.js";
 import {
   resolveLiveToolResultMaxChars,
   resolveRecoveryAggregateToolResultChars,
@@ -1112,6 +1115,20 @@ async function runEmbeddedAgentInternal(
       }
       startupStages.mark("workspace");
       notifyExecutionPhase("workspace");
+      // Resolved once per run (not per retry attempt) so project-scoped memory
+      // and the system prompt's repo context stay stable across fallback attempts.
+      const runProjectRepoRoot =
+        resolveSystemPromptRepoRoot({
+          config: params.config,
+          workspaceDir: resolvedWorkspace,
+          cwd: params.cwd,
+        }) ?? null;
+      const runProjectKey = runProjectRepoRoot ? await resolveProjectKey(runProjectRepoRoot) : null;
+      const runProjectContext = {
+        repoRoot: runProjectRepoRoot,
+        projectKey: runProjectKey,
+        activeProjectKeys: prepareEmbeddedSessionActiveProjectKeys(params.sessionId, runProjectKey),
+      };
       ensureRuntimePluginsLoaded({
         config: params.config,
         workspaceDir: resolvedWorkspace,
@@ -2346,6 +2363,7 @@ async function runEmbeddedAgentInternal(
             sessionFile: activeSessionFile,
             workspaceDir: resolvedWorkspace,
             cwd: params.cwd,
+            runProjectContext,
             agentDir,
             explicitSkillName: params.explicitSkillName,
             config: params.config,

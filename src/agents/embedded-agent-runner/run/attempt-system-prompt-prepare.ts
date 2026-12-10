@@ -127,8 +127,8 @@ export async function prepareEmbeddedAttemptSystemPrompt(params: {
     agentId: params.sessionAgentId,
     workspaceDir: params.effectiveWorkspace,
     cwd: params.effectiveCwd,
-    ...(attempt.preparedModelRuntime && Object.hasOwn(attempt.preparedModelRuntime, "repoRoot")
-      ? { preparedRepoRoot: attempt.preparedModelRuntime.repoRoot }
+    ...(attempt.runProjectContext && Object.hasOwn(attempt.runProjectContext, "repoRoot")
+      ? { preparedRepoRoot: attempt.runProjectContext.repoRoot }
       : {}),
     sessionKey: attempt.sessionKey,
     sessionId: attempt.sessionId,
@@ -213,7 +213,7 @@ export async function prepareEmbeddedAttemptSystemPrompt(params: {
     params.capabilityToolNames,
     sandboxInfo?.enabled === true,
   );
-  const activeProjectKeys = attempt.preparedModelRuntime?.activeProjectKeys ?? [];
+  const activeProjectKeys = attempt.runProjectContext?.activeProjectKeys ?? [];
   const projectMemoryBootstrap =
     effectivePromptMode === "full" && activeProjectKeys.length > 0
       ? await prepareProjectMemoryBootstrap({
@@ -223,7 +223,7 @@ export async function prepareEmbeddedAttemptSystemPrompt(params: {
         })
       : [];
   const projectMemoryWriteInstruction = buildProjectMemoryWriteInstruction(
-    attempt.preparedModelRuntime?.projectKey,
+    attempt.runProjectContext?.projectKey,
   );
   const extraSystemPrompt =
     [

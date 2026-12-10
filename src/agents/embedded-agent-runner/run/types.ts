@@ -130,6 +130,11 @@ export type EmbeddedRunAttemptParams = EmbeddedRunAttemptBase & {
   /** Audited exact denies that the plugin harness must enforce against native equivalents. */
   pluginHarnessToolPolicySafeDeniedTools?: readonly string[];
   preparedModelRuntime?: PreparedModelRuntimeSnapshot;
+  /** Run-scoped repository/project facts resolved once per run, independent of any prepared-model-runtime lease. */
+  runProjectContext?: Pick<
+    PreparedModelRuntimeSnapshot,
+    "repoRoot" | "projectKey" | "activeProjectKeys"
+  >;
   /** Active file-backed artifact target resolved by the run/session target seam. */
   sessionFile: string;
   initialReplayState?: EmbeddedRunReplayState;
