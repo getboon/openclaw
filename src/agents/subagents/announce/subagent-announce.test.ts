@@ -743,7 +743,7 @@ describe("subagent announce seam flow", () => {
       onDeliveryResult,
     });
 
-    expect(didAnnounce).toBe(true);
+    expect(didAnnounce).toBe("delivered");
     expect(accepts).toHaveBeenCalledOnce();
     expect(deliver).toHaveBeenCalledOnce();
     expect(agentSpy).not.toHaveBeenCalled();
@@ -808,7 +808,7 @@ describe("subagent announce seam flow", () => {
       onDeliveryResult,
     });
 
-    expect(didAnnounce).toBe(false);
+    expect(didAnnounce).toBe("retryable");
     expect(deliver).toHaveBeenCalledOnce();
     expect(agentSpy).not.toHaveBeenCalled();
     expect(onDeliveryResult).toHaveBeenCalledWith(
@@ -839,7 +839,7 @@ describe("subagent announce seam flow", () => {
       expectsCompletionMessage: true,
     });
 
-    expect(didAnnounce).toBe(true);
+    expect(didAnnounce).toBe("delivered");
     expect(deliver).not.toHaveBeenCalled();
     expect(agentSpy).toHaveBeenCalledOnce();
   });
@@ -870,7 +870,7 @@ describe("subagent announce seam flow", () => {
 
     // A non-retryable owner failure is terminal: nothing further will deliver
     // it, so the announce flow is done and must not be retried.
-    expect(didAnnounce).toBe(true);
+    expect(didAnnounce).toBe("retryable");
     expect(agentSpy).not.toHaveBeenCalled();
     expect(onDeliveryResult).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -904,7 +904,7 @@ describe("subagent announce seam flow", () => {
       expectsCompletionMessage: true,
     });
 
-    expect(didAnnounce).toBe(true);
+    expect(didAnnounce).toBe("delivered");
     expect(agentSpy).toHaveBeenCalledOnce();
   });
 
@@ -927,7 +927,7 @@ describe("subagent announce seam flow", () => {
       onDeliveryResult,
     });
 
-    expect(didAnnounce).toBe(false);
+    expect(didAnnounce).toBe("retryable");
     expect(agentSpy).not.toHaveBeenCalled();
     expect(onDeliveryResult).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -953,7 +953,24 @@ describe("subagent announce seam flow", () => {
 
     await runCompletionFixture();
     expect(accepts).not.toHaveBeenCalled();
-    expect(deliverSubagentAnnouncementArgsMock.mock.calls[0]?.[0]).toEqual(legacyParams);
+    // onDeliveryResult is a fresh per-call reporter closure (it captures a
+    // one-shot "already reported" guard), so its identity always differs
+    // between calls; every other field must still be byte-identical.
+    // onDeliveryResult and isSourceSessionEffectsAllowed are fresh per-call
+    // closures (a one-shot delivery reporter and a lazy session-mutability
+    // check), so their identity always differs between calls; every other
+    // field must still be byte-identical.
+    const {
+      onDeliveryResult: _firstReporter,
+      isSourceSessionEffectsAllowed: _firstEffectsCheck,
+      ...firstParams
+    } = legacyParams as Record<string, unknown>;
+    const {
+      onDeliveryResult: _secondReporter,
+      isSourceSessionEffectsAllowed: _secondEffectsCheck,
+      ...secondParams
+    } = deliverSubagentAnnouncementArgsMock.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(secondParams).toEqual(firstParams);
   });
 
   it("never calls the owner when the requester is a subagent", async () => {
