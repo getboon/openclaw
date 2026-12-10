@@ -1393,6 +1393,7 @@ describe("legacy state migration detector loading", () => {
       listBundledChannelPluginMetadata: () =>
         channelIds.map((channelId) => ({
           dirName: channelId,
+          rootDir: path.join(root, "dist", "extensions", channelId),
           manifest: { id: channelId, channels: [channelId] },
           source: { source: "./index.js", built: "./index.js" },
           setupSource: { source: "./setup-entry.js", built: "./setup-entry.js" },
