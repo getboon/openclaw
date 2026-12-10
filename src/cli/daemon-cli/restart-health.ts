@@ -342,7 +342,8 @@ export async function waitForGatewayHealthyRestart(params: {
     params.probeHosts ??
     (await resolveGatewayServiceProbeHosts({
       env: params.env,
-      command: await params.service.readCommand(params.env ?? process.env).catch(() => null),
+      command:
+        (await params.service.readCommand?.(params.env ?? process.env).catch(() => null)) ?? null,
     }));
   let snapshot = await inspectGatewayRestart({
     service: params.service,

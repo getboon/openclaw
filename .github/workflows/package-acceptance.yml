@@ -832,6 +832,7 @@ jobs:
           args=(
             --requested "$REQUESTED_BASELINES"
             --fallback "$fallback_baseline"
+            --maximum-version "$CANDIDATE_VERSION"
             --github-output "$GITHUB_OUTPUT"
           )
           if [[ -n "$releases_json" ]]; then

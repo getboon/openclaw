@@ -827,7 +827,7 @@ describe("cron cli", () => {
     ]);
 
     expectRuntimeErrorContaining(
-      "--reply-style require a non-main agentTurn or command job with delivery",
+      "--channel, --to, --account, --thread-id, and --reply-style require a non-main agentTurn, command, or script job with delivery.",
     );
   });
 
@@ -1201,7 +1201,7 @@ describe("cron cli", () => {
       value,
     ]);
     expectRuntimeErrorContaining(
-      "--channel, --to, --account, and --thread-id require a non-main agentTurn, command, or script job with delivery",
+      "--channel, --to, --account, --thread-id, and --reply-style require a non-main agentTurn, command, or script job with delivery.",
     );
   });
 
