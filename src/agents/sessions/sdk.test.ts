@@ -619,14 +619,13 @@ describe("createAgentSession attribution headers", () => {
   });
 
   it("keeps resolved model headers when the registry has stale session attribution", async () => {
-    const modelRegistry = {
-      getApiKeyAndHeaders: vi.fn().mockResolvedValue({
-        ok: true,
-        headers: {
-          "x-boon-session-id": "thread-ordinary",
-        },
-      }),
-    } as unknown as ModelRegistry;
+    const modelRegistry = createTestModelRegistry();
+    vi.spyOn(modelRegistry, "getApiKeyAndHeaders").mockResolvedValue({
+      ok: true,
+      headers: {
+        "x-boon-session-id": "thread-ordinary",
+      },
+    });
     const options = await createSessionAndStreamModel(
       {
         ...testModel,
