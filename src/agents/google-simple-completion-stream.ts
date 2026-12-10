@@ -42,25 +42,25 @@ function resolveGoogleSimpleThinkingLevel(
   }
 }
 
+// Adapts the generic streamSimple<TApi> signature to the non-generic
+// StreamFn contract streamWithPayloadPatch expects, without discarding type
+// evidence: TApi is inferred per call from the concrete model argument.
+const simpleStreamFn: StreamFn = (simpleModel, context, options) =>
+  streamSimple(simpleModel, context, options);
+
 function buildGoogleSimpleCompletionStreamFn(): StreamFn {
   return (model, context, options) => {
     const googleModel: Model = { ...model, api: SOURCE_API };
-    return streamWithPayloadPatch(
-      streamSimple as unknown as StreamFn,
-      googleModel,
-      context,
-      options,
-      (payload) => {
-        sanitizeGoogleThinkingPayload({
-          payload,
-          modelId: model.id,
-          thinkingLevel: resolveGoogleSimpleThinkingLevel(
-            googleModel,
-            (options as { reasoning?: unknown } | undefined)?.reasoning,
-          ),
-        });
-      },
-    );
+    return streamWithPayloadPatch(simpleStreamFn, googleModel, context, options, (payload) => {
+      sanitizeGoogleThinkingPayload({
+        payload,
+        modelId: model.id,
+        thinkingLevel: resolveGoogleSimpleThinkingLevel(
+          googleModel,
+          (options as { reasoning?: unknown } | undefined)?.reasoning,
+        ),
+      });
+    });
   };
 }
 

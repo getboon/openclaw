@@ -287,9 +287,7 @@ function enforceToolResultLimitInPlace(params: {
 }
 
 function cloneMessagesForGuard(messages: AgentMessage[]): AgentMessage[] {
-  return messages.map(
-    (msg) => ({ ...(msg as unknown as Record<string, unknown>) }) as unknown as AgentMessage,
-  );
+  return messages.map((msg) => ({ ...msg }));
 }
 
 function toolResultsNeedTruncation(params: {

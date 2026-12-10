@@ -1021,10 +1021,13 @@ async function createResponsesStreamWithEncryptedContentRetry(params: {
   model: Model;
 }): Promise<AsyncIterable<unknown>> {
   try {
-    return (await params.client.responses.create(
-      params.request as never,
+    // request already carries the `stream: true` literal OpenAIResponsesRequestParams
+    // requires, so this single assertion selects the real streaming overload (whose
+    // settled value already implements AsyncIterable) instead of discarding it twice.
+    return await params.client.responses.create(
+      params.request as ResponseCreateParamsStreaming,
       params.requestOptions as never,
-    )) as unknown as AsyncIterable<unknown>;
+    );
   } catch (error) {
     const retryRequest = stripResponsesRequestEncryptedContent(params.request);
     if (!isInvalidEncryptedContentError(error) || retryRequest === params.request) {
@@ -1034,10 +1037,10 @@ async function createResponsesStreamWithEncryptedContentRetry(params: {
       `[responses] retrying without encrypted reasoning content provider=${params.model.provider} ` +
         `api=${params.model.api} model=${params.model.id}`,
     );
-    return (await params.client.responses.create(
-      retryRequest as never,
+    return await params.client.responses.create(
+      retryRequest as ResponseCreateParamsStreaming,
       params.requestOptions as never,
-    )) as unknown as AsyncIterable<unknown>;
+    );
   }
 }
 
@@ -2030,7 +2033,8 @@ export function createOpenAIResponsesTransportStreamFn(): StreamFn {
   return (model, context, options) => {
     const responsesOptions = options as OpenAIResponsesOptions | undefined;
     const eventStream = createAssistantMessageEventStream();
-    const stream = eventStream as unknown as { push(event: unknown): void; end(): void };
+    // AssistantMessageEventStream already implements the push/end contract directly.
+    const stream = eventStream;
     void (async () => {
       const output: MutableAssistantOutput = {
         role: "assistant" as const,
@@ -2144,7 +2148,7 @@ export function createOpenAIResponsesTransportStreamFn(): StreamFn {
         firstEventAbort?.dispose();
       }
     })();
-    return eventStream as unknown as ReturnType<StreamFn>;
+    return eventStream;
   };
 }
 
@@ -2487,7 +2491,8 @@ export function createAzureOpenAIResponsesTransportStreamFn(): StreamFn {
   return (model, context, options) => {
     const responsesOptions = options as OpenAIResponsesOptions | undefined;
     const eventStream = createAssistantMessageEventStream();
-    const stream = eventStream as unknown as { push(event: unknown): void; end(): void };
+    // AssistantMessageEventStream already implements the push/end contract directly.
+    const stream = eventStream;
     void (async () => {
       const output: MutableAssistantOutput = {
         role: "assistant" as const,
@@ -2558,10 +2563,13 @@ export function createAzureOpenAIResponsesTransportStreamFn(): StreamFn {
             `baseUrl=${formatModelTransportDebugBaseUrl(model.baseUrl)} timeoutMs=${safeDebugValue(requestOptions?.timeout)} ` +
             `apiKey=${apiKey ? "present" : "missing"} ${summarizeResponsesPayload(params)}`,
         );
-        const responseStream = (await client.responses.create(
-          params as never,
+        // params already carries the `stream: true` literal OpenAIResponsesRequestParams
+        // requires, so this single assertion selects the real streaming overload (whose
+        // settled value already implements AsyncIterable) instead of discarding it twice.
+        const responseStream = await client.responses.create(
+          params as ResponseCreateParamsStreaming,
           requestOptions,
-        )) as unknown as AsyncIterable<unknown>;
+        );
         emitModelTransportDebug(
           log,
           `[responses] headers provider=${model.provider} api=${model.api} model=${model.id} ` +
@@ -2597,7 +2605,7 @@ export function createAzureOpenAIResponsesTransportStreamFn(): StreamFn {
         firstEventAbort?.dispose();
       }
     })();
-    return eventStream as unknown as ReturnType<StreamFn>;
+    return eventStream;
   };
 }
 
@@ -2769,7 +2777,8 @@ function buildOpenAICompletionsClientConfig(
 export function createOpenAICompletionsTransportStreamFn(): StreamFn {
   return (model, context, options) => {
     const eventStream = createAssistantMessageEventStream();
-    const stream = eventStream as unknown as { push(event: unknown): void; end(): void };
+    // AssistantMessageEventStream already implements the push/end contract directly.
+    const stream = eventStream;
     void (async () => {
       const output: MutableAssistantOutput = {
         role: "assistant" as const,
@@ -2836,7 +2845,7 @@ export function createOpenAICompletionsTransportStreamFn(): StreamFn {
         firstEventAbort?.dispose();
       }
     })();
-    return eventStream as unknown as ReturnType<StreamFn>;
+    return eventStream;
   };
 }
 

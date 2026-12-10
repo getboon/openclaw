@@ -451,6 +451,9 @@ function readableSessionState(fileEntries: FileEntry[]): ReadableSessionState {
     if (!isRecord(rawEntry)) {
       continue;
     }
+    // Raw disk JSONL may carry legacy/control entries (e.g. "leaf") outside
+    // the current FileEntry union, so this view stays erased rather than
+    // trusting the FileEntry discriminant literals.
     const rawRecord = rawEntry as unknown as Record<string, unknown>;
     const entry = rawEntry as FileEntry;
     const id = rawRecord.id;

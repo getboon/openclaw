@@ -61,8 +61,8 @@ import { resolveProcessToolScopeKey } from "./bash-process-scope.js";
 import type { ExecToolDefaults } from "./bash-tools.exec-types.js";
 import type { ProcessToolDefaults } from "./bash-tools.process.js";
 import {
-  BEFORE_TOOL_CALL_SOURCE_TOOL,
-  BEFORE_TOOL_CALL_WRAPPED,
+  clearBeforeToolCallWrappedMarker,
+  getBeforeToolCallSourceTool,
 } from "./before-tool-call-metadata.js";
 import { copyChannelAgentToolMeta, listChannelAgentTools } from "./channel-tools.js";
 import { shouldSuppressManagedWebSearchTool } from "./codex-native-web-search.js";
@@ -1138,16 +1138,14 @@ function createOpenClawCodingToolsInternal(options?: OpenClawCodingToolsOptions)
       }
       // Rebuild prewrapped sources once below; wrapping their execute directly would
       // duplicate policy hooks and could lose the provenance observer on rewrap.
-      const taggedTool = tool as unknown as Record<symbol, unknown>;
-      const source = taggedTool[BEFORE_TOOL_CALL_SOURCE_TOOL];
-      const sourceTool = source && typeof source === "object" ? (source as AnyAgentTool) : tool;
+      const sourceTool = getBeforeToolCallSourceTool(tool) ?? tool;
       const wrapped = Object.assign({}, tool, {
         execute: (...args: Parameters<AnyAgentTool["execute"]>) => {
           memoryTurnProvenance.markTainted();
           return sourceTool.execute(...args);
         },
       });
-      delete (wrapped as unknown as Record<symbol, unknown>)[BEFORE_TOOL_CALL_WRAPPED];
+      clearBeforeToolCallWrappedMarker(wrapped);
       copyPluginToolMeta(tool, wrapped);
       copyChannelAgentToolMeta(tool as never, wrapped as never);
       copyToolTerminalPresentation(tool, wrapped);

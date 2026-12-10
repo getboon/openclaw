@@ -45,6 +45,7 @@ export const CHAINED_ASSERTION_EXCLUDED_ROOTS = [
   "extensions/browser/src/browser/system-chrome-cookies.ts", // SQLite row results cross the browser cookie schema boundary
   "extensions/browser/src/cli/browser-cli-actions-input/register.batch.ts", // batch budgeting intentionally sees permissive actions before route validation
   "extensions/browser/src/server.ts", // Express app crosses the browser route registrar SDK seam
+  "extensions/codex-supervisor/index.ts", // TypeBox's TObject carries no index signature, so it fails the plain Record-shaped JsonSchemaObject param structurally even though it serializes to valid JSON Schema at runtime.
   "extensions/codex/src/app-server/event-projector-tool-transcript.ts", // Codex transcript synthesis extends the public AgentMessage union
   "extensions/codex/src/app-server/run-attempt-resources.ts", // staged attempt resources initialize required lifecycle fields later
   "extensions/codex/src/app-server/run-attempt-runtime.ts", // supervised Codex models bridge the agent-harness model generic
@@ -78,6 +79,8 @@ export const CHAINED_ASSERTION_EXCLUDED_ROOTS = [
   "extensions/msteams/src/sdk.ts", // Teams SDK public and deep-import types disagree across package boundaries
   "extensions/qa-lab/src/harness-runtime.ts", // test harness runtime implements the public PluginRuntime surface
   "extensions/qa-lab/src/suite-runtime-agent-session.ts", // symbol-keyed session metadata extends transcript entries
+  "extensions/qqbot/src/bridge/commands/result-dispatcher.ts", // ResolvedQQBotAccount's config shape doesn't structurally overlap GatewayAccount's; the media-target contract only reads common fields at runtime.
+  "extensions/qqbot/src/bridge/runtime.ts", // deliberately trimmed GatewayPluginRuntime view narrows unknown-typed params against the host's precisely-typed PluginRuntime channel functions
   "extensions/reef/protocol/envelope.ts", // signed version fields authenticate before unsupported versions are rejected
   "extensions/signal/src/approval-native.ts", // approval runtime dynamically implements the public channel adapter seam
   "extensions/slack/src/approval-native.ts", // approval runtime dynamically implements the public channel adapter seam
@@ -116,10 +119,16 @@ export const CHAINED_ASSERTION_EXCLUDED_ROOTS = [
   "src/agents/embedded-agent-helpers/images.ts", // Assistant blocks cross the tool-image sanitizer's narrower block namespace.
   "src/agents/embedded-agent-runner/run/attempt-stream.ts", // Synthetic yield stream metadata is wider than the provider model contract.
   "src/agents/embedded-agent-runner/run/images.ts", // Provider-only video blocks cross the canonical AgentMessage namespace.
+  "src/agents/embedded-agent-runner/tool-result-context-guard.ts", // Generic key pruning walks the closed AgentMessage union; its members carry no index signature for dynamic key access.
+  "src/agents/embedded-agent-runner/transcript-file-state.ts", // Raw disk JSONL carries legacy/control entries (e.g. "leaf") and migration-slot sentinels outside the current FileEntry union.
   "src/agents/mcp-http-fetch.ts", // Undici Response crosses the DOM FetchLike type namespace.
   "src/agents/model-auth-model.ts", // Null Authorization sentinel crosses the SDK's string-only header type.
   "src/agents/model-provider-auth.ts", // Route-fact cache keys cross a config-only hash API.
   "src/agents/modes/interactive/theme/theme.ts", // Global symbol registry and Proxy receiver bridge duplicate module copies.
+  "src/agents/openai-transport-stream.ts", // Completions params stay a dynamically built untyped dict; the streaming overload's settled value has no provable structural link to it without a disproportionate rewrite of the builder.
+  "src/agents/session-file-repair.ts", // Synthetic repair entries and historical transcript shapes cross the strict SessionMessageEntry/AgentMessage contracts by design.
+  "src/agents/sessions/tools/read.ts", // Model-emitted tool-call args are an untrusted dynamic dict; the schema validator downstream is the real boundary, not this alias-rename step.
+  "src/agents/sessions/tools/write.ts", // Model-emitted tool-call args are an untrusted dynamic dict; the schema validator downstream is the real boundary, not this alias-rename step.
   "src/agents/subagents/spawn/subagent-depth.ts", // Generic session projections cross the fixed accessor entry type.
   "src/agents/tool-search-transcript.ts", // Synthetic target turns omit provider-owned assistant metadata.
   "src/channels/plugins/config-schema.ts", // Public SDK Zod generics preserve caller schema identity.

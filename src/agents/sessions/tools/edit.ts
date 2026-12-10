@@ -298,9 +298,7 @@ function getRenderablePreviewInput(
   // goes through prepareArguments — so it must apply the same alias
   // normalization here on a local copy, or the diff preview silently goes
   // blank for models using the snake_case aliases.
-  const args = applyEditArgumentAliases(
-    rawArgs as unknown as Record<string, unknown>,
-  ) as RenderableEditArgs;
+  const args = applyEditArgumentAliases(rawArgs as Record<string, unknown>) as RenderableEditArgs;
 
   const path =
     typeof args.path === "string"

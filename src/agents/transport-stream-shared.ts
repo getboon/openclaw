@@ -164,9 +164,10 @@ export function createEmptyTransportUsage(): TransportUsage {
 
 export function createWritableTransportEventStream() {
   const eventStream = createAssistantMessageEventStream();
+  // AssistantMessageEventStream already implements the push/end contract directly.
   return {
     eventStream,
-    stream: eventStream as unknown as WritableTransportStream,
+    stream: eventStream,
   };
 }
 
