@@ -15,7 +15,7 @@ import { createLazyRuntimeModule } from "openclaw/plugin-sdk/lazy-runtime";
 import "./bridge/bootstrap.js";
 import { sanitizeAssistantVisibleText } from "openclaw/plugin-sdk/text-chunking";
 import { getQQBotApprovalCapability } from "./bridge/approval/capability.js";
-import { qqbotConfigAdapter, qqbotMeta, qqbotSetupAdapterShared } from "./bridge/config-shared.js";
+import { qqbotConfigAdapter, qqbotMeta, qqbotSetupContract } from "./bridge/config-shared.js";
 import {
   applyQQBotAccountConfig,
   DEFAULT_ACCOUNT_ID,
@@ -282,9 +282,7 @@ export const qqbotPlugin: ChannelPlugin<ResolvedQQBotAccount> = {
       return Boolean(backup?.appId && backup?.clientSecret);
     },
   },
-  setup: {
-    ...qqbotSetupAdapterShared,
-  },
+  setupContract: qqbotSetupContract,
   approvalCapability: getQQBotApprovalCapability(),
   groups: {
     resolveToolPolicy: resolveQQBotGroupToolPolicy,
@@ -429,7 +427,7 @@ export const qqbotPlugin: ChannelPlugin<ResolvedQQBotAccount> = {
     },
     logoutAccount: async ({ accountId, cfg }) => {
       const { nextCfg, cleared, changed } = clearAccountCredentials(
-        cfg as unknown as Record<string, unknown>,
+        cfg as Record<string, unknown>,
         accountId,
       );
 

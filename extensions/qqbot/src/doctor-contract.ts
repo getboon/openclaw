@@ -156,7 +156,7 @@ export function normalizeCompatibilityConfig({
       ...cfg,
       channels: {
         ...cfg.channels,
-        qqbot: updated as unknown as NonNullable<OpenClawConfig["channels"]>["qqbot"],
+        qqbot: updated as NonNullable<OpenClawConfig["channels"]>["qqbot"],
       } as OpenClawConfig["channels"],
     },
     changes,

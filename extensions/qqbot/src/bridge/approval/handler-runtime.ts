@@ -201,6 +201,11 @@ const qqbotApprovalRuntimeSpec: ChannelApprovalNativeRuntimeSpec<
   },
 };
 
-export const qqbotApprovalNativeRuntime = createChannelApprovalNativeRuntimeAdapter(
-  qqbotApprovalRuntimeSpec,
-) as unknown as ChannelApprovalNativeRuntimeAdapter;
+// The factory infers specific generic payload/target/entry types from
+// qqbotApprovalRuntimeSpec, but the registry below (and consumers importing
+// this module) need the erased, default-generic adapter contract — the
+// single assertion here is the one spot that erasure happens.
+export const qqbotApprovalNativeRuntime: ChannelApprovalNativeRuntimeAdapter =
+  createChannelApprovalNativeRuntimeAdapter(
+    qqbotApprovalRuntimeSpec,
+  ) as ChannelApprovalNativeRuntimeAdapter;

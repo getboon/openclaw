@@ -77,9 +77,7 @@ export function dispatchEvent(
 
   if (eventType === GatewayEvent.AT_MESSAGE_CREATE) {
     const ev = data as GuildMessageEvent;
-    const refs = parseRefIndices(
-      readOptionalMessageSceneExt(ev as unknown as Record<string, unknown>),
-    );
+    const refs = parseRefIndices(readOptionalMessageSceneExt(ev));
     return {
       action: "message",
       msg: {
@@ -100,9 +98,7 @@ export function dispatchEvent(
 
   if (eventType === GatewayEvent.DIRECT_MESSAGE_CREATE) {
     const ev = data as GuildMessageEvent;
-    const refs = parseRefIndices(
-      readOptionalMessageSceneExt(ev as unknown as Record<string, unknown>),
-    );
+    const refs = parseRefIndices(readOptionalMessageSceneExt(ev));
     return {
       action: "message",
       msg: {

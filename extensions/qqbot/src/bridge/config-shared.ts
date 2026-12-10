@@ -1,4 +1,5 @@
 // Qqbot helper module supports config shared behavior.
+import { defineChannelSetupContract } from "openclaw/plugin-sdk/channel-setup";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
 import {
   applyAccountNameToChannelSection,
@@ -45,7 +46,7 @@ function applyQQBotSetupAccountConfig(params: {
   input: ChannelSetupInput;
 }): OpenClawConfig {
   return engineApplySetupAccountConfig(
-    params.cfg as unknown as Record<string, unknown>,
+    params.cfg as Record<string, unknown>,
     params.accountId,
     params.input,
   ) as OpenClawConfig;
@@ -131,3 +132,26 @@ export const qqbotSetupAdapterShared = {
     input: ChannelSetupInput;
   }) => applyQQBotSetupAccountConfig({ cfg, accountId, input }),
 };
+
+/** CLI/setup-wizard field metadata backed by {@link qqbotSetupAdapterShared}'s legacy adapter. */
+export const qqbotSetupContract = defineChannelSetupContract({
+  fields: {
+    token: {
+      kind: "string",
+      sensitive: true,
+      cli: { flags: "--token <token>", description: "QQ Bot token (format: appId:clientSecret)" },
+    },
+    tokenFile: {
+      kind: "string",
+      sensitive: true,
+      cli: { flags: "--token-file <path>", description: "QQ Bot client secret file" },
+    },
+    useEnv: {
+      kind: "boolean",
+      cli: { flags: "--use-env", description: "Use QQBOT_APP_ID/QQBOT_CLIENT_SECRET" },
+      envVars: ["QQBOT_APP_ID", "QQBOT_CLIENT_SECRET"],
+      envVarMode: "all",
+    },
+  },
+  legacyAdapter: qqbotSetupAdapterShared,
+});

@@ -207,7 +207,7 @@ export function matchesQQBotApprovalAccount(params: {
   const normalized = {
     cfg: params.cfg,
     accountId: params.accountId,
-    request: params.request as unknown as QQBotApprovalRequest,
+    request: params.request as QQBotApprovalRequest,
   };
   if (resolveQQBotExecApprovalConfig(normalized) !== undefined) {
     return matchesQQBotRequestAccount(normalized);
