@@ -23,18 +23,15 @@ if (!hasModeOverride) {
 
 /**
  * True for missing-file errors emitted by Node or fs-safe.
- * The narrowed union stays stable; extra-path authorization handles `not-file` separately.
+ * fs-safe's "not-file" (an existing non-directory parent component) is deliberately excluded:
+ * that path shape exists but is unusable, not absent, so callers must reject it instead of
+ * treating it as a benign not-found.
  */
 export function isFileMissingError(
   err: unknown,
-): err is NodeJS.ErrnoException & { code: "ENOENT" | "ENOTDIR" | "not-file" | "not-found" } {
+): err is NodeJS.ErrnoException & { code: "ENOENT" | "ENOTDIR" | "not-found" } {
   if (!err || typeof err !== "object" || !("code" in err)) {
     return false;
   }
-  return (
-    err.code === "ENOENT" ||
-    err.code === "ENOTDIR" ||
-    err.code === "not-file" ||
-    err.code === "not-found"
-  );
+  return err.code === "ENOENT" || err.code === "ENOTDIR" || err.code === "not-found";
 }

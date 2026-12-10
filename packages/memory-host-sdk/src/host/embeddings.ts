@@ -25,7 +25,14 @@ export { DEFAULT_LOCAL_MODEL } from "./embedding-defaults.js";
 
 function copyEmbeddingVector(vector: ArrayLike<number>, maxLength?: number): number[] {
   const length = Math.min(maxLength ?? vector.length, vector.length);
-  return Array.from(vector).slice(0, length);
+  // Index up to `length` directly instead of `Array.from(vector).slice(0, length)`: the
+  // latter iterates the full vector first, reading coordinates beyond the requested
+  // dimensions before truncating them away.
+  const values: number[] = [];
+  for (let index = 0; index < length; index += 1) {
+    values.push(vector[index]);
+  }
+  return values;
 }
 
 async function disposeResources(

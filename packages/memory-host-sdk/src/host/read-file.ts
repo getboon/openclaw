@@ -32,15 +32,6 @@ import type { MemoryExtraPath } from "./types.js";
 
 // Secure markdown memory-file reader for workspace and configured extra paths.
 
-function isNonDirectoryParentError(err: unknown): boolean {
-  return Boolean(
-    err &&
-    typeof err === "object" &&
-    "code" in err &&
-    (err as { code?: unknown }).code === "not-file",
-  );
-}
-
 /** Check that an absolute path stays inside an allowed extra directory without symlink escapes. */
 async function isAllowedAdditionalDirectoryPath(
   additionalPath: string,
@@ -50,11 +41,12 @@ async function isAllowedAdditionalDirectoryPath(
     return false;
   }
   try {
+    // Any failure here (symlink escape, or a parent component that exists but isn't a
+    // directory, i.e. fs-safe's "not-file") fails closed: the requested path shape is
+    // invalid, not merely absent, so it must reject rather than read as not-found.
     await assertNoSymlinkParents({ rootDir: additionalPath, targetPath: absPath });
-  } catch (err) {
-    // fs-safe reports a regular-file parent component as "not-file"; nothing can exist below
-    // it, so it reads as missing like ENOTDIR. Symlinked components still fail closed.
-    return isFileMissingError(err) || isNonDirectoryParentError(err);
+  } catch {
+    return false;
   }
   if (!isPathInsideWithRealpath(additionalPath, absPath)) {
     try {
