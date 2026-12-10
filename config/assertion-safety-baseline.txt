@@ -532,7 +532,6 @@ extensions/google-meet/src/cli-runtime-commands.ts	4
 extensions/google-meet/src/cli-space-commands.ts	3
 extensions/google-meet/src/meet-api.ts	1
 extensions/google-meet/src/plugin-registration.ts	1
-extensions/google-meet/src/realtime.ts	4
 extensions/google-meet/src/transports/chrome-create.ts	4
 extensions/google-meet/src/transports/chrome.ts	2
 extensions/google-meet/src/transports/google-meet-platform-adapter.ts	1
@@ -943,7 +942,7 @@ extensions/opencode/session-catalog-plugin.ts	1
 extensions/opencode/stream.ts	3
 extensions/openrouter/music-generation-provider.ts	2
 extensions/openrouter/provider-routing.ts	2
-extensions/openrouter/stream.ts	12
+extensions/openrouter/stream.ts	11
 extensions/openrouter/usage.ts	2
 extensions/openrouter/video-generation-provider.ts	1
 extensions/openrouter/video-model-catalog.ts	1
@@ -1110,7 +1109,7 @@ extensions/qa-matrix/src/substrate/fault-proxy.ts	1
 extensions/qa-matrix/src/substrate/recording-proxy.ts	4
 extensions/qa-matrix/src/substrate/request.ts	3
 extensions/qianfan/onboard.ts	2
-extensions/qqbot/src/bridge/approval/capability.ts	6
+extensions/qqbot/src/bridge/approval/capability.ts	5
 extensions/qqbot/src/bridge/approval/handler-runtime.ts	6
 extensions/qqbot/src/bridge/bootstrap.ts	1
 extensions/qqbot/src/bridge/commands/framework-context-adapter.ts	1
@@ -1140,8 +1139,7 @@ extensions/qqbot/src/engine/commands/slash-command-handler.ts	2
 extensions/qqbot/src/engine/config/credentials.ts	3
 extensions/qqbot/src/engine/config/group.ts	1
 extensions/qqbot/src/engine/config/resolve.ts	4
-extensions/qqbot/src/engine/gateway/codec.ts	1
-extensions/qqbot/src/engine/gateway/event-dispatcher.ts	8
+extensions/qqbot/src/engine/gateway/event-dispatcher.ts	6
 extensions/qqbot/src/engine/gateway/gateway-connection.ts	3
 extensions/qqbot/src/engine/gateway/inbound-attachments.ts	2
 extensions/qqbot/src/engine/gateway/interaction-handler.ts	14
@@ -1582,8 +1580,8 @@ packages/ai/src/providers/tool-result-text.ts	2
 packages/ai/src/providers/tool-schema-json-projection.ts	2
 packages/ai/src/stream.ts	1
 packages/ai/src/transports/anthropic-compaction-replay.ts	2
-packages/ai/src/transports/anthropic-payload-policy.ts	11
-packages/ai/src/transports/anthropic-transport-stream.ts	16
+packages/ai/src/transports/anthropic-payload-policy.ts	9
+packages/ai/src/transports/anthropic-transport-stream.ts	15
 packages/ai/src/transports/openai-compatible-conversation-turn.ts	2
 packages/ai/src/transports/openai-completions-compat.ts	2
 packages/ai/src/transports/openai-completions-params.ts	9
@@ -1662,7 +1660,7 @@ packages/memory-host-sdk/src/host/memory-schema.ts	7
 packages/memory-host-sdk/src/host/multimodal.ts	1
 packages/memory-host-sdk/src/host/node-llama.ts	1
 packages/memory-host-sdk/src/host/post-json.ts	1
-packages/memory-host-sdk/src/host/read-file.ts	2
+packages/memory-host-sdk/src/host/read-file.ts	1
 packages/memory-host-sdk/src/host/read-retry.ts	4
 packages/memory-host-sdk/src/host/session-files.ts	15
 packages/memory-host-sdk/src/host/session-reset-recall.ts	3
@@ -1745,7 +1743,7 @@ src/agents/agent-tools.policy.ts	1
 src/agents/agent-tools.read.ts	27
 src/agents/agent-tools.ring-zero-context.ts	1
 src/agents/agent-tools.schema.ts	3
-src/agents/agent-tools.ts	5
+src/agents/agent-tools.ts	2
 src/agents/ai-transport-runtime-host.ts	9
 src/agents/anthropic-payload-log.ts	3
 src/agents/apply-patch-file-ops.ts	2
@@ -1934,7 +1932,7 @@ src/agents/embedded-agent-runner/thinking-replay-repair.ts	1
 src/agents/embedded-agent-runner/thinking.ts	25
 src/agents/embedded-agent-runner/tool-call-argument-decoding.ts	5
 src/agents/embedded-agent-runner/tool-result-char-estimator.ts	9
-src/agents/embedded-agent-runner/tool-result-context-guard.ts	17
+src/agents/embedded-agent-runner/tool-result-context-guard.ts	15
 src/agents/embedded-agent-runner/tool-result-truncation.ts	24
 src/agents/embedded-agent-runner/tool-schema-runtime.ts	1
 src/agents/embedded-agent-runner/transcript-file-state.ts	19
@@ -1959,7 +1957,7 @@ src/agents/failover/retry-evidence.ts	1
 src/agents/failover/signal-details.ts	1
 src/agents/fallback-skip-cache.ts	1
 src/agents/fast-mode.ts	1
-src/agents/google-simple-completion-stream.ts	3
+src/agents/google-simple-completion-stream.ts	2
 src/agents/harness/builtin-openclaw.ts	2
 src/agents/harness/context-engine-lifecycle.ts	3
 src/agents/harness/context-engine-turn-outbox.ts	3
@@ -2019,7 +2017,7 @@ src/agents/openai-completions-string-content.ts	5
 src/agents/openai-model-routes.ts	2
 src/agents/openai-reasoning-compat.ts	1
 src/agents/openai-responses-payload-policy.ts	3
-src/agents/openai-transport-stream.ts	141
+src/agents/openai-transport-stream.ts	132
 src/agents/openclaw-tools.requester-yield.ts	2
 src/agents/plugin-model-catalog.ts	4
 src/agents/plugin-text-transforms.ts	5
@@ -2205,7 +2203,7 @@ src/agents/transcript-policy.ts	2
 src/agents/transcript-redact-replay.ts	1
 src/agents/transcript-redact.ts	2
 src/agents/transport-message-transform.ts	2
-src/agents/transport-stream-shared.ts	12
+src/agents/transport-stream-shared.ts	11
 src/agents/usage-attribution.ts	1
 src/agents/utils/frontmatter.ts	2
 src/agents/utils/tools-manager.ts	2
