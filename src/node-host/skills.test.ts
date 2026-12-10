@@ -140,7 +140,7 @@ metadata:
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("description is required"));
     expect(warn).toHaveBeenCalledWith(expect.stringContaining(malformedFile));
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("BAD_INDENT"));
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("exceeds 65536 bytes"));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("exceeds byte limit"));
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("directory, name, and frontmatter"));
   });
 

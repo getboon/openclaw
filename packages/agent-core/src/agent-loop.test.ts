@@ -4103,7 +4103,7 @@ describe("agentLoop not-executed tool calls", () => {
     execute: async () => ({ content: [{ type: "text", text: "ran" }], details: {} }),
   };
 
-  it("reports a schema-validation failure to afterToolCall", async () => {
+  it("reports a schema-validation failure to afterToolOutcome", async () => {
     const seen: Array<{ name: string; isError: boolean; text: string; executionStarted: boolean }> =
       [];
     const stream = agentLoop(
@@ -4111,7 +4111,7 @@ describe("agentLoop not-executed tool calls", () => {
       { systemPrompt: "", messages: [], tools: [execTool] },
       {
         ...config,
-        afterToolCall: async ({ toolCall, result, isError, executionStarted }) => {
+        afterToolOutcome: async ({ toolCall, result, isError, executionStarted }) => {
           seen.push({
             name: toolCall.name,
             isError,
@@ -4132,14 +4132,14 @@ describe("agentLoop not-executed tool calls", () => {
     expect(seen[0]?.text).toContain("command");
   });
 
-  it("reports an unresolvable tool name to afterToolCall", async () => {
+  it("reports an unresolvable tool name to afterToolOutcome", async () => {
     const seen: Array<{ label: string; executionStarted: boolean }> = [];
     const stream = agentLoop(
       [{ role: "user", content: "hello", timestamp: 1 }],
       { systemPrompt: "", messages: [], tools: [execTool] },
       {
         ...config,
-        afterToolCall: async ({ toolCall, result, executionStarted }) => {
+        afterToolOutcome: async ({ toolCall, result, executionStarted }) => {
           seen.push({
             label: `${toolCall.name}:${result.content.map((part) => ("text" in part ? part.text : "")).join("")}`,
             executionStarted,

@@ -1909,15 +1909,15 @@ $0 \\"$1\\"" touch {marker}`,
     });
     expect(staleOuter.allowlistSatisfied).toBe(false);
 
-    const staleInner = await evaluateShellAllowlistWithAuthorization({
+    const unboundInner = await evaluateShellAllowlistWithAuthorization({
       command: "pnpm exec -- tsx ./run.ts",
-      allowlist: [hashedInnerEntry],
+      allowlist: [{ pattern: tsxPath, source: "allow-always" }],
       safeBins,
       cwd: dir,
       env,
       platform: process.platform,
     });
-    expect(staleInner.allowlistSatisfied).toBe(false);
+    expect(unboundInner.allowlistSatisfied).toBe(false);
 
     const inner = await evaluateShellAllowlistWithAuthorization({
       command: "pnpm exec -- tsx ./run.ts",

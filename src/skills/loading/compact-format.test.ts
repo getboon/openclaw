@@ -66,9 +66,13 @@ function requireIncludedCounts(prompt: string): [included: number, total: number
 
 describe("formatSkillsCompact", () => {
   it("keeps the full-format XML output aligned with the upstream formatter for visible skills", () => {
+    // formatSkillsForPromptCore is a dumb, order-preserving renderer; the
+    // upstream formatter sorts skills alphabetically before rendering them.
+    // Pre-sort here so the comparison isolates XML/escaping parity from that
+    // separate, intentional sorting-policy difference between the two layers.
     const skills = [
-      { ...makeSkill("weather", "Get weather <data> & forecasts"), promptVersion: "sha256:abc123" },
       makeSkill("notes", "Summarize notes", "/tmp/notes/SKILL.md"),
+      { ...makeSkill("weather", "Get weather <data> & forecasts"), promptVersion: "sha256:abc123" },
     ];
     expect(formatSkillsForPromptCore(skills)).toBe(upstreamFormatSkillsForPrompt(skills));
   });

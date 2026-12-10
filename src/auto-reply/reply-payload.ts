@@ -525,9 +525,9 @@ export function isCommandReplyForDelivery(
 
 /** Returns true for internal status/notice payloads, not assistant answer content. */
 export function isReplyPayloadStatusNotice(
-  payload: Pick<ReplyPayload, "isCompactionNotice" | "isStatusNotice">,
+  payload: Pick<ReplyPayload, "isCompactionNotice" | "isFallbackNotice" | "isStatusNotice">,
 ): boolean {
-  return Boolean(payload.isCompactionNotice || payload.isStatusNotice);
+  return Boolean(payload.isCompactionNotice || payload.isFallbackNotice || payload.isStatusNotice);
 }
 
 /** Returns whether a payload carries terminal assistant content rather than a supplemental lane. */

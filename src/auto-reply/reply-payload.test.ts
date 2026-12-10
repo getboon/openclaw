@@ -58,6 +58,8 @@ describe("reply payload terminal content", () => {
     ["reasoning", { text: "thinking", isReasoning: true }, false],
     ["commentary", { text: "working", isCommentary: true }, false],
     ["status", { text: "compacting", isStatusNotice: true }, false],
+    ["compaction notice", { text: "Compacting context", isCompactionNotice: true }, false],
+    ["fallback notice", { text: "Trying another model", isFallbackNotice: true }, false],
     [
       "TTS supplement",
       {

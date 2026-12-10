@@ -2830,7 +2830,7 @@ describe("cron service timer regressions", () => {
     expect(event.deliveryStatus).toBe("delivered");
   });
 
-  it("keeps missing-job discard semantics for failed isolated outcomes", async () => {
+  it("finalizes a failed isolated job that removes itself during execution", async () => {
     const store = timerRegressionFixtures.makeStorePath();
     const dueAt = Date.parse("2026-02-06T10:05:01.000Z");
     const failedJob = createDueIsolatedJob({
@@ -2844,6 +2844,7 @@ describe("cron service timer regressions", () => {
     const log = {
       ...noopLogger,
       warn: vi.fn(),
+      info: vi.fn(),
     };
     const state = createCronServiceState({
       cronEnabled: true,
@@ -2868,15 +2869,19 @@ describe("cron service timer regressions", () => {
     await onTimer(state);
 
     expect(state.store?.jobs).toStrictEqual([]);
-    expect(log.warn).toHaveBeenCalledWith(
-      { jobId: failedJob.id },
-      "cron: applyOutcomeToStoredJob — job not found after forceReload, result discarded",
+    expect(log.info).toHaveBeenCalledWith(
+      { jobId: failedJob.id, status: "error" },
+      "cron: finalized run after job was removed during execution",
     );
-    expect(
-      events.some(
-        (evt) => evt.jobId === failedJob.id && evt.action === "finished" && evt.status === "error",
-      ),
-    ).toBe(false);
+    const event = events.find(
+      (candidate) => candidate.jobId === failedJob.id && candidate.action === "finished",
+    );
+    if (!event) {
+      throw new Error(`Expected finished event for ${failedJob.id}`);
+    }
+    expect(event.action).toBe("finished");
+    expect(event.status).toBe("error");
+    expect(event.error).toBe("agent failed after removal");
   });
 
   it("outer cron timeout fires at configured timeoutSeconds, not at 1/3 (#29774)", async () => {

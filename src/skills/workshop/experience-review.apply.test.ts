@@ -220,10 +220,14 @@ describe("experience review auto apply", () => {
       unsubscribe();
     }
 
-    expect(observed.slice(0, 2)).toEqual([
-      ["assistant", false, false, false, undefined],
-      ["tool", false, false, false, undefined],
-    ]);
+    expect(observed[0]).toEqual(["assistant", false, false, false, undefined]);
+    // Tool/item events keep the hidden review's sessionKey (unlike assistant
+    // events) so internal observers, such as the progress-nudge runner, can
+    // still associate tool progress with the active detached run.
+    expect(observed[1]?.slice(0, 4)).toEqual(["tool", false, false, false]);
+    expect(observed[1]?.[4]).toMatch(
+      /^agent:main:internal-session-effects:skill-workshop-review_/u,
+    );
     expect(observed[2]?.slice(0, 4)).toEqual(["lifecycle", false, false, false]);
     expect(observed[2]?.[4]).toMatch(
       /^agent:main:internal-session-effects:skill-workshop-review_/u,

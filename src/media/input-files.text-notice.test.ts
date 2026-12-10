@@ -22,7 +22,12 @@ beforeAll(async () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  detectMimeMock.mockResolvedValue(undefined);
+  // Stand in for real content sniffing with the declared-mime fallback the
+  // real detectMime uses, so declared PDF/text sources still classify and
+  // route correctly without exercising the real file-type sniffing path.
+  detectMimeMock.mockImplementation(async (opts: { headerMime?: string | null }) => {
+    return opts?.headerMime ?? undefined;
+  });
 });
 
 const MAX_CHARS = 100;
