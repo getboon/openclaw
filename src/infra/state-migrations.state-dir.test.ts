@@ -411,10 +411,13 @@ describe("legacy state dir auto-migration", () => {
 
       expect(result.warnings).toStrictEqual([]);
       expect(result.notices).toStrictEqual([
-        "Left plugin install index in place because shared SQLite state has conflicting plugin install metadata for: demo",
+        "Kept canonical shared SQLite plugin install metadata despite differing legacy records for: demo",
       ]);
       expect(result.skipped).toBe(false);
-      expect(fs.existsSync(sourcePath)).toBe(true);
+      // Conflicting legacy metadata is archived for recovery rather than left in
+      // place blocking startup; SQLite stays the canonical install ledger.
+      expect(fs.existsSync(sourcePath)).toBe(false);
+      expect(fs.existsSync(`${sourcePath}.migrated`)).toBe(true);
     });
   });
 

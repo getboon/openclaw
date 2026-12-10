@@ -43,16 +43,22 @@ describe("recent session maintenance preservation", () => {
 
       const updatedAt = Date.now() - 31 * DAY_MS;
       const protectedKeys = [
-        "agent:main:broken:group:room:thread:reply",
+        // No `:thread:` suffix: group/channel shape alone must protect it. A thread-suffixed
+        // key (even group/channel-shaped) is liveness-gated instead; see store.pruning.test.ts's
+        // dedicated thread-protection-window coverage.
+        "agent:main:broken:group:room",
         "agent:main:broken:channel:room:with:colon",
         "agent:main:telegram:direct:user:topic:77",
         "agent:main:telegram:dm:user:topic:77",
-        "agent:main:opaque:thread:reply",
       ];
       const removableKeys = [
         "agent:main:old",
         "agent:main:subagent:worker:thread:reply",
         "agent:main:opaque:topic:unrelated",
+        // A bare, unqualified thread suffix with no recognized group/channel/topic shape is
+        // exactly the idle conversation pointer the thread-aging policy prunes; it only stays
+        // protected while recently active (see isRecentlyActiveSessionMaintenanceEntry).
+        "agent:main:opaque:thread:reply",
       ];
       const store: Record<string, SessionEntry> = Object.fromEntries(
         [...protectedKeys, ...removableKeys].map((key) => [key, { sessionId: key, updatedAt }]),
@@ -126,7 +132,9 @@ describe("recent session maintenance preservation", () => {
         const now = Date.now();
         const recentKey = "agent:main:dashboard:recent";
         const staleKey = "agent:main:dashboard:stale";
-        const externalKey = "agent:main:broken:group:room:thread:reply";
+        // No `:thread:` suffix: group/channel shape alone must survive disk pressure here,
+        // independent of thread liveness gating (see store.pruning.test.ts).
+        const externalKey = "agent:main:broken:group:room";
         const store: Record<string, SessionEntry> = {
           [recentKey]: {
             sessionId: "recent",

@@ -1219,8 +1219,11 @@ describe("delivery-queue recovery", () => {
       skippedMaxRetries: 0,
       deferredBackoff: 0,
     });
-    expect(await loadPendingDeliveries(tmpDir())).toHaveLength(0);
-    expect(readOutboundQueueStatus(tmpDir(), id)).toBe("failed");
+    // An unreconciled send_attempt_started settles as an "unknown" outcome, not a
+    // literal "failed" row (see needsUnknownSendReconciliation/settleQueuedFailure):
+    // it leaves queue custody the same way the sibling unknown-after-send cases
+    // above do, so it reads back the same as those via expectFailedQueue.
+    await expectFailedQueue(id);
     expectMockMessageContaining(log.warn, "refusing blind replay without adapter reconciliation");
   });
 

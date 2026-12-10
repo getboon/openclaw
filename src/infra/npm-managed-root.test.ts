@@ -601,7 +601,17 @@ describe("managed npm root", () => {
     const workspace = YAML.parse(
       await fs.readFile(path.resolve(process.cwd(), "pnpm-workspace.yaml"), "utf8"),
     ) as { overrides?: Record<string, unknown> };
-    const expectedOverrides = workspace.overrides ?? {};
+    // A managed npm root cannot express pnpm's "parent>child" nested-selector
+    // overrides, so readOpenClawManagedNpmRootOverrides omits them (see
+    // isPnpmParentChildOverrideSelector in npm-managed-root.ts); mirror that
+    // filter instead of the raw workspace file so new pnpm-only overrides
+    // don't make this assertion stale.
+    const isPnpmParentChildOverrideSelector = (key: string): boolean => /[^ |@]>/u.test(key);
+    const expectedOverrides = Object.fromEntries(
+      Object.entries(workspace.overrides ?? {}).filter(
+        ([key]) => !isPnpmParentChildOverrideSelector(key),
+      ),
+    );
 
     await expect(readOpenClawManagedNpmRootOverrides()).resolves.toEqual(expectedOverrides);
   });

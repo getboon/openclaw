@@ -1,4 +1,5 @@
 // Executes normalized outbound payloads against the selected channel transport.
+import { isRecord } from "@openclaw/normalization-core/record-coerce";
 import { resolveChunkMode, resolveTextChunkLimit } from "../../auto-reply/chunk.js";
 import { payloadRequiresDurablePayloadTransport } from "../../channels/message/capabilities.js";
 import { createSubsystemLogger } from "../../logging/subsystem.js";
@@ -505,10 +506,14 @@ export async function deliverOutboundPayloadsCore(
         index: payloadIndex,
         status: "failed",
         error: err,
-        // A later pre-send failure cannot erase an earlier chunk's unknown result.
+        // A later pre-send failure cannot erase an earlier chunk's unknown result. An
+        // adapter that throws mid-batch can also self-report partial delivery directly
+        // on the error (see channels/turn/lifecycle.ts and message-action-runner.ts for
+        // the same convention); trust that fact too instead of only our own result count.
         sentBeforeError:
           failedPayloadResults.length > 0 ||
-          getSuppressionReason() === "adapter_returned_no_identity",
+          getSuppressionReason() === "adapter_returned_no_identity" ||
+          (isRecord(err) && err.sentBeforeError === true),
         stage: "platform_send",
         results: failedPayloadResults,
       });

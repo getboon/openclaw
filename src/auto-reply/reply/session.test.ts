@@ -2265,7 +2265,10 @@ describe("initSessionState RawBody", () => {
 
       expect(result.isNewSession).toBe(true);
       expect(result.resetTriggered).toBe(resetTriggered);
-      expect(result.sessionId).not.toBe(existingSessionId);
+      // Non-ACP resets retain their transcript identity for cursor continuity
+      // (see the sessionId derivation in initSessionStateAttemptLocked); only
+      // ACP sessions and restart-tombstone parent forks rotate the id.
+      expect(result.sessionId).toBe(existingSessionId);
       expect(result.sessionEntry.usageAttribution).toEqual(usageAttribution);
       const store = JSON.parse(await fs.readFile(storePath, "utf-8")) as Record<
         string,

@@ -201,9 +201,15 @@ describe("backup archive publication", () => {
       const originalOpen = fs.open.bind(fs);
       const openSpy = vi.spyOn(fs, "open").mockImplementation(async (target, flags, mode) => {
         if (path.resolve(String(target)) === path.resolve(plan.canonicalParentPath)) {
+          // Wrap the real handle instead of a bare stub: directory-sync now verifies the
+          // handle's identity via fstatSync(handle.fd) before and after syncing, so a
+          // synthetic handle without a real fd throws before the simulated sync() rejection
+          // is ever reached.
+          const realHandle = await originalOpen(target, flags, mode);
           return {
-            close: vi.fn().mockResolvedValue(undefined),
-            stat: vi.fn().mockResolvedValue(plan.parentReceipt.identity),
+            fd: realHandle.fd,
+            close: () => realHandle.close(),
+            stat: (...args: Parameters<FileHandle["stat"]>) => realHandle.stat(...args),
             sync: vi.fn().mockRejectedValue(Object.assign(new Error("sync failed"), { code })),
           } as unknown as FileHandle;
         }

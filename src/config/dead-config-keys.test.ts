@@ -167,17 +167,12 @@ describe("dead config keys", () => {
     "update.auto.stableDelayHours",
     "update.auto.stableJitterHours",
     "update.auto.betaCheckIntervalHours",
-    "channels.telegram.timeoutSeconds",
-    "channels.telegram.mediaGroupFlushMs",
-    "channels.telegram.pollingStallThresholdMs",
-    "channels.telegram.retry",
-    "channels.telegram.errorCooldownMs",
-    "channels.telegram.accounts.work.timeoutSeconds",
-    "channels.telegram.accounts.work.retry",
+    // channels.telegram.{timeoutSeconds,mediaGroupFlushMs,pollingStallThresholdMs,
+    // retry,errorCooldownMs} and their account/group/topic variants are current,
+    // supported telegram config fields (extensions/telegram/src/config-schema.ts)
+    // reinstated as real reliability features; they are no longer retired keys.
     "channels.whatsapp.debounceMs",
     "channels.whatsapp.accounts.work.debounceMs",
-    "channels.telegram.groups.-100.errorCooldownMs",
-    "channels.telegram.groups.-100.topics.1.errorCooldownMs",
     "channels.discord.gatewayInfoTimeoutMs",
     "channels.discord.gatewayReadyTimeoutMs",
     "channels.discord.gatewayRuntimeReadyTimeoutMs",
@@ -231,6 +226,7 @@ describe("dead config keys", () => {
           },
         },
       },
+      "allowInsecurePath",
     ],
     [
       "exec provider symlink bypass",
@@ -245,14 +241,15 @@ describe("dead config keys", () => {
           },
         },
       },
+      "allowSymlinkCommand",
     ],
-  ] as const)("rejects retired secret provider %s", (_name, config) => {
+  ] as const)("rejects retired secret provider %s", (_name, config, retiredKey) => {
     const result = validateConfigObjectRaw(config, { validateBundledChannels: true });
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.issues).toContainEqual({
         path: "secrets.providers.legacy",
-        message: "Invalid input",
+        message: `Unrecognized key: "${retiredKey}"`,
       });
     }
   });

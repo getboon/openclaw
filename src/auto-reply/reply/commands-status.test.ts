@@ -102,6 +102,10 @@ vi.mock("../../agents/harness/builtin-openclaw.js", () => ({
       throw new Error("not used in status tests");
     },
   }),
+  // Harness selection unconditionally checks this for every decision, including
+  // forced plugin harnesses registered directly by these tests; none of the
+  // stand-ins here are the real built-in runtime.
+  isBuiltInOpenClawAgentHarness: () => false,
 }));
 
 const baseCfg = baseCommandTestConfig;
@@ -2659,6 +2663,10 @@ describe("buildStatusReply", () => {
   });
 
   it("shows per-agent thinkingDefault in the status card", async () => {
+    // gpt-5.4 implicitly routes to the Codex harness; without a registered
+    // harness, thinking-level resolution can only trust the live provider
+    // profile (none loaded here) and clamps xhigh down to the base set.
+    registerStatusCodexHarness();
     const cfg = {
       session: { mainKey: "main", scope: "per-sender" },
       agents: {
