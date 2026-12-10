@@ -291,30 +291,6 @@ function countAnthropicCacheControlMarkers(blocks: unknown): number {
   return count;
 }
 
-function countAnthropicMessageCacheControlMarkers(messages: unknown[]): number {
-  let count = 0;
-  for (const message of messages) {
-    if (!message || typeof message !== "object") {
-      continue;
-    }
-    const content = (message as Record<string, unknown>).content;
-    if (!Array.isArray(content)) {
-      continue;
-    }
-    count += countAnthropicCacheControlMarkers(content);
-    for (const block of content) {
-      if (!block || typeof block !== "object") {
-        continue;
-      }
-      const blockRecord = block as Record<string, unknown>;
-      if (blockRecord.type === "tool_result") {
-        count += countAnthropicCacheControlMarkers(blockRecord.content);
-      }
-    }
-  }
-  return count;
-}
-
 /** @deprecated Anthropic-family provider payload helper; do not use from third-party plugins. */
 export function resolveAnthropicPayloadPolicy(
   input: AnthropicPayloadPolicyInput,

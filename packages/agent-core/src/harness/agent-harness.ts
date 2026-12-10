@@ -1,3 +1,4 @@
+import { toErrorObject } from "@openclaw/normalization-core/error-coercion";
 // Agent Core module implements agent harness behavior.
 import type {
   AssistantMessage,
@@ -592,7 +593,7 @@ export class CoreAgentHarness<
       const hadPendingMutations = this.pendingSessionWrites.length > 0;
       await this.flushPendingSessionWrites();
       if (eventError) {
-        throw toLintErrorObject(eventError, "Non-Error thrown");
+        throw toErrorObject(eventError, "Non-Error thrown");
       }
       await this.emitOwn({ type: "save_point", hadPendingMutations });
       return;
@@ -1197,17 +1198,3 @@ export class CoreAgentHarness<
 }
 
 export { CoreAgentHarness as AgentHarness };
-
-function toLintErrorObject(value: unknown, fallbackMessage: string): Error {
-  if (value instanceof Error) {
-    return value;
-  }
-  if (typeof value === "string") {
-    return new Error(value);
-  }
-  const error = new Error(fallbackMessage, { cause: value });
-  if ((typeof value === "object" && value !== null) || typeof value === "function") {
-    Object.assign(error, value);
-  }
-  return error;
-}

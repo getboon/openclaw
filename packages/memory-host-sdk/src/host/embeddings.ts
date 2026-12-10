@@ -30,7 +30,8 @@ function copyEmbeddingVector(vector: ArrayLike<number>, maxLength?: number): num
   // dimensions before truncating them away.
   const values: number[] = [];
   for (let index = 0; index < length; index += 1) {
-    values.push(vector[index]);
+    // SAFETY: length is clamped to vector.length above, so every index here is in bounds.
+    values.push(vector[index] as number);
   }
   return values;
 }
