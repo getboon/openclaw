@@ -14,6 +14,7 @@ import {
 import { buildProviderStreamFamilyHooks } from "openclaw/plugin-sdk/provider-stream-family";
 import {
   composeProviderStreamWrappers,
+  createEmptyTransportUsage,
   createPayloadPatchStreamWrapper,
   normalizeOpenAICompatibleReasoningReplay,
 } from "openclaw/plugin-sdk/provider-stream-shared";
@@ -169,7 +170,6 @@ function createOpenRouterBilledCostWrapper(
       return source;
     }
     const output = createAssistantMessageEventStream();
-    const stream = output as unknown as { push(event: unknown): void; end(): void };
     void (async () => {
       try {
         for await (const event of source as AsyncIterable<AssistantMessageEvent>) {
@@ -180,21 +180,26 @@ function createOpenRouterBilledCostWrapper(
               model,
             });
           }
-          stream.push(event);
+          output.push(event);
         }
       } catch (error) {
-        stream.push({
+        output.push({
           type: "error",
           reason: "error",
           error: {
             role: "assistant",
             content: [],
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: createEmptyTransportUsage(),
             stopReason: "error",
             errorMessage: error instanceof Error ? error.message : String(error),
+            timestamp: Date.now(),
           },
         });
       } finally {
-        stream.end();
+        output.end();
       }
     })();
     return output as ReturnType<StreamFn>;
