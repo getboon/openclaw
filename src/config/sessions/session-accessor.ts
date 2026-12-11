@@ -2141,6 +2141,8 @@ export async function cleanupPluginHostSessionStore(
 export async function persistSessionResetLifecycle(params: {
   agentId?: string;
   cleanupPreviousTranscript?: boolean;
+  replay?: boolean;
+  requirePersisted?: boolean;
   nextEntry: SessionEntry;
   nextSessionFile: string;
   previousEntry: SessionEntry;
@@ -2155,13 +2157,20 @@ export async function persistSessionResetLifecycle(params: {
     });
   } catch (err) {
     persistError = err instanceof Error ? err : new Error(String(err));
+    // The caller keeps the old session on failure, so its transcript must stay in place.
+    if (params.requirePersisted) {
+      throw persistError;
+    }
   }
 
-  const replayedMessages = await replayRecentUserAssistantMessages({
-    sourceTranscript: params.previousEntry.sessionFile,
-    targetTranscript: params.nextSessionFile,
-    newSessionId: params.nextEntry.sessionId,
-  });
+  const replayedMessages =
+    params.replay === false
+      ? 0
+      : await replayRecentUserAssistantMessages({
+          sourceTranscript: params.previousEntry.sessionFile,
+          targetTranscript: params.nextSessionFile,
+          newSessionId: params.nextEntry.sessionId,
+        });
 
   if (params.cleanupPreviousTranscript && params.previousSessionId) {
     await archivePreviousSessionTranscript({

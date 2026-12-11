@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import { importFreshModule } from "openclaw/plugin-sdk/test-fixtures";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { compactWithSafetyTimeout } from "../agents/embedded-agent-runner/compaction-safety-timeout.js";
 import {
   emitDiagnosticEvent,
   onDiagnosticEvent,
@@ -645,6 +646,55 @@ describe("stuck session diagnostics threshold", () => {
     expectRecoveryCall(
       recoverStuckSession,
       { sessionId: "s1", sessionKey: "main", queueDepth: 0, allowActiveAbort: true },
+      ["ageMs", "stateGeneration"],
+    );
+  });
+
+  function startCompactionUnderStuckSessionWatchdog() {
+    const recoverStuckSession = vi.fn();
+    startDiagnosticHeartbeat(
+      {
+        diagnostics: { enabled: true },
+        agents: { defaults: { compaction: { timeoutSeconds: 600 } } },
+      },
+      { recoverStuckSession },
+    );
+    logSessionStateChange({ sessionId: "s1", sessionKey: "main", state: "processing" });
+    markDiagnosticEmbeddedRunStarted({
+      sessionId: "s1",
+      sessionKey: "main",
+      workKey: "reply:main",
+    });
+    const compaction = compactWithSafetyTimeout(
+      () =>
+        new Promise<string>((resolve) => {
+          setTimeout(() => resolve("ok"), 420_000);
+        }),
+      600_000,
+      { progressSession: { sessionId: "s1", sessionKey: "main" } },
+    );
+    return { recoverStuckSession, compaction };
+  }
+
+  it("does not abort an embedded run while compaction runs inside its own timeout", async () => {
+    const { recoverStuckSession, compaction } = startCompactionUnderStuckSessionWatchdog();
+
+    await vi.advanceTimersByTimeAsync(420_000);
+
+    await expect(compaction).resolves.toBe("ok");
+    expect(recoverStuckSession).not.toHaveBeenCalled();
+  });
+
+  it("aborts once compaction ends and the stall window passes", async () => {
+    const { recoverStuckSession, compaction } = startCompactionUnderStuckSessionWatchdog();
+    await vi.advanceTimersByTimeAsync(420_000);
+    await expect(compaction).resolves.toBe("ok");
+
+    await vi.advanceTimersByTimeAsync(390_000);
+
+    expectRecoveryCall(
+      recoverStuckSession,
+      { sessionId: "s1", sessionKey: "main", allowActiveAbort: true },
       ["ageMs", "stateGeneration"],
     );
   });

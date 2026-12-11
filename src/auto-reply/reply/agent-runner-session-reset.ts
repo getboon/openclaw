@@ -13,6 +13,8 @@ type ResetSessionOptions = {
   failureLabel: string;
   buildLogMessage: (nextSessionId: string) => string;
   cleanupTranscripts?: boolean;
+  replay?: boolean;
+  requirePersisted?: boolean;
 };
 
 const deps = {
@@ -88,6 +90,7 @@ export async function resetReplyRunSession(params: {
     memoryFlushFailureCount: undefined,
     memoryFlushLastFailedAt: undefined,
     memoryFlushLastFailureError: undefined,
+    consecutiveFailedTurns: undefined,
   };
   const agentId = resolveAgentIdFromSessionKey(params.sessionKey);
   const nextSessionFile = resolveSessionTranscriptPath(
@@ -96,11 +99,15 @@ export async function resetReplyRunSession(params: {
     params.messageThreadId,
   );
   nextEntry.sessionFile = nextSessionFile;
+  const hadStoredEntry = Object.hasOwn(params.activeSessionStore, params.sessionKey);
+  const storedEntry = params.activeSessionStore[params.sessionKey];
   params.activeSessionStore[params.sessionKey] = nextEntry;
   try {
     await deps.persistSessionResetLifecycle({
       agentId,
       cleanupPreviousTranscript: params.options.cleanupTranscripts,
+      replay: params.options.replay,
+      requirePersisted: params.options.requirePersisted,
       nextEntry,
       nextSessionFile,
       previousEntry: prevEntry,
@@ -112,6 +119,14 @@ export async function resetReplyRunSession(params: {
     deps.error(
       `Failed to persist session reset after ${params.options.failureLabel} (${params.sessionKey}): ${String(err)}`,
     );
+    if (params.options.requirePersisted) {
+      if (hadStoredEntry) {
+        params.activeSessionStore[params.sessionKey] = storedEntry;
+      } else {
+        delete params.activeSessionStore[params.sessionKey];
+      }
+      return false;
+    }
   }
   params.followupRun.run.sessionId = nextSessionId;
   params.followupRun.run.sessionFile = nextSessionFile;

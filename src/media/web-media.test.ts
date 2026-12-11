@@ -781,6 +781,23 @@ describe("loadWebMedia", () => {
     expect(result.contentType).toBe("text/markdown");
   });
 
+  it("allows host-read XML documents that carry an XML declaration", async () => {
+    const xmlFile = path.join(fixtureRoot, "schedule.xml");
+    await fs.writeFile(
+      xmlFile,
+      '<?xml version="1.0" encoding="UTF-8"?>\n<Project><Name>Sample</Name></Project>\n',
+      "utf8",
+    );
+    const result = await loadWebMedia(xmlFile, {
+      maxBytes: 1024 * 1024,
+      localRoots: "any",
+      readFile: async (filePath) => await fs.readFile(filePath),
+      hostReadCapability: true,
+    });
+    expect(result.kind).toBe("document");
+    expect(result.contentType).toBe("application/xml");
+  });
+
   it("allows trusted generated host-read HTML reports under OpenClaw temp root", async () => {
     const htmlFile = path.join(fixtureRoot, "report.html");
     await fs.writeFile(htmlFile, "<!doctype html><title>Report</title><h1>Report</h1>\n", "utf8");

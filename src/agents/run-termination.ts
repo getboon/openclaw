@@ -15,6 +15,7 @@ export const AGENT_RUN_RESTART_ABORT_STOP_REASON = "restart" as const;
 
 const AGENT_RUN_RESTART_ABORT_ERROR_CODE = "OPENCLAW_RESTART_ABORT";
 const AGENT_RUN_DIRECT_ABORT_ERROR_CODE = "OPENCLAW_DIRECT_ABORT";
+const AGENT_RUN_STUCK_RECOVERY_ABORT_ERROR_CODE = "OPENCLAW_STUCK_RECOVERY_ABORT";
 
 export function createAgentRunDirectAbortError(): Error {
   const error = new Error(AGENT_RUN_ABORTED_ERROR) as Error & { code: string };
@@ -26,6 +27,23 @@ export function createAgentRunDirectAbortError(): Error {
 export function isAgentRunDirectAbortReason(value: unknown): boolean {
   return (
     value instanceof Error && "code" in value && value.code === AGENT_RUN_DIRECT_ABORT_ERROR_CODE
+  );
+}
+
+export function createAgentRunStuckRecoveryAbortError(): Error {
+  const error = new Error("agent run aborted by stuck session recovery") as Error & {
+    code: string;
+  };
+  error.name = "AbortError";
+  error.code = AGENT_RUN_STUCK_RECOVERY_ABORT_ERROR_CODE;
+  return error;
+}
+
+export function isAgentRunStuckRecoveryAbortReason(value: unknown): boolean {
+  return (
+    value instanceof Error &&
+    "code" in value &&
+    value.code === AGENT_RUN_STUCK_RECOVERY_ABORT_ERROR_CODE
   );
 }
 
