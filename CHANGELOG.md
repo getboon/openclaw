@@ -2,6 +2,14 @@
 
 Docs: https://docs.openclaw.ai
 
+## 2026.7.35-boon.7
+
+Fixes chat threads that stopped replying on every message after a slow compaction or repeated failures, and restart recovery notices that looped on recipients who cannot receive messages.
+
+- **#357 (ENG-23501):** when startup recovery abandoned an outbound send with an unknown platform outcome, the "your last reply may not have arrived" notice went through the durable send path. If the recipient could not receive messages (a deleted Teams conversation, a user who blocked the bot, a Boon Web target with no thread), the notice failed after its send marker, stayed pending, and every restart sent a new notice that failed the same way. The notice now skips the outbound queue, as recovery replays already do, and stays best effort: a failure leaves no queue entry behind.
+- **#358 (ENG-16167):** the diagnostic stuck-session watchdog aborted an embedded run after about 6 minutes without run progress, while a compaction can run up to its own safety timeout (10 minutes in the Boon fleet config) without emitting progress. A thread that needed a long compaction lost it on every turn and never replied again. Compaction now marks run progress at start and every 30 s while it runs; a hung compaction is still bounded by its own timeout. As a backstop, a session that fails 3 user turns in a row for session-specific reasons (malformed history, context overflow, failed preflight compaction, reply deadline, channel turn-budget timeout, no visible output) is reset on the next turn: the old transcript is archived with the existing `.reset` rename, the model is skipped, and the user is told to start a fresh thread (`session_reset_after_repeated_failures`). Transient provider errors, billing and auth, user stops, restarts and non-user input never count, and a turn with visible output never counts. Main, cron, subagent and ACP sessions are excluded.
+- Base unchanged at `2026.7.35`. Fork gateway and every bundled plugin bumped to `2026.7.35-boon.7` in lockstep. Plugin changes beyond the version: none. Both fixes live in core (`src/infra/crash-recovery-notice.ts`, `src/agents/embedded-agent-runner/compaction-safety-timeout.ts`, `src/auto-reply/reply/agent-runner-poison-session.ts`), not in plugin packages.
+
 ## 2026.7.35-boon.6
 
 Ships the prompt-cache fix after long tool loops, plugin API floor enforcement for fork corrections, Discord slash-command reply media, and XML document attachments such as Microsoft Project XML.
