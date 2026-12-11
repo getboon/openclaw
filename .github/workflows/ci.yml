@@ -1671,18 +1671,35 @@ jobs:
         env:
           PR_COMMIT_COUNT: ${{ github.event.pull_request.commits }}
           PR_MERGE_SHA: ${{ github.sha }}
+          BASE_SHA: ${{ steps.diff_base.outputs.sha }}
         run: |
           set -euo pipefail
           if ! [[ "$PR_COMMIT_COUNT" =~ ^[0-9]+$ ]]; then
             echo "::error::Invalid pull request commit count: $PR_COMMIT_COUNT"
             exit 2
           fi
-          # Include the synthetic merge, every pull request commit, and one
-          # ancestor so TruffleHog can clone and resolve the bounded range.
-          fetch_depth=$((PR_COMMIT_COUNT + 2))
+          # github.event.pull_request.commits is capped (observed: 10000) for a
+          # PR whose branch history is very large, such as an upstream-sync
+          # merge; it is not a reliable exact depth, and over-fetching that many
+          # commits' objects can time out the step. Deepen progressively and
+          # stop as soon as BASE_SHA (already pinned by the preceding
+          # ensure-base-commit step) is reachable, falling back to the
+          # commit-count-derived depth only if smaller attempts are not enough.
           python3 -I -S "$RUNNER_TEMP/ci-git-owner.py" --checkout-git 120 \
             -c protocol.version=2 \
-            fetch --no-tags --no-recurse-submodules --depth="$fetch_depth" origin "$PR_MERGE_SHA"
+            fetch --no-tags --no-recurse-submodules --depth=1 origin "$PR_MERGE_SHA"
+          for depth in 50 200 800 3200 "$((PR_COMMIT_COUNT + 2))"; do
+            if git merge-base --is-ancestor "$BASE_SHA" "$PR_MERGE_SHA" 2>/dev/null; then
+              break
+            fi
+            python3 -I -S "$RUNNER_TEMP/ci-git-owner.py" --checkout-git 120 \
+              -c protocol.version=2 \
+              fetch --no-tags --no-recurse-submodules --deepen="$depth" origin "$PR_MERGE_SHA"
+          done
+          if ! git merge-base --is-ancestor "$BASE_SHA" "$PR_MERGE_SHA" 2>/dev/null; then
+            echo "::error::Could not fetch enough pull request history to reach base commit $BASE_SHA"
+            exit 1
+          fi
 
       - name: Scan pull request for leaked credentials
         if: github.event_name == 'pull_request'
