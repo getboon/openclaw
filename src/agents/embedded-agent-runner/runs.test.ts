@@ -22,6 +22,7 @@ import {
 import { diagnosticLogger } from "../../logging/diagnostic.js";
 import { createUserTurnTranscriptRecorder } from "../../sessions/user-turn-transcript.js";
 import { MAX_TIMER_TIMEOUT_MS } from "../../shared/number-coercion.js";
+import { isAgentRunStuckRecoveryAbortReason } from "../run-termination.js";
 import {
   testing,
   abortAndDrainEmbeddedAgentRun,
@@ -824,6 +825,72 @@ describe("embedded-agent runner run registry", () => {
       await vi.runOnlyPendingTimersAsync();
       vi.useRealTimers();
     }
+  });
+
+  it("tags stuck-recovery aborts of reply operations without an embedded handle", async () => {
+    const stuck = createReplyOperation({
+      sessionKey: "agent:main:stuck-reply",
+      sessionId: "session-stuck-reply",
+      resetTriggered: false,
+    });
+    stuck.setPhase("running");
+    const stale = createReplyOperation({
+      sessionKey: "agent:main:stale-reply",
+      sessionId: "session-stale-reply",
+      resetTriggered: false,
+    });
+    stale.setPhase("running");
+
+    await abortAndDrainEmbeddedAgentRun({
+      sessionId: "session-stuck-reply",
+      sessionKey: "agent:main:stuck-reply",
+      settleMs: 0,
+      reason: "stuck_recovery",
+    });
+    await abortAndDrainEmbeddedAgentRun({
+      sessionId: "session-stale-reply",
+      sessionKey: "agent:main:stale-reply",
+      settleMs: 0,
+      reason: "stale_steering_recovery",
+    });
+
+    expect(stuck.result).toEqual({ kind: "aborted", code: "aborted_by_user" });
+    expect(isAgentRunStuckRecoveryAbortReason(stuck.abortSignal.reason)).toBe(true);
+    expect(stale.result).toEqual({ kind: "aborted", code: "aborted_by_user" });
+    expect(isAgentRunStuckRecoveryAbortReason(stale.abortSignal.reason)).toBe(false);
+    stuck.complete();
+    stale.complete();
+  });
+
+  it("aborts a stuck embedded run through handle.abort without tagging the reply abort", async () => {
+    const operation = createReplyOperation({
+      sessionKey: "agent:main:stuck-embedded",
+      sessionId: "session-stuck-embedded",
+      resetTriggered: false,
+    });
+    const cancel = vi.fn();
+    operation.attachBackend({ kind: "embedded", cancel, isStreaming: () => true });
+    operation.setPhase("running");
+    const abort = vi.fn();
+    setActiveEmbeddedRun(
+      "session-stuck-embedded",
+      createRunHandle({ abort }),
+      "agent:main:stuck-embedded",
+    );
+
+    const result = await abortAndDrainEmbeddedAgentRun({
+      sessionId: "session-stuck-embedded",
+      sessionKey: "agent:main:stuck-embedded",
+      settleMs: 0,
+      reason: "stuck_recovery",
+    });
+
+    expect(result.aborted).toBe(true);
+    expect(abort).toHaveBeenCalledOnce();
+    expect(cancel).not.toHaveBeenCalled();
+    expect(operation.result).toBeNull();
+    expect(operation.abortSignal.aborted).toBe(false);
+    operation.complete();
   });
 
   it("clamps oversized embedded run wait timers", async () => {

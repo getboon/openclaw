@@ -970,6 +970,7 @@ async function initSessionStateAttemptLocked(
     sessionEntry.memoryFlushFailureCount = undefined;
     sessionEntry.memoryFlushLastFailedAt = undefined;
     sessionEntry.memoryFlushLastFailureError = undefined;
+    sessionEntry.consecutiveFailedTurns = undefined;
     // Clear stale context hash so the first flush in the new session is not
     // incorrectly skipped due to a hash match with the old transcript (#30115).
     sessionEntry.memoryFlushContextHash = undefined;
