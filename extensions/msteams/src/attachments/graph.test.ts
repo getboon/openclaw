@@ -11,7 +11,6 @@ vi.mock("./shared.js", async (importOriginal) => {
     inferPlaceholder: vi.fn(({ contentType }: { contentType?: string }) =>
       contentType?.startsWith("image/") ? "[image]" : "[file]",
     ),
-    isRecord: (v: unknown) => typeof v === "object" && v !== null && !Array.isArray(v),
     isUrlAllowed: vi.fn(() => true),
     normalizeContentType: vi.fn((ct: string | null | undefined) => ct ?? undefined),
     resolveMediaSsrfPolicy: vi.fn(() => undefined),
