@@ -27,6 +27,7 @@ describe("gateway-failure code registry", () => {
         "agent_failed_transient_after_retries",
         "subagent_still_working",
         "boon_core_unreachable",
+        "session_reset_after_repeated_failures",
       ]),
     );
   });
@@ -92,6 +93,20 @@ describe("resolveEmittableGatewayFailure (fail-closed)", () => {
   it("downgrades an uncoded failure to agent_failed_transient_after_retries in DMs", () => {
     const origin = resolveEmittableGatewayFailure(undefined, { isDirect: true });
     expect(origin?.code).toBe("agent_failed_transient_after_retries");
+  });
+});
+
+describe("session_reset_after_repeated_failures copy", () => {
+  it("tells the user the conversation was reset and to resend in a fresh thread", () => {
+    expect(messageOriginCodeCopy("session_reset_after_repeated_failures")).toBe(
+      "Something in this conversation kept failing on my end, so I reset it. Quickest fix: start a fresh thread and send your last message again.",
+    );
+  });
+
+  it("is user_can_retry", () => {
+    expect(messageOriginCodeRetryAffordance("session_reset_after_repeated_failures")).toBe(
+      "user_can_retry",
+    );
   });
 });
 

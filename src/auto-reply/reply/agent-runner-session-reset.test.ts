@@ -81,6 +81,7 @@ describe("resetReplyRunSession", () => {
       memoryFlushFailureCount: 3,
       memoryFlushLastFailedAt: 456,
       memoryFlushLastFailureError: "provider crashed",
+      consecutiveFailedTurns: 3,
       systemPromptReport: {
         source: "run",
         generatedAt: 1,
@@ -133,6 +134,7 @@ describe("resetReplyRunSession", () => {
     expect(activeSessionEntry?.memoryFlushFailureCount).toBeUndefined();
     expect(activeSessionEntry?.memoryFlushLastFailedAt).toBeUndefined();
     expect(activeSessionEntry?.memoryFlushLastFailureError).toBeUndefined();
+    expect(activeSessionEntry?.consecutiveFailedTurns).toBeUndefined();
     expect(activeSessionEntry?.systemPromptReport).toBeUndefined();
     expect(refreshQueuedFollowupSessionMock).toHaveBeenCalledWith({
       key: "main",
@@ -152,6 +154,64 @@ describe("resetReplyRunSession", () => {
     expect(persisted.main.memoryFlushFailureCount).toBeUndefined();
     expect(persisted.main.memoryFlushLastFailedAt).toBeUndefined();
     expect(persisted.main.memoryFlushLastFailureError).toBeUndefined();
+    expect(persisted.main.consecutiveFailedTurns).toBeUndefined();
+  });
+
+  it("skips the transcript tail replay when replay is disabled", async () => {
+    const storePath = path.join(rootDir, "sessions.json");
+    const oldTranscriptPath = path.join(rootDir, "old-session.jsonl");
+    await fs.writeFile(
+      oldTranscriptPath,
+      [
+        JSON.stringify({ type: "session", id: "old-session" }),
+        JSON.stringify({
+          id: "msg-user",
+          message: { role: "user", content: "poisoned request" },
+          parentId: null,
+          timestamp: "2026-06-16T00:00:00.000Z",
+          type: "message",
+        }),
+        JSON.stringify({
+          id: "msg-assistant",
+          message: { role: "assistant", content: "poisoned reply" },
+          parentId: "msg-user",
+          timestamp: "2026-06-16T00:00:01.000Z",
+          type: "message",
+        }),
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    const sessionEntry: SessionEntry = {
+      sessionId: "old-session",
+      updatedAt: 1,
+      sessionFile: oldTranscriptPath,
+    };
+    const sessionStore = { main: sessionEntry };
+    await writeTestSessionStore(storePath, "main", sessionEntry);
+
+    let nextSessionFile: string | undefined;
+    await resetReplyRunSession({
+      options: {
+        failureLabel: "poisoned session",
+        cleanupTranscripts: true,
+        replay: false,
+        buildLogMessage: (next) => `reset ${next}`,
+      },
+      sessionKey: "main",
+      queueKey: "main",
+      activeSessionEntry: sessionEntry,
+      activeSessionStore: sessionStore,
+      storePath,
+      followupRun: createTestFollowupRun(),
+      onActiveSessionEntry: (entry) => {
+        nextSessionFile = entry.sessionFile;
+      },
+      onNewSession: () => {},
+    });
+
+    expect(nextSessionFile).toBeDefined();
+    await expectPathMissing(nextSessionFile ?? "");
+    await expectPathMissing(oldTranscriptPath);
   });
 
   it("cleans up the old transcript when requested", async () => {
@@ -220,5 +280,117 @@ describe("resetReplyRunSession", () => {
     expect(rotatedSessionId).toBeDefined();
     expect(rotatedSessionId).not.toBe("old-session");
     await fs.access(oldTranscriptPath);
+  });
+
+  describe("when persisting the reset fails", () => {
+    const sessionEntry: SessionEntry = { sessionId: "old-session", updatedAt: 1 };
+
+    function failPersist() {
+      setAgentRunnerSessionResetTestDeps({
+        generateSecureUuid: () => "00000000-0000-0000-0000-000000000123",
+        persistSessionResetLifecycle: vi.fn(async () => {
+          throw new Error("store write failed");
+        }),
+        refreshQueuedFollowupSession: refreshQueuedFollowupSessionMock as never,
+        error: errorMock,
+      });
+    }
+
+    async function reset(params: {
+      requirePersisted?: boolean;
+      activeSessionStore: Record<string, SessionEntry>;
+    }) {
+      const followupRun = createTestFollowupRun({
+        sessionId: "old-session",
+        sessionFile: "/tmp/old-session.jsonl",
+      });
+      const onActiveSessionEntry = vi.fn();
+      const onNewSession = vi.fn();
+      const result = await resetReplyRunSession({
+        options: {
+          failureLabel: "poisoned session",
+          cleanupTranscripts: true,
+          replay: false,
+          requirePersisted: params.requirePersisted,
+          buildLogMessage: (next) => `reset ${next}`,
+        },
+        sessionKey: "main",
+        queueKey: "main",
+        activeSessionEntry: sessionEntry,
+        activeSessionStore: params.activeSessionStore,
+        storePath: path.join(rootDir, "sessions.json"),
+        followupRun,
+        onActiveSessionEntry,
+        onNewSession,
+      });
+      return { result, followupRun, onActiveSessionEntry, onNewSession };
+    }
+
+    it.each([
+      ["a stored entry", { main: sessionEntry }],
+      ["no stored entry", {}],
+    ])("keeps the old session with %s when the reset must persist", async (_name, initial) => {
+      failPersist();
+      const activeSessionStore: Record<string, SessionEntry> = { ...initial };
+
+      const { result, followupRun, onActiveSessionEntry, onNewSession } = await reset({
+        requirePersisted: true,
+        activeSessionStore,
+      });
+
+      expect(result).toBe(false);
+      expect(activeSessionStore).toStrictEqual(initial);
+      expect(activeSessionStore.main).toBe((initial as Record<string, SessionEntry>).main);
+      expect(followupRun.run.sessionId).toBe("old-session");
+      expect(followupRun.run.sessionFile).toBe("/tmp/old-session.jsonl");
+      expect(refreshQueuedFollowupSessionMock).not.toHaveBeenCalled();
+      expect(onActiveSessionEntry).not.toHaveBeenCalled();
+      expect(onNewSession).not.toHaveBeenCalled();
+      expect(errorMock).toHaveBeenCalledOnce();
+      expect(errorMock).toHaveBeenCalledWith(
+        "Failed to persist session reset after poisoned session (main): Error: store write failed",
+      );
+    });
+
+    it("forwards the persist requirement to the reset lifecycle", async () => {
+      const persistSessionResetLifecycle = vi.fn(async () => ({ replayedMessages: 0 }));
+      setAgentRunnerSessionResetTestDeps({
+        generateSecureUuid: () => "00000000-0000-0000-0000-000000000123",
+        persistSessionResetLifecycle,
+        refreshQueuedFollowupSession: refreshQueuedFollowupSessionMock as never,
+        error: errorMock,
+      });
+
+      const { result } = await reset({
+        requirePersisted: true,
+        activeSessionStore: { main: sessionEntry },
+      });
+
+      expect(result).toBe(true);
+      expect(persistSessionResetLifecycle).toHaveBeenCalledWith(
+        expect.objectContaining({ requirePersisted: true, replay: false }),
+      );
+    });
+
+    it("still rotates in memory when the reset need not persist", async () => {
+      failPersist();
+      const activeSessionStore: Record<string, SessionEntry> = { main: sessionEntry };
+
+      const { result, followupRun, onActiveSessionEntry, onNewSession } = await reset({
+        activeSessionStore,
+      });
+
+      const nextSessionId = "00000000-0000-0000-0000-000000000123";
+      expect(result).toBe(true);
+      expect(activeSessionStore.main?.sessionId).toBe(nextSessionId);
+      expect(followupRun.run.sessionId).toBe(nextSessionId);
+      expect(refreshQueuedFollowupSessionMock).toHaveBeenCalledOnce();
+      expect(onActiveSessionEntry).toHaveBeenCalledWith(activeSessionStore.main);
+      expect(onNewSession).toHaveBeenCalledWith(
+        nextSessionId,
+        activeSessionStore.main?.sessionFile,
+      );
+      expect(errorMock).toHaveBeenCalledWith(`reset ${nextSessionId}`);
+    });
   });
 });

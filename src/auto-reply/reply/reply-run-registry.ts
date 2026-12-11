@@ -150,7 +150,7 @@ export type ReplyOperation = {
     timeout?: number | ReplyFollowupAdmissionBarrierTimeoutPolicy,
   ): void;
   fail(code: Exclude<ReplyOperationFailureCode, "aborted_by_user">, cause?: unknown): void;
-  abortByUser(): boolean;
+  abortByUser(reason?: Error): boolean;
   abortForRestart(): boolean;
 };
 
@@ -749,12 +749,12 @@ export function createReplyOperation(params: {
         clearState();
       }
     },
-    abortByUser() {
+    abortByUser(reason) {
       if (!isReplyOperationAbortable(operation)) {
         return false;
       }
       const phaseBeforeAbort = phase;
-      abortWithReason("user_abort", createUserAbortError(), {
+      abortWithReason("user_abort", reason ?? createUserAbortError(), {
         abortedCode: "aborted_by_user",
       });
       if (phaseBeforeAbort === "queued" && !retainStateUntilCompleteOperations.has(operation)) {
@@ -991,12 +991,12 @@ export function queueReplyRunMessage(
   return true;
 }
 
-export function abortReplyRunBySessionId(sessionId: string): boolean {
+export function abortReplyRunBySessionId(sessionId: string, reason?: Error): boolean {
   const operation = resolveReplyRunForCurrentSessionId(sessionId);
   if (!operation) {
     return false;
   }
-  return operation.abortByUser();
+  return operation.abortByUser(reason);
 }
 
 export function forceClearReplyRunBySessionId(sessionId: string, cause?: unknown): boolean {
