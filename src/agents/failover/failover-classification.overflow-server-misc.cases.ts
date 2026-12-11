@@ -313,6 +313,10 @@ export const overflowServerMiscCases = [
       message:
         "<!doctype html><html><head><title>403 Forbidden</title></head><body>Enable JavaScript and cookies to continue.<p>Please stand by, while we are checking your browser...</p></body></html>",
     },
+  ]),
+  // cdn-cgi/ is an edge-WAF block marker (classification-rules.ts), checked ahead of auth so a
+  // block page is never misread as a credential failure and cooldown-disabled.
+  ...messageRows(patternsSource, reason("edge_blocked"), [
     {
       id: "patterns-cloudflare-cdn-cgi",
       status: 403,
