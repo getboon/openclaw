@@ -37,7 +37,12 @@ repos:
 
   # GitHub Actions security audit
   - repo: https://github.com/zizmorcore/zizmor-pre-commit
-    rev: v1.22.0
+    # v1.22.0 crashes on workflow files with YAML anchors/aliases (the
+    # 'template-injection' audit fatals trying to locate a subfeature in the
+    # expanded node); fixed upstream by v1.29.0. CI's trusted-config step reads
+    # this file from the base branch for every PR, so a stale pin here breaks
+    # actionlint CI on any PR touching anchor-using workflows, not just this one.
+    rev: 451b56af716f9f0d0c2b816503a3fd0cf8b036fa # v1.29.0
     hooks:
       - id: zizmor
         args:
