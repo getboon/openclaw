@@ -13,7 +13,6 @@ import {
 } from "../../agents/failover/user-copy.js";
 import { LiveSessionModelSwitchError } from "../../agents/live-model-switch-error.js";
 import { MissingProviderAuthError } from "../../agents/model-auth.js";
-import type { FallbackAttempt } from "../../agents/model-fallback.types.js";
 import { createAgentRunRestartAbortError } from "../../agents/run-termination.js";
 import { resolveSessionRuntimeOverrideForProvider } from "../../agents/session-runtime-compat.js";
 import { messageOriginCodeCopy } from "../../channels/message/message-origin.js";
@@ -34,7 +33,6 @@ import type { GetReplyOptions, ReplyPayload } from "../types.js";
 import {
   buildEmptyInteractiveReplyPayload,
   buildContextOverflowRecoveryText,
-  buildRateLimitCooldownMessage,
   computeContextAwareReserveTokensFloor,
   MAX_LIVE_SWITCH_RETRIES,
   MAX_TRANSIENT_BUSY_RETRIES,
@@ -43,21 +41,8 @@ import {
 } from "./agent-runner-execution.js";
 import type { FollowupRun } from "./queue.js";
 import { createReplyOperation, type ReplyOperation } from "./reply-run-registry.js";
+import { createMockReplyOperation } from "./test-helpers.js";
 import type { TypingSignaler } from "./typing-mode.js";
-
-// Test-only fixture shape for `isFallbackSummaryError` duck-typing (see the
-// `model-fallback-attempt.js` mock below); the real module no longer exports
-// an instantiable class under this name.
-class MockFallbackSummaryError extends Error {
-  readonly attempts: unknown[];
-  readonly soonestCooldownExpiry: number | null;
-  constructor(message: string, attempts: unknown[], soonestCooldownExpiry: number | null) {
-    super(message);
-    this.name = "FallbackSummaryError";
-    this.attempts = attempts;
-    this.soonestCooldownExpiry = soonestCooldownExpiry;
-  }
-}
 
 const state = vi.hoisted(() => ({
   runEmbeddedAgentMock: vi.fn(),
@@ -186,14 +171,37 @@ vi.mock("../../agents/cli-runner.js", () => ({
 // export: the live module (model-fallback-attempt.ts) only exposes
 // `isFallbackSummaryError` as a type-predicate over a plain FailoverError
 // carrying `attempts`/`soonestCooldownExpiry` fields, not an instantiable
-// class. Tests construct fixtures via the hoisted `MockFallbackSummaryError`
-// directly instead of importing a class through the mocked module.
+// class. Tests construct fixtures with `Object.assign(new Error(...), {...})`
+// instead of importing a class through the mocked module.
 vi.mock("../../agents/model-fallback-attempt.js", () => ({
-  runWithModelFallback: (params: unknown) => state.runWithModelFallbackMock(params),
   isFallbackSummaryError: (err: unknown) =>
     err instanceof Error &&
     err.name === "FallbackSummaryError" &&
     Array.isArray((err as { attempts?: unknown[] }).attempts),
+}));
+
+// `runWithModelFallback` lives in model-fallback-runner.js (split out of
+// model-fallback-attempt.js), which is what run-entry.ts actually imports.
+// run-entry.ts's own `run` candidate callback now requires a truthy 3rd
+// `options` argument (it throws "missing routing provenance" otherwise), so
+// default it here once rather than touching every `params.run(provider,
+// model)` call site below that predates that requirement.
+const DEFAULT_MODEL_ROUTING_OPTIONS = {
+  modelRoutingProvenance: {
+    requestedProvider: "anthropic",
+    requestedModel: "claude",
+    stage: "initial" as const,
+  },
+};
+vi.mock("../../agents/model-fallback-runner.js", () => ({
+  runWithModelFallback: (params: {
+    run: (provider: string, model: string, options?: unknown) => Promise<unknown>;
+  }) =>
+    state.runWithModelFallbackMock({
+      ...params,
+      run: (provider: string, model: string, options?: unknown) =>
+        params.run(provider, model, options ?? DEFAULT_MODEL_ROUTING_OPTIONS),
+    }),
 }));
 
 vi.mock("../../agents/model-selection.js", async () => {
@@ -215,8 +223,7 @@ vi.mock("../../agents/embedded-agent-helpers.js", async () => {
     "../../agents/embedded-agent-helpers.js",
   );
   return {
-    BILLING_ERROR_USER_MESSAGE: "billing",
-    formatBillingErrorMessage: actual.formatBillingErrorMessage,
+    ...actual,
     formatRateLimitOrOverloadedErrorCopy: (message: string) => {
       if (/model\s+(?:is\s+)?at capacity/i.test(message)) {
         return "⚠️ Selected model is at capacity. Try a different model, or wait and retry.";
@@ -231,8 +238,6 @@ vi.mock("../../agents/embedded-agent-helpers.js", async () => {
     },
     isCompactionFailureError: (message?: string) => state.isCompactionFailureErrorMock(message),
     isContextOverflowError: (message?: string) => state.isContextOverflowErrorMock(message),
-    isBillingErrorMessage: actual.isBillingErrorMessage,
-    isEdgeBlockErrorBody: actual.isEdgeBlockErrorBody,
     isLikelyContextOverflowError: (message?: string) =>
       state.isLikelyContextOverflowErrorMock(message),
     isOverloadedErrorMessage: (message: string) => /overloaded|capacity/i.test(message),
@@ -284,9 +289,11 @@ vi.mock("../../runtime.js", () => ({
 }));
 
 vi.mock("../../utils/message-channel.js", () => ({
+  INTERNAL_MESSAGE_CHANNEL: "webchat",
   isMarkdownCapableMessageChannel: () => true,
   resolveMessageChannel: () => "whatsapp",
   isInternalMessageChannel: (value: unknown) => state.isInternalMessageChannelMock(value),
+  normalizeMessageChannel: (raw?: string | null) => raw?.toLowerCase() || undefined,
 }));
 
 vi.mock("../heartbeat.js", async (importOriginal) => ({
@@ -502,64 +509,6 @@ function createTestUserTurnRecorder(message: PersistedUserTurnMessage) {
     target: () => undefined,
     updateMode: "none",
   });
-}
-
-function createMockReplyOperation(): {
-  replyOperation: ReplyOperation;
-  failMock: ReturnType<typeof vi.fn>;
-  freezeAbortMock: ReturnType<typeof vi.fn>;
-  retainFailureUntilCompleteMock: ReturnType<typeof vi.fn>;
-  updateSessionIdMock: ReturnType<typeof vi.fn>;
-} {
-  const failMock = vi.fn();
-  const freezeAbortMock = vi.fn();
-  const retainFailureUntilCompleteMock = vi.fn();
-  const updateSessionIdMock = vi.fn();
-  return {
-    failMock,
-    freezeAbortMock,
-    retainFailureUntilCompleteMock,
-    updateSessionIdMock,
-    replyOperation: {
-      key: "main",
-      sessionId: "session",
-      turnKind: "visible",
-      abortSignal: new AbortController().signal,
-      resetTriggered: false,
-      terminalRecovery: false,
-      acceptedSteeredInboundAudio: false,
-      phase: "running",
-      result: null,
-      startedAtMs: 0,
-      lastActivityAtMs: Date.now(),
-      recordActivity: vi.fn(),
-      hasOwnedSessionId: vi.fn((sessionId: string) => sessionId === "session"),
-      setPhase: vi.fn(),
-      updateSessionId: updateSessionIdMock,
-      updateSessionKey: vi.fn(),
-      bindToolAuthorityFingerprint: vi.fn(),
-      bindToolAuthorityProjector: vi.fn(),
-      projectToolAuthorityFingerprint: vi.fn(),
-      bindToolAuthorityRoute: vi.fn(),
-      attachBackend: vi.fn(),
-      detachBackend: vi.fn(),
-      freezeAbort: freezeAbortMock,
-      retainFailureUntilComplete: retainFailureUntilCompleteMock,
-      complete: vi.fn(),
-      completeThen: vi.fn((afterClear: () => void) => afterClear()),
-      completeWithAfterClearBarrier: vi.fn(),
-      fail: failMock,
-      abortByUser: vi.fn(() => true),
-      abortForRestart: vi.fn(() => true),
-      supersede: vi.fn(() => true),
-      markTerminalRecovery: vi.fn(),
-      markAcceptedSteeredInboundAudio: vi.fn(),
-      markWaitingForDeferredMaintenance: vi.fn(),
-      markDeferredMaintenanceWaitEnded: vi.fn(),
-      markWaitingForGlobalLane: vi.fn(),
-      markGlobalLaneWaitEnded: vi.fn(),
-    },
-  };
 }
 
 function requireRecord(value: unknown, label: string): Record<string, unknown> {
@@ -987,11 +936,26 @@ describe("runAgentTurnWithFallback", () => {
   });
 
   it("passes the reply abort signal to fallback orchestration and candidates", async () => {
-    const { replyOperation } = createMockReplyOperation();
-    state.runEmbeddedAgentMock.mockResolvedValueOnce({
-      payloads: [{ text: "ok" }],
-      meta: {},
-    });
+    const abortController = new AbortController();
+    const { replyOperation } = createMockReplyOperation({ abortSignal: abortController.signal });
+    let observedFallbackAborted: boolean | undefined;
+    let observedEmbeddedAborted: boolean | undefined;
+    state.runEmbeddedAgentMock.mockImplementationOnce(
+      async (params: { abortSignal?: AbortSignal }) => {
+        // The reply abort signal is combined with internal lifecycle
+        // cancellation into one composite signal (AbortSignal.any), so
+        // candidates see a derived signal rather than the exact same
+        // reference. Abort mid-flight, while every reference in this chain
+        // is still alive on the stack, and observe follow-through instead
+        // of asserting reference identity.
+        abortController.abort();
+        observedFallbackAborted = (
+          state.runWithModelFallbackMock.mock.calls[0]?.[0] as { abortSignal?: AbortSignal }
+        )?.abortSignal?.aborted;
+        observedEmbeddedAborted = params.abortSignal?.aborted;
+        return { payloads: [{ text: "ok" }], meta: {} };
+      },
+    );
 
     const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
     await runAgentTurnWithFallback({
@@ -1003,13 +967,11 @@ describe("runAgentTurnWithFallback", () => {
       state.runWithModelFallbackMock.mock.calls[0]?.[0],
       "runWithModelFallback params",
     );
-    const embeddedCall = requireRecord(
-      state.runEmbeddedAgentMock.mock.calls[0]?.[0],
-      "runEmbeddedAgent params",
-    );
-    expect(fallbackCall.abortSignal).toBe(replyOperation.abortSignal);
+    requireRecord(state.runEmbeddedAgentMock.mock.calls[0]?.[0], "runEmbeddedAgent params");
+    expect(fallbackCall.abortSignal).toBeInstanceOf(AbortSignal);
+    expect(observedFallbackAborted).toBe(true);
+    expect(observedEmbeddedAborted).toBe(true);
     expect(fallbackCall.sessionId).toBe("session");
-    expect(embeddedCall.abortSignal).toBe(replyOperation.abortSignal);
   });
 
   it("passes per-turn model request headers to embedded execution", async () => {
@@ -4029,6 +3991,7 @@ describe("runAgentTurnWithFallback", () => {
           isError: true,
           text: "⚠️ Selected model is at capacity. Try a different model, or wait and retry.",
         },
+        resolved: { provider: "openai", model: "gpt-5.5" },
       },
     });
   });
@@ -4059,7 +4022,10 @@ describe("runAgentTurnWithFallback", () => {
         code: "planning_only_result",
       });
       return {
-        result: { payloads: [{ text: "fallback ok" }], meta: {} },
+        result: {
+          result: { payloads: [{ text: "fallback ok" }], meta: {} },
+          turnAttempt: undefined,
+        },
         provider: "anthropic",
         model: "claude",
         attempts: [
@@ -4089,7 +4055,7 @@ describe("runAgentTurnWithFallback", () => {
       const result = { payloads: [{ text: "NO_REPLY" }], meta: {} };
       expect(
         await params.classifyResult?.({
-          result,
+          result: { result, turnAttempt: undefined },
           provider: "openai",
           model: "gpt-5.4",
           attempt: 1,
@@ -4097,7 +4063,7 @@ describe("runAgentTurnWithFallback", () => {
         }),
       ).toBeNull();
       return {
-        result,
+        result: { result, turnAttempt: undefined },
         provider: "openai",
         model: "gpt-5.4",
         attempts: [],
@@ -4173,7 +4139,7 @@ describe("runAgentTurnWithFallback", () => {
       const result = { payloads: [], meta: {} };
       expect(
         await params.classifyResult?.({
-          result,
+          result: { result, turnAttempt: undefined },
           provider: "openai",
           model: "gpt-5.4",
           attempt: 1,
@@ -4181,7 +4147,7 @@ describe("runAgentTurnWithFallback", () => {
         }),
       ).toBeNull();
       return {
-        result,
+        result: { result, turnAttempt: undefined },
         provider: "openai",
         model: "gpt-5.4",
         attempts: [],
@@ -4203,7 +4169,7 @@ describe("runAgentTurnWithFallback", () => {
     state.runWithModelFallbackMock.mockImplementationOnce(async (params: FallbackRunnerParams) => {
       const result = { payloads: [], meta: {} };
       const classification = await params.classifyResult?.({
-        result,
+        result: { result, turnAttempt: undefined },
         provider: "openai",
         model: "gpt-5.4",
         attempt: 1,
@@ -4214,7 +4180,7 @@ describe("runAgentTurnWithFallback", () => {
         code: "empty_result",
       });
       return {
-        result,
+        result: { result, turnAttempt: undefined },
         provider: "openai",
         model: "gpt-5.4",
         attempts: [],
@@ -4256,7 +4222,10 @@ describe("runAgentTurnWithFallback", () => {
       expect(sessionEntry.providerOverride).toBeUndefined();
       expect(sessionEntry.modelOverride).toBeUndefined();
       return {
-        result: { payloads: [{ text: "fallback ok" }], meta: {} },
+        result: {
+          result: { payloads: [{ text: "fallback ok" }], meta: {} },
+          turnAttempt: undefined,
+        },
         provider: "anthropic",
         model: "claude",
         attempts: [],
@@ -5146,7 +5115,11 @@ describe("runAgentTurnWithFallback", () => {
       phase: "update",
       title: "Assistant proposed a plan",
       explanation: "Inspect code, patch it, run tests.",
-      steps: ["Inspect code", "Patch code", "Run tests"],
+      steps: [
+        { step: "Inspect code", status: "pending" },
+        { step: "Patch code", status: "pending" },
+        { step: "Run tests", status: "pending" },
+      ],
       source: undefined,
     });
     expect(onApprovalEvent).toHaveBeenCalledWith({
@@ -6211,7 +6184,7 @@ describe("runAgentTurnWithFallback", () => {
 
     expect(result.outcome.kind).toBe("rejected");
     if (result.outcome.kind === "rejected") {
-      expect(result.outcome.payload.text).toBe("billing");
+      expect(result.outcome.payload.text).toContain("out of Boon Agent tokens");
       expect(result.outcome.payload.text).not.toContain("All models failed");
       expect(result.outcome.payload.text).not.toContain("402 (billing)");
       expect(result.outcome.payload.text).not.toContain("Rate-limited");
@@ -6627,7 +6600,7 @@ describe("runAgentTurnWithFallback", () => {
 
     expect(result.outcome.kind).toBe("rejected");
     if (result.outcome.kind === "rejected") {
-      expect(result.outcome.payload.text).toBe("billing");
+      expect(result.outcome.payload.text).toContain("out of Boon Agent tokens");
     }
   });
 
@@ -6928,11 +6901,15 @@ describe("runAgentTurnWithFallback", () => {
       rejection: new Error("CLI exceeded timeout (300s) and was terminated."),
       modeLabel: "overall CLI turn budget" as const,
       routingSubstring: undefined as string | undefined,
+      expectedPrefix: "CLI turn",
+      expectedDetail: "overall turn limit",
     },
     {
       rejection: new Error("CLI produced no output for 120s and was terminated."),
       modeLabel: "no-output stall" as const,
       routingSubstring: undefined,
+      expectedPrefix: "CLI subprocess",
+      expectedDetail: "no-output watchdog",
     },
     {
       rejection: new Error(
@@ -6940,15 +6917,19 @@ describe("runAgentTurnWithFallback", () => {
       ),
       modeLabel: "overall CLI turn budget" as const,
       routingSubstring: "(routing anthropic/claude-opus-4-7)",
+      expectedPrefix: "CLI turn",
+      expectedDetail: "overall turn limit",
     },
     {
       rejection: new Error("codex-cli/gpt-5.5: CLI exceeded timeout (60s) and was terminated."),
       modeLabel: "overall CLI turn budget" as const,
       routingSubstring: "(routing codex-cli/gpt-5.5)",
+      expectedPrefix: "CLI turn",
+      expectedDetail: "overall turn limit",
     },
   ])(
     "surfaces CLI subprocess timeout copy instead of generic failure when verbose is off ($modeLabel)",
-    async ({ rejection, modeLabel, routingSubstring }) => {
+    async ({ rejection, routingSubstring, expectedPrefix, expectedDetail }) => {
       state.runWithModelFallbackMock.mockRejectedValueOnce(rejection);
 
       const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
@@ -6961,11 +6942,10 @@ describe("runAgentTurnWithFallback", () => {
         throw new Error("expected final reply");
       }
       expect(result.outcome.payload.text).not.toBe(GENERIC_RUN_FAILURE_TEXT);
-      expect(result.outcome.payload.text).toContain("CLI subprocess");
+      expect(result.outcome.payload.text).toContain(expectedPrefix);
       expect(result.outcome.payload.text).not.toContain("Claude CLI");
-      expect(result.outcome.payload.text).toContain(modeLabel);
-      expect(result.outcome.payload.text).toContain("gateway may still be healthy");
-      expect(result.outcome.payload.text).toContain("cliBackends.<your-runtime>");
+      expect(result.outcome.payload.text).toContain(expectedDetail);
+      expect(result.outcome.payload.text).toContain("gateway is unaffected");
       if (routingSubstring) {
         expect(result.outcome.payload.text).toContain(routingSubstring);
       }
@@ -7431,7 +7411,7 @@ describe("runAgentTurnWithFallback", () => {
 
     expect(result.outcome.kind).toBe("rejected");
     if (result.outcome.kind === "rejected") {
-      expect(result.outcome.payload.text).toBe("billing");
+      expect(result.outcome.payload.text).toContain("out of Boon Agent tokens");
       expect(result.outcome.payload.text).not.toBe(GENERIC_RUN_FAILURE_TEXT);
     }
   });
@@ -7540,9 +7520,12 @@ describe("runAgentTurnWithFallback", () => {
     const activeSessionEntry = { sessionId: "session", updatedAt: 1 } as SessionEntry;
     const activeSessionStore = { "agent:main:main": activeSessionEntry };
     const { replyOperation, failMock, updateSessionIdMock } = createMockReplyOperation();
+    const followupRun = createFollowupRun();
+    followupRun.run.agentId = "main";
     const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
     const result = await runAgentTurnWithFallback({
       ...createMinimalRunAgentTurnParams({
+        followupRun,
         sessionCtx: {
           Provider: "webchat",
           MessageSid: "msg",
@@ -7557,8 +7540,12 @@ describe("runAgentTurnWithFallback", () => {
 
     expect(result.outcome.kind).toBe("rejected");
     if (result.outcome.kind === "rejected") {
-      expect(result.outcome.payload.text).toContain("Your history is preserved");
-      expect(result.outcome.payload.text).toContain("reserveTokensFloor");
+      expect(result.outcome.payload.text).toContain(
+        "kept this conversation mapped to the current session",
+      );
+      expect(result.outcome.payload.text).toContain(
+        "fresh session or using a model with a larger context window",
+      );
       expectRecordFields(
         requireRecord(getReplyPayloadMetadata(result.outcome.payload), "reply metadata"),
         {
@@ -7586,9 +7573,12 @@ describe("runAgentTurnWithFallback", () => {
     const activeSessionEntry = { sessionId: "session", updatedAt: 1 } as SessionEntry;
     const activeSessionStore = { "agent:main:main": activeSessionEntry };
     const { replyOperation, failMock, updateSessionIdMock } = createMockReplyOperation();
+    const followupRun = createFollowupRun();
+    followupRun.run.agentId = "main";
     const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
     const result = await runAgentTurnWithFallback({
       ...createMinimalRunAgentTurnParams({
+        followupRun,
         sessionCtx: {
           Provider: "webchat",
           MessageSid: "msg",
@@ -7603,8 +7593,12 @@ describe("runAgentTurnWithFallback", () => {
 
     expect(result.outcome.kind).toBe("rejected");
     if (result.outcome.kind === "rejected") {
-      expect(result.outcome.payload.text).toContain("Your history is preserved");
-      expect(result.outcome.payload.text).toContain("reserveTokensFloor");
+      expect(result.outcome.payload.text).toContain(
+        "kept this conversation mapped to the current session",
+      );
+      expect(result.outcome.payload.text).toContain(
+        "fresh session or using a model with a larger context window",
+      );
       expectRecordFields(
         requireRecord(getReplyPayloadMetadata(result.outcome.payload), "reply metadata"),
         {
@@ -7619,41 +7613,6 @@ describe("runAgentTurnWithFallback", () => {
     expect(activeSessionStore["agent:main:main"]?.sessionId).toBe("session");
     expect(updateSessionIdMock).not.toHaveBeenCalled();
     expect(state.updateSessionStoreMock).not.toHaveBeenCalled();
-  });
-
-  it("uses the throwing fallback candidate model for compaction failure hints", async () => {
-    state.isCompactionFailureErrorMock.mockReturnValue(true);
-    state.runWithModelFallbackMock.mockImplementationOnce(async (params: FallbackRunnerParams) => {
-      await params.run("custom", "uncataloged-32k");
-      throw new Error("expected fallback candidate to throw");
-    });
-    state.runEmbeddedAgentMock.mockRejectedValueOnce(
-      new Error("Auto-compaction failed: nothing to compact"),
-    );
-
-    const followupRun = createFollowupRun();
-    followupRun.run.provider = "openrouter";
-    followupRun.run.model = "qwen3.6-plus";
-    followupRun.run.config = {
-      models: {
-        providers: {
-          openrouter: {
-            baseUrl: "https://openrouter.test",
-            models: [makeTestModel("qwen3.6-plus", 1_000_000)],
-          },
-        },
-      },
-    };
-
-    const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
-    const result = await runAgentTurnWithFallback(createMinimalRunAgentTurnParams({ followupRun }));
-
-    expect(result.outcome.kind).toBe("rejected");
-    if (result.outcome.kind === "rejected") {
-      expect(result.outcome.payload.text).toContain("reserveTokensFloor");
-      expect(result.outcome.payload.text).toContain("20000");
-      expect(result.outcome.payload.text).not.toContain("100000");
-    }
   });
 
   it("surfaces gateway reauth guidance for known OAuth refresh failures", async () => {
@@ -7690,7 +7649,7 @@ describe("runAgentTurnWithFallback", () => {
     expect(result.outcome.kind).toBe("rejected");
     if (result.outcome.kind === "rejected") {
       expect(result.outcome.payload.text).toBe(
-        "⚠️ Model login expired on the gateway for openai. Send `/login codex` from a private chat or Web UI session to pair a new Codex login, or re-auth with `openclaw models auth login --provider openai` in a terminal, then try again.",
+        "⚠️ OpenAI needs a new login. Send `/login codex` from a private chat or Web UI session. Where shown, you can also select **Log in to Codex**. You can also re-auth with `openclaw models auth login --provider openai` on the gateway.",
       );
     }
   });
@@ -7710,7 +7669,7 @@ describe("runAgentTurnWithFallback", () => {
     expect(result.outcome.kind).toBe("rejected");
     if (result.outcome.kind === "rejected") {
       expect(result.outcome.payload.text).toBe(
-        "⚠️ Model login expired on the gateway for openai. Send `/login codex` from a private chat or Web UI session to pair a new Codex login, or re-auth with `openclaw models auth login --provider openai --profile-id 'openai:user@example.com'` in a terminal, then try again.",
+        "⚠️ OpenAI needs a new login. Send `/login codex` from a private chat or Web UI session. Where shown, you can also select **Log in to Codex**. You can also re-auth with `openclaw models auth login --provider openai --profile-id 'openai:user@example.com'` on the gateway.",
       );
     }
   });
@@ -7804,7 +7763,7 @@ describe("runAgentTurnWithFallback", () => {
     expect(result.outcome.kind).toBe("rejected");
     if (result.outcome.kind === "rejected") {
       expect(result.outcome.payload.text).toContain(
-        "openclaw models auth login --provider openai` in a terminal",
+        "openclaw models auth login --provider openai` on the gateway",
       );
       expect(result.outcome.payload.text).not.toContain("user@example.com");
     }
@@ -8221,7 +8180,7 @@ describe("runAgentTurnWithFallback", () => {
     if (result.outcome.kind === "rejected") {
       expect(result.outcome.payload.text).toContain("Agent failed before reply");
       expect(result.outcome.payload.text).toContain("INVALID_ARGUMENT: some other failure");
-      expect(result.outcome.payload.text).toContain("Logs: openclaw logs --follow");
+      expect(result.outcome.payload.text).toContain("openclaw logs --follow");
     }
   });
 
@@ -8876,45 +8835,6 @@ describe("runAgentTurnWithFallback", () => {
   });
 });
 
-describe("buildRateLimitCooldownMessage", () => {
-  function makeAttempt(reason: FallbackAttempt["reason"]): FallbackAttempt {
-    return {
-      provider: "boon-llm-gateway",
-      model: "claude-opus-4-6",
-      error: "429 <!doctype html><html><title>Blocked</title></html>",
-      reason,
-      status: 429,
-    };
-  }
-
-  it("surfaces honest 'briefly busy, retrying automatically' copy when no cooldown expiry is known", () => {
-    const err = new MockFallbackSummaryError(
-      "All models failed (2)",
-      [makeAttempt("rate_limit"), makeAttempt("rate_limit")],
-      null,
-    );
-
-    const message = buildRateLimitCooldownMessage(err);
-
-    expect(message).toBe(
-      "⚠️ The AI service is briefly busy — retrying automatically… If it persists, please try again in a few minutes.",
-    );
-    // The old wording falsely claimed every model was rate-limited.
-    expect(message).not.toContain("All models are temporarily rate-limited");
-  });
-
-  it("keeps the existing countdown when a cooldown expiry is known", () => {
-    const now = Date.now();
-    const err = new MockFallbackSummaryError(
-      "All models failed (1)",
-      [makeAttempt("rate_limit")],
-      now + 30_000,
-    );
-
-    expect(buildRateLimitCooldownMessage(err)).toMatch(/ready in ~\d+s/);
-  });
-});
-
 describe("resolveTransientRetryBackoffMs", () => {
   it("grows exponentially with base 5s, doubling, capped at 60s/step (un-jittered upper bound)", () => {
     // rng()→1 yields just under the full `temp` (half fixed + floor(~1 * half)).
@@ -8959,6 +8879,19 @@ describe("resolveTransientRetryBackoffMs", () => {
 });
 
 describe("runAgentTurnWithFallback — contextual coded copy", () => {
+  beforeEach(() => {
+    state.runEmbeddedAgentMock.mockReset();
+    state.runWithModelFallbackMock.mockReset();
+    state.isInternalMessageChannelMock.mockReset();
+    state.isInternalMessageChannelMock.mockReturnValue(false);
+    state.runWithModelFallbackMock.mockImplementation(async (params: FallbackRunnerParams) => ({
+      result: await params.run("anthropic", "claude"),
+      provider: "anthropic",
+      model: "claude",
+      attempts: [],
+    }));
+  });
+
   const directCtx = {
     Provider: "discord",
     Surface: "discord",

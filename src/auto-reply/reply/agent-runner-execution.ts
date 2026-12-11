@@ -4,7 +4,6 @@ import {
   hasNonEmptyString,
   normalizeOptionalString,
 } from "@openclaw/normalization-core/string-coerce";
-import { truncateUtf16Safe } from "@openclaw/normalization-core/utf16-slice";
 import { hasOutboundReplyContent } from "openclaw/plugin-sdk/reply-payload";
 import type { ChatRunStartupPhase } from "../../../packages/gateway-protocol/src/index.js";
 import type {
@@ -17,10 +16,6 @@ import {
   classifyFailoverReason,
   isContextOverflowError,
 } from "../../agents/embedded-agent-helpers.js";
-import {
-  BILLING_ERROR_USER_MESSAGE,
-  sanitizeUserFacingText,
-} from "../../agents/embedded-agent-helpers/sanitize-user-facing-text.js";
 import type { EmbeddedAgentExecutionPhase } from "../../agents/embedded-agent-runner/execution-phase.js";
 import {
   createDeferredEmbeddedRunLifecycleManager,
@@ -28,11 +23,9 @@ import {
 } from "../../agents/embedded-agent-runner/run/deferred-lifecycle-owner.js";
 import type { RunEmbeddedAgentParams } from "../../agents/embedded-agent-runner/run/params.js";
 import { runEmbeddedAgent } from "../../agents/embedded-agent.js";
-import { isBillingErrorMessage } from "../../agents/failover/message-patterns.js";
 import { renderRateLimitOrOverloadedCopy } from "../../agents/failover/user-copy.js";
 import { LiveSessionModelSwitchError } from "../../agents/live-model-switch-error.js";
 import { leaseMcpAppModelContextForTurn } from "../../agents/mcp-app-model-context.js";
-import { isFallbackSummaryError } from "../../agents/model-fallback-attempt.js";
 import { isAgentRunRestartAbortReason } from "../../agents/run-termination.js";
 import { createAgentPatchedSessionModelRunGuard } from "../../agents/session-model-auto-revert.js";
 import { readChannelContextGatewayContextResolver } from "../../channels/message-access/admission-evidence.js";
@@ -542,6 +535,7 @@ async function executeAgentTurnInternal(
 ): Promise<AgentTurnInternalResult> {
   const overloadRetryState: OverloadRetryState = {
     retryCount: 0,
+    transientBusyRetries: 0,
     turnStartedAtMs: Date.now(),
     unsafeToReplay: false,
     noticeSent: false,
@@ -760,36 +754,10 @@ export { buildContextOverflowRecoveryText } from "./agent-runner-context-recover
 // See: https://github.com/openclaw/openclaw/issues/58348
 export const MAX_LIVE_SWITCH_RETRIES = 2;
 
-// Maximum automatic retries of the full primary->fallback chain when it
-// exhausts on a *pure transient* condition (every attempt was rate_limit or
-// overloaded -- e.g. an upstream gateway/edge block that 429s every hop
-// because they share one upstream host). We retry up to 5 times with long,
-// jittered backoff (~67-135s total) before surfacing the transient-busy
-// message.
-export const MAX_TRANSIENT_BUSY_RETRIES = 5;
-
-// Backoff tuning for transient busy retries. Base 5s, double each attempt,
-// capped at 60s/step. Chosen so the FIRST retry already waits past a typical
-// edge rate-limit window (rather than hammering it 2s later), and the total
-// window (~67-135s with jitter) outlasts a short WAF/edge block.
-const TRANSIENT_RETRY_BASE_MS = 5_000;
-const TRANSIENT_RETRY_CAP_MS = 60_000;
-
-// Equal-jitter exponential backoff (AWS "equal jitter": half fixed + half
-// random). The fixed half guarantees a retry never fires too soon and
-// re-trips the limiter; the random half de-synchronizes concurrent sessions
-// hitting the same gateway host, avoiding a thundering herd.
-// `rng` is injectable so tests are deterministic; defaults to Math.random.
-export function resolveTransientRetryBackoffMs(
-  attempt: number,
-  rng: () => number = Math.random,
-): number {
-  const clamped = Math.max(0, Math.trunc(attempt));
-  const temp = Math.min(TRANSIENT_RETRY_CAP_MS, TRANSIENT_RETRY_BASE_MS * 2 ** clamped);
-  const half = Math.floor(temp / 2);
-  const jitterFraction = Math.min(0.999_999, Math.max(0, rng()));
-  return half + Math.floor(jitterFraction * half);
-}
+export {
+  MAX_TRANSIENT_BUSY_RETRIES,
+  resolveTransientRetryBackoffMs,
+} from "./agent-runner-error-handler.js";
 
 const DEFAULT_RESERVE_TOKENS_FLOOR = 20_000;
 
@@ -808,88 +776,4 @@ export function computeContextAwareReserveTokensFloor(contextWindow: number | un
     return 35_000;
   }
   return DEFAULT_RESERVE_TOKENS_FLOOR;
-}
-
-const TRANSIENT_BUSY_RETRY_MESSAGE =
-  "\u26a0\ufe0f The AI service is briefly busy \u2014 retrying automatically\u2026 If it persists, please try again in a few minutes.";
-
-function extractCodexUsageLimitMessage(text: string): string | undefined {
-  const markers = [
-    "You've reached your Codex subscription usage limit.",
-    "Codex usage limit reached.",
-  ];
-  let markerIndex: number | undefined;
-  for (const marker of markers) {
-    const index = text.indexOf(marker);
-    if (index >= 0 && (markerIndex === undefined || index < markerIndex)) {
-      markerIndex = index;
-    }
-  }
-  if (markerIndex === undefined) {
-    return undefined;
-  }
-  const message = sanitizeUserFacingText(text.slice(markerIndex), { errorContext: true })
-    .split(/\r?\n/u)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .join(" ")
-    .trim();
-  if (!message) {
-    return undefined;
-  }
-  return message.length > 500 ? `${truncateUtf16Safe(message, 497)}...` : message;
-}
-
-function extractCodexUsageLimitErrorMessage(err: unknown): string | undefined {
-  if (isFallbackSummaryError(err)) {
-    for (const attempt of err.attempts) {
-      const message = extractCodexUsageLimitMessage(attempt.error);
-      if (message) {
-        return `\u26a0\ufe0f ${message}`;
-      }
-    }
-    return undefined;
-  }
-  const message = extractCodexUsageLimitMessage(formatErrorMessage(err));
-  return message ? `\u26a0\ufe0f ${message}` : undefined;
-}
-
-function hasBillingAttemptSummary(err: unknown): boolean {
-  return (
-    isFallbackSummaryError(err) &&
-    err.attempts.length > 0 &&
-    err.attempts.some((attempt) => attempt.reason === "billing")
-  );
-}
-
-/**
- * Builds a human-friendly rate-limit message from a FallbackSummaryError.
- * Includes a countdown when the soonest cooldown expiry is known.
- */
-export function buildRateLimitCooldownMessage(err: unknown): string {
-  const codexUsageLimitMessage = extractCodexUsageLimitErrorMessage(err);
-  if (codexUsageLimitMessage) {
-    return codexUsageLimitMessage;
-  }
-  if (isFallbackSummaryError(err) && hasBillingAttemptSummary(err)) {
-    return BILLING_ERROR_USER_MESSAGE;
-  }
-  const message = formatErrorMessage(err);
-  if (isBillingErrorMessage(message)) {
-    return BILLING_ERROR_USER_MESSAGE;
-  }
-  if (!isFallbackSummaryError(err)) {
-    return TRANSIENT_BUSY_RETRY_MESSAGE;
-  }
-  const expiry = err.soonestCooldownExpiry;
-  const now = Date.now();
-  if (typeof expiry === "number" && expiry > now) {
-    const secsLeft = Math.max(1, Math.ceil((expiry - now) / 1000));
-    if (secsLeft <= 60) {
-      return `\u26a0\ufe0f Rate-limited \u2014 ready in ~${secsLeft}s. Please wait a moment.`;
-    }
-    const minsLeft = Math.ceil(secsLeft / 60);
-    return `\u26a0\ufe0f Rate-limited \u2014 ready in ~${minsLeft} min. Please try again shortly.`;
-  }
-  return TRANSIENT_BUSY_RETRY_MESSAGE;
 }

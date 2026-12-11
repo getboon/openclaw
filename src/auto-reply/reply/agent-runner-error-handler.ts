@@ -1,3 +1,4 @@
+import { truncateUtf16Safe } from "@openclaw/normalization-core/utf16-slice";
 import { sanitizeForLog } from "../../../packages/terminal-core/src/ansi.js";
 import {
   classifyOAuthRefreshFailure,
@@ -12,7 +13,6 @@ import { sanitizeUserFacingText } from "../../agents/embedded-agent-helpers/sani
 import { renderUserFacingText } from "../../agents/embedded-agent-helpers/user-facing-text.js";
 import { findCliTimeoutError, isFailoverError } from "../../agents/failover-error.js";
 import {
-  GENERIC_EXTERNAL_RUN_FAILURE_TEXT,
   HEARTBEAT_EXTERNAL_RUN_FAILURE_TEXT,
   renderBillingReplyCopy,
   renderControlUiAgentFailureCopy,
@@ -21,13 +21,22 @@ import {
   renderRateLimitReplyCopy,
 } from "../../agents/failover/user-copy.js";
 import { LiveSessionModelSwitchError } from "../../agents/live-model-switch-error.js";
+import { isFallbackSummaryError } from "../../agents/model-fallback-attempt.js";
 import { isAgentRunRestartAbortReason } from "../../agents/run-termination.js";
+import { messageOriginCodeCopy } from "../../channels/message/message-origin.js";
 import { logVerbose } from "../../globals.js";
 import { sleepWithAbort } from "../../infra/backoff.js";
 import { formatErrorMessage } from "../../infra/errors.js";
 import { CommandLaneClearedError, GatewayDrainingError } from "../../process/command-queue.js";
 import { defaultRuntime } from "../../runtime.js";
-import { markReplyPayloadForSourceSuppressionDelivery } from "../reply-payload.js";
+import {
+  isCloudflareOrHtmlErrorPage,
+  isEdgeWafBlockPage,
+} from "../../shared/assistant-error-format.js";
+import {
+  markReplyPayloadForSourceSuppressionDelivery,
+  setReplyPayloadMetadata,
+} from "../reply-payload.js";
 import { createAgentLifecycleTerminalBackstop } from "./agent-lifecycle-terminal.js";
 import { buildContextOverflowRecoveryText } from "./agent-runner-context-recovery.js";
 import type { AgentTurnInternalResult, AgentTurnParams } from "./agent-runner-execution.types.js";
@@ -42,6 +51,7 @@ import {
 } from "./agent-runner-failure-reply.js";
 import type { AgentFallbackCycleState } from "./agent-runner-fallback-cycle.js";
 import type { AgentTurnTimingTracker } from "./agent-runner-turn-timing.js";
+import { resolveGatewayFailureCode } from "./gateway-failure-code.js";
 import {
   buildRestartLifecycleReplyText,
   resolveReplyOperationAbortReason,
@@ -63,8 +73,135 @@ const OVERLOAD_RETRY_NOTICE_DELIVERY_TIMEOUT_MS = 5_000;
 const OVERLOAD_RETRY_NOTICE_TEXT =
   "The AI service is temporarily overloaded. I’m still retrying; this may take a few minutes.";
 
+// Shown only after the unexplained-edge-block retry loop below gives up.
+// Deliberately generic: the underlying cause (provider rate-limit vs. a
+// CDN/WAF edge block) must not leak once OpenClaw already tried to recover
+// from it silently.
+const TRANSIENT_BUSY_RETRY_MESSAGE =
+  "⚠️ The AI service is briefly busy — retrying automatically… If it persists, please try again in a few minutes.";
+
+// Maximum automatic retries of the full primary->fallback chain when it
+// exhausts on a *pure transient* condition (every attempt was rate_limit or
+// overloaded, or a timeout whose preserved HTML body is a known edge-block
+// signature) -- e.g. an upstream gateway/edge block that 429s every hop
+// because they share one upstream host. We retry up to 5 times with long,
+// jittered backoff (~67-135s total) before surfacing the transient-busy
+// message.
+export const MAX_TRANSIENT_BUSY_RETRIES = 5;
+
+// Backoff tuning for transient busy retries. Base 5s, double each attempt,
+// capped at 60s/step. Chosen so the FIRST retry already waits past a typical
+// edge rate-limit window (rather than hammering it 2s later), and the total
+// window (~67-135s with jitter) outlasts a short WAF/edge block.
+const TRANSIENT_RETRY_BASE_MS = 5_000;
+const TRANSIENT_RETRY_CAP_MS = 60_000;
+
+// Equal-jitter exponential backoff (AWS "equal jitter": half fixed + half
+// random). The fixed half guarantees a retry never fires too soon and
+// re-trips the limiter; the random half de-synchronizes concurrent sessions
+// hitting the same gateway host, avoiding a thundering herd.
+// `rng` is injectable so tests are deterministic; defaults to Math.random.
+export function resolveTransientRetryBackoffMs(
+  attempt: number,
+  rng: () => number = Math.random,
+): number {
+  const clamped = Math.max(0, Math.trunc(attempt));
+  const temp = Math.min(TRANSIENT_RETRY_CAP_MS, TRANSIENT_RETRY_BASE_MS * 2 ** clamped);
+  const half = Math.floor(temp / 2);
+  const jitterFraction = Math.min(0.999_999, Math.max(0, rng()));
+  return half + Math.floor(jitterFraction * half);
+}
+
+const CODEX_USAGE_LIMIT_MARKERS = [
+  "You've reached your Codex subscription usage limit.",
+  "Codex usage limit reached.",
+];
+
+function hasCodexUsageLimitMarker(
+  attempts: readonly { error?: string }[],
+  message: string,
+): boolean {
+  const texts = attempts.length ? attempts.map((attempt) => attempt.error ?? "") : [message];
+  return texts.some((text) => CODEX_USAGE_LIMIT_MARKERS.some((marker) => text.includes(marker)));
+}
+
+/**
+ * Forwards a Codex subscription-usage-limit message verbatim instead of the
+ * generic rate-limit copy below: it already tells the user exactly what
+ * happened and how to check their usage, which a blind "rate-limited, try
+ * again" would hide.
+ */
+function extractCodexUsageLimitText(text: string): string | undefined {
+  let markerIndex: number | undefined;
+  for (const marker of CODEX_USAGE_LIMIT_MARKERS) {
+    const index = text.indexOf(marker);
+    if (index >= 0 && (markerIndex === undefined || index < markerIndex)) {
+      markerIndex = index;
+    }
+  }
+  if (markerIndex === undefined) {
+    return undefined;
+  }
+  const extracted = sanitizeUserFacingText(text.slice(markerIndex), { errorContext: true })
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join(" ")
+    .trim();
+  if (!extracted) {
+    return undefined;
+  }
+  return extracted.length > 500 ? `${truncateUtf16Safe(extracted, 497)}...` : extracted;
+}
+
+function extractCodexUsageLimitReplyText(err: unknown, message: string): string | undefined {
+  if (isFallbackSummaryError(err)) {
+    for (const attempt of err.attempts) {
+      const found = extractCodexUsageLimitText(attempt.error ?? "");
+      if (found) {
+        return `⚠️ ${found}`;
+      }
+    }
+    return undefined;
+  }
+  const found = extractCodexUsageLimitText(message);
+  return found ? `⚠️ ${found}` : undefined;
+}
+
+/**
+ * A CDN/WAF edge block (Cloudflare, Render) relayed by the gateway 429s/408s
+ * every fallback hop identically because they share one upstream host, so
+ * model-level fallback cannot help. Detected from a fallback-chain summary
+ * whose every attempt is rate_limit/overloaded, or a timeout attempt whose
+ * preserved HTML body matches a known edge-block signature. A known cooldown
+ * expiry or a Codex usage-limit detail is excluded so its actionable copy
+ * surfaces immediately instead of being retried away.
+ */
+function isUnexplainedTransientEdgeBlock(err: unknown, message: string): boolean {
+  if (!isFallbackSummaryError(err) || err.attempts.length === 0) {
+    return false;
+  }
+  const allAttemptsLookTransient = err.attempts.every(
+    (attempt) =>
+      attempt.reason === "rate_limit" ||
+      attempt.reason === "overloaded" ||
+      (attempt.reason === "timeout" &&
+        Boolean(attempt.error) &&
+        (isCloudflareOrHtmlErrorPage(attempt.error ?? "") ||
+          isEdgeWafBlockPage(attempt.error ?? ""))),
+  );
+  if (!allAttemptsLookTransient) {
+    return false;
+  }
+  if (typeof err.soonestCooldownExpiry === "number" && err.soonestCooldownExpiry > Date.now()) {
+    return false;
+  }
+  return !hasCodexUsageLimitMarker(err.attempts, message);
+}
+
 export type OverloadRetryState = {
   retryCount: number;
+  transientBusyRetries: number;
   turnStartedAtMs: number;
   unsafeToReplay: boolean;
   noticeSent: boolean;
@@ -216,7 +353,7 @@ export async function handleAgentExecutionError(params: {
     error: message,
   });
   const failoverFacts = resolveReplyFailoverFacts(err, message);
-  const fallbackAttempts = isFailoverError(err) ? err.attempts : undefined;
+  const fallbackAttempts = isFallbackSummaryError(err) ? err.attempts : undefined;
   const hasFallbackAttempts = Boolean(fallbackAttempts?.length);
   const isPureOverloadSummary =
     hasFallbackAttempts && fallbackAttempts?.every((attempt) => attempt.reason === "overloaded");
@@ -289,8 +426,40 @@ export async function handleAgentExecutionError(params: {
   if (findCliTimeoutError(err)?.cliTimeout.observedActivity === true) {
     markOverloadRetryUnsafeToReplay(params.overloadRetryState);
   }
+  // Unexplained pure-transient chain exhaustion: every fallback hop failed
+  // with rate_limit/overloaded (or a timeout carrying a known edge-block HTML
+  // body) and we have no cooldown expiry or usage-limit detail to show. The
+  // common cause is an upstream gateway/edge block that 429s every hop
+  // because they share one upstream host, so model-level fallback can't help.
+  // Retry the whole chain with long, jittered backoff to outlast a typical
+  // edge/WAF rate-limit window before falling through to the broader,
+  // single-signal overload retry below.
+  if (
+    !params.overloadRetryState.unsafeToReplay &&
+    params.overloadRetryState.transientBusyRetries < MAX_TRANSIENT_BUSY_RETRIES &&
+    isUnexplainedTransientEdgeBlock(err, message)
+  ) {
+    const retryIndex = params.overloadRetryState.transientBusyRetries;
+    params.overloadRetryState.transientBusyRetries += 1;
+    const backoffMs = resolveTransientRetryBackoffMs(retryIndex);
+    defaultRuntime.error(
+      `Pure-transient chain exhaustion before reply (${message}). ` +
+        `Retry ${params.overloadRetryState.transientBusyRetries}/${MAX_TRANSIENT_BUSY_RETRIES} in ${backoffMs}ms.`,
+    );
+    const abortAction = await waitForRetryBackoff(
+      backoffMs,
+      turn.replyOperation?.abortSignal ?? turn.opts?.abortSignal,
+    );
+    if (abortAction) {
+      return abortAction;
+    }
+    params.state.pendingLifecycleTerminal = undefined;
+    turn.replyOperation?.recordActivity();
+    return { kind: "retry" };
+  }
   if (
     isOverloaded &&
+    hasFallbackAttempts &&
     !params.overloadRetryState.unsafeToReplay &&
     params.overloadRetryState.retryCount < MAX_OVERLOAD_RETRIES
   ) {
@@ -487,6 +656,17 @@ export async function handleAgentExecutionError(params: {
     renderFailoverCodeUserCopy(failoverFacts.code)
       ? externalRunFailureCandidate
       : undefined;
+  const isExhaustedUnexplainedEdgeBlock =
+    !isBilling && isUnexplainedTransientEdgeBlock(err, message);
+  // Deterministic class for this failure (gateway-failure-code.ts), reused both
+  // for the generic-fallthrough copy below and as payload metadata so a
+  // channel can render its own stop state without matching copy text. Once the
+  // transient-edge-block retry loop above has given up, "will_auto_retry"
+  // classes (rate_limit/overloaded/upstream_5xx) would be a stale lie — we are
+  // not retrying anymore — so downgrade to the terminal transient class.
+  const gatewayFailureCode = isExhaustedUnexplainedEdgeBlock
+    ? "agent_failed_transient_after_retries"
+    : resolveGatewayFailureCode(err);
   const fallbackText = isBilling
     ? renderBillingReplyCopy({
         attempts: fallbackAttempts,
@@ -494,25 +674,33 @@ export async function handleAgentExecutionError(params: {
           ? { provider: err.provider, model: err.model, authMode: err.authMode }
           : {}),
       })
-    : isRateLimit && !isOverloaded
-      ? renderRateLimitReplyCopy({
-          message,
-          reason: failoverReason,
-          attempts: fallbackAttempts,
-          provider: isFailoverError(err) ? err.provider : undefined,
-          cooldownExpiry: isFailoverError(err) ? err.soonestCooldownExpiry : undefined,
-          sanitizeText: (text) => sanitizeUserFacingText(text, { errorContext: true }),
-        })
-      : rateLimitOrOverloadedCopy
-        ? rateLimitOrOverloadedCopy
-        : isContextOverflow
-          ? "⚠️ Context overflow — prompt too large for this model. Try a shorter message or a larger-context model."
-          : (externalRunFailureReply?.text ??
-            (params.shouldSurfaceToControlUi
-              ? renderControlUiAgentFailureCopy(userFacingMessage)
-              : turn.isHeartbeat
-                ? HEARTBEAT_EXTERNAL_RUN_FAILURE_TEXT
-                : GENERIC_EXTERNAL_RUN_FAILURE_TEXT));
+    : isExhaustedUnexplainedEdgeBlock
+      ? TRANSIENT_BUSY_RETRY_MESSAGE
+      : isRateLimit && !isOverloaded
+        ? (extractCodexUsageLimitReplyText(err, message) ??
+          // No fallback-summary aggregate means there is no concrete per-hop
+          // evidence to back "rate-limited" (a single raw rate-limit error, not
+          // an exhausted multi-attempt chain) — show the honest "briefly busy"
+          // copy instead of a claim we cannot substantiate.
+          (!hasFallbackAttempts ? TRANSIENT_BUSY_RETRY_MESSAGE : undefined) ??
+          renderRateLimitReplyCopy({
+            message,
+            reason: failoverReason,
+            attempts: fallbackAttempts,
+            provider: isFailoverError(err) ? err.provider : undefined,
+            cooldownExpiry: isFallbackSummaryError(err) ? err.soonestCooldownExpiry : undefined,
+            sanitizeText: (text) => sanitizeUserFacingText(text, { errorContext: true }),
+          }))
+        : rateLimitOrOverloadedCopy
+          ? rateLimitOrOverloadedCopy
+          : isContextOverflow
+            ? "⚠️ Context overflow — prompt too large for this model. Try a shorter message or a larger-context model."
+            : (externalRunFailureReply?.text ??
+              (params.shouldSurfaceToControlUi
+                ? renderControlUiAgentFailureCopy(userFacingMessage)
+                : turn.isHeartbeat
+                  ? HEARTBEAT_EXTERNAL_RUN_FAILURE_TEXT
+                  : messageOriginCodeCopy(gatewayFailureCode)));
   const userVisibleFallbackText = resolveExternalRunFailureTextForConversation({
     text: fallbackText,
     visibleReplyDelivered: await turn.resolveVisibleReplyDelivery?.(),
@@ -525,12 +713,15 @@ export async function handleAgentExecutionError(params: {
   await params.modelPatch.fail(err);
   return {
     kind: "final",
-    payload: markAgentRunFailureReplyPayload({
-      text: userVisibleFallbackText,
-      ...(externalRunFailureReply?.presentation
-        ? { presentation: externalRunFailureReply.presentation }
-        : {}),
-    }),
+    payload: setReplyPayloadMetadata(
+      markAgentRunFailureReplyPayload({
+        text: userVisibleFallbackText,
+        ...(externalRunFailureReply?.presentation
+          ? { presentation: externalRunFailureReply.presentation }
+          : {}),
+      }),
+      { gatewayFailureCode },
+    ),
     postCompactionModelFailure,
   };
 }
