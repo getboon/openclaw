@@ -1420,6 +1420,9 @@ async function convertMessages(
       cacheControl,
       messageCacheControlLimit,
       cacheBreakpointOptOutMessageIndexes,
+      // No block-level opt-outs are tracked at this call site; empty set
+      // matches applyAnthropicPayloadPolicyToParams's own default.
+      new Set<object>(),
     );
   }
 
