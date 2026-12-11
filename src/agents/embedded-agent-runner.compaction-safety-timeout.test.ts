@@ -2,6 +2,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CompactResult, ContextEngine } from "../context-engine/types.js";
 import {
+  areDiagnosticsEnabledForProcess,
+  setDiagnosticsEnabledForProcess,
+} from "../infra/diagnostic-events.js";
+import {
+  getDiagnosticSessionActivitySnapshot,
+  resetDiagnosticRunActivityForTest,
+} from "../logging/diagnostic-run-activity.js";
+import {
   compactContextEngineWithSafetyTimeout,
   compactWithSafetyTimeout,
   resolveCompactionTimeoutMs,
@@ -105,6 +113,109 @@ describe("compactWithSafetyTimeout", () => {
     await vi.advanceTimersByTimeAsync(30);
     await timeoutAssertion;
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("compactWithSafetyTimeout progress heartbeat", () => {
+  const progressSession = { sessionId: "s1", sessionKey: "agent:main:thread:t1" };
+  let diagnosticsWereEnabled = false;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    diagnosticsWereEnabled = areDiagnosticsEnabledForProcess();
+    setDiagnosticsEnabledForProcess(true);
+    resetDiagnosticRunActivityForTest();
+  });
+
+  afterEach(() => {
+    setDiagnosticsEnabledForProcess(diagnosticsWereEnabled);
+    resetDiagnosticRunActivityForTest();
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
+  it("keeps diagnostic run progress fresh while compaction runs", async () => {
+    const compactPromise = compactWithSafetyTimeout(() => new Promise<never>(() => {}), 600_000, {
+      progressSession,
+    });
+    const timeoutAssertion = expect(compactPromise).rejects.toThrow("Compaction timed out");
+
+    await vi.advanceTimersByTimeAsync(7 * 60_000);
+
+    const snapshot = getDiagnosticSessionActivitySnapshot(progressSession);
+    expect(snapshot.lastProgressReason).toBe("compaction:running");
+    expect(snapshot.lastProgressAgeMs).toBeLessThan(30_000);
+
+    await vi.advanceTimersByTimeAsync(3 * 60_000);
+    await timeoutAssertion;
+  });
+
+  it("stops the progress heartbeat when compaction times out", async () => {
+    const compactPromise = compactWithSafetyTimeout(() => new Promise<never>(() => {}), 90_000, {
+      progressSession,
+    });
+    const timeoutAssertion = expect(compactPromise).rejects.toThrow("Compaction timed out");
+
+    await vi.advanceTimersByTimeAsync(90_000);
+    await timeoutAssertion;
+    expect(vi.getTimerCount()).toBe(0);
+
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(
+      getDiagnosticSessionActivitySnapshot(progressSession).lastProgressAgeMs,
+    ).toBeGreaterThanOrEqual(120_000);
+  });
+
+  it("stops the progress heartbeat when the external abort signal fires", async () => {
+    const controller = new AbortController();
+    const reason = new Error("stop");
+    const compactPromise = compactWithSafetyTimeout(() => new Promise<never>(() => {}), 600_000, {
+      abortSignal: controller.signal,
+      progressSession,
+    });
+    const abortAssertion = expect(compactPromise).rejects.toBe(reason);
+
+    await vi.advanceTimersByTimeAsync(45_000);
+    controller.abort(reason);
+    await abortAssertion;
+
+    expect(getDiagnosticSessionActivitySnapshot(progressSession).lastProgressReason).toBe(
+      "compaction:running",
+    );
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("stops the progress heartbeat when compaction throws", async () => {
+    const error = new Error("provider exploded");
+
+    await expect(
+      compactWithSafetyTimeout(
+        async () => {
+          throw error;
+        },
+        600_000,
+        { progressSession },
+      ),
+    ).rejects.toBe(error);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not touch diagnostic activity when diagnostics are disabled", async () => {
+    setDiagnosticsEnabledForProcess(false);
+    try {
+      const compactPromise = compactWithSafetyTimeout(() => new Promise<never>(() => {}), 60_000, {
+        progressSession,
+      });
+      const timeoutAssertion = expect(compactPromise).rejects.toThrow("Compaction timed out");
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      await timeoutAssertion;
+
+      expect(getDiagnosticSessionActivitySnapshot(progressSession)).toEqual({});
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      setDiagnosticsEnabledForProcess(true);
+    }
   });
 });
 
@@ -294,6 +405,34 @@ describe("compactContextEngineWithSafetyTimeout", () => {
     controller.abort(abortError);
     await assertion;
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps diagnostic run progress fresh for the plugin compaction session", async () => {
+    vi.useFakeTimers();
+    setDiagnosticsEnabledForProcess(true);
+    resetDiagnosticRunActivityForTest();
+    const sessionRefs = { sessionId: "session-1", sessionKey: "agent:main:thread:t1" };
+    try {
+      const compact = vi.fn<CompactFn>(() => new Promise<CompactResult>(() => {}));
+
+      const pending = compactContextEngineWithSafetyTimeout(
+        { compact },
+        { ...baseParams, sessionKey: sessionRefs.sessionKey },
+        600_000,
+      );
+      const assertion = expect(pending).rejects.toThrow("Compaction timed out");
+
+      await vi.advanceTimersByTimeAsync(7 * 60_000);
+      const snapshot = getDiagnosticSessionActivitySnapshot(sessionRefs);
+      expect(snapshot.lastProgressReason).toBe("compaction:running");
+      expect(snapshot.lastProgressAgeMs).toBeLessThan(30_000);
+
+      await vi.advanceTimersByTimeAsync(3 * 60_000);
+      await assertion;
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      resetDiagnosticRunActivityForTest();
+    }
   });
 
   it("preserves a thrown plugin compaction error", async () => {

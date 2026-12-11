@@ -5,9 +5,34 @@ import { finiteSecondsToTimerSafeMilliseconds } from "@openclaw/normalization-co
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import type { CompactResult, ContextEngine } from "../../context-engine/types.js";
 import { createAbortError, mergeAbortSignals } from "../../infra/abort-signal.js";
+import { areDiagnosticsEnabledForProcess } from "../../infra/diagnostic-events.js";
+import { markDiagnosticRunProgress } from "../../logging/diagnostic-run-activity.js";
 import { withTimeout } from "../../node-host/with-timeout.js";
 
 const EMBEDDED_COMPACTION_TIMEOUT_MS = 180_000;
+const COMPACTION_PROGRESS_INTERVAL_MS = 30_000;
+
+type CompactionProgressSession = { sessionId?: string; sessionKey?: string };
+
+// Compaction emits no run progress of its own, so the stuck-session watchdog would
+// abort it mid-summary. The heartbeat lives only as long as this bounded wrapper.
+function startCompactionProgressHeartbeat(
+  session: CompactionProgressSession | undefined,
+): (() => void) | undefined {
+  if (!(session?.sessionId || session?.sessionKey) || !areDiagnosticsEnabledForProcess()) {
+    return undefined;
+  }
+  const markProgress = () =>
+    markDiagnosticRunProgress({
+      sessionId: session.sessionId,
+      sessionKey: session.sessionKey,
+      reason: "compaction:running",
+    });
+  markProgress();
+  const interval = setInterval(markProgress, COMPACTION_PROGRESS_INTERVAL_MS);
+  interval.unref?.();
+  return () => clearInterval(interval);
+}
 
 function abortErrorFromSignal(signal: AbortSignal): Error {
   const reason = "reason" in signal ? signal.reason : undefined;
@@ -31,6 +56,7 @@ export async function compactWithSafetyTimeout<T>(
   opts?: {
     abortSignal?: AbortSignal;
     onCancel?: () => void;
+    progressSession?: CompactionProgressSession;
   },
 ): Promise<T> {
   let canceled = false;
@@ -47,6 +73,7 @@ export async function compactWithSafetyTimeout<T>(
     }
   };
 
+  const stopProgressHeartbeat = startCompactionProgressHeartbeat(opts?.progressSession);
   return await withTimeout(
     async (timeoutSignal) => {
       let timeoutListener: (() => void) | undefined;
@@ -94,7 +121,7 @@ export async function compactWithSafetyTimeout<T>(
     },
     timeoutMs,
     "Compaction",
-  );
+  ).finally(() => stopProgressHeartbeat?.());
 }
 
 /** Parameters for a single {@link ContextEngine.compact} invocation. */
@@ -132,6 +159,6 @@ export function compactContextEngineWithSafetyTimeout(
         compactAbortSignal ? { ...params, abortSignal: compactAbortSignal } : params,
       ),
     timeoutMs,
-    abortSignal ? { abortSignal } : undefined,
+    { abortSignal, progressSession: params },
   );
 }

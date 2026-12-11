@@ -1967,6 +1967,119 @@ describe("session accessor file-backed seam", () => {
     expect(fs.readFileSync(nextTranscript, "utf-8")).toContain('"content":"hello"');
   });
 
+  it("persists a reset lifecycle without replay and still archives the previous transcript", async () => {
+    const now = Date.now();
+    const sessionKey = "agent:main:thread:42";
+    const previousTranscript = path.join(tempDir, "previous-session.jsonl");
+    const nextTranscript = path.join(tempDir, "next-session.jsonl");
+    const previousEntry: SessionEntry = {
+      sessionFile: previousTranscript,
+      sessionId: "previous-session",
+      updatedAt: now,
+    };
+    const nextEntry: SessionEntry = {
+      sessionFile: nextTranscript,
+      sessionId: "next-session",
+      updatedAt: now + 1,
+    };
+    fs.writeFileSync(
+      previousTranscript,
+      [
+        JSON.stringify({ type: "session", id: "previous-session" }),
+        JSON.stringify({
+          id: "msg-user",
+          message: { role: "user", content: "hello" },
+          parentId: null,
+          timestamp: "2026-06-16T00:00:00.000Z",
+          type: "message",
+        }),
+      ].join("\n") + "\n",
+      "utf-8",
+    );
+    await upsertSessionEntry({ sessionKey, storePath }, previousEntry);
+
+    const result = await persistSessionResetLifecycle({
+      agentId: "main",
+      cleanupPreviousTranscript: true,
+      replay: false,
+      nextEntry,
+      nextSessionFile: nextTranscript,
+      previousEntry,
+      previousSessionId: previousEntry.sessionId,
+      sessionKey,
+      storePath,
+    });
+
+    expect(result.replayedMessages).toBe(0);
+    expect(loadSessionEntry({ sessionKey, storePath })).toMatchObject(nextEntry);
+    expect(fs.existsSync(nextTranscript)).toBe(false);
+    expect(fs.existsSync(previousTranscript)).toBe(false);
+    expect(
+      fs.readdirSync(tempDir).filter((file) => file.startsWith("previous-session.jsonl.reset.")),
+    ).toHaveLength(1);
+  });
+
+  describe("when the reset store write fails", () => {
+    const sessionKey = "agent:main:thread:42";
+
+    async function persistFailingReset(params: { requirePersisted?: boolean }) {
+      const previousTranscript = path.join(tempDir, "previous-session.jsonl");
+      const nextTranscript = path.join(tempDir, "next-session.jsonl");
+      const previousEntry: SessionEntry = {
+        sessionFile: previousTranscript,
+        sessionId: "previous-session",
+        updatedAt: 1,
+      };
+      fs.writeFileSync(previousTranscript, '{"type":"session","id":"previous-session"}\n');
+      await upsertSessionEntry({ sessionKey, storePath }, previousEntry);
+      const updateSessionStoreSpy = vi
+        .spyOn(sessionStore, "updateSessionStore")
+        .mockRejectedValueOnce(new Error("store write failed"));
+      try {
+        const persisted = persistSessionResetLifecycle({
+          agentId: "main",
+          cleanupPreviousTranscript: true,
+          replay: false,
+          ...(params.requirePersisted !== undefined
+            ? { requirePersisted: params.requirePersisted }
+            : {}),
+          nextEntry: { sessionFile: nextTranscript, sessionId: "next-session", updatedAt: 2 },
+          nextSessionFile: nextTranscript,
+          previousEntry,
+          previousSessionId: previousEntry.sessionId,
+          sessionKey,
+          storePath,
+        });
+        await expect(persisted).rejects.toThrow("store write failed");
+      } finally {
+        updateSessionStoreSpy.mockRestore();
+      }
+      return {
+        previousTranscript,
+        archived: fs
+          .readdirSync(tempDir)
+          .filter((file) => file.startsWith("previous-session.jsonl.reset.")),
+      };
+    }
+
+    it("keeps the previous transcript in place when the reset must persist", async () => {
+      const { previousTranscript, archived } = await persistFailingReset({
+        requirePersisted: true,
+      });
+
+      expect(fs.readFileSync(previousTranscript, "utf-8")).toContain('"id":"previous-session"');
+      expect(archived).toHaveLength(0);
+      expect(loadSessionEntry({ sessionKey, storePath })?.sessionId).toBe("previous-session");
+    });
+
+    it("still archives the previous transcript when the reset need not persist", async () => {
+      const { previousTranscript, archived } = await persistFailingReset({});
+
+      expect(fs.existsSync(previousTranscript)).toBe(false);
+      expect(archived).toHaveLength(1);
+    });
+  });
+
   it("appends transcript events through a session scope", async () => {
     const scope = {
       sessionFile: transcriptPath,

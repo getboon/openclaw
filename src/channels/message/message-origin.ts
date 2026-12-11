@@ -34,6 +34,8 @@ export const GATEWAY_FAILURE_CODES = [
   "subagent_still_working",
   // Contextual class surfaced by the run-failure path.
   "boon_core_unreachable",
+  // Notice sent instead of a turn after the session was reset for repeated failures.
+  "session_reset_after_repeated_failures",
 ] as const;
 
 export type GatewayFailureCode = (typeof GATEWAY_FAILURE_CODES)[number];
@@ -89,6 +91,8 @@ const CODE_COPY: Record<GatewayFailureCode, string> = {
     "Still working on this in the background — I'll follow up when it's done.",
   boon_core_unreachable:
     "I couldn't reach your project data just now. General chat still works — please try that request again in a moment.",
+  session_reset_after_repeated_failures:
+    "Something in this conversation kept failing on my end, so I reset it. Quickest fix: start a fresh thread and send your last message again.",
 };
 
 const CODE_RETRY_AFFORDANCE: Record<GatewayFailureCode, RetryAffordance> = {
@@ -106,6 +110,7 @@ const CODE_RETRY_AFFORDANCE: Record<GatewayFailureCode, RetryAffordance> = {
   // affordance is user_can_retry — and this keeps its scoped copy from being
   // downgraded as a stale "retrying automatically" claim at a terminal failure.
   boon_core_unreachable: "user_can_retry",
+  session_reset_after_repeated_failures: "user_can_retry",
 };
 
 /** Canonical user-facing sentence for a gateway-failure code. */

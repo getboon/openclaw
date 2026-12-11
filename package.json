@@ -1,6 +1,6 @@
 {
   "name": "openclaw",
-  "version": "2026.7.35-boon.5",
+  "version": "2026.7.35-boon.7",
   "description": "Multi-channel AI gateway with extensible messaging integrations",
   "keywords": [],
   "homepage": "https://github.com/openclaw/openclaw#readme",
@@ -2054,7 +2054,7 @@
     "undici": "8.12.3",
     "web-push": "3.6.7",
     "web-tree-sitter": "0.26.10",
-    "ws": "8.21.0",
+    "ws": "8.23.0",
     "yaml": "2.9.0",
     "zod": "4.6.7"
   },
