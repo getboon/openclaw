@@ -459,6 +459,7 @@ async function compactNativeHarnessCliTranscript(params: {
           ...(abortSignal ? { abortSignal } : {}),
         }),
       resolveCompactionTimeoutMs(params.cfg),
+      { progressSession: { sessionId: params.sessionId, sessionKey: params.sessionKey } },
     );
   } catch (error) {
     log.warn(

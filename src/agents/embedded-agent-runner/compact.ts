@@ -1555,6 +1555,7 @@ async function compactEmbeddedAgentSessionDirectOnce(
               onCancel: () => {
                 activeSession.abortCompaction();
               },
+              progressSession: { sessionId: params.sessionId, sessionKey: params.sessionKey },
             },
           );
           let effectiveFirstKeptEntryId = result.firstKeptEntryId;

@@ -116,6 +116,7 @@ const SESSION_ENTRY_RESERVED_SLOT_KEY_LIST = [
   "memoryFlushFailureCount",
   "memoryFlushLastFailedAt",
   "memoryFlushLastFailureError",
+  "consecutiveFailedTurns",
   "cliSessionIds",
   "cliSessionBindings",
   "claudeCliSessionId",
