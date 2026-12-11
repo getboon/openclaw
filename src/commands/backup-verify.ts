@@ -178,14 +178,12 @@ async function listArchiveEntries(archivePath: string): Promise<ArchiveEntry[]> 
   const entries: ArchiveEntry[] = [];
   await tar.t({
     file: archivePath,
-    gzip: true,
-    onentry: (entry) => {
+    onEntry: (entry) => {
       entries.push({
         path: entry.path,
         ...(entry.linkpath ? { linkpath: entry.linkpath } : {}),
         ...(entry.type ? { type: entry.type } : {}),
       });
-      entry.resume();
     },
   });
   return entries;
@@ -195,67 +193,37 @@ async function extractManifest(params: {
   archivePath: string;
   manifestEntryPath: string;
 }): Promise<string> {
-  let manifestContentPromise: Promise<{ content?: string; error?: Error }> | undefined;
+  let manifestContent: string | undefined;
+  let manifestError: Error | undefined;
   await tar.t({
     file: params.archivePath,
-    gzip: true,
-    onentry: (entry) => {
+    onEntry: async (entry) => {
       if (entry.path !== params.manifestEntryPath) {
-        entry.resume();
         return;
       }
-
-      manifestContentPromise = new Promise<{ content?: string; error?: Error }>((resolve) => {
-        const chunks: Buffer[] = [];
-        let totalBytes = 0;
-        let exceededLimit = false;
-        let settled = false;
-        const settle = (result: { content?: string; error?: Error }) => {
-          if (settled) {
-            return;
-          }
-          settled = true;
-          resolve(result);
-        };
-        entry.on("data", (chunk: Buffer | string) => {
-          if (exceededLimit) {
-            return;
-          }
-          const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-          totalBytes += buffer.byteLength;
-          if (totalBytes > MAX_MANIFEST_BYTES) {
-            exceededLimit = true;
-            chunks.length = 0;
-            return;
-          }
-          chunks.push(buffer);
-        });
-        entry.on("error", (error) => {
-          settle({
-            error: error instanceof Error ? error : new Error(String(error)),
-          });
-        });
-        entry.on("end", () => {
-          if (exceededLimit) {
-            settle({
-              error: new Error(`Backup manifest exceeds ${MAX_MANIFEST_BYTES} byte limit.`),
-            });
-            return;
-          }
-          settle({ content: Buffer.concat(chunks, totalBytes).toString("utf8") });
-        });
-      });
+      // tar v8's ReadEntry body must be read before the parser advances
+      // (unread bodies are discarded between entries), so checking the
+      // header's declared size up front avoids buffering an oversized
+      // manifest just to reject it afterward.
+      if (entry.size > MAX_MANIFEST_BYTES) {
+        manifestError = new Error(`Backup manifest exceeds ${MAX_MANIFEST_BYTES} byte limit.`);
+        return;
+      }
+      try {
+        manifestContent = await entry.text();
+      } catch (err) {
+        manifestError = err instanceof Error ? err : new Error(String(err));
+      }
     },
   });
 
-  if (!manifestContentPromise) {
+  if (manifestContent === undefined && !manifestError) {
     throw new Error(`Archive is missing manifest entry: ${params.manifestEntryPath}`);
   }
-  const result = await manifestContentPromise;
-  if (result.error) {
-    throw result.error;
+  if (manifestError) {
+    throw manifestError;
   }
-  return result.content ?? "";
+  return manifestContent ?? "";
 }
 
 function isRootManifestEntry(entryPath: string): boolean {
