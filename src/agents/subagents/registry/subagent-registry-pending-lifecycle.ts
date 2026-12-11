@@ -85,6 +85,10 @@ export function createPendingLifecycleScheduler(params: {
           triggerCleanup: true,
           startedAt: pending.startedAt,
           terminalReply: pending.terminalReply,
+          // This fires only once nothing else superseded the run during the
+          // grace window. If a kill landed in the meantime, the deferred
+          // abort/error here is that kill's own echo, not new evidence.
+          confirmsExistingKill: true,
         },
         pending.cancellation ? "lifecycle-cancellation-grace" : `lifecycle-${kind}-grace`,
       );

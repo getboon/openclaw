@@ -340,6 +340,27 @@ export async function completeSubagentRunAttempt(
       // Legacy or already-stabilized killed rows are terminal cancellation.
       return;
     }
+    // A grace-timer retry can be the deferred echo of the very abort/error a
+    // kill produced racing it. That stale echo is not independent evidence:
+    // confirm the hook (reconciliation's only externally visible effect
+    // besides cleanup, which the kill already ran) without relabeling the
+    // kill's recorded reason/timing/outcome or re-running announce/cleanup.
+    if (
+      completeParams.confirmsExistingKill === true &&
+      completeParams.outcome.status !== "ok" &&
+      entry.endedReason === SUBAGENT_ENDED_REASON_KILLED &&
+      entry.killReconciliation !== undefined
+    ) {
+      if (params.shouldEmitEndedHookForRun({ entry, reason: SUBAGENT_ENDED_REASON_KILLED })) {
+        await params.emitSubagentEndedHookForRun({
+          entry,
+          reason: SUBAGENT_ENDED_REASON_KILLED,
+          sendFarewell: completeParams.sendFarewell,
+          accountId: completeParams.accountId,
+        });
+      }
+      return;
+    }
     const isSteerRestartKill =
       completeParams.reason === SUBAGENT_ENDED_REASON_KILLED &&
       entry.suppressAnnounceReason === "steer-restart";

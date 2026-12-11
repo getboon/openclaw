@@ -23,6 +23,11 @@ export type SubagentCompletionRequest = {
   recoverInterrupted?: true;
   completionSnapshot?: { resultText: string | null; capturedAt: number };
   terminalReply?: AgentRunTerminalReplySnapshot;
+  /** Set only by the lifecycle grace-timer retry path: this completion may be
+      the deferred echo of an abort/error a kill itself produced, not
+      independent evidence. A non-"ok" outcome then finalizes an existing kill
+      tombstone without relabeling its recorded reason/timing/outcome. */
+  confirmsExistingKill?: true;
 };
 
 export type ContextEngineSubagentEndedParams = {
