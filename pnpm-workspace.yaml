@@ -157,7 +157,10 @@ overrides:
   # CVE-2026-118773: glob <14.0.2 (Medium, Amazon Inspector on the paid fleet and
   # the boon-agent-signup-container image). Fixed at 11.0.1 / 14.0.2.
   glob: 14.0.3
-  minimatch: 11.0.3
+  # GHSA-cf2h-pxjq-68xw: minimatch quadratic compile time for long wildcard
+  # patterns (regression in 11.0.0's mergeRows), range >=11.0.0 <=11.0.6.
+  # 11.0.3 (above) is still in range; fixed at 11.0.7.
+  minimatch: 11.0.8
   path-to-regexp: 8.4.0
   # CVE-2026-82417: qs <6.16.0 (High, Amazon Inspector on the
   # boon-agent-signup-container image, ENG-21880). Fixed at 6.16.0.
