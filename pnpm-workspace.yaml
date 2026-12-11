@@ -115,6 +115,13 @@ overrides:
   "@aws-sdk/core": 3.974.27
   "@aws-sdk/credential-provider-node": 3.972.61
   "@aws-sdk/xml-builder": 3.972.33
+  # GHSA-ghv9-86vm-4v8m (Critical) / GHSA-m6qr-m48x-3xhh / GHSA-w3gc-668g-rf8f:
+  # cross-spawn <7.1.1 — Windows-only command/argument injection via batch
+  # files, backslash-before-quote argument smuggling, and non-plain-path
+  # commands. Pulled in transitively (no direct package.json entry) by
+  # @modelcontextprotocol/sdk's child-process spawning. Fixed at 7.1.0/7.1.1;
+  # kept current with the upstream patch release since.
+  cross-spawn: 7.1.2
   # GHSA-5r4p-p66f-jhc7 / GHSA-hxh3-vqpv-xpqv / GHSA-gqvv-2mrq-wpjv /
   # GHSA-g6gw-c38x-mqfc / GHSA-crvj-82cr-hjcx / GHSA-8j4g-w8fx-2239 and
   # earlier: hono <4.13.11 (serveStatic double-decode, JSX XSS, toSSG path
