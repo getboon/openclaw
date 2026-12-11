@@ -172,7 +172,12 @@ overrides:
   qs: 6.16.1
   node-domexception: "npm:@nolyfill/domexception@1.0.28"
   typebox: 1.3.3
-  tar: 7.5.22
+  # node-tar <8.0.0 (and <8.0.2 for the path-reservation OOM): a batch of
+  # symlink-containment bypasses, PAX/GNU header injection, and memory/CPU
+  # DoS advisories disclosed together, e.g. GHSA-mpg7-vg3p-wc3m (PAX newline
+  # injection -> path overwrite RCE on Windows) and GHSA-7c32-79xj-j3jp
+  # (path-reservation OOM). Fixed at 8.0.2.
+  tar: 8.0.2
   tough-cookie: 4.1.3
   protobufjs: 7.6.5
   uuid: 14.0.0

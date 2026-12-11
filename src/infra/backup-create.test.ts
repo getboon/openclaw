@@ -1,5 +1,4 @@
 // Covers backup archive creation and verification filtering.
-import { rmSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -44,10 +43,8 @@ async function listArchiveEntries(archivePath: string): Promise<string[]> {
   const entries: string[] = [];
   await tar.t({
     file: archivePath,
-    gzip: true,
-    onentry: (entry) => {
+    onEntry: (entry) => {
       entries.push(entry.path);
-      entry.resume();
     },
   });
   return entries;
@@ -59,14 +56,12 @@ async function listArchiveEntryDetails(
   const entries: Array<{ path: string; linkpath?: string; type?: string }> = [];
   await tar.t({
     file: archivePath,
-    gzip: true,
-    onentry: (entry) => {
+    onEntry: (entry) => {
       entries.push({
         path: entry.path,
         ...(entry.linkpath ? { linkpath: entry.linkpath } : {}),
         ...(entry.type ? { type: entry.type } : {}),
       });
-      entry.resume();
     },
   });
   return entries;
@@ -357,30 +352,24 @@ describe("writeTarArchiveWithRetry", () => {
   });
 });
 
-describe("createBackupVolatileStatCache", () => {
-  it("lets tar filter a volatile file that disappears before lstat", async () => {
+describe("backup archive creation vs. a volatile file disappearing mid-walk", () => {
+  it("skips a file that is removed between readdir and lstat, without aborting the archive", async () => {
+    // tar v8 dropped the `statCache`/`linkCache` options backup-create.ts used
+    // to pre-empt this race with a synthetic stat. It now relies on tar's own
+    // Pack class treating a lstat ENOENT as "skip this entry, keep going"
+    // (see node-tar's `Pack#missing`), so this proves that contract still
+    // holds for the real `fs` seam backupTarFs delegates through.
     await withOpenClawTestState(
       {
         layout: "state-only",
-        prefix: "openclaw-backup-volatile-stat-cache-",
+        prefix: "openclaw-backup-volatile-race-",
         scenario: "minimal",
       },
       async (state) => {
         const volatilePath = await state.writeText("logs/gateway.log", "live log\n");
         await state.writeText("settings.json", '{"keep":true}\n');
-        const archivePath = state.path("volatile-stat-cache.tar.gz");
-        const volatilePlan = { stateDirs: [state.stateDir] };
-        const statCache = backupCreateInternals.createBackupVolatileStatCache(volatilePlan);
-        const getCachedStat = statCache.get.bind(statCache);
+        const archivePath = state.path("volatile-race.tar.gz");
         let removedBeforeStat = false;
-
-        statCache.get = (key: string) => {
-          if (path.resolve(key) === path.resolve(volatilePath)) {
-            rmSync(volatilePath, { force: true });
-            removedBeforeStat = true;
-          }
-          return getCachedStat(key);
-        };
 
         await tar.c(
           {
@@ -388,8 +377,21 @@ describe("createBackupVolatileStatCache", () => {
             gzip: true,
             portable: true,
             preservePaths: true,
-            statCache,
-            filter: (entryPath) => !isVolatileBackupPath(entryPath, volatilePlan),
+            fs: {
+              open: fs.open,
+              stat: fs.stat,
+              readdir: fs.readdir,
+              readlink: fs.readlink,
+              lstat: (async (filePath: string) => {
+                if (path.resolve(filePath) === path.resolve(volatilePath)) {
+                  await fs.rm(volatilePath, { force: true });
+                  removedBeforeStat = true;
+                }
+                return fs.lstat(filePath);
+              }) as unknown as typeof fs.lstat,
+            } as unknown as import("tar").CreateFS,
+            filter: (entryPath) =>
+              !isVolatileBackupPath(entryPath, { stateDirs: [state.stateDir] }),
           },
           [state.stateDir],
         );
@@ -588,7 +590,7 @@ describe("createBackupArchive", () => {
             false,
           );
 
-          await tar.x({ file: result.archivePath, gzip: true, cwd: extractDir });
+          await tar.x({ file: result.archivePath, cwd: extractDir });
           const sqlite = requireNodeSqlite();
           const archivedDb = new sqlite.DatabaseSync(path.join(extractDir, archivedDbEntry!), {
             readOnly: true,
@@ -674,7 +676,7 @@ describe("createBackupArchive", () => {
           ),
         ).toBe(false);
 
-        await tar.x({ file: result.archivePath, gzip: true, cwd: extractDir });
+        await tar.x({ file: result.archivePath, cwd: extractDir });
         const extractedPath = path.join(extractDir, archivedDbEntry!);
         expect((await fs.stat(extractedPath)).mode & 0o777).toBe(0o600);
         expect((await fs.readFile(extractedPath)).includes(Buffer.from(deletedSecretMarker))).toBe(
@@ -761,7 +763,7 @@ describe("createBackupArchive", () => {
             ).toBe(false);
           }
 
-          await tar.x({ file: result.archivePath, gzip: true, cwd: extractDir });
+          await tar.x({ file: result.archivePath, cwd: extractDir });
           const archivedDb = new sqlite.DatabaseSync(path.join(extractDir, archivedDbEntries[0]), {
             readOnly: true,
           });
@@ -1049,7 +1051,7 @@ describe("createBackupArchive", () => {
             ).toBe(false);
           }
 
-          await tar.x({ file: result.archivePath, gzip: true, cwd: extractDir });
+          await tar.x({ file: result.archivePath, cwd: extractDir });
           const archivedDb = new sqlite.DatabaseSync(
             path.join(extractDir, archivedDbEntries[0].path),
             { readOnly: true },
@@ -1293,7 +1295,7 @@ describe("createBackupArchive", () => {
           expect(emptyDbEntries).toHaveLength(1);
           expect(entries.some((entry) => entry.includes("/openclaw-state-db-"))).toBe(false);
 
-          await tar.x({ file: result.archivePath, gzip: true, cwd: extractDir });
+          await tar.x({ file: result.archivePath, cwd: extractDir });
           const sqlite = requireNodeSqlite();
           const archivedDb = new sqlite.DatabaseSync(path.join(extractDir, emptyDbEntries[0]), {
             readOnly: true,

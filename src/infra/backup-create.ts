@@ -27,51 +27,72 @@ import { requireNodeSqlite } from "./node-sqlite.js";
 
 const loadTarRuntime = createLazyRuntimeModule(() => import("tar"));
 
-type BackupLinkCacheKey = `${number}:${number}`;
-
-class BackupLinkCache extends Map<BackupLinkCacheKey, string> {
-  override get(_key: BackupLinkCacheKey): undefined {
-    return undefined;
-  }
-
-  override set(_key: BackupLinkCacheKey, _value: string): this {
-    return this;
-  }
+function toBackupCreateStats(stat: Stats): import("tar").CreateStats {
+  return {
+    isFile: () => stat.isFile(),
+    isDirectory: () => stat.isDirectory(),
+    isSymbolicLink: () => stat.isSymbolicLink(),
+    dev: stat.dev,
+    ino: stat.ino,
+    // Backups always store full file content, never a tar `Link` entry, so a
+    // restore never depends on hardlink order or on the remapped archive
+    // layout preserving the source tree's inode relationships. Reporting
+    // nlink 1 keeps tar's Pack from ever treating a later occurrence of the
+    // same inode as a hardlink to an earlier one.
+    nlink: 1,
+    mode: stat.mode,
+    uid: stat.uid,
+    gid: stat.gid,
+    size: stat.size,
+    mtime: stat.mtime,
+    atime: stat.atime,
+    ctime: stat.ctime,
+  };
 }
 
-type VolatileFilterPlan = Parameters<typeof isVolatileBackupPath>[1];
-
-const VOLATILE_BACKUP_SYNTHETIC_STAT = {
-  isBlockDevice: () => false,
-  isCharacterDevice: () => false,
-  isDirectory: () => false,
-  isFIFO: () => false,
-  isFile: () => false,
-  isSocket: () => false,
-  isSymbolicLink: () => false,
-} as unknown as Stats;
-
-class BackupVolatileStatCache extends Map<string, Stats> {
-  constructor(private readonly volatilePlan: VolatileFilterPlan) {
-    super();
+async function backupCreateLstat(filePath: string): Promise<import("tar").CreateStats>;
+async function backupCreateLstat(
+  filePath: string,
+  options: import("tar").BigIntOption,
+): Promise<import("tar").FileId>;
+async function backupCreateLstat(
+  filePath: string,
+  options?: import("tar").BigIntOption,
+): Promise<import("tar").CreateStats | import("tar").FileId> {
+  if (options?.bigint) {
+    const stat = await fs.lstat(filePath, { bigint: true });
+    return { dev: stat.dev, ino: stat.ino };
   }
-
-  override get(key: string): Stats | undefined {
-    const cached = super.get(key);
-    if (cached) {
-      return cached;
-    }
-    // node-tar checks this cache before lstat and applies the filter to a hit.
-    // A synthetic hit lets known volatile paths disappear without aborting the archive.
-    return isVolatileBackupPath(key, this.volatilePlan)
-      ? VOLATILE_BACKUP_SYNTHETIC_STAT
-      : undefined;
-  }
+  return toBackupCreateStats(await fs.lstat(filePath));
 }
 
-function createBackupVolatileStatCache(volatilePlan: VolatileFilterPlan): Map<string, Stats> {
-  return new BackupVolatileStatCache(volatilePlan);
+async function backupCreateStat(filePath: string): Promise<import("tar").CreateStats>;
+async function backupCreateStat(
+  filePath: string,
+  options: import("tar").BigIntOption,
+): Promise<import("tar").FileId>;
+async function backupCreateStat(
+  filePath: string,
+  options?: import("tar").BigIntOption,
+): Promise<import("tar").CreateStats | import("tar").FileId> {
+  if (options?.bigint) {
+    const stat = await fs.stat(filePath, { bigint: true });
+    return { dev: stat.dev, ino: stat.ino };
+  }
+  return toBackupCreateStats(await fs.stat(filePath));
 }
+
+// node-tar's own `linkCache`/`statCache` options were removed in v8 (the
+// hardlink-dedup and stat lookups are now private to its Pack class), so a
+// custom `fs` is the only remaining seam for the hardlink-dereference
+// contract below (see backup-create.test.ts "dereferences hardlinks...").
+const backupTarFs: import("tar").CreateFS = {
+  open: (filePath, flags, mode) => fs.open(filePath, flags, mode),
+  lstat: backupCreateLstat,
+  stat: backupCreateStat,
+  readdir: (dirPath) => fs.readdir(dirPath),
+  readlink: (linkPath) => fs.readlink(linkPath),
+};
 
 export type BackupCreateOptions = {
   output?: string;
@@ -257,7 +278,6 @@ export const testApi = {
   writeArchiveStreamToFile,
   writeTarArchiveWithRetry,
   isTarEofRaceError,
-  createBackupVolatileStatCache,
 };
 export { testApi as __test };
 
@@ -591,7 +611,7 @@ function classifyStateSqliteBackupSourcePath(
     : "sqlite";
 }
 
-function isBackupTarFilterFile(entry: import("node:fs").Stats | import("tar").ReadEntry): boolean {
+function isBackupTarFilterFile(entry: import("tar").CreateStats | import("tar").ReadEntry): boolean {
   return "isFile" in entry ? entry.isFile() : entry.type === "File";
 }
 
@@ -859,7 +879,7 @@ export async function createBackupArchive(
     const unexpectedSqliteSourcePaths: string[] = [];
     const tarFilter = (
       entryPath: string,
-      entryStat: import("node:fs").Stats | import("tar").ReadEntry,
+      entryStat: import("tar").CreateStats | import("tar").ReadEntry,
     ): boolean => {
       // The manifest is staged in a tmp dir outside any state directory and
       // is always safe to include.
@@ -911,8 +931,7 @@ export async function createBackupArchive(
               gzip: true,
               portable: true,
               preservePaths: true,
-              linkCache: new BackupLinkCache(),
-              statCache: createBackupVolatileStatCache(volatilePlan),
+              fs: backupTarFs,
               filter: tarFilter,
               onWriteEntry: (entry) => {
                 entry.path = remapArchiveEntryPath({
