@@ -598,16 +598,15 @@ describe("subagent registry steer restarts", () => {
       childSessionKey: "agent:main:subagent:task-rekey",
       task: "follow the replacement run",
     });
-    const liveTaskRunIds = () =>
-      listTaskRecords()
-        .filter(
-          (record) =>
-            record.childSessionKey === "agent:main:subagent:task-rekey" &&
-            record.runtime === "subagent" &&
-            record.status === "running",
-        )
-        .map((record) => record.runId);
-    expect(liveTaskRunIds()).toEqual(["run-task-old"]);
+    const liveTask = () =>
+      listTaskRecords().find(
+        (record) =>
+          record.childSessionKey === "agent:main:subagent:task-rekey" &&
+          record.runtime === "subagent" &&
+          record.status === "running",
+      );
+    const original = liveTask();
+    expect(original?.runId).toBe("run-task-old");
 
     expect(
       mod.replaceSubagentRunAfterSteerCore({
@@ -616,7 +615,20 @@ describe("subagent registry steer restarts", () => {
       }),
     ).toBe(true);
 
-    expect(liveTaskRunIds()).toEqual(["run-task-new"]);
+    // The task row is anchored to the run that created it; steer/wake
+    // replacement never rewrites its runId (a blind rewrite would race a
+    // still-in-flight completion for the retired run — see "fences task
+    // publication"). Ownership of the live task instead follows
+    // `detail.generation`, which must advance to the replacement run's own
+    // generation.
+    const replacement = mod
+      .listSubagentRunsForRequester(MAIN_REQUESTER_SESSION_KEY)
+      .find((run) => run.runId === "run-task-new");
+    expect(replacement).toBeDefined();
+    const moved = liveTask();
+    expect(moved?.taskId).toBe(original?.taskId);
+    expect(moved?.runId).toBe("run-task-old");
+    expect(moved?.detail).toMatchObject({ generation: replacement!.generation });
   });
 
   it("updates task to the dispatched steer message when provided", () => {
