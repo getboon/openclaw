@@ -166,6 +166,19 @@ describe("Anthropic thinking-binding transport parity", () => {
         context: { ...context, messages },
       });
       const wire = payload.messages as Array<{ content: unknown }>;
+      // The transport implementation (OpenClaw-managed non-direct routes only)
+      // splices a non-retained carrier onto the preceding turn instead of
+      // sending it as its own wire turn, matching upstream's Claude 5.x
+      // non-direct-route fix; the provider implementation (direct routes,
+      // where that fix does not apply) keeps the two turns separate.
+      if (!retained && implementation === "transport") {
+        expect(wire).toHaveLength(1);
+        expect(wire[0]?.content).toEqual([
+          { type: "text", text: "Question", cache_control: { type: "ephemeral" } },
+          { type: "text", text: "Runtime context" },
+        ]);
+        continue;
+      }
       expect(wire[retained ? 1 : 0]?.content).toEqual([
         {
           type: "text",
