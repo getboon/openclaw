@@ -37,7 +37,7 @@ overrides:
   form-data: 4.0.6
   ip-address: 10.7.5
   glob: 14.0.6
-  minimatch: 11.0.3
+  minimatch: 11.0.8
   path-to-regexp: 8.4.2
   qs: 6.16.1
   node-domexception: npm:@nolyfill/domexception@1.0.28
@@ -207,8 +207,8 @@ importers:
         specifier: 0.18.13
         version: 0.18.13
       minimatch:
-        specifier: 11.0.3
-        version: 11.0.3
+        specifier: 11.0.8
+        version: 11.0.8
       ms:
         specifier: 2.1.3
         version: 2.1.3
@@ -1028,8 +1028,8 @@ importers:
   extensions/file-transfer:
     dependencies:
       minimatch:
-        specifier: 11.0.3
-        version: 11.0.3
+        specifier: 11.0.8
+        version: 11.0.8
       typebox:
         specifier: 1.3.17
         version: 1.3.17
@@ -8051,9 +8051,9 @@ packages:
   minimalistic-assert@1.0.1:
     resolution: {integrity: sha512-UtJcAD4yEaGtjPezWuO9wC4nwUnVH/8/Im3yEHQP4b67cXlD/Qr9hdITCU1xDbSEXg2XKNaP8jsReV7vQd00/A==}
 
-  minimatch@11.0.3:
-    resolution: {integrity: sha512-iny/40PEGkNJQ5/Pv6z3nm6FbRAby32GeZRjCUJk2WnNDbgPSTcdI+DDvLqsgBdD4cD5sMtMheqPPnehCCa8Nw==}
-    engines: {node: 18 || 20 || >=22}
+  minimatch@11.0.8:
+    resolution: {integrity: sha512-nFQuYSTVrGvysVBps5Ih+0BdnYFN/Cj3C816r6+p7yK+FHrVLGE4O4N9AFwykrlNlvM2HYt+Rad1Uiro6h88Ig==}
+    engines: {node: 20 || >=22}
 
   minimist@1.2.8:
     resolution: {integrity: sha512-2yyAR8qBkN3YuheJanUpWC5U3bb5osDywNB8RzDVlDwDHbocAJveqqj1u8+SVD7jkWT4yvsHCpWqqWqAxb0zCA==}
@@ -12798,7 +12798,7 @@ snapshots:
   '@tufjs/models@5.0.0':
     dependencies:
       '@tufjs/canonical-json': 2.0.0
-      minimatch: 11.0.3
+      minimatch: 11.0.8
 
   '@twurple/api-call@8.1.4':
     dependencies:
@@ -14375,7 +14375,7 @@ snapshots:
 
   glob@14.0.6:
     dependencies:
-      minimatch: 11.0.3
+      minimatch: 11.0.8
       minipass: 7.1.3
       path-scurry: 3.0.0
 
@@ -15610,7 +15610,7 @@ snapshots:
 
   minimalistic-assert@1.0.1: {}
 
-  minimatch@11.0.3:
+  minimatch@11.0.8:
     dependencies:
       '@isaacs/nonrecursive-glob-match': 1.1.0
       brace-expansion: 5.0.12

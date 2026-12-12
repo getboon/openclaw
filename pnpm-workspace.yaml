@@ -173,7 +173,10 @@ overrides:
   # the boon-agent-signup-container image). Fixed at 11.0.1 / 14.0.2; kept
   # current with upstream patch releases since.
   glob: 14.0.6
-  minimatch: 11.0.3
+  # GHSA-cf2h-pxjq-68xw: minimatch quadratic compile time for long wildcard
+  # patterns (regression in 11.0.0's mergeRows), range >=11.0.0 <=11.0.6.
+  # Fixed at 11.0.7.
+  minimatch: 11.0.8
   path-to-regexp: 8.4.2
   # CVE-2026-82417: qs <6.16.0 (High, Amazon Inspector on the
   # boon-agent-signup-container image, ENG-21880). Fixed at 6.16.0.
