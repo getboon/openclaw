@@ -168,7 +168,6 @@ extensions/cloudflare-ai-gateway/onboard.ts	1
 extensions/codex-supervisor/index.ts	1
 extensions/codex-supervisor/src/config.ts	1
 extensions/codex-supervisor/src/mcp-tools.ts	2
-extensions/codex-supervisor/src/plugin-tools.ts	1
 extensions/codex-supervisor/src/supervisor.ts	1
 extensions/codex/doctor-contract-api.ts	1
 extensions/codex/harness.ts	1
@@ -1159,7 +1158,6 @@ extensions/qqbot/src/engine/tools/channel-api.ts	1
 extensions/qqbot/src/engine/utils/file-utils.ts	2
 extensions/qqbot/src/engine/utils/media-tags.ts	2
 extensions/qqbot/src/engine/utils/payload.ts	2
-extensions/qqbot/src/engine/utils/string-normalize.ts	1
 extensions/qqbot/src/exec-approvals.ts	1
 extensions/qqbot/src/state-migrations.ts	1
 extensions/qwen/models.ts	1
@@ -1580,7 +1578,7 @@ packages/ai/src/providers/tool-result-text.ts	2
 packages/ai/src/providers/tool-schema-json-projection.ts	2
 packages/ai/src/stream.ts	1
 packages/ai/src/transports/anthropic-compaction-replay.ts	2
-packages/ai/src/transports/anthropic-payload-policy.ts	9
+packages/ai/src/transports/anthropic-payload-policy.ts	7
 packages/ai/src/transports/anthropic-transport-stream.ts	15
 packages/ai/src/transports/openai-compatible-conversation-turn.ts	2
 packages/ai/src/transports/openai-completions-compat.ts	2
