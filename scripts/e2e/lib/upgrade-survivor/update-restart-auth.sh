@@ -602,31 +602,20 @@ prepare_update_restart_probe_current_install() {
   local restore_status=0
 
   echo "Preparing candidate-auth gateway for automatic update restart."
-  OPENCLAW_UPGRADE_SURVIVOR_RESTART_AUTHORED_CONFIG="${log_file}.authored-config"
+  OPENCLAW_UPGRADE_SURVIVOR_RESTART_AUTHORED_CONFIG="$authored_config"
   export OPENCLAW_UPGRADE_SURVIVOR_RESTART_AUTHORED_CONFIG
-  if ! node scripts/e2e/lib/upgrade-survivor/config-parking.mjs \
-    park-restart-probe "$OPENCLAW_CONFIG_PATH" \
-    "$OPENCLAW_UPGRADE_SURVIVOR_RESTART_AUTHORED_CONFIG" "$port"; then
+  # Service installation persists OPENCLAW_CONFIG_PATH, so isolate the canonical file in place
+  # before anything else touches it. park-restart-probe is not idempotent against an
+  # already-parked config (a second call would snapshot the parked content instead of the
+  # real original), so this single call must cover both this function's own restore below
+  # and the Docker harness's crash-safety restore via the exported env var above.
+  if ! node "$parking_helper" \
+    park-restart-probe "$OPENCLAW_CONFIG_PATH" "$authored_config" "$port"; then
     echo "failed to park authored config for restart probe" >&2
     return 1
   fi
   install_update_restart_systemctl_shim
   seed_update_restart_probe_device_auth
-  # Service installation persists OPENCLAW_CONFIG_PATH, so isolate the canonical file in place.
-  # Keep reload off until the manager owns the installed service and its descendants.
-  node "$parking_helper" \
-    park-restart-probe "$OPENCLAW_CONFIG_PATH" "$authored_config" "$port" || probe_status=$?
-  if [ "$probe_status" -ne 0 ]; then
-    echo "failed to park authored config for candidate restart probe" >&2
-    if [ -e "$authored_config" ]; then
-      node "$parking_helper" restore "$OPENCLAW_CONFIG_PATH" "$authored_config" ||
-        restore_status=$?
-    fi
-    if [ "$restore_status" -ne 0 ]; then
-      return "$restore_status"
-    fi
-    return "$probe_status"
-  fi
   migrate_update_restart_probe_device_auth "$doctor_log" "$command_timeout" || {
       probe_status=$?
       failure_stage="doctor"
