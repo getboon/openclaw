@@ -3,8 +3,10 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LOCAL_EMBEDDING_WORKER_ERROR_CODES } from "./embedding-worker-errors.js";
-import { createLocalEmbeddingWorkerProvider } from "./embeddings-worker.js";
+import {
+  createLocalEmbeddingWorkerProvider,
+  LOCAL_EMBEDDING_WORKER_ERROR_CODES,
+} from "./embeddings-worker.js";
 import { createLocalEmbeddingProviderInProcess, DEFAULT_LOCAL_MODEL } from "./embeddings.js";
 
 const nodeLlamaMock = vi.hoisted(() => ({
@@ -76,10 +78,9 @@ describe("local embedding provider", () => {
       config: {} as never,
       provider: "local",
       model: "",
-      fallback: "none",
     });
 
-    const embedding = await provider.embedQuery("test query");
+    const embedding = await provider.embed("test query");
     const magnitude = Math.sqrt(embedding.reduce((sum, value) => sum + value * value, 0));
 
     expect(DEFAULT_LOCAL_MODEL).toBe(
@@ -105,15 +106,14 @@ describe("local embedding provider", () => {
       config: {} as never,
       provider: "local",
       model: "",
-      fallback: "none",
-      outputDimensionality: 2,
+      dimensions: 2,
     });
 
-    await expect(provider.embedQuery("test query")).resolves.toEqual([0.6, 0.8]);
+    await expect(provider.embed("test query")).resolves.toEqual([0.6, 0.8]);
     await expect(provider.embedBatch(["test document"])).resolves.toEqual([[0.6, 0.8]]);
   });
 
-  it("does not read local embedding coordinates past outputDimensionality", async () => {
+  it("does not read local embedding coordinates past dimensions", async () => {
     mockLocalEmbeddingRuntime({
       length: 3,
       0: 3,
@@ -126,11 +126,10 @@ describe("local embedding provider", () => {
       config: {} as never,
       provider: "local",
       model: "",
-      fallback: "none",
-      outputDimensionality: 2,
+      dimensions: 2,
     });
 
-    await expect(provider.embedQuery("test query")).resolves.toEqual([0.6, 0.8]);
+    await expect(provider.embed("test query")).resolves.toEqual([0.6, 0.8]);
   });
 
   it("passes default contextSize (4096) to createEmbeddingContext when not configured", async () => {
@@ -140,10 +139,9 @@ describe("local embedding provider", () => {
       config: {} as never,
       provider: "local",
       model: "",
-      fallback: "none",
     });
 
-    await provider.embedQuery("context size default test");
+    await provider.embed("context size default test");
 
     expect(runtime.createEmbeddingContext).toHaveBeenCalledWith(
       expect.objectContaining({ contextSize: 4096, createSignal: expect.any(AbortSignal) }),
@@ -157,7 +155,6 @@ describe("local embedding provider", () => {
       config: {} as never,
       provider: "local",
       model: "",
-      fallback: "none",
       local: {
         nodeLlamaCppImportUrl: "file:///plugins/llama-cpp/node-llama-cpp.js",
       } as never,
@@ -165,42 +162,6 @@ describe("local embedding provider", () => {
 
     expect(nodeLlamaMock.importNodeLlamaCpp).toHaveBeenCalledWith(
       "file:///plugins/llama-cpp/node-llama-cpp.js",
-    );
-  });
-
-  it("passes configured contextSize to createEmbeddingContext", async () => {
-    const runtime = mockLocalEmbeddingRuntime();
-
-    const provider = await createLocalEmbeddingProviderInProcess({
-      config: {} as never,
-      provider: "local",
-      model: "",
-      fallback: "none",
-      local: { contextSize: 2048 },
-    });
-
-    await provider.embedQuery("context size custom test");
-
-    expect(runtime.createEmbeddingContext).toHaveBeenCalledWith(
-      expect.objectContaining({ contextSize: 2048, createSignal: expect.any(AbortSignal) }),
-    );
-  });
-
-  it('passes "auto" contextSize to createEmbeddingContext when explicitly set', async () => {
-    const runtime = mockLocalEmbeddingRuntime();
-
-    const provider = await createLocalEmbeddingProviderInProcess({
-      config: {} as never,
-      provider: "local",
-      model: "",
-      fallback: "none",
-      local: { contextSize: "auto" },
-    });
-
-    await provider.embedQuery("context size auto test");
-
-    expect(runtime.createEmbeddingContext).toHaveBeenCalledWith(
-      expect.objectContaining({ contextSize: "auto", createSignal: expect.any(AbortSignal) }),
     );
   });
 
@@ -225,7 +186,6 @@ describe("local embedding provider", () => {
       config: {} as never,
       provider: "local",
       model: "",
-      fallback: "none",
     });
 
     const batchPromise = provider.embedBatch(["first", "second"]);
@@ -244,7 +204,6 @@ describe("local embedding provider", () => {
       config: {} as never,
       provider: "local",
       model: "",
-      fallback: "none",
       local: {
         modelPath: "  /models/embed.gguf  ",
         modelCacheDir: "  /cache/models  ",
@@ -271,17 +230,16 @@ describe("local embedding provider", () => {
       config: {} as never,
       provider: "local",
       model: "",
-      fallback: "none",
     });
 
-    await provider.embedQuery("load local resources");
+    await provider.embed("load local resources");
     await provider.close?.();
     await provider.close?.();
 
     expect(runtime.disposeContext).toHaveBeenCalledTimes(1);
     expect(runtime.disposeModel).toHaveBeenCalledTimes(1);
     expect(runtime.disposeLlama).toHaveBeenCalledTimes(1);
-    await expect(provider.embedQuery("after close")).rejects.toThrow(
+    await expect(provider.embed("after close")).rejects.toThrow(
       "Local embedding provider has been closed",
     );
   });
@@ -298,10 +256,9 @@ describe("local embedding provider", () => {
       config: {} as never,
       provider: "local",
       model: "",
-      fallback: "none",
     });
 
-    const embedPromise = provider.embedQuery("pending init");
+    const embedPromise = provider.embed("pending init");
     await expect(provider.close?.()).resolves.toBeUndefined();
 
     getLlamaGate.resolve({ loadModel: vi.fn(), dispose: disposeLlama });
@@ -334,10 +291,9 @@ describe("local embedding provider", () => {
       config: {} as never,
       provider: "local",
       model: "",
-      fallback: "none",
     });
 
-    const embedPromise = provider.embedQuery("pending model load");
+    const embedPromise = provider.embed("pending model load");
     await loadModelStarted.promise;
     await expect(provider.close?.()).resolves.toBeUndefined();
 
@@ -373,10 +329,9 @@ describe("local embedding provider", () => {
       config: {} as never,
       provider: "local",
       model: "",
-      fallback: "none",
     });
 
-    const embedPromise = provider.embedQuery("pending context create");
+    const embedPromise = provider.embed("pending context create");
     await createContextStarted.promise;
     await expect(provider.close?.()).resolves.toBeUndefined();
 
@@ -399,8 +354,8 @@ process.on("message", (message) => {
       process.send({ id: message.id, ok: false, error: "missing nodeLlamaCppImportUrl" });
       return;
     }
-    if (message.options.outputDimensionality !== 2) {
-      process.send({ id: message.id, ok: false, error: "missing outputDimensionality" });
+    if (message.options.dimensions !== 2) {
+      process.send({ id: message.id, ok: false, error: "missing dimensions" });
       return;
     }
     process.send({ id: message.id, ok: true });
@@ -424,8 +379,7 @@ process.on("message", (message) => {
         config: {} as never,
         provider: "local",
         model: "",
-        fallback: "none",
-        outputDimensionality: 2,
+        dimensions: 2,
       },
       {
         workerScriptPath: workerScript,
@@ -433,7 +387,7 @@ process.on("message", (message) => {
       },
     );
 
-    await expect(provider.embedQuery("hello")).resolves.toEqual([1, 0]);
+    await expect(provider.embed("hello")).resolves.toEqual([1, 0]);
     await expect(provider.embedBatch(["a", "b"])).resolves.toEqual([
       [0, 1],
       [0, 1],
@@ -473,12 +427,11 @@ process.on("message", (message) => {
         config: {} as never,
         provider: "local",
         model: "",
-        fallback: "none",
       },
       { workerScriptPath: workerScript },
     );
 
-    const firstEmbedError = provider.embedQuery("first").then(
+    const firstEmbedError = provider.embed("first").then(
       () => undefined,
       (err: unknown) => err,
     );
@@ -494,7 +447,7 @@ process.on("message", (message) => {
       .toBe(true);
 
     const queuedEmbedResult = Promise.race([
-      provider.embedQuery("queued").then(
+      provider.embed("queued").then(
         () => "resolved" as const,
         (err: unknown) => err,
       ),
@@ -556,11 +509,10 @@ process.on("message", (message) => {
           config: {} as never,
           provider: "local",
           model: "",
-          fallback: "none",
         },
         { workerScriptPath: workerScript },
       );
-      await expect(provider.embedQuery("hello")).resolves.toEqual([0]);
+      await expect(provider.embed("hello")).resolves.toEqual([0]);
     } finally {
       process.execArgv.splice(0, process.execArgv.length, ...originalExecArgv);
       await provider?.close?.();
@@ -590,7 +542,6 @@ process.on("message", (message) => {
           config: {} as never,
           provider: "local",
           model: "",
-          fallback: "none",
         },
         { workerScriptPath: workerScript },
       );
@@ -623,12 +574,11 @@ process.on("message", (message) => {
         config: {} as never,
         provider: "local",
         model: "",
-        fallback: "none",
       },
       { workerScriptPath: workerScript },
     );
 
-    await expect(provider.embedQuery("hello")).rejects.toMatchObject({
+    await expect(provider.embed("hello")).rejects.toMatchObject({
       code: LOCAL_EMBEDDING_WORKER_ERROR_CODES.exited,
       reason: "exit",
       exitCode: 134,

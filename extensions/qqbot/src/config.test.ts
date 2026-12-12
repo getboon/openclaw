@@ -17,10 +17,10 @@ import { QQBotConfigSchema } from "./config-schema.js";
 import { makeQqbotDefaultAccountConfig, makeQqbotSecretRefConfig } from "./qqbot-test-support.js";
 
 function requireQQBotSetup() {
-  if (!qqbotSetupPlugin.setup) {
+  if (!qqbotSetupPlugin.setupContract) {
     throw new Error("QQBot setup missing");
   }
-  return qqbotSetupPlugin.setup;
+  return qqbotSetupPlugin.setupContract;
 }
 
 describe("qqbot config", () => {

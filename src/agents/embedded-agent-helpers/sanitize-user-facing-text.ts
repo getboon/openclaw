@@ -1,71 +1,46 @@
-/**
- * Converts raw provider/transport errors into concise user-facing copy.
- */
+/** Strips internal scaffolding from text before user-facing delivery, and renders Boon-specific error copy. */
 import {
   normalizeLowercaseStringOrEmpty,
   normalizeOptionalLowercaseString,
-} from "../../../packages/normalization-core/src/string-coerce.js";
+} from "@openclaw/normalization-core/string-coerce";
 import { stripPlainTextToolCallBlocks } from "../../../packages/tool-call-repair/src/index.js";
+import { CURRENT_MESSAGE_MARKER, HISTORY_CONTEXT_MARKER } from "../../auto-reply/reply/history.js";
 import { stripInboundMetadata } from "../../auto-reply/reply/strip-inbound-meta.js";
 import {
   extractLeadingHttpStatus,
   formatRawAssistantErrorForUi,
   isCloudflareOrHtmlErrorPage,
   isGenericProviderInternalError,
-  MALFORMED_STREAMING_FRAGMENT_ERROR_MESSAGE,
   parseApiErrorInfo,
-  parseApiErrorPayload,
 } from "../../shared/assistant-error-format.js";
 import { coerceChatContentText } from "../../shared/chat-content.js";
+import { escapeRegExp } from "../../shared/regexp.js";
 import {
   stripAssistantInternalTraceLines,
   stripLegacyBracketToolCallBlocks,
   stripMinimaxToolCallXml,
   stripToolCallXmlTags,
 } from "../../shared/text/assistant-visible-text.js";
+import { findCodeRegions, isInsideCode } from "../../shared/text/code-regions.js";
 import { stripFinalTags } from "../../shared/text/final-tags.js";
+import { EXEC_NO_OUTPUT_PLACEHOLDER } from "../bash-tools.exec-output.js";
 import { formatExecDeniedUserMessage } from "../exec-approval-result.js";
-import { stripInternalRuntimeContext } from "../internal-runtime-context.js";
-import { stableStringify } from "../stable-stringify.js";
 import {
   isBillingErrorMessage,
   isOverloadedErrorMessage,
   isRateLimitErrorMessage,
   isTimeoutErrorMessage,
-} from "./failover-matches.js";
-
-// Boon billing page — where a user tops up tokens or upgrades. Single source of
-// truth for the billing deep-link; the token-exhaustion path in ./errors.ts
-// imports this same constant.
-export const BOON_BILLING_URL = "https://app.getboon.ai/billing?open=agent";
-
-/** Format the billing failure copy.
- *
- * Boon-fork copy: a Boon user always runs against their org's Boon token
- * allocation through the boon-llm-gateway — there is no provider API key to
- * "switch" and no provider billing dashboard they can reach. So EVERY billing
- * failure gets plain, non-technical wording pointing at the Boon billing page,
- * never the upstream "check your provider's billing dashboard / switch to a
- * different API key" text.
- *
- * This is the safety net: it fires for any billing-classified failure whose
- * specific gateway exhaustion code (allocation_exhausted / trial_budget_exhausted)
- * did NOT survive into the message/body the classifier sees (e.g. the Anthropic
- * transport surfaces a bare "HTTP 402" with no code). The dedicated
- * trial-vs-paid exhaustion copy in errors.ts is still preferred when the code IS
- * recognized. The provider/model/authMode params are retained for call-site
- * compatibility but no longer change the user-facing wording.
- */
-export function formatBillingErrorMessage(
-  _provider?: string,
-  _model?: string,
-  _authMode?: string,
-): string {
-  return (
-    "⚠️ You're out of Boon Agent tokens, so I couldn't finish that. " +
-    `[Top up your tokens](${BOON_BILLING_URL}) to keep going.`
-  );
-}
+} from "../failover/message-patterns.js";
+import {
+  formatBillingErrorMessage,
+  formatDiskSpaceErrorCopy,
+  formatTransportErrorCopy,
+  isInvalidStreamingEventOrderError,
+  isLikelyHttpErrorText,
+  isRawApiErrorPayload,
+  isStreamingJsonParseError,
+} from "../failover/user-copy.js";
+import { stripInternalRuntimeContext } from "../internal-runtime-context.js";
 
 export const BILLING_ERROR_USER_MESSAGE = formatBillingErrorMessage();
 
@@ -79,23 +54,6 @@ const ERROR_PREFIX_RE =
   /^(?:error|(?:[a-z][\w-]*\s+)?api\s*error|openai\s*error|anthropic\s*error|gateway\s*error|codex\s*error|request failed|failed|exception)(?:\s+\d{3})?[:\s-]+/i;
 const CONTEXT_OVERFLOW_ERROR_HEAD_RE =
   /^(?:context overflow:|request_too_large\b|request size exceeds\b|request exceeds the maximum size\b|context length exceeded\b|maximum context length\b|prompt is too long\b|exceeds model context window\b)/i;
-const HTTP_ERROR_HINTS = [
-  "error",
-  "bad request",
-  "not found",
-  "unauthorized",
-  "forbidden",
-  "internal server",
-  "service unavailable",
-  "gateway",
-  "rate limit",
-  "overloaded",
-  "timeout",
-  "timed out",
-  "invalid",
-  "too many requests",
-  "permission",
-];
 const RATE_LIMIT_SPECIFIC_HINT_RE =
   /\bmin(ute)?s?\b|\bhours?\b|\bseconds?\b|\btry again in\b|\breset\b|\bplan\b|\bquota\b/i;
 const MODEL_CAPACITY_ERROR_RE = /\b(?:selected\s+)?model\s+(?:is\s+)?at capacity\b/i;
@@ -150,84 +108,6 @@ export function formatRateLimitOrOverloadedErrorCopy(raw: string): string | unde
   return undefined;
 }
 
-export function formatTransportErrorCopy(raw: string): string | undefined {
-  if (!raw) {
-    return undefined;
-  }
-
-  if (isCloudflareOrHtmlErrorPage(raw)) {
-    return undefined;
-  }
-
-  const lower = normalizeLowercaseStringOrEmpty(raw);
-
-  if (
-    /\beconnrefused\b/i.test(raw) ||
-    lower.includes("connection refused") ||
-    lower.includes("actively refused")
-  ) {
-    return "LLM request failed: connection refused by the provider endpoint.";
-  }
-
-  if (
-    /\beconnreset\b|\beconnaborted\b|\benetreset\b|\bepipe\b/i.test(raw) ||
-    lower.includes("socket hang up") ||
-    lower.includes("connection reset") ||
-    lower.includes("connection aborted")
-  ) {
-    return "LLM request failed: network connection was interrupted.";
-  }
-
-  if (
-    /\benotfound\b|\beai_again\b/i.test(raw) ||
-    lower.includes("getaddrinfo") ||
-    lower.includes("no such host") ||
-    lower.includes("dns")
-  ) {
-    return "LLM request failed: DNS lookup for the provider endpoint failed.";
-  }
-
-  if (
-    /\benetunreach\b|\behostunreach\b|\behostdown\b/i.test(raw) ||
-    lower.includes("network is unreachable") ||
-    lower.includes("host is unreachable")
-  ) {
-    return "LLM request failed: the provider endpoint is unreachable from this host.";
-  }
-
-  if (
-    lower.includes("fetch failed") ||
-    lower.includes("connection error") ||
-    lower.includes("network request failed")
-  ) {
-    return "LLM request failed: network connection error.";
-  }
-
-  if (raw.includes("网络错误") || raw.includes("网络异常") || raw.includes("连接错误")) {
-    return "LLM request failed: provider reported a network error.";
-  }
-
-  return undefined;
-}
-
-export function formatDiskSpaceErrorCopy(raw: string): string | undefined {
-  if (!raw) {
-    return undefined;
-  }
-  const lower = normalizeLowercaseStringOrEmpty(raw);
-  if (
-    /\benospc\b/i.test(raw) ||
-    lower.includes("no space left on device") ||
-    lower.includes("disk full")
-  ) {
-    return (
-      "OpenClaw could not write local session data because the disk is full. " +
-      "Free some disk space and try again."
-    );
-  }
-  return undefined;
-}
-
 function isReasoningConstraintErrorMessage(raw: string): boolean {
   if (!raw) {
     return false;
@@ -239,29 +119,6 @@ function isReasoningConstraintErrorMessage(raw: string): boolean {
     lower.includes("requires reasoning") ||
     (lower.includes("reasoning") && lower.includes("cannot be disabled"))
   );
-}
-
-export function isInvalidStreamingEventOrderError(raw: string): boolean {
-  if (!raw) {
-    return false;
-  }
-  const lower = normalizeLowercaseStringOrEmpty(raw);
-  return (
-    lower.includes("unexpected event order") &&
-    lower.includes("message_start") &&
-    lower.includes("message_stop")
-  );
-}
-
-export function isStreamingJsonParseError(raw: string): boolean {
-  if (!raw) {
-    return false;
-  }
-  const trimmed = raw.trim();
-  if (trimmed === MALFORMED_STREAMING_FRAGMENT_ERROR_MESSAGE) {
-    return true;
-  }
-  return false;
 }
 
 function hasRateLimitTpmHint(raw: string): boolean {
@@ -321,21 +178,6 @@ function shouldRewriteContextOverflowText(raw: string): boolean {
   );
 }
 
-export function getApiErrorPayloadFingerprint(raw?: string): string | null {
-  if (!raw) {
-    return null;
-  }
-  const payload = parseApiErrorPayload(raw);
-  if (!payload) {
-    return null;
-  }
-  return stableStringify(payload);
-}
-
-export function isRawApiErrorPayload(raw?: string): boolean {
-  return getApiErrorPayloadFingerprint(raw) !== null;
-}
-
 function isLikelyProviderErrorType(type?: string): boolean {
   const normalized = normalizeOptionalLowercaseString(type);
   if (!normalized) {
@@ -369,13 +211,17 @@ function shouldRewriteRawPayloadWithoutErrorContext(raw: string): boolean {
 
 function stripFinalTagsFromText(text: unknown): string {
   const normalized = coerceChatContentText(text);
-  if (!normalized) {
-    return normalized;
-  }
-  return stripFinalTags(normalized);
+  return normalized ? stripFinalTags(normalized) : normalized;
 }
 
-function stripToolCallsOmittedPlaceholderLines(text: string): string {
+function stripInternalPlaceholderLines(text: string): string {
+  if (
+    !text.toLowerCase().includes("[tool calls omitted]") &&
+    !text.includes(EXEC_NO_OUTPUT_PLACEHOLDER)
+  ) {
+    return text;
+  }
+  let protectedRegions: ReturnType<typeof findCodeRegions> | undefined;
   let result = "";
   let start = 0;
   while (start < text.length) {
@@ -383,12 +229,190 @@ function stripToolCallsOmittedPlaceholderLines(text: string): string {
     const end = newlineIndex === -1 ? text.length : newlineIndex + 1;
     const chunk = text.slice(start, end);
     const line = chunk.endsWith("\n") ? chunk.slice(0, -1).replace(/\r$/, "") : chunk;
-    if (!TOOL_CALLS_OMITTED_PLACEHOLDER_LINE_RE.test(line)) {
+    const isInternalPlaceholder =
+      TOOL_CALLS_OMITTED_PLACEHOLDER_LINE_RE.test(line) ||
+      line.trim() === EXEC_NO_OUTPUT_PLACEHOLDER;
+    if (
+      !isInternalPlaceholder ||
+      isInsideCode(start, (protectedRegions ??= findCodeRegions(text)))
+    ) {
       result += chunk;
     }
     start = end;
   }
   return result;
+}
+
+const MARKDOWN_LINE_PREFIX =
+  "[ \\t]*(?:(?:>|[-+*](?=[ \\t])|#{1,6}(?=[ \\t])|\\d{1,9}[.)](?=[ \\t]))[ \\t]*)*";
+
+type VerifiedConversationContext = {
+  readonly normalizedSource: string;
+  sourceLines?: string[];
+  firstSourceLine?: string;
+  copiedPrompt?: RegExp;
+  markdownWrapper?: RegExp;
+  incompleteMarkdownWrapper?: RegExp;
+};
+
+function hasConversationContextMarker(text: string): boolean {
+  return text.includes(HISTORY_CONTEXT_MARKER) || text.includes(CURRENT_MESSAGE_MARKER);
+}
+
+function prepareVerifiedConversationContext(
+  source: string | undefined,
+): VerifiedConversationContext | undefined {
+  if (!source || !hasConversationContextMarker(source)) {
+    return undefined;
+  }
+  const sourceCodeRegions = findCodeRegions(source);
+  const ownsConversationContext = [HISTORY_CONTEXT_MARKER, CURRENT_MESSAGE_MARKER].some(
+    (marker) => {
+      let markerOffset = source.indexOf(marker);
+      while (markerOffset !== -1) {
+        const markerEnd = markerOffset + marker.length;
+        const startsLine = markerOffset === 0 || source[markerOffset - 1] === "\n";
+        const endsLine =
+          markerEnd === source.length || source[markerEnd] === "\n" || source[markerEnd] === "\r";
+        if (startsLine && endsLine && !isInsideCode(markerOffset, sourceCodeRegions)) {
+          return true;
+        }
+        markerOffset = source.indexOf(marker, markerEnd);
+      }
+      return false;
+    },
+  );
+  if (!ownsConversationContext) {
+    return undefined;
+  }
+
+  return { normalizedSource: source.replace(/\r\n?/gu, "\n") };
+}
+
+function stripVerifiedConversationContext(
+  text: string,
+  context: VerifiedConversationContext | undefined,
+  streaming = false,
+): string {
+  if (!context) {
+    return text;
+  }
+  const { normalizedSource } = context;
+  let result = text;
+  if (hasConversationContextMarker(text)) {
+    if (!context.copiedPrompt) {
+      const promptPattern = (context.sourceLines ??= normalizedSource.split("\n"))
+        .map(escapeRegExp)
+        .join(`(?:\\r\\n?|\\n)${MARKDOWN_LINE_PREFIX}`);
+      context.copiedPrompt = new RegExp(`(?:^${MARKDOWN_LINE_PREFIX})?${promptPattern}`, "gmu");
+    }
+    // Markdown formatting does not make an exact owner-bound private prompt safe to disclose.
+    result = text.replace(context.copiedPrompt, "");
+  }
+  if (!streaming) {
+    return result;
+  }
+
+  const sourceStart = normalizedSource.charAt(0);
+  const firstSourceLine = (context.firstSourceLine ??=
+    normalizedSource.split("\n", 1)[0] ?? normalizedSource);
+  const completedSourceStart = result.indexOf(firstSourceLine);
+  // Anchor every completed prompt start; wrappers can be arbitrarily wide and markers can repeat.
+  const searchStart =
+    completedSourceStart === -1
+      ? Math.max(0, result.length - normalizedSource.length * 2)
+      : completedSourceStart;
+  const markdownWrapper = (context.markdownWrapper ??= new RegExp(
+    `^${MARKDOWN_LINE_PREFIX}$`,
+    "u",
+  ));
+  const incompleteMarkdownWrapper = (context.incompleteMarkdownWrapper ??= new RegExp(
+    `^${MARKDOWN_LINE_PREFIX}(?:[-+*]|#{1,6}|\\d{1,9}[.)]?)?$`,
+    "u",
+  ));
+  let candidateStart = result.indexOf(sourceStart, searchStart);
+  let completedCandidates = 0;
+  while (candidateStart !== -1) {
+    const remainingLength = result.length - candidateStart;
+    const startsPromptLine =
+      remainingLength >= firstSourceLine.length
+        ? result.startsWith(firstSourceLine, candidateStart)
+        : firstSourceLine.startsWith(result.slice(candidateStart));
+    if (!startsPromptLine) {
+      candidateStart = result.indexOf(sourceStart, candidateStart + 1);
+      continue;
+    }
+    // Bound attacker-controlled full-marker floods without releasing an ambiguous private suffix.
+    if (++completedCandidates > 16) {
+      return result.slice(0, searchStart);
+    }
+    const suffix = result.slice(candidateStart).replace(/\r\n?/gu, "\n");
+    const sourceLines = (context.sourceLines ??= normalizedSource.split("\n"));
+    let lineIndex = 0;
+    const unwrappedSuffix = suffix.replace(/\n([^\n]*)/gu, (_match, line: string) => {
+      const sourceLine = sourceLines[++lineIndex];
+      if (sourceLine === undefined) {
+        return `\n${line}`;
+      }
+      if (!sourceLine) {
+        return incompleteMarkdownWrapper.test(line) ? "\n" : `\n${line}`;
+      }
+      const sourceLineStart = sourceLine.charAt(0);
+      let contentStart = line.indexOf(sourceLineStart);
+      while (contentStart !== -1) {
+        const content = line.slice(contentStart);
+        if (sourceLine.startsWith(content) && markdownWrapper.test(line.slice(0, contentStart))) {
+          return `\n${content}`;
+        }
+        contentStart = line.indexOf(sourceLineStart, contentStart + 1);
+      }
+      return incompleteMarkdownWrapper.test(line) ? "\n" : `\n${line}`;
+    });
+    if (
+      (suffix.length < normalizedSource.length && normalizedSource.startsWith(suffix)) ||
+      (unwrappedSuffix.length < normalizedSource.length &&
+        normalizedSource.startsWith(unwrappedSuffix))
+    ) {
+      // A later stream update can complete private prompt bytes that cannot be retracted once sent.
+      return result.slice(0, candidateStart);
+    }
+    candidateStart = result.indexOf(sourceStart, candidateStart + 1);
+  }
+  return result;
+}
+
+export function createVerifiedConversationContextStreamFilter(
+  getConversationContext?: () => string | undefined,
+): (delta: string) => string {
+  let accumulatedText = "";
+  let releasedText: string | null = "";
+  let conversationContextSource: string | undefined;
+  let preparedConversationContext: VerifiedConversationContext | undefined;
+  return (delta) => {
+    accumulatedText += delta;
+    const conversationContext = getConversationContext?.();
+    const sourceChanged = conversationContext !== conversationContextSource;
+    if (sourceChanged) {
+      preparedConversationContext = prepareVerifiedConversationContext(conversationContext?.trim());
+      conversationContextSource = conversationContext;
+    }
+    const safeText = stripVerifiedConversationContext(
+      accumulatedText,
+      preparedConversationContext,
+      true,
+    );
+    // An unchanged unowned source keeps the known prefix; changing ownership must recheck it.
+    if (
+      releasedText === null ||
+      ((sourceChanged || preparedConversationContext) && !safeText.startsWith(releasedText))
+    ) {
+      releasedText = null;
+      return "";
+    }
+    const newlySafeText = safeText.slice(releasedText.length);
+    releasedText = safeText;
+    return newlySafeText;
+  };
 }
 
 function collapseConsecutiveDuplicateBlocks(text: string): string {
@@ -400,60 +424,51 @@ function collapseConsecutiveDuplicateBlocks(text: string): string {
   if (blocks.length < 2) {
     return text;
   }
-
-  const normalizeBlock = (value: string) => value.trim().replace(/\s+/g, " ");
   const result: string[] = [];
   let lastNormalized: string | null = null;
-
   for (const block of blocks) {
-    const normalized = normalizeBlock(block);
+    const normalized = block.trim().replace(/\s+/g, " ");
     if (lastNormalized && normalized === lastNormalized) {
       continue;
     }
     result.push(block.trim());
     lastNormalized = normalized;
   }
-
-  if (result.length === blocks.length) {
-    return text;
-  }
-  return result.join("\n\n");
+  return result.length === blocks.length ? text : result.join("\n\n");
 }
 
-export function isLikelyHttpErrorText(raw: string): boolean {
-  if (isCloudflareOrHtmlErrorPage(raw)) {
-    return true;
-  }
-  const status = extractLeadingHttpStatus(raw);
-  if (!status) {
-    return false;
-  }
-  if (status.code < 400) {
-    return false;
-  }
-  const message = normalizeLowercaseStringOrEmpty(status.rest);
-  return HTTP_ERROR_HINTS.some((hint) => message.includes(hint));
-}
-
-export function sanitizeUserFacingText(text: unknown, opts?: { errorContext?: boolean }): string {
+export function sanitizeUserFacingText(
+  text: unknown,
+  opts?: { errorContext?: boolean; conversationContext?: string; streaming?: boolean },
+): string {
   const raw = coerceChatContentText(text);
   if (!raw) {
     return raw;
   }
   const errorContext = opts?.errorContext ?? false;
-  const stripped = stripInboundMetadata(stripInternalRuntimeContext(stripFinalTagsFromText(raw)));
+  const conversationContext = opts?.conversationContext?.trim();
+  const withoutConversationContext =
+    conversationContext && (opts?.streaming || hasConversationContextMarker(raw))
+      ? stripVerifiedConversationContext(
+          raw,
+          prepareVerifiedConversationContext(conversationContext),
+          opts?.streaming,
+        )
+      : raw;
+  const stripped = stripInboundMetadata(
+    stripInternalRuntimeContext(stripFinalTagsFromText(withoutConversationContext)),
+  );
   const withoutToolCallXml = stripToolCallXmlTags(stripMinimaxToolCallXml(stripped), {
     stripFunctionCallsXmlPayloads: true,
   });
-  // Replay repair may synthesize this placeholder to keep provider transcripts valid.
-  // It is internal scaffolding, so drop standalone placeholder lines before delivery
-  // while preserving ordinary inline mentions a user may be discussing.
-  const withoutPlaceholder = stripToolCallsOmittedPlaceholderLines(withoutToolCallXml);
+  // Replay repair and empty exec output produce placeholders that never belong in visible replies.
+  const withoutPlaceholder = stripInternalPlaceholderLines(withoutToolCallXml);
   const withoutInternalTraceLines = errorContext
     ? stripAssistantInternalTraceLines(withoutPlaceholder)
     : withoutPlaceholder;
   const withoutToolCallBlocks = stripPlainTextToolCallBlocks(
     stripLegacyBracketToolCallBlocks(withoutInternalTraceLines),
+    { resolveProtectedRanges: findCodeRegions },
   );
   const trimmed = withoutToolCallBlocks.trim();
   if (!trimmed) {

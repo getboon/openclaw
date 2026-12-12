@@ -1,8 +1,19 @@
 // Defines user-facing config field help text for docs and UI surfaces.
-import { MEDIA_AUDIO_FIELD_HELP } from "./media-audio-field-metadata.js";
-import { describeTalkSilenceTimeoutDefaults } from "./talk-defaults.js";
+import { AGENT_FIELD_HELP } from "./schema.help.agents.js";
+import { AUTOMATION_FIELD_HELP } from "./schema.help.automation.js";
+import { CORE_FIELD_HELP } from "./schema.help.core.js";
+import { MODEL_FIELD_HELP } from "./schema.help.models.js";
+import { RUNTIME_FIELD_HELP } from "./schema.help.runtime.js";
 
 export const FIELD_HELP: Record<string, string> = {
+  ...CORE_FIELD_HELP,
+  ...RUNTIME_FIELD_HELP,
+  ...MODEL_FIELD_HELP,
+  ...AGENT_FIELD_HELP,
+  ...AUTOMATION_FIELD_HELP,
+  // boon-owned config surfaces (ACP runtime, memorySearch/qmd, marketplaces, etc.)
+  // not yet split into the shared schema.help.*.ts modules above; these keys
+  // intentionally override any shared entry of the same path.
   meta: "Metadata fields automatically maintained by OpenClaw to record write/version history for this config file. Keep these values system-managed and avoid manual edits unless debugging migration history.",
   "meta.lastTouchedVersion": "Auto-set when OpenClaw writes the config.",
   "meta.lastTouchedAt": "ISO timestamp of the last config write (auto-set).",
@@ -179,51 +190,6 @@ export const FIELD_HELP: Record<string, string> = {
   "gateway.remote.sshIdentity": "Optional SSH identity file path (passed to ssh -i).",
   "gateway.remote.sshHostKeyPolicy":
     'macOS SSH host-key verification policy. "strict" requires an already trusted host key; "openssh" explicitly delegates to effective OpenSSH configuration.',
-  "talk.provider": 'Active Talk provider id (for example "acme-speech").',
-  "talk.providers":
-    "Provider-specific Talk settings keyed by provider id. During migration, prefer this over legacy talk.* keys.",
-  "talk.providers.*": "Provider-owned Talk config fields for the matching provider id.",
-  "talk.providers.*.apiKey": "Provider API key for Talk mode.", // pragma: allowlist secret
-  "talk.realtime":
-    "Realtime Talk provider, model, voice, mode, transport, and brain strategy. Keep speech/TTS provider config in talk.provider and talk.providers.",
-  "talk.realtime.provider": "Active realtime voice provider id, such as openai or google.",
-  "talk.realtime.providers": "Provider-specific realtime voice settings keyed by provider id.",
-  "talk.realtime.providers.*": "Provider-owned realtime voice config for the matching provider id.",
-  "talk.realtime.providers.*.apiKey": "Provider API key for realtime Talk.", // pragma: allowlist secret
-  "talk.realtime.model":
-    "Realtime provider model id override for browser or Gateway-owned Talk sessions.",
-  "talk.realtime.speakerVoice":
-    "Realtime provider speaker voice name override for browser or Gateway-owned Talk sessions.",
-  "talk.realtime.speakerVoiceId":
-    "Realtime provider speaker voice id override for browser or Gateway-owned Talk sessions.",
-  "talk.realtime.voice":
-    "Deprecated realtime provider voice override. Use talk.realtime.speakerVoice.",
-  "talk.realtime.instructions":
-    "Additional system instructions appended to OpenClaw's built-in realtime Talk prompt. Use this for voice style, tone, and other provider-facing realtime behavior while keeping agent-consult guidance intact.",
-  "talk.realtime.mode": "Talk execution mode: realtime, stt-tts, or transcription.",
-  "talk.realtime.transport":
-    "Talk byte/session transport: webrtc, provider-websocket, gateway-relay, or managed-room.",
-  "talk.realtime.vadThreshold":
-    "Realtime voice activity detection threshold from 0 (most sensitive) to 1 (least sensitive).",
-  "talk.realtime.silenceDurationMs":
-    "Milliseconds of silence before a realtime Talk user turn is committed.",
-  "talk.realtime.prefixPaddingMs":
-    "Milliseconds of audio retained before realtime voice activity is detected.",
-  "talk.realtime.reasoningEffort":
-    "Provider-specific reasoning effort for realtime Talk sessions, such as minimal, low, medium, or high.",
-  "talk.realtime.brain":
-    "Talk reasoning strategy: agent-consult for Gateway-mediated agent help, direct-tools for local tool calls, or none.",
-  "talk.realtime.consultRouting":
-    "Gateway relay fallback for final user transcripts when the realtime provider skips openclaw_agent_consult. provider-direct preserves provider replies; force-agent-consult routes through OpenClaw.",
-  "talk.consultThinkingLevel":
-    "Use this to override the thinking level for the regular agent run behind Talk realtime consults.",
-  "talk.consultFastMode":
-    "Use this to set true or false fast mode for the regular agent run behind Talk realtime consults.",
-  "talk.speechLocale":
-    'BCP 47 locale id for Talk speech recognition on device nodes, for example "ru-RU". Leave unset to use each device default.',
-  "talk.interruptOnSpeech":
-    "If true (default), stop assistant speech when the user starts speaking in Talk mode. Keep enabled for conversational turn-taking.",
-  "talk.silenceTimeoutMs": `Milliseconds of user silence before Talk mode finalizes and sends the current transcript. Leave unset to keep the platform default pause window (${describeTalkSilenceTimeoutDefaults()}).`,
   acp: "ACP runtime controls for enabling dispatch, selecting backends, constraining allowed agent targets, and tuning streamed turn projection behavior.",
   "acp.enabled":
     "Global ACP feature gate. Keep disabled unless ACP runtime + policy are configured.",
@@ -377,26 +343,12 @@ export const FIELD_HELP: Record<string, string> = {
     "Starting local CDP port used for auto-allocated browser profile ports. Increase this when host-level port defaults conflict with other local services.",
   "browser.defaultProfile":
     "Default browser profile name selected when callers do not explicitly choose a profile. Use a stable low-privilege profile as the default to reduce accidental cross-context state use.",
-  "browser.profiles":
-    "Named browser profile connection map used for explicit routing to CDP ports or URLs with optional metadata. Keep profile names consistent and avoid overlapping endpoint definitions.",
-  "browser.profiles.*.cdpPort":
-    "Per-profile local CDP port used when connecting to browser instances by port instead of URL. Use unique ports per profile to avoid connection collisions.",
-  "browser.profiles.*.cdpUrl":
-    "Per-profile CDP/DevTools endpoint URL used for explicit browser routing by profile name. Use this for remote CDP hosts, tunnels, or existing-session profiles that should attach through a running Chrome DevTools endpoint.",
-  "browser.profiles.*.userDataDir":
-    "Per-profile Chromium user data directory for existing-session attachment through Chrome DevTools MCP. Use this for Brave, Edge, Chromium, or non-default Chrome profiles when the built-in auto-connect path would pick the wrong browser data directory on the selected host or browser node. Paths starting with ~ expand to the OS home directory.",
-  "browser.profiles.*.mcpCommand":
-    "Per-profile Chrome DevTools MCP command for existing-session attachment. Defaults to npx.",
-  "browser.profiles.*.mcpArgs":
-    "Extra per-profile Chrome DevTools MCP arguments for existing-session attachment, such as --no-usage-statistics. Endpoint arguments here override the built-in auto-connect or browser URL selection.",
-  "browser.profiles.*.driver":
-    'Per-profile browser driver mode. Use "openclaw" (or legacy "clawd") for CDP-based profiles, or use "existing-session" for Chrome DevTools MCP attachment on the selected host or browser node.',
-  "browser.profiles.*.executablePath":
-    "Per-profile browser executable path for locally launched managed browser profiles. Overrides browser.executablePath and accepts paths starting with ~ for the OS home directory.",
-  "browser.profiles.*.headless":
-    "Per-profile headless override for locally launched browser instances. Use this when one profile should stay headless without forcing browser.headless for every other profile.",
-  "browser.profiles.*.attachOnly":
-    "Per-profile attach-only override that skips local browser launch and only attaches to an existing CDP endpoint. Useful when one profile is externally managed but others are locally launched.",
+  // browser.profiles.* core fields (cdpPort/cdpUrl/userDataDir/mcpCommand/mcpArgs/
+  // driver/executablePath/headless/attachOnly) now live solely in RUNTIME_FIELD_HELP
+  // (schema.help.runtime.ts); a duplicate copy here had drifted stale on "driver"
+  // (missing the "extension" option) because this file's spread order let the
+  // duplicate silently shadow the shared, correct entry. "color" stays here as the
+  // one genuinely boon-only field not yet split into the shared module.
   "browser.profiles.*.color":
     "Per-profile accent color for visual differentiation in dashboards and browser-related UI hints. Use distinct colors for high-signal operator recognition of active profiles.",
   "browser.evaluateEnabled":
@@ -850,7 +802,6 @@ export const FIELD_HELP: Record<string, string> = {
     "Ordered model preferences specifically for image understanding when you want to override shared media models. Put the most reliable multimodal model first to reduce fallback attempts.",
   "tools.media.image.scope":
     "Scope selector for when image understanding is attempted (for example only explicit requests versus broader auto-detection). Keep narrow scope in busy channels to control token and API spend.",
-  ...MEDIA_AUDIO_FIELD_HELP,
   "tools.media.video.enabled":
     "Enable video understanding so clips can be summarized into text for downstream reasoning and responses. Disable when processing video is out of policy or too expensive for your deployment.",
   "tools.media.video.maxBytes":
@@ -1550,8 +1501,10 @@ export const FIELD_HELP: Record<string, string> = {
     "Optional provider/model or configured bare alias used only for compaction summarization. Bare aliases resolve before dispatch; a configured literal model ID wins if it collides with an alias. Leave unset to keep using the primary agent model.",
   "agents.defaults.compaction.truncateAfterCompaction":
     "When enabled, rotates the active session JSONL file after compaction so future turns load only the summary and unsummarized tail while the previous full transcript remains archived. Prevents unbounded active transcript growth in long-running sessions. Default: false.",
-  "agents.defaults.compaction.maxActiveTranscriptBytes":
-    'Triggers normal local compaction when the active session transcript reaches this size (bytes or strings like "20mb"). Requires truncateAfterCompaction so successful compaction can rotate to a smaller successor transcript; set to 0 or leave unset to disable. This never splits raw transcript bytes.',
+  // maxActiveTranscriptBytes help now lives solely in AGENT_FIELD_HELP
+  // (schema.help.agents.ts); this override had drifted stale, still describing
+  // the retired truncateAfterCompaction dependency after that field stopped
+  // gating compaction (see legacy-config-migrations.runtime.retired.ts).
   "agents.defaults.compaction.notifyUser":
     "When enabled, sends brief context-maintenance notices to the user: when compaction starts and completes (for example, '🧹 Compacting context...' and '🧹 Compaction complete'), and when a pre-compaction memory flush is exhausted so the reply continues in a degraded state (for example, '⚠️ Memory maintenance temporarily failed; continuing your reply.'). Disabled by default to keep context maintenance silent and non-intrusive.",
   "agents.defaults.compaction.memoryFlush":

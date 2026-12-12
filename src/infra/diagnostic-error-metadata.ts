@@ -1,6 +1,6 @@
 // Extracts provider diagnostic metadata from error objects and text.
 import { sanitizeControlCharsForLogging } from "./control-char-sanitize.js";
-import { sha256HexPrefix } from "./crypto-digest.js";
+import { sha256HexPrefixCore } from "./crypto-digest.js";
 
 const HTTP_STATUS_MIN = 100;
 const HTTP_STATUS_MAX = 599;
@@ -86,7 +86,7 @@ function normalizeProviderRequestId(value: unknown): string | undefined {
 }
 
 function hashDiagnosticIdentifier(value: string): string {
-  return `sha256:${sha256HexPrefix(value, REQUEST_ID_HASH_PREFIX_LEN)}`;
+  return `sha256:${sha256HexPrefixCore(value, REQUEST_ID_HASH_PREFIX_LEN)}`;
 }
 
 function readDirectProviderRequestId(err: unknown): string | undefined {
@@ -341,7 +341,7 @@ function formatFailoverDetailValue(value: string): string {
 }
 
 // FailoverError.message is consumer-audience-redacted copy, never the raw
-// provider failure (see CONSUMER_ERROR_COPY in embedded-agent-helpers/errors.ts).
+// provider failure (see CONSUMER_ERROR_COPY in embedded-agent-helpers/error-text.ts).
 // This recovers the detail from FailoverError's own data properties instead.
 /** Formats a FailoverError-shaped error's reason/status/code/provider/model/rawError as a bounded, single-line log suffix. */
 export function diagnosticFailoverDetailSuffix(err: unknown): string {

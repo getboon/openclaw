@@ -115,7 +115,7 @@ describe("generate-npm-shrinkwrap", () => {
   it("bounds shrinkwrap package concurrency while preserving result order", async () => {
     let active = 0;
     let maxActive = 0;
-    const results = await runBoundedTasks(["slow", "fast", "last"], 2, async (value) => {
+    const results = await runBoundedTasks(["slow", "fast", "last"], 2, async (value: string) => {
       active += 1;
       maxActive = Math.max(maxActive, active);
       await new Promise<void>((resolve) => {

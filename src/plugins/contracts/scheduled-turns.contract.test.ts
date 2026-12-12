@@ -16,23 +16,27 @@ import { cleanupReplacedPluginHostRegistry } from "../host-hook-cleanup.js";
 import {
   clearPluginHostRuntimeState,
   cleanupPluginSessionSchedulerJobs,
-  listPluginSessionSchedulerJobs,
 } from "../host-hook-runtime.js";
+import { listPluginSessionSchedulerJobs } from "../host-hook-runtime.test-fixtures.js";
 import {
   buildPluginSchedulerCronName,
   schedulePluginSessionTurn,
   unschedulePluginSessionTurnsByTag,
 } from "../host-hook-scheduled-turns.js";
-import { clearPluginLoaderCache, loadOpenClawPlugins } from "../loader.js";
-import { makeTempDir, writePlugin } from "../loader.test-fixtures.js";
+import { loadOpenClawPlugins } from "../loader.js";
+import {
+  clearPluginLoaderCache,
+  makePluginLoaderTempDir,
+  writePlugin,
+} from "../loader.test-fixtures.js";
 import { createEmptyPluginRegistry } from "../registry-empty.js";
 import { isPluginRegistryActivated, isPluginRegistryRetired } from "../registry-lifecycle.js";
 import { createPluginRegistry } from "../registry.js";
 import {
-  clearActivePluginHostServices,
   isPluginRegistrySuperseded,
   pinActivePluginChannelRegistry,
   releasePinnedPluginChannelRegistry,
+  resetPluginRuntimeStateForTest,
   setActivePluginRegistry,
 } from "../runtime.js";
 import * as pluginRuntimeModule from "../runtime.js";
@@ -101,6 +105,7 @@ function createMockCronService(): CronServiceContract {
     stop: vi.fn(),
     status: vi.fn(async () => ({
       enabled: true,
+      triggersEnabled: true,
       storePath: "/tmp/openclaw-test-cron.json",
       storage: "sqlite" as const,
       sqlitePath: "/tmp/openclaw-test-state/state/openclaw.sqlite",
@@ -267,6 +272,7 @@ describe("plugin scheduled turns", () => {
     workflowMocks.cronRemove.mockReset();
     workflowMocks.cronListPage.mockResolvedValue({
       jobs: [],
+      snapshotRevision: "fixture",
       total: 0,
       offset: 0,
       limit: 200,
@@ -280,13 +286,10 @@ describe("plugin scheduled turns", () => {
     vi.useRealTimers();
     clearPluginLoaderCache();
     clearPluginHostRuntimeState();
-    setActivePluginRegistry(createEmptyPluginRegistry());
-    // clearActivatedPluginRuntimeState (used by clearPluginLoaderCache above)
-    // deliberately does NOT clear the shared hostServices reference -- it also
-    // runs on production reloads that have no reason to know about hostServices
-    // and shouldn't wipe a real one. Clear it explicitly here instead so this
-    // file's mocked cron never leaks into another test file in the same worker.
-    clearActivePluginHostServices();
+    // resetPluginRuntimeStateForTest also clears the shared hostServices
+    // reference, so this file's mocked cron never leaks into another test
+    // file in the same worker.
+    resetPluginRuntimeStateForTest();
   });
 
   it("builds tagged and untagged cron names", () => {
@@ -373,16 +376,17 @@ describe("plugin scheduled turns", () => {
     workflowMocks.cronListPage.mockImplementation(async (body: unknown) => {
       const offset = (body as { offset?: unknown }).offset;
       listRequests.push(body);
-      if (offset === undefined) {
+      if (offset === 0) {
         return {
-          jobs: [
+          jobs: Array.from({ length: 200 }, (_, index) =>
             makeCronJob({
-              id: "job-page-1",
-              name: "plugin:workflow-plugin:tag:nudge:agent:main:main:1",
+              id: `job-page-1-${index}`,
+              name: `plugin:workflow-plugin:tag:nudge:agent:main:main:${String(index).padStart(3, "0")}`,
               sessionTarget: "session:agent:main:main",
             }),
-          ],
-          total: 2,
+          ),
+          snapshotRevision: "fixture",
+          total: 201,
           offset: 0,
           limit: 200,
           hasMore: true,
@@ -397,7 +401,8 @@ describe("plugin scheduled turns", () => {
             sessionTarget: "session:agent:main:main",
           }),
         ],
-        total: 2,
+        snapshotRevision: "fixture",
+        total: 201,
         offset: 200,
         limit: 200,
         hasMore: false,
@@ -409,11 +414,12 @@ describe("plugin scheduled turns", () => {
       return { ok: true, removed: true };
     });
 
-    await expect(unscheduleWorkflowTurnsByTag()).resolves.toEqual({ removed: 2, failed: 0 });
+    await expect(unscheduleWorkflowTurnsByTag()).resolves.toEqual({ removed: 201, failed: 0 });
     expect(listRequests).toEqual([
       {
         includeDisabled: true,
         limit: 200,
+        offset: 0,
         query: "plugin:workflow-plugin:tag:nudge:agent:main:main:",
         sortBy: "name",
         sortDir: "asc",
@@ -427,7 +433,99 @@ describe("plugin scheduled turns", () => {
         sortDir: "asc",
       },
     ]);
-    expect(removed.toSorted()).toEqual(["job-page-1", "job-page-2"]);
+    expect(new Set(removed).size).toBe(201);
+    expect(removed).toContain("job-page-2");
+  });
+
+  it("restarts tagged cleanup when a job moves behind the page boundary", async () => {
+    const prefix = "plugin:workflow-plugin:tag:nudge:agent:main:main:";
+    const stableJobs = Array.from({ length: 199 }, (_, index) =>
+      makeCronJob({
+        id: `stable-${index}`,
+        name: `${prefix}${String(index + 1).padStart(3, "0")}`,
+      }),
+    );
+    const staleJob = makeCronJob({ id: "stale-only", name: `${prefix}000` });
+    const currentJob = makeCronJob({ id: "target-current", name: `${prefix}999` });
+    const offsets: number[] = [];
+    workflowMocks.cronListPage.mockImplementation(async (body: unknown) => {
+      const offset = (body as { offset: number }).offset;
+      offsets.push(offset);
+      if (offset === 0 && offsets.length === 1) {
+        return {
+          jobs: [staleJob, ...stableJobs],
+          snapshotRevision: "revision-a",
+          total: 201,
+          offset: 0,
+          limit: 200,
+          hasMore: true,
+          nextOffset: 200,
+        };
+      }
+      if (offset === 200) {
+        return {
+          jobs: [],
+          snapshotRevision: "revision-b",
+          total: 200,
+          offset: 200,
+          limit: 200,
+          hasMore: false,
+          nextOffset: null,
+        };
+      }
+      return {
+        jobs: [...stableJobs, currentJob],
+        snapshotRevision: "revision-b",
+        total: 200,
+        offset: 0,
+        limit: 200,
+        hasMore: false,
+        nextOffset: null,
+      };
+    });
+    const removed: string[] = [];
+    workflowMocks.cronRemove.mockImplementation(async (id: string) => {
+      removed.push(id);
+      return { ok: true, removed: true };
+    });
+
+    await expect(unscheduleWorkflowTurnsByTag()).resolves.toEqual({ removed: 200, failed: 0 });
+    expect(offsets).toEqual([0, 200, 0]);
+    expect(new Set(removed)).toEqual(new Set([...stableJobs.map((job) => job.id), currentJob.id]));
+    expect(removed).not.toContain(staleJob.id);
+  });
+
+  it("fails tagged cleanup without removals after repeated snapshot churn", async () => {
+    workflowMocks.cronListPage.mockImplementation(async (body: unknown) => {
+      const offset = (body as { offset: number }).offset;
+      const attempt = Math.floor(workflowMocks.cronListPage.mock.calls.length / 2);
+      if (offset === 0) {
+        return {
+          jobs: Array.from({ length: 200 }, (_, index) =>
+            makeCronJob({ id: `attempt-${attempt}-${index}` }),
+          ),
+          snapshotRevision: `revision-${attempt}-a`,
+          total: 201,
+          offset: 0,
+          limit: 200,
+          hasMore: true,
+          nextOffset: 200,
+        };
+      }
+      return {
+        jobs: [],
+        snapshotRevision: `revision-${attempt}-b`,
+        total: 200,
+        offset: 200,
+        limit: 200,
+        hasMore: false,
+        nextOffset: null,
+      };
+    });
+
+    await expect(unscheduleWorkflowTurnsByTag()).resolves.toEqual({ removed: 0, failed: 1 });
+    expect(workflowMocks.cronListPage).toHaveBeenCalledTimes(8);
+    expect(workflowMocks.cronRemove).not.toHaveBeenCalled();
   });
 
   it("tracks scheduled session turns using cron.add's top-level job id", async () => {
@@ -732,7 +830,9 @@ describe("plugin scheduled turns", () => {
       // An unrelated registry displaces ownerRegistry while BOTH calls are
       // still pending -- both calls' pending-operation pins protect it.
       setActivePluginRegistry(unrelatedRegistry);
-      resolveCronAdd[0](makeCronJob({ id: "job-a" }));
+      // Both resolvers were pushed synchronously by the two mockImplementation
+      // calls above, so indices 0 and 1 are always present here.
+      resolveCronAdd[0]!(makeCronJob({ id: "job-a" }));
       const handleA = await scheduleA;
       expectSessionTurnHandle(handleA, "job-a");
       // Call A released its own pin, but B's is still held -- ownerRegistry
@@ -740,7 +840,7 @@ describe("plugin scheduled turns", () => {
       // the mechanism this test targets.
       expect(isPluginRegistryRetired(ownerRegistry)).toBe(false);
 
-      resolveCronAdd[1](makeCronJob({ id: "job-b" }));
+      resolveCronAdd[1]!(makeCronJob({ id: "job-b" }));
       const handleB = await withRetirementSettled(() => scheduleB);
       expectSessionTurnHandle(handleB, "job-b");
       // B is the last call to release the pin, so its retirement check is
@@ -907,6 +1007,7 @@ describe("plugin scheduled turns", () => {
       limit: 200,
       hasMore: false,
       nextOffset: null,
+      snapshotRevision: "fixture",
     }));
     workflowMocks.cronRemove.mockImplementation(async (id: string) => {
       removedJobIds.add(id);
@@ -1045,7 +1146,7 @@ describe("plugin scheduled turns", () => {
   );
 
   it("allows bundled plugins to schedule turns during real plugin registration", async () => {
-    const bundledDir = makeTempDir();
+    const bundledDir = makePluginLoaderTempDir();
     writePlugin({
       id: "loader-scheduler",
       dir: bundledDir,
@@ -1119,7 +1220,7 @@ describe("plugin scheduled turns", () => {
   });
 
   it("keeps late scheduled-turn helpers callable from real plugin gateway handlers", async () => {
-    const bundledDir = makeTempDir();
+    const bundledDir = makePluginLoaderTempDir();
     writePlugin({
       id: "loader-scheduler-runtime",
       dir: bundledDir,
@@ -1188,6 +1289,7 @@ describe("plugin scheduled turns", () => {
           return id && !removedJobIds.has(id);
         })
         .map((job) => makeCronJob(job as Partial<CronJob> & { id: string })),
+      snapshotRevision: "fixture",
       total: addedJobs.length,
       offset: 0,
       limit: 200,
@@ -1417,6 +1519,14 @@ describe("plugin scheduled turns", () => {
       );
       const previousRegistry = previousFixture.registry.registry;
 
+      // Keep previousRegistry the live active registry while scheduling both
+      // jobs. A never-activated ownerRegistry is never "live" (see
+      // isRegistryLive), so each schedule call's own trailing
+      // retirePluginRegistryIfNowUnused would otherwise fire a premature,
+      // fire-and-forget cleanup pass scoped only to ITS OWN just-committed
+      // job id -- sweeping the OTHER plugin's already-settled job out from
+      // under this test's own explicit, scoped cleanup below.
+      setActivePluginRegistry(previousRegistry);
       await scheduleWorkflowTurn({ ownerRegistry: previousRegistry });
       await schedulePluginSessionTurn({
         pluginId: OTHER_PLUGIN_ID,
@@ -1444,6 +1554,64 @@ describe("plugin scheduled turns", () => {
       expect(listPluginSessionSchedulerJobs(OTHER_PLUGIN_ID)).not.toEqual([]);
     },
   );
+
+  it("cleans only dynamic scheduled turns owned by the retiring registry", async () => {
+    const removed: string[] = [];
+    const scheduledIds = ["gateway-owned-job", "retiring-owned-job"];
+    workflowMocks.cronAdd.mockImplementation(async () =>
+      makeCronJob({ id: scheduledIds.shift() ?? "unexpected-job" }),
+    );
+    workflowMocks.cronRemove.mockImplementation(async (id: string) => {
+      removed.push(id);
+      return { ok: true, removed: true };
+    });
+
+    const gatewayFixture = createPluginRegistryFixture();
+    gatewayFixture.registry.registry.plugins.push(
+      createPluginRecord({ id: WORKFLOW_PLUGIN_ID, origin: "bundled" }),
+    );
+    const retiringFixture = createPluginRegistryFixture();
+    retiringFixture.registry.registry.plugins.push(
+      createPluginRecord({ id: WORKFLOW_PLUGIN_ID, origin: "bundled" }),
+    );
+    const replacementFixture = createPluginRegistryFixture();
+
+    await scheduleWorkflowTurn({
+      ownerRegistry: gatewayFixture.registry.registry,
+      schedule: { cron: "* * * * *", tz: "UTC" },
+    });
+    await scheduleWorkflowTurn({
+      ownerRegistry: retiringFixture.registry.registry,
+      schedule: { cron: "* * * * *", tz: "UTC" },
+    });
+
+    await expect(
+      cleanupReplacedPluginHostRegistry({
+        cfg: retiringFixture.config,
+        previousRegistry: retiringFixture.registry.registry,
+        nextRegistry: replacementFixture.registry.registry,
+      }),
+    ).resolves.toMatchObject({ failures: [] });
+    expect(removed).toEqual(["retiring-owned-job"]);
+    expect(listPluginSessionSchedulerJobs(WORKFLOW_PLUGIN_ID)).toEqual([
+      {
+        id: "gateway-owned-job",
+        pluginId: WORKFLOW_PLUGIN_ID,
+        sessionKey: MAIN_SESSION_KEY,
+        kind: "session-turn",
+      },
+    ]);
+
+    await expect(
+      cleanupReplacedPluginHostRegistry({
+        cfg: gatewayFixture.config,
+        previousRegistry: gatewayFixture.registry.registry,
+        nextRegistry: replacementFixture.registry.registry,
+      }),
+    ).resolves.toMatchObject({ failures: [] });
+    expect(removed).toEqual(["retiring-owned-job", "gateway-owned-job"]);
+    expect(listPluginSessionSchedulerJobs(WORKFLOW_PLUGIN_ID)).toEqual([]);
+  });
 
   it("treats already-missing cron jobs as successful scheduled-turn cleanup", async () => {
     const removed: string[] = [];
@@ -1494,6 +1662,7 @@ describe("plugin scheduled turns", () => {
             sessionTarget: "session:agent:other:main",
           }),
         ],
+        snapshotRevision: "fixture",
         total: 4,
         offset: 0,
         limit: 200,
@@ -1530,6 +1699,7 @@ describe("plugin scheduled turns", () => {
           sessionTarget: "session:agent:main:main",
         }),
       ],
+      snapshotRevision: "fixture",
       total: 2,
       offset: 0,
       limit: 200,
@@ -1579,6 +1749,7 @@ describe("plugin scheduled turns", () => {
           sessionTarget: "session:agent:main:main",
         }),
       ],
+      snapshotRevision: "fixture",
       total: 2,
       offset: 0,
       limit: 200,
@@ -1603,6 +1774,7 @@ describe("plugin scheduled turns", () => {
           sessionTarget: "session:agent:main:main",
         }),
       ],
+      snapshotRevision: "fixture",
       total: 1,
       offset: 0,
       limit: 200,
@@ -1741,6 +1913,7 @@ describe("plugin scheduled turns", () => {
           sessionTarget: "session:agent:main:main",
         }),
       ],
+      snapshotRevision: "fixture",
       total: 1,
       offset: 0,
       limit: 200,
@@ -1855,3 +2028,4 @@ describe("plugin scheduled turns", () => {
     expect(workflowMocks.cronRemove).not.toHaveBeenCalled();
   });
 });
+/* oxlint-disable max-lines -- TODO: split this grandfathered oversized file. */

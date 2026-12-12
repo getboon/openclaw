@@ -10,16 +10,14 @@
  * failure class in → same code out (deterministic).
  */
 import { normalizeLowercaseStringOrEmpty } from "@openclaw/normalization-core/string-coerce";
-import {
-  isAllocationExhaustedErrorMessage,
-  isLikelyContextOverflowError,
-} from "../../agents/embedded-agent-helpers/errors.js";
+import { isAllocationExhaustedErrorMessage } from "../../agents/embedded-agent-helpers/errors.js";
 import type { FailoverReason } from "../../agents/embedded-agent-helpers/types.js";
 import { isFailoverError, resolveFailoverReasonFromError } from "../../agents/failover-error.js";
-import { isFallbackSummaryError } from "../../agents/model-fallback.js";
+import { isLikelyContextOverflowError } from "../../agents/failover/context-overflow.js";
+import { classifyProviderRequestFacets } from "../../agents/failover/request-error-facets.js";
+import { isFallbackSummaryError } from "../../agents/model-fallback-attempt.js";
 import type { GatewayFailureCode } from "../../channels/message/message-origin.js";
 import { formatErrorMessage } from "../../infra/errors.js";
-import { isProviderConversationStateErrorMessage } from "./provider-request-error-classifier.js";
 
 /** Transient upstream HTTP statuses that mean "provider hiccup, auto-retried". */
 const TRANSIENT_UPSTREAM_STATUS = new Set([408, 499, 500, 502, 503, 504, 521, 522, 523, 524, 529]);
@@ -45,9 +43,10 @@ const REASON_PRECEDENCE: FailoverReason[] = [
 
 /** Dominant FailoverReason across a FailoverError / FallbackSummaryError / raw error. */
 export function resolveDominantFailoverReason(err: unknown): FailoverReason | undefined {
-  if (isFailoverError(err)) {
-    return err.reason;
-  }
+  // FallbackSummaryError is itself a FailoverError tagged with `attempts` +
+  // `soonestCooldownExpiry` (model-fallback-attempt.ts), so this check must
+  // run before the plain isFailoverError one below or the multi-attempt
+  // precedence reduction is unreachable.
   if (isFallbackSummaryError(err)) {
     const reasons = new Set(
       err.attempts
@@ -60,6 +59,9 @@ export function resolveDominantFailoverReason(err: unknown): FailoverReason | un
       }
     }
     return undefined;
+  }
+  if (isFailoverError(err)) {
+    return err.reason;
   }
   return resolveFailoverReasonFromError(err) ?? undefined;
 }
@@ -147,7 +149,7 @@ export function resolveGatewayFailureCode(err: unknown): GatewayFailureCode {
   if (
     reason === "format" ||
     reason === "session_expired" ||
-    isProviderConversationStateErrorMessage(message)
+    classifyProviderRequestFacets({ message }) === "conversation-state"
   ) {
     return "provider_malformed_history";
   }

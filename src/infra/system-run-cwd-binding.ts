@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { sameFileIdentity } from "./fs-safe-advanced.js";
+import { hasMutableSymlinkPathComponentSync } from "./system-run-mutable-file-policy.js";
 
 export const APPROVAL_CWD_DRIFT_DENIED_MESSAGE =
   "SYSTEM_RUN_DENIED: approval cwd changed before execution";
@@ -63,55 +64,4 @@ export function captureApprovedCwdSnapshotSync(
 export function revalidateApprovedCwdSnapshot(snapshot: ApprovedCwdSnapshot): boolean {
   const current = captureApprovedCwdSnapshotSync(snapshot.cwd);
   return current.ok && sameFileIdentity(snapshot.stat, current.snapshot.stat);
-}
-
-function pathComponentsFromRootSync(targetPath: string): string[] {
-  const absolute = path.resolve(targetPath);
-  const parts: string[] = [];
-  let cursor = absolute;
-  while (true) {
-    parts.unshift(cursor);
-    const parent = path.dirname(cursor);
-    if (parent === cursor) {
-      return parts;
-    }
-    cursor = parent;
-  }
-}
-
-function isOwnedByCurrentProcessSync(candidate: string): boolean {
-  if (process.platform === "win32" || typeof process.getuid !== "function") {
-    return false;
-  }
-  try {
-    return fs.statSync(candidate).uid === process.getuid();
-  } catch {
-    return false;
-  }
-}
-
-function isMutableByCurrentProcessSync(candidate: string): boolean {
-  try {
-    fs.accessSync(candidate, fs.constants.W_OK);
-    return true;
-  } catch {
-    return isOwnedByCurrentProcessSync(candidate);
-  }
-}
-
-function hasMutableSymlinkPathComponentSync(targetPath: string): boolean {
-  for (const component of pathComponentsFromRootSync(targetPath)) {
-    try {
-      if (!fs.lstatSync(component).isSymbolicLink()) {
-        continue;
-      }
-      const parentDir = path.dirname(component);
-      if (isMutableByCurrentProcessSync(parentDir)) {
-        return true;
-      }
-    } catch {
-      return true;
-    }
-  }
-  return false;
 }

@@ -4,10 +4,20 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { redactSensitiveUrlLikeString } from "@openclaw/net-policy/redact-sensitive-url";
+import { expectDefined } from "@openclaw/normalization-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAutoCleanupTempDirTracker } from "../../test/helpers/temp-dir.js";
 import type { DiagnosticSecurityEvent } from "../infra/diagnostic-events.js";
 import { resolvePreferredOpenClawTmpDir } from "../infra/tmp-openclaw-dir.js";
+import {
+  createOpenClawTestState,
+  type OpenClawTestState,
+} from "../test-utils/openclaw-test-state.js";
+import {
+  requestDeferredPluginInstall,
+  resolvePluginInstallTransaction,
+} from "./install-transaction.js";
+import type { PluginInstallArtifactConsentRequest } from "./install-types.js";
 
 const runCommandWithTimeoutMock = vi.fn();
 const installPluginFromInstalledPackageDirMock = vi.fn();
@@ -151,7 +161,7 @@ describe("isImmutableGitCommitRef", () => {
 });
 
 describe("installPluginFromGitSpec", () => {
-  const tempDirs: string[] = [];
+  let state: OpenClawTestState;
   const trackedTempDirs = useAutoCleanupTempDirTracker(afterEach);
 
   beforeEach(async () => {
@@ -159,20 +169,27 @@ describe("installPluginFromGitSpec", () => {
     installPluginFromInstalledPackageDirMock.mockReset();
     preflightPluginGitInstallPolicyMock.mockReset();
     preflightPluginGitInstallPolicyMock.mockResolvedValue(null);
-    const globalConfigRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "openclaw-git-install-npmrc-"),
-    );
-    tempDirs.push(globalConfigRoot);
-    const globalConfig = path.join(globalConfigRoot, "global-npmrc");
-    await fs.writeFile(globalConfig, "", "utf8");
+    state = await createOpenClawTestState({ label: "git-install" });
+    const globalConfig = await state.writeText("global-npmrc", "");
     vi.stubEnv("NPM_CONFIG_GLOBALCONFIG", globalConfig);
   });
 
   afterEach(async () => {
     vi.unstubAllEnvs();
-    await Promise.all(
-      tempDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })),
-    );
+    await state.cleanup();
+  });
+
+  it("rejects option-leading clone sources before invoking git", async () => {
+    const result = await installPluginFromGitSpec({
+      spec: "git:--upload-pack=/tmp/pwn.git",
+      dryRun: true,
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      error: "unsupported git: plugin spec: git:--upload-pack=/tmp/pwn.git",
+    });
+    expect(runCommandWithTimeoutMock).not.toHaveBeenCalled();
   });
 
   it("rejects option-leading clone sources before invoking git", async () => {
@@ -544,7 +561,10 @@ describe("installPluginFromGitSpec", () => {
       }
 
       const cloneArgv = commandArgvAt(0);
-      const cloneDest = cloneArgv[cloneArgv.length - 1];
+      const cloneDest = expectDefined(
+        cloneArgv[cloneArgv.length - 1],
+        "cloneArgv[cloneArgv.length - 1] test invariant",
+      );
       const persistentRepoDir = expectedGitRepoDir({
         gitDir,
         normalizedSpec: "git:https://github.com/acme/demo.git",
@@ -555,6 +575,98 @@ describe("installPluginFromGitSpec", () => {
     } finally {
       await fs.rm(gitDir, { recursive: true, force: true });
     }
+  });
+
+  it("reviews the final copied artifact before publishing a deferred git install", async () => {
+    const gitDir = trackedTempDirs.make("openclaw-git-consent-stage-");
+    runCommandWithTimeoutMock
+      .mockResolvedValueOnce({ code: 0, stdout: "", stderr: "" })
+      .mockResolvedValueOnce({ code: 0, stdout: "abc123\n", stderr: "" })
+      .mockResolvedValueOnce({ code: 0, stdout: "", stderr: "" });
+    installPluginFromInstalledPackageDirMock.mockImplementation(
+      async (params: { packageDir: string }) => {
+        await fs.mkdir(params.packageDir, { recursive: true });
+        await fs.writeFile(path.join(params.packageDir, "index.js"), "reviewed capabilities");
+        return {
+          ok: true,
+          pluginId: "demo",
+          targetDir: params.packageDir,
+          extensions: ["index.js"],
+        };
+      },
+    );
+    let reviewedArtifactDir: string | undefined;
+
+    const result = await installPluginFromGitSpec(
+      requestDeferredPluginInstall({
+        spec: "git:github.com/acme/demo",
+        gitDir,
+        onBeforePluginArtifactCommit: async ({
+          stagedArtifactDir,
+        }: PluginInstallArtifactConsentRequest) => {
+          reviewedArtifactDir = stagedArtifactDir;
+          await expect(fs.readFile(path.join(stagedArtifactDir, "index.js"), "utf8")).resolves.toBe(
+            "reviewed capabilities",
+          );
+        },
+      }),
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      throw new Error(result.error);
+    }
+    expect(reviewedArtifactDir).not.toBe(firstInstallOptions()?.packageDir);
+    expect(
+      path.basename(expectDefined(reviewedArtifactDir, "reviewed artifact test invariant")),
+    ).toMatch(/^\.openclaw-install-stage-/);
+    await expect(fs.readFile(path.join(result.targetDir, "index.js"), "utf8")).resolves.toBe(
+      "reviewed capabilities",
+    );
+    await resolvePluginInstallTransaction(result)?.commit();
+  });
+
+  it("preserves a deferred git consent rejection without publishing its staged artifact", async () => {
+    const gitDir = trackedTempDirs.make("openclaw-git-consent-rejection-");
+    runCommandWithTimeoutMock
+      .mockResolvedValueOnce({ code: 0, stdout: "", stderr: "" })
+      .mockResolvedValueOnce({ code: 0, stdout: "abc123\n", stderr: "" })
+      .mockResolvedValueOnce({ code: 0, stdout: "", stderr: "" });
+    installPluginFromInstalledPackageDirMock.mockImplementation(
+      async (params: { packageDir: string }) => {
+        await fs.mkdir(params.packageDir, { recursive: true });
+        return {
+          ok: true,
+          pluginId: "demo",
+          targetDir: params.packageDir,
+          extensions: ["index.js"],
+        };
+      },
+    );
+    const consentRejection = new Error("plugin capabilities require review");
+
+    await expect(
+      installPluginFromGitSpec(
+        requestDeferredPluginInstall({
+          spec: "git:github.com/acme/demo",
+          gitDir,
+          onBeforePluginArtifactCommit: async ({
+            stagedArtifactDir,
+          }: PluginInstallArtifactConsentRequest) => {
+            expect(stagedArtifactDir).not.toBe(firstInstallOptions()?.packageDir);
+            throw consentRejection;
+          },
+        }),
+      ),
+    ).rejects.toBe(consentRejection);
+    await expect(
+      fs.access(
+        expectedGitRepoDir({
+          gitDir,
+          normalizedSpec: "git:https://github.com/acme/demo.git",
+        }),
+      ),
+    ).rejects.toThrow();
   });
 
   it("falls back to the OpenClaw temp root when target workspace creation fails", async () => {
@@ -593,11 +705,13 @@ describe("installPluginFromGitSpec", () => {
         gitDir,
         normalizedSpec: "git:https://github.com/acme/demo.git",
       });
-      expect(path.dirname(targetPrefix)).toBe(await fs.realpath(path.dirname(persistentRepoDir)));
+      expect(path.dirname(expectDefined(targetPrefix, "targetPrefix test invariant"))).toBe(
+        await fs.realpath(path.dirname(persistentRepoDir)),
+      );
       // withTempDir roots fallback staging at resolvePreferredOpenClawTmpDir(), which
       // prefers /tmp/openclaw and only degrades to a uid-scoped os.tmpdir path when
       // that is unsafe. Recompute it here so the assertion holds on every host.
-      expect(path.dirname(fallbackPrefix)).toBe(
+      expect(path.dirname(expectDefined(fallbackPrefix, "fallbackPrefix test invariant"))).toBe(
         await fs.realpath(resolvePreferredOpenClawTmpDir()),
       );
       expect(runCommandWithTimeoutMock).toHaveBeenCalledTimes(3);
@@ -631,7 +745,12 @@ describe("installPluginFromGitSpec", () => {
 
       expect(result.ok).toBe(true);
       const cloneArgv = commandArgvAt(0);
-      const cloneDest = path.resolve(cloneArgv[cloneArgv.length - 1]);
+      const cloneDest = path.resolve(
+        expectDefined(
+          cloneArgv[cloneArgv.length - 1],
+          "cloneArgv[cloneArgv.length - 1] test invariant",
+        ),
+      );
       expect(path.relative(gitDir, cloneDest).split(path.sep)[0]).toBe("..");
       await expect(fs.access(gitDir)).rejects.toThrow();
     } finally {

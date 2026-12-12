@@ -3,7 +3,7 @@ import type { OpenClawConfig } from "../config/types.openclaw.js";
 
 const sendDurableMessageBatch = vi.fn();
 vi.mock("../channels/message/runtime.js", () => ({
-  sendDurableMessageBatch: (...args: unknown[]) => sendDurableMessageBatch(...args),
+  sendDurableMessageBatchCore: (...args: unknown[]) => sendDurableMessageBatch(...args),
 }));
 
 const { sendCrashRecoveryNotice } = await import("./crash-recovery-notice.js");

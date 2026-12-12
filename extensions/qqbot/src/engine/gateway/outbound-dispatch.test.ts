@@ -212,9 +212,7 @@ function makeRuntime(params: {
           params.onFinalize?.(rawCtx);
           return rawCtx;
         }),
-        formatInboundEnvelope: vi.fn(() => "voice"),
         resolveEffectiveMessagesConfig: vi.fn(() => ({})),
-        resolveEnvelopeFormatOptions: vi.fn(() => ({})),
       },
       session: {
         resolveStorePath: vi.fn(() => "/tmp/openclaw/qqbot-sessions.json"),

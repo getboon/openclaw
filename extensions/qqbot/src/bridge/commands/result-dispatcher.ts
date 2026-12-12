@@ -46,6 +46,8 @@ function buildMediaTarget(
   return {
     targetType: from.targetType,
     targetId: from.targetId,
+    // ResolvedQQBotAccount's config shape doesn't structurally overlap GatewayAccount's;
+    // the media-target contract only reads a handful of common fields at runtime.
     account: account as unknown as MediaTargetContext["account"],
   };
 }

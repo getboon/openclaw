@@ -1,5 +1,6 @@
 // Matrix plugin module implements shared behavior.
 import { normalizeOptionalAccountId } from "openclaw/plugin-sdk/account-id";
+import { toStringifiedError as toRetirementError } from "openclaw/plugin-sdk/error-runtime";
 import { createDeferred } from "openclaw/plugin-sdk/extension-shared";
 import { createLazyRuntimeModule } from "openclaw/plugin-sdk/lazy-runtime";
 import type { CoreConfig } from "../../types.js";
@@ -77,20 +78,18 @@ type SharedMatrixClientParams = {
 const sharedClientStates = new Map<string, SharedMatrixClientState>();
 const sharedClientPromises = new Map<string, Promise<SharedMatrixClientState>>();
 
-function serializeDispatcherPolicyKey(auth: MatrixAuth): string {
-  return JSON.stringify(auth.dispatcherPolicy ?? null);
-}
-
 function buildSharedClientKey(auth: MatrixAuth): string {
-  return [
+  // Serialize the tuple as a whole: Matrix URLs and credentials may contain `|`,
+  // so delimiter-joined keys can alias distinct clients and couple crypto/leases.
+  return JSON.stringify([
     auth.homeserver,
     auth.userId,
     auth.accessToken,
     auth.encryption ? "e2ee" : "plain",
     auth.allowPrivateNetwork ? "private-net" : "strict-net",
-    serializeDispatcherPolicyKey(auth),
+    auth.dispatcherPolicy ?? null,
     auth.accountId,
-  ].join("|");
+  ]);
 }
 
 async function createSharedMatrixClient(params: {
@@ -212,6 +211,7 @@ async function resolveOpenSharedMatrixClientState(
   params: SharedMatrixClientParams,
 ): Promise<SharedMatrixClientState> {
   const auth = await resolveSharedMatrixAuth(params);
+  throwIfMatrixStartupAborted(params.abortSignal);
   const key = buildSharedClientKey(auth);
 
   while (true) {
@@ -286,10 +286,6 @@ async function retireMonitorLeases(
   }
 }
 
-function toRetirementError(error: unknown): Error {
-  return error instanceof Error ? error : new Error(String(error));
-}
-
 function mergeReleaseMode(
   current: MatrixClientReleaseMode,
   requested: MatrixClientReleaseMode,
@@ -314,6 +310,7 @@ function abortTransientLeases(state: SharedMatrixClientState): void {
 
 function forceReleaseLeases(state: SharedMatrixClientState, releasePromise: Promise<void>): void {
   for (const lease of state.leases) {
+    // Only monitor owners join shutdown; their transient child tasks must be able to drain.
     lease.releasePromise ??= lease.role === "monitor" ? releasePromise : Promise.resolve();
     lease.abortController.abort();
   }
@@ -365,7 +362,6 @@ function beginGenerationRetirement(params: {
   const result = createDeferred<void>();
   state.retirementPromise = result.promise;
   const owner = Promise.resolve().then(async () => {
-    let canReplacePoisonedGeneration = false;
     const startup = state.startPromise;
     if (startup) {
       try {
@@ -378,17 +374,22 @@ function beginGenerationRetirement(params: {
       } catch (error) {
         state.poisonError = toRetirementError(error);
         result.reject(state.poisonError);
-        await Promise.allSettled([
+        const outcomes = await Promise.allSettled([
           startup
             .catch(() => undefined)
-            .then(() => {
+            .then(async () => {
               state.started = false;
-              state.client.stopWithoutPersist();
+              await state.client.stopWithoutPersist();
             }),
           retireMonitorLeases(state, params.monitorLeases ?? []),
           state.noLeases.promise,
         ]);
-        deleteSharedClientState(state);
+        const failure = outcomes.find((outcome) => outcome.status === "rejected");
+        if (failure) {
+          state.poisonError = toRetirementError(failure.reason);
+        } else {
+          deleteSharedClientState(state);
+        }
         throw state.poisonError;
       }
     }
@@ -398,14 +399,14 @@ function beginGenerationRetirement(params: {
       await state.client.drainPendingDecryptions("matrix monitor sync quiesce");
     } catch (error) {
       state.poisonError = toRetirementError(error);
-      canReplacePoisonedGeneration = true;
     }
 
+    let monitorRetired = true;
     try {
       await retireMonitorLeases(state, params.monitorLeases ?? []);
     } catch (error) {
       state.poisonError ??= toRetirementError(error);
-      canReplacePoisonedGeneration = false;
+      monitorRetired = false;
     }
 
     state.phase = "closing";
@@ -419,48 +420,49 @@ function beginGenerationRetirement(params: {
       );
     } catch (error) {
       state.poisonError ??= toRetirementError(error);
-      canReplacePoisonedGeneration = false;
       result.reject(state.poisonError);
       lateLeaseDrain = state.noLeases.promise;
     }
 
-    if (state.poisonError) {
-      const decryptionsDrained = await state.client
-        .drainPendingDecryptions("matrix poisoned client shutdown")
-        .then(
+    let failure = state.poisonError;
+    let canDelete = monitorRetired;
+    if (failure) {
+      canDelete =
+        (await state.client.drainPendingDecryptions("matrix poisoned client shutdown").then(
           () => true,
           () => false,
-        );
-      state.client.stopWithoutPersist();
-      await lateLeaseDrain;
-      if (lateLeaseDrain || (canReplacePoisonedGeneration && decryptionsDrained)) {
-        deleteSharedClientState(state);
+        )) && canDelete;
+    } else {
+      try {
+        await state.client.drainPendingDecryptions("matrix shared client final shutdown");
+      } catch (error) {
+        failure = state.poisonError = toRetirementError(error);
       }
-      throw state.poisonError;
     }
 
-    try {
-      await state.client.drainPendingDecryptions("matrix shared client final shutdown");
-    } catch (error) {
-      state.poisonError = toRetirementError(error);
+    let discard = failure !== null || state.releaseMode === "discard";
+    if (!discard) {
       try {
-        state.client.stopWithoutPersist();
-      } finally {
-        deleteSharedClientState(state);
-      }
-      throw state.poisonError;
-    }
-    try {
-      if (state.releaseMode === "persist") {
         await state.client.stopAndPersist();
-      } else if (state.releaseMode === "discard") {
-        state.client.stopWithoutPersist();
-      } else {
-        await state.client.stopAndPersist().catch(() => state.client.stopWithoutPersist());
+      } catch (error) {
+        discard = true;
+        if (state.releaseMode === "persist") {
+          failure = state.poisonError = toRetirementError(error);
+        }
       }
-    } finally {
-      await lateLeaseDrain;
+    }
+    if (discard) {
+      await state.client.stopWithoutPersist().catch((error: unknown) => {
+        failure = state.poisonError = toRetirementError(error);
+        canDelete = false;
+      });
+    }
+    await lateLeaseDrain;
+    if (canDelete) {
       deleteSharedClientState(state);
+    }
+    if (failure) {
+      throw failure;
     }
   });
   void owner.then(result.resolve, result.reject);
@@ -472,6 +474,8 @@ function createSharedMatrixClientLease(
   state: SharedMatrixClientState,
   role: MatrixClientLeaseRole,
 ): SharedMatrixClientLease | null {
+  // Resolution awaits auth/retirement and can yield after observing an open state.
+  // Recheck synchronously at admission so retirement cannot miss a late-added owner.
   if (state.phase !== "open" || state.poisonError) {
     return null;
   }
@@ -533,6 +537,8 @@ function createSharedMatrixClientLease(
         leaseState.releasePromise = retireMonitorLease(state, leaseState);
         return leaseState.releasePromise;
       }
+      // Retirement drains monitor tasks, which can themselves release transient leases.
+      // Those child releases must not wait for the enclosing generation to finish.
       const shouldRetire = state.phase === "open" && (finalMonitor || state.leases.size === 0);
       if (!shouldRetire) {
         leaseState.releasePromise = state.poisonError
@@ -562,6 +568,7 @@ export async function acquireSharedMatrixClient(
     throwIfMatrixStartupAborted(abortSignal);
     const state = await resolveOpenSharedMatrixClientState(acquisition);
     if (abortSignal?.aborted) {
+      // An awaited creation can outlive its caller; retire an unclaimed client before rejecting.
       if (state.phase === "open" && state.leases.size === 0) {
         await beginGenerationRetirement({ state });
       }
@@ -593,21 +600,12 @@ async function forceRetireState(state: SharedMatrixClientState): Promise<void> {
     monitorLeases: Array.from(state.leases).filter((lease) => lease.role === "monitor"),
   });
   forceReleaseLeases(state, retirementPromise);
-  if (state.poisonError) {
-    await retirementPromise.catch(() => undefined);
-    deleteSharedClientState(state);
-    return;
-  }
-  await retirementPromise.catch((error: unknown) => {
-    if (state.phase === "late-drain") {
+  try {
+    await retirementPromise;
+  } catch (error) {
+    if (sharedClientStates.get(state.key) === state) {
       throw state.poisonError ?? error;
     }
-    if (!state.poisonError) {
-      throw error;
-    }
-  });
-  if (state.poisonError) {
-    deleteSharedClientState(state);
   }
 }
 

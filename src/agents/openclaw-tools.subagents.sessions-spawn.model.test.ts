@@ -8,7 +8,7 @@ import {
   resolveConfiguredSubagentRunTimeoutSeconds,
   resolveSubagentModelAndThinkingPlan,
   splitModelRef,
-} from "./subagent-spawn-plan.js";
+} from "./subagents/spawn/subagent-spawn-plan.js";
 import { resolveAgentTimeoutMs } from "./timeout.js";
 
 type SubagentModelPlan = ReturnType<typeof resolveSubagentModelAndThinkingPlan>;

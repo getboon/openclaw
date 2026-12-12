@@ -4,6 +4,7 @@ import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { createSubsystemLogger } from "openclaw/plugin-sdk/logging-core";
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk/plugin-entry";
 import type { PluginStateKeyedStore } from "openclaw/plugin-sdk/plugin-state-runtime";
+import { normalizeOptionalString } from "openclaw/plugin-sdk/string-coerce-runtime";
 import {
   pollBrowserHandoffStatus,
   requestBrowserLoginHandoff,
@@ -467,11 +468,6 @@ function readSite(raw: Record<string, unknown>): string {
   return site;
 }
 
-function readOptionalString(raw: Record<string, unknown>, key: string): string | undefined {
-  const value = raw[key];
-  return typeof value === "string" && value.trim() ? value.trim() : undefined;
-}
-
 /**
  * Handle a raw tool-call args object, parsing it into `BrowserHandoffToolParams`.
  *
@@ -486,8 +482,8 @@ export async function executeBrowserHandoffToolFromArgs(
 ): Promise<BrowserHandoffToolTextResult> {
   try {
     const raw = args && typeof args === "object" ? (args as Record<string, unknown>) : {};
-    const loginUrl = readOptionalString(raw, "loginUrl");
-    const reason = readOptionalString(raw, "reason");
+    const loginUrl = normalizeOptionalString(raw.loginUrl);
+    const reason = normalizeOptionalString(raw.reason);
     return await executeBrowserHandoffTool(
       api,
       {

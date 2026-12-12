@@ -2,6 +2,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { expectDefined } from "openclaw/plugin-sdk/expect-runtime";
 import type { OpenKeyedStoreOptions } from "openclaw/plugin-sdk/plugin-state-runtime";
 import {
   createPluginStateKeyedStoreForTests,
@@ -238,7 +239,10 @@ describe("browser-handoff tool", () => {
 
     await executeBrowserHandoffTool(api, { action: "attach", site: "example.com" });
 
-    const registeredCdpUrl = registerRemoteCdpBrowserProfileMock.mock.calls[0][0].cdpUrl;
+    const registeredCdpUrl = expectDefined(
+      registerRemoteCdpBrowserProfileMock.mock.calls[0],
+      "registerRemoteCdpBrowserProfile first call",
+    )[0].cdpUrl;
     const recoveredKey = decodeURIComponent(new URL(registeredCdpUrl).username);
     expect(recoveredKey).toBe("ab%41cd");
   });
@@ -276,7 +280,10 @@ describe("browser-handoff tool", () => {
           deliveryMode: "none",
         }),
       );
-      expect(scheduleSessionTurn.mock.calls[0][0].message).toContain("example.com");
+      expect(
+        expectDefined(scheduleSessionTurn.mock.calls[0], "scheduleSessionTurn first call")[0]
+          .message,
+      ).toContain("example.com");
     });
 
     it("schedules against runSessionKey, not a sandbox sessionKey, when both are provided", async () => {
@@ -332,7 +339,10 @@ describe("browser-handoff tool", () => {
         { action: "request_login", site: "example.com" },
         { sessionKey },
       );
-      const firstDelayMs = scheduleSessionTurn.mock.calls[0][0].delayMs;
+      const firstDelayMs = expectDefined(
+        scheduleSessionTurn.mock.calls[0],
+        "scheduleSessionTurn first call",
+      )[0].delayMs;
 
       pollBrowserHandoffStatusMock.mockResolvedValue({ status: "pending" });
       await executeBrowserHandoffTool(
@@ -342,9 +352,13 @@ describe("browser-handoff tool", () => {
       );
 
       expect(scheduleSessionTurn).toHaveBeenCalledTimes(2);
-      const secondDelayMs = scheduleSessionTurn.mock.calls[1][0].delayMs;
+      const secondCall = expectDefined(
+        scheduleSessionTurn.mock.calls[1],
+        "scheduleSessionTurn second call",
+      );
+      const secondDelayMs = secondCall[0].delayMs;
       expect(secondDelayMs).toBeGreaterThan(firstDelayMs);
-      expect(scheduleSessionTurn.mock.calls[1][0].tag).toBe(exampleComTag);
+      expect(secondCall[0].tag).toBe(exampleComTag);
     });
 
     it("stops rescheduling and clears the handoff once the max wait has elapsed", async () => {
@@ -566,8 +580,14 @@ describe("browser-handoff tool", () => {
           { sessionKey },
         );
 
-        const scheduleOrder = scheduleSessionTurn.mock.invocationCallOrder[0];
-        const unscheduleOrder = unscheduleSessionTurnsByTag.mock.invocationCallOrder[0];
+        const scheduleOrder = expectDefined(
+          scheduleSessionTurn.mock.invocationCallOrder[0],
+          "scheduleSessionTurn first invocation order",
+        );
+        const unscheduleOrder = expectDefined(
+          unscheduleSessionTurnsByTag.mock.invocationCallOrder[0],
+          "unscheduleSessionTurnsByTag first invocation order",
+        );
         expect(unscheduleSessionTurnsByTag).toHaveBeenCalledWith({
           sessionKey,
           tag: exampleComTag,
@@ -592,7 +612,10 @@ describe("browser-handoff tool", () => {
           { sessionKey },
         );
 
-        const scheduledMessage = scheduleSessionTurn.mock.calls[0][0].message;
+        const scheduledMessage = expectDefined(
+          scheduleSessionTurn.mock.calls[0],
+          "scheduleSessionTurn first call",
+        )[0].message;
         expect(scheduledMessage).toContain("message");
         expect(scheduledMessage.toLowerCase()).toContain("ready");
       },

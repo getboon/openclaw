@@ -1,21 +1,38 @@
 import { createHash } from "node:crypto";
+import { expectDefined, stableStringify } from "@openclaw/normalization-core";
 import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
+import type { MediaImageLayout } from "../../../agents/embedded-agent-runner/run/prompt-image-metadata.js";
 import { runAgentHarnessBeforeMessageWriteHook } from "../../../agents/harness/hook-helpers.js";
+import { runOutsidePreparedModelRuntimePluginGenerationScope } from "../../../agents/prepared-model-runtime-generation-scope.js";
+import { readToolAllowlistIntersection } from "../../../agents/tool-policy.js";
 import { normalizeChatType } from "../../../channels/chat-type.js";
-import { resolveStorePath } from "../../../config/sessions.js";
-import { loadSessionEntry } from "../../../config/sessions/session-accessor.js";
+import {
+  combineChannelAdmissionEvidence,
+  compareChannelAdmissionParticipants,
+} from "../../../channels/message-access/admission-evidence.js";
+import { resolveSessionStorePathCore } from "../../../config/sessions.js";
+import { loadSessionEntryReadOnly } from "../../../config/sessions/session-accessor.js";
 import { deleteFollowupReplaysForQueueKey } from "../../../infra/followup-delivery-queue-storage.js";
 // Drains queued follow-up runs while preserving route and session identity.
 import {
   channelRouteCompactKey,
   channelRouteDedupeKey,
 } from "../../../plugin-sdk/channel-route.js";
+import {
+  getGatewayRestartDrainSignal,
+  isGatewayRestartDrainError,
+  runWithGatewayIndependentRootWorkContinuation,
+  waitForGatewayRestartFenceSettlement,
+} from "../../../process/gateway-work-admission.js";
 import { defaultRuntime } from "../../../runtime.js";
 import {
   buildPersistedUserTurnMediaInputsFromFields,
   createUserTurnTranscriptRecorder,
+  type PersistedUserTurnMessage,
 } from "../../../sessions/user-turn-transcript.js";
+import { extractTextFromChatContent } from "../../../shared/chat-content.js";
 import { resolveGlobalMap, resolveGlobalSingleton } from "../../../shared/global-singleton.js";
+import { normalizeMessageChannel } from "../../../utils/message-channel.js";
 import {
   buildCollectPrompt,
   beginQueueDrain,
@@ -27,7 +44,7 @@ import {
   waitForQueueDebounce,
 } from "../../../utils/queue-helpers.js";
 import { isRoutableChannel } from "../route-reply.js";
-import { FOLLOWUP_QUEUES, trimSummaryElisionsToCap } from "./state.js";
+import { clearFollowupQueue, FOLLOWUP_QUEUES, trimSummaryElisionsToCap } from "./state.js";
 import {
   admitFollowupRunLifecycle,
   completeFollowupRunLifecycle,
@@ -37,6 +54,17 @@ import {
   type FollowupRun,
 } from "./types.js";
 
+type InternalFollowupRun = FollowupRun & {
+  /** Keep admission state out of the public plugin-facing FollowupRun contract. */
+  currentTurnImagesPrepared?: true;
+  /** Admission-owned layout; fact indexes are relative to this run's media array. */
+  mediaImageLayout?: MediaImageLayout;
+};
+
+function hasPreparedCurrentTurnImages(run: FollowupRun): boolean {
+  return (run as InternalFollowupRun).currentTurnImagesPrepared === true;
+}
+
 // Persists the most recent runFollowup callback per queue key so that
 // enqueueFollowupRun can restart a drain that finished and deleted the queue.
 const FOLLOWUP_DRAIN_CALLBACKS_KEY = Symbol.for("openclaw.followupDrainCallbacks");
@@ -44,19 +72,52 @@ const FOLLOWUP_DRAIN_CALLBACKS_KEY = Symbol.for("openclaw.followupDrainCallbacks
 const FOLLOWUP_RUN_CALLBACKS = resolveGlobalMap<string, (run: FollowupRun) => Promise<void>>(
   FOLLOWUP_DRAIN_CALLBACKS_KEY,
 );
+let followedRestartDrainSignal: AbortSignal | undefined;
+
+function bindFollowupRestartDrainSignal(): void {
+  const signal = getGatewayRestartDrainSignal();
+  if (signal === followedRestartDrainSignal) {
+    return;
+  }
+  followedRestartDrainSignal = signal;
+  signal.addEventListener(
+    "abort",
+    () => {
+      // Durable input recovery owns restart replay. Retire process-local queue
+      // authority synchronously so it cannot keep the old Gateway alive.
+      for (const key of FOLLOWUP_RUN_CALLBACKS.keys()) {
+        clearFollowupQueue(key);
+      }
+      FOLLOWUP_RUN_CALLBACKS.clear();
+    },
+    { once: true },
+  );
+}
 
 const QUEUED_ADMISSION_OWNER_STATE_KEY = Symbol.for("openclaw.queuedAdmissionOwnerState");
 const queuedAdmissionOwnerState = resolveGlobalSingleton(QUEUED_ADMISSION_OWNER_STATE_KEY, () => ({
-  keys: new WeakMap<NonNullable<FollowupRun["queuedLifecycle"]>, string>(),
+  keys: new WeakMap<NonNullable<FollowupRun["turnAdoptionLifecycle"]>, string>(),
   nextId: 1,
 }));
 
-function resolveQueuedLifecycleDeliveryKey(lifecycle: FollowupRun["queuedLifecycle"]): string {
+function hasExclusiveTurnAdmission(
+  lifecycle: FollowupRun["turnAdoptionLifecycle"],
+): lifecycle is NonNullable<FollowupRun["turnAdoptionLifecycle"]> & {
+  admission: "exclusive";
+} {
+  return lifecycle?.admission === "exclusive";
+}
+
+function resolveTurnAdoptionLifecycleDeliveryKey(
+  lifecycle: FollowupRun["turnAdoptionLifecycle"],
+): string {
   if (!lifecycle) {
     return "";
   }
   const explicitOwnerKey = lifecycle.ownerKey ?? "";
-  if (!lifecycle.onAdmitted) {
+  // Closed admission marker — never infer exclusive from onAbandoned presence.
+  // Cancel-only owners share collect identity via ownerKey alone.
+  if (!hasExclusiveTurnAdmission(lifecycle)) {
     return explicitOwnerKey;
   }
   let admissionOwnerKey = queuedAdmissionOwnerState.keys.get(lifecycle);
@@ -71,7 +132,9 @@ function resolveQueuedLifecycleDeliveryKey(lifecycle: FollowupRun["queuedLifecyc
 
 function assertSingleAdmissionOwner(items: readonly FollowupRun[]): void {
   const owners = new Set(
-    items.flatMap((item) => (item.queuedLifecycle?.onAdmitted ? [item.queuedLifecycle] : [])),
+    items.flatMap((item) =>
+      hasExclusiveTurnAdmission(item.turnAdoptionLifecycle) ? [item.turnAdoptionLifecycle] : [],
+    ),
   );
   if (owners.size > 1) {
     throw new Error("followup queue cannot aggregate distinct admission lifecycles");
@@ -82,6 +145,7 @@ export function rememberFollowupDrainCallback(
   key: string,
   runFollowup: (run: FollowupRun) => Promise<void>,
 ): void {
+  bindFollowupRestartDrainSignal();
   FOLLOWUP_RUN_CALLBACKS.set(key, runFollowup);
 }
 
@@ -96,6 +160,93 @@ export function kickFollowupDrainIfIdle(key: string): void {
     return;
   }
   scheduleFollowupDrain(key, cb);
+}
+
+type FollowupQueueState = NonNullable<ReturnType<typeof FOLLOWUP_QUEUES.get>>;
+
+/** Capture one exact active drain generation for post-recovery retirement. */
+export function prepareStaleFollowupDrainRetirement(key: string): (() => void) | undefined {
+  const queue = FOLLOWUP_QUEUES.get(key);
+  if (!queue?.draining) {
+    return undefined;
+  }
+  const drainOwner = queue.drainOwner;
+  if (!drainOwner) {
+    return undefined;
+  }
+  const activeSources = new Set(queue.inFlight);
+  if (activeSources.size === 0) {
+    return undefined;
+  }
+  // Recovery awaits owner cleanup before redeeming this closure. Revalidation
+  // prevents an old recovery from fencing a queue that advanced to fresh work.
+  return () => {
+    if (
+      FOLLOWUP_QUEUES.get(key) !== queue ||
+      !queue.draining ||
+      queue.drainOwner !== drainOwner ||
+      activeSources.size !== queue.inFlight.size ||
+      ![...activeSources].every((source) => queue.inFlight.has(source))
+    ) {
+      return;
+    }
+
+    // Active identities may already be side-effecting, so remove rather than replay them.
+    removeQueuedItemsByRef(queue.items, [...activeSources]);
+    const activeSummarySources = [...activeSources].filter((source) =>
+      queue.activeSummarySources.has(source),
+    );
+    consumeQueueSummaryDelivery(
+      queue,
+      { droppedCount: activeSummarySources.length, sources: activeSummarySources },
+      false,
+    );
+    const replacement = {
+      ...queue,
+      abortController: new AbortController(),
+      items: [...queue.items],
+      draining: false,
+      drainOwner: undefined,
+      inFlight: new Set<FollowupRun>(),
+      summaryLines: [...queue.summaryLines],
+      summarySources: [...queue.summarySources],
+      activeSummarySources: new WeakSet<FollowupRun>(),
+      summaryElisions: queue.summaryElisions.map((entry) => ({
+        ...entry,
+        sources: [...entry.sources],
+        summaryLines: [...entry.summaryLines],
+        // A late summary delivery must not resolve an old source into pending state.
+        sourceRefs: new WeakMap<FollowupRun, FollowupRun>(),
+      })),
+    };
+    for (const source of [
+      ...replacement.items,
+      ...replacement.summarySources,
+      ...replacement.summaryElisions.flatMap((entry) => entry.sources),
+    ]) {
+      source.queueAbortSignal = replacement.abortController.signal;
+    }
+    const hasPendingWork = replacement.items.length > 0 || replacement.droppedCount > 0;
+    if (hasPendingWork) {
+      FOLLOWUP_QUEUES.set(key, replacement);
+    } else {
+      FOLLOWUP_QUEUES.delete(key);
+      clearFollowupDrainCallback(key);
+    }
+    queue.items.length = 0;
+    queue.droppedCount = 0;
+    queue.summaryLines = [];
+    queue.summarySources = [];
+    queue.summaryElisions = [];
+    queue.evictedSummaryCount = 0;
+    queue.abortController.abort();
+    for (const source of activeSources) {
+      completeFollowupRunLifecycle(source);
+    }
+    if (hasPendingWork) {
+      kickFollowupDrainIfIdle(key);
+    }
+  };
 }
 
 type OriginRoutingMetadata = Pick<
@@ -145,20 +296,27 @@ function resolveOriginRoutingMetadata(items: FollowupRun[]): OriginRoutingMetada
 // Fields like authProfileId, elevatedLevel, ownerNumbers, and config are
 // intentionally excluded because they are session-level or not consulted in
 // per-message authorization checks.
-export function resolveFollowupAuthorizationKey(run: FollowupRun["run"]): string {
+function hasVerifiedAdmissionParticipant(run: FollowupRun): boolean {
+  return compareChannelAdmissionParticipants([run.channelAdmissionEvidence]) === "same";
+}
+
+function resolveFollowupAuthorizationKey(run: FollowupRun): string {
+  const execution = run.run;
   return JSON.stringify([
-    run.senderId ?? "",
-    JSON.stringify(run.channelContext ?? null),
-    run.senderE164 ?? "",
-    run.senderIsOwner === true,
-    run.execOverrides?.host ?? "",
-    run.execOverrides?.security ?? "",
-    run.execOverrides?.ask ?? "",
-    run.execOverrides?.node ?? "",
-    run.bashElevated?.enabled === true,
-    run.bashElevated?.allowed === true,
-    run.bashElevated?.defaultLevel ?? "",
-    run.approvalReviewerDeviceId ?? "",
+    execution.senderId ?? "",
+    JSON.stringify(execution.channelContext ?? null),
+    stableStringify(execution.conversationToolPolicy ?? null),
+    execution.senderE164 ?? "",
+    execution.senderIsOwner === true,
+    execution.execOverrides?.host ?? "",
+    execution.execOverrides?.security ?? "",
+    execution.execOverrides?.ask ?? "",
+    execution.execOverrides?.node ?? "",
+    execution.execOverrides?.nodeCwd ?? "",
+    execution.bashElevated?.enabled === true,
+    execution.bashElevated?.allowed === true,
+    execution.bashElevated?.defaultLevel ?? "",
+    execution.approvalReviewerDeviceId ?? "",
   ]);
 }
 
@@ -172,7 +330,7 @@ function splitCollectItemsByAuthorization(items: FollowupRun[]): FollowupRun[][]
   let currentKey: string | undefined;
 
   for (const item of items) {
-    const itemKey = resolveFollowupAuthorizationKey(item.run);
+    const itemKey = resolveFollowupAuthorizationKey(item);
     if (currentGroup.length === 0 || itemKey === currentKey) {
       currentGroup.push(item);
       currentKey = itemKey;
@@ -189,6 +347,30 @@ function splitCollectItemsByAuthorization(items: FollowupRun[]): FollowupRun[][]
   return groups;
 }
 
+function resolveCollectedRun(items: readonly FollowupRun[], source: FollowupRun["run"]) {
+  const participantComparison = compareChannelAdmissionParticipants(
+    items.map((item) => item.channelAdmissionEvidence),
+  );
+  if (
+    participantComparison === "same" ||
+    !items.every((item) => hasVerifiedAdmissionParticipant(item))
+  ) {
+    return source;
+  }
+  // Mixed or unverifiable people share no downstream sender authority. The
+  // opaque admission aggregate records unknown identity at the run boundary.
+  return {
+    ...source,
+    senderId: undefined,
+    senderName: undefined,
+    senderUsername: undefined,
+    senderE164: undefined,
+    senderIsOwner: false,
+    traceAuthorized: false,
+    ownerNumbers: [],
+  };
+}
+
 export function resolveFollowupDeliveryContextKey(run: FollowupRun): string {
   const execution = run.run;
   const provenance = execution.inputProvenance;
@@ -199,19 +381,29 @@ export function resolveFollowupDeliveryContextKey(run: FollowupRun): string {
       accountId: run.originatingAccountId,
       threadId: run.originatingThreadId,
     }),
+    hasPreparedCurrentTurnImages(run),
+    // Approved sources skip the write hook; never carry unstaged input past it.
+    Boolean(run.userTurnTranscriptRecorder?.getPendingInputMessage?.()),
     run.originatingChatId ?? "",
     resolveFollowupReplyAnchor(run) ?? "",
     run.originatingReplyToMode ?? "",
     normalizeChatType(run.originatingChatType) ?? "",
-    resolveFollowupAuthorizationKey(execution),
-    run.queuedLifecycle?.ownerKey ?? "",
+    resolveFollowupAuthorizationKey(run),
+    run.turnAdoptionLifecycle?.ownerKey ?? "",
     normalizeOptionalString(execution.runtimePolicySessionKey ?? execution.sessionKey) ?? "",
+    execution.provider,
+    execution.model,
     execution.messageProvider ?? "",
+    JSON.stringify([...new Set(execution.clientCaps ?? [])].toSorted()),
+    stableStringify(execution.toolBindings ?? null),
     execution.chatType ?? "",
     execution.agentAccountId ?? "",
+    execution.conversationRoutePeerId ?? "",
     execution.groupId ?? "",
     execution.groupChannel ?? "",
     execution.groupSpace ?? "",
+    JSON.stringify([...new Set(execution.memberRoleIds ?? [])].toSorted()),
+    execution.spawnedBy ?? "",
     execution.traceAuthorized === true,
     execution.elevatedLevel ?? "",
     provenance?.kind ?? "",
@@ -219,26 +411,49 @@ export function resolveFollowupDeliveryContextKey(run: FollowupRun): string {
     provenance?.sourceSessionKey ?? "",
     provenance?.sourceChannel ?? "",
     provenance?.sourceTool ?? "",
+    stableStringify(execution.trustedInternalHandoff ?? null),
+    stableStringify(execution.scheduledToolPolicy ?? null),
+    stableStringify(execution.runtimePluginToolGrant ?? null),
+    stableStringify(run.toolsAllow ?? null),
+    stableStringify(
+      run.toolsAllow ? (readToolAllowlistIntersection(run.toolsAllow) ?? null) : null,
+    ),
+    run.disableTools === true,
     execution.extraSystemPrompt ?? "",
     execution.extraSystemPromptStatic ?? "",
     execution.sourceReplyDeliveryMode ?? "",
+    execution.taskSuggestionDeliveryMode ?? "",
     execution.silentReplyPromptMode ?? "",
     execution.enforceFinalTag === true,
     execution.skipProviderRuntimeHints === true,
     execution.silentExpected === true,
     execution.allowEmptyAssistantReplyAsSilent === true,
+    execution.terminalReplyExpectation ?? "",
     execution.suppressNextUserMessagePersistence === true,
     execution.suppressTranscriptOnlyAssistantPersistence === true,
     execution.explicitSkillName ?? "",
     execution.blockReplyBreak,
-    resolveQueuedLifecycleDeliveryKey(run.queuedLifecycle),
+    resolveTurnAdoptionLifecycleDeliveryKey(run.turnAdoptionLifecycle),
   ]);
 }
 
 export function resolveFollowupReplyAnchor(run: FollowupRun): string | undefined {
-  return run.originatingReplyToMode === "off"
-    ? undefined
-    : normalizeOptionalString(run.originatingReplyToId);
+  if (run.originatingReplyToMode === "off") {
+    return undefined;
+  }
+  const replyToId = normalizeOptionalString(run.originatingReplyToId);
+  if (replyToId || normalizeMessageChannel(run.originatingChannel) !== "slack") {
+    return replyToId;
+  }
+  const threadId = run.originatingThreadId;
+  const hasRoutedThread =
+    typeof threadId === "number"
+      ? Number.isFinite(threadId)
+      : normalizeOptionalString(threadId) !== undefined;
+  // Slack standalone turns have no parent reply id, but enabled reply policies
+  // still need the message id so collect groups cannot cross independent roots.
+  // A routed thread already owns that boundary and remains collectable across turns.
+  return hasRoutedThread ? undefined : normalizeOptionalString(run.messageId);
 }
 
 function splitCollectItemsByDeliveryContext(items: FollowupRun[]): FollowupRun[][] {
@@ -280,7 +495,26 @@ function hasMixedSummarySourceContexts(items: FollowupRun[]): boolean {
 }
 
 function renderCollectItem(item: FollowupRun, idx: number): string {
-  return renderCollectItemPrompt(item, idx, item.prompt);
+  return renderCollectItemPrompt(
+    item,
+    idx,
+    resolveCollectedSourceText(
+      item.userTurnTranscriptRecorder?.getPendingInputMessage?.(),
+      item.prompt,
+    ),
+  );
+}
+
+function resolveCollectedSourceText(
+  message: PersistedUserTurnMessage | undefined,
+  fallback: string,
+): string {
+  return message
+    ? (extractTextFromChatContent(message.content, {
+        normalizeText: (text) => text,
+        joinWith: "\n",
+      }) ?? "")
+    : fallback;
 }
 
 function renderCollectItemPrompt(item: FollowupRun, idx: number, prompt: string): string {
@@ -290,20 +524,55 @@ function renderCollectItemPrompt(item: FollowupRun, idx: number, prompt: string)
   return `---\nQueued #${idx + 1}${senderSuffix}\n${prompt}`.trim();
 }
 
-function collectQueuedImages(items: FollowupRun[]): Pick<FollowupRun, "images" | "imageOrder"> {
+function collectQueuedPromptMedia(
+  items: FollowupRun[],
+): Pick<FollowupRun, "images" | "imageOrder" | "media"> &
+  Pick<InternalFollowupRun, "currentTurnImagesPrepared" | "mediaImageLayout"> {
   const images: NonNullable<FollowupRun["images"]> = [];
   const imageOrder: NonNullable<FollowupRun["imageOrder"]> = [];
+  const media: NonNullable<FollowupRun["media"]> = [];
+  const mediaImageSlots: MediaImageLayout["slots"] = [];
+  const suppressedFactIndexes: number[] = [];
+  const currentTurnImagesPrepared = items.every(hasPreparedCurrentTurnImages);
   for (const item of items) {
+    const mediaOffset = media.length;
+    const internalItem = item as InternalFollowupRun;
     if (item.images) {
       images.push(...item.images);
     }
     if (item.imageOrder) {
       imageOrder.push(...item.imageOrder);
     }
+    if (currentTurnImagesPrepared) {
+      const itemSlots: MediaImageLayout["slots"] =
+        internalItem.mediaImageLayout?.slots ?? item.imageOrder?.map((kind) => ({ kind })) ?? [];
+      mediaImageSlots.push(
+        ...itemSlots.map((slot) =>
+          slot.factIndex === undefined
+            ? { kind: slot.kind }
+            : { kind: slot.kind, factIndex: slot.factIndex + mediaOffset },
+        ),
+      );
+      suppressedFactIndexes.push(
+        ...(internalItem.mediaImageLayout?.suppressedFactIndexes ?? []).map(
+          (factIndex) => factIndex + mediaOffset,
+        ),
+      );
+    }
+    if (item.media) {
+      media.push(...item.media);
+    }
   }
+  const mediaImageLayout =
+    mediaImageSlots.length > 0 || suppressedFactIndexes.length > 0
+      ? { slots: mediaImageSlots, suppressedFactIndexes }
+      : undefined;
   return {
-    ...(images.length > 0 ? { images } : {}),
-    ...(imageOrder.length > 0 ? { imageOrder } : {}),
+    ...(currentTurnImagesPrepared ? { currentTurnImagesPrepared: true as const } : {}),
+    ...(currentTurnImagesPrepared || images.length > 0 ? { images } : {}),
+    ...(currentTurnImagesPrepared || imageOrder.length > 0 ? { imageOrder } : {}),
+    ...(mediaImageLayout ? { mediaImageLayout } : {}),
+    ...(media.length > 0 ? { media } : {}),
   };
 }
 
@@ -312,10 +581,15 @@ type FollowupRuntimeMetadata = Pick<
   | "currentInboundEventKind"
   | "currentInboundAudio"
   | "currentInboundContext"
+  | "explicitSkillSelections"
+  | "channelAdmissionEvidence"
+  | "toolsAllow"
+  | "disableTools"
   | "abortSignal"
   | "queueAbortSignal"
   | "deliveryCorrelations"
-  | "queuedLifecycle"
+  | "turnAdoptionLifecycle"
+  | "queuedFollowupReplyDisposition"
   | "queuedDeliveryPayloadTransform"
   | "queuedDeliveryReplyToMode"
   | "queuedDeliveryPayloadDidDeliver"
@@ -331,12 +605,24 @@ function hasCurrentTurnRuntimeMetadata(item: FollowupRun): boolean {
   );
 }
 
+// An ambient/ad-hoc turn kind (a live room event or a live audio turn) has no
+// multi-item representation: collectRuntimeMetadata keeps only one
+// currentTurnSource's kind/audio flag, so folding a second item's distinct
+// turn into the same collected run would silently misreport it. Everything
+// else this covers has real multi-item support elsewhere
+// (createAggregateCancellation combines abortSignals, collectRuntimeMetadata
+// flatMaps deliveryCorrelations and fans out onFollowupAdmissionWaitChange,
+// collectCurrentInboundContext merges currentInboundContext, and
+// resolveFollowupDeliveryContextKey already keys on
+// turnAdoptionLifecycle.ownerKey to split distinct admission owners into
+// separate groups before assertSingleAdmissionOwner ever runs), so those no
+// longer need to force individual, uncollected processing.
 function hasRuntimeOnlyFollowupMetadata(item: FollowupRun): boolean {
   return Boolean(
     hasCurrentTurnRuntimeMetadata(item) ||
     item.abortSignal ||
     item.deliveryCorrelations?.length ||
-    item.queuedLifecycle ||
+    item.turnAdoptionLifecycle ||
     item.queuedDeliveryPayloadTransform ||
     item.queuedDeliveryReplyToMode ||
     item.queuedDeliveryPayloadDidDeliver ||
@@ -345,56 +631,29 @@ function hasRuntimeOnlyFollowupMetadata(item: FollowupRun): boolean {
   );
 }
 
-// An ambient/ad-hoc turn kind (a live room event or a live audio turn) has no
-// multi-item representation: collectRuntimeMetadata keeps only one
-// currentTurnSource's kind/audio flag, so folding a second item's distinct
-// turn into the same collected run would silently misreport it. Everything
-// else hasRuntimeOnlyFollowupMetadata covers now has real multi-item support
-// below (createAggregateCancellation combines abortSignals,
-// collectRuntimeMetadata flatMaps deliveryCorrelations and fans out
-// onFollowupAdmissionWaitChange, collectCurrentInboundContext merges
-// currentInboundContext, and resolveFollowupDeliveryContextKey already keys
-// on queuedLifecycle.ownerKey to split distinct admission owners into
-// separate groups before assertSingleAdmissionOwner ever runs), so those no
-// longer need to force individual, uncollected processing.
-function hasUncombinableFollowupMetadata(item: FollowupRun): boolean {
-  return Boolean(
-    item.currentInboundEventKind === "room_event" ||
-    item.currentInboundAudio === true ||
-    item.queuedDeliveryPayloadTransform ||
-    item.queuedDeliveryReplyToMode ||
-    item.queuedDeliveryPayloadDidDeliver ||
-    item.queuedExecutionContext,
-  );
-}
-
-function buildCollectTranscriptPrompt(items: FollowupRun[]): string {
+function buildCollectTranscriptPrompt(
+  items: FollowupRun[],
+  messages?: (PersistedUserTurnMessage | undefined)[],
+): string {
   return buildCollectPrompt({
     title: "[Queued messages while agent was busy]",
     items,
-    renderItem: (item, index) =>
-      renderCollectItemPrompt(item, index, item.transcriptPrompt ?? item.prompt),
+    renderItem: (item, index) => {
+      const message = messages?.[index] ?? item.userTurnTranscriptRecorder?.message;
+      // Staging may redact or rewrite a source. Collection must never restore
+      // its pre-approval text from the queue's display/runtime projection.
+      const text = resolveCollectedSourceText(message, item.transcriptPrompt ?? item.prompt);
+      return renderCollectItemPrompt(item, index, text);
+    },
   });
 }
 
 function resolveFollowupTranscriptTarget(source: FollowupRun) {
-  const sessionKey = normalizeOptionalString(source.run.sessionKey);
-  const storePath = sessionKey
-    ? resolveStorePath(source.run.config.session?.store, {
-        agentId: source.run.agentId,
-      })
-    : undefined;
-  if (!sessionKey || !storePath) {
-    return {
-      transcriptPath: source.run.sessionFile,
-      sessionId: source.run.sessionId,
-      agentId: source.run.agentId,
-      sessionKey: source.run.sessionId,
-      cwd: source.run.cwd ?? source.run.workspaceDir,
-      config: source.run.config,
-    };
-  }
-  const sessionEntry = loadSessionEntry({
+  const sessionKey = normalizeOptionalString(source.run.sessionKey) ?? source.run.sessionId;
+  const storePath = resolveSessionStorePathCore(source.run.config.session?.store, {
+    agentId: source.run.agentId,
+  });
+  const sessionEntry = loadSessionEntryReadOnly({
     storePath,
     sessionKey,
     clone: false,
@@ -431,7 +690,7 @@ function createCollectUserTurnTranscriptRecorder(items: FollowupRun[]) {
         ? candidate
         : latest;
     }, undefined);
-    const transcriptPrompt = buildCollectTranscriptPrompt(transcriptSources);
+    const transcriptPrompt = buildCollectTranscriptPrompt(transcriptSources, messages);
     const identityHash = createHash("sha256")
       .update(
         JSON.stringify(
@@ -449,12 +708,7 @@ function createCollectUserTurnTranscriptRecorder(items: FollowupRun[]) {
       provenance: source.run.inputProvenance,
       idempotencyKey: `followup-collect:${source.run.sessionId}:${identityHash}`,
       ...(timestamp === undefined ? {} : { timestamp }),
-      ...(media.length === 0
-        ? {}
-        : {
-            media,
-            mediaOnlyText: "[User sent media without caption]",
-          }),
+      ...(media.length === 0 ? {} : { media }),
     };
   };
   const initialTranscriptPrompt = buildCollectTranscriptPrompt(transcriptSources);
@@ -465,6 +719,7 @@ function createCollectUserTurnTranscriptRecorder(items: FollowupRun[]) {
       provenance: source.run.inputProvenance,
     },
     resolveInput: buildInput,
+    pendingInputSources: transcriptSources.flatMap((item) => item.userTurnTranscriptRecorder ?? []),
     target: () => resolveFollowupTranscriptTarget(source),
     errorContext: "collected followup user turn transcript",
     beforeMessageWrite: runAgentHarnessBeforeMessageWriteHook,
@@ -476,8 +731,17 @@ function resolveAggregateOwner(items: readonly FollowupRun[]): FollowupRun | und
   // later transport-only source has no cancellation identity.
   return (
     items.findLast((item) => item.abortSignal) ??
-    items.findLast((item) => item.queuedLifecycle) ??
+    items.findLast((item) => item.turnAdoptionLifecycle) ??
     items.at(-1)
+  );
+}
+
+function requiresIndividualCollectDrain(item: FollowupRun): boolean {
+  return (
+    item.disableCollectBatching === true ||
+    item.run.skillWorkshopProposalRevision !== undefined ||
+    item.currentInboundEventKind === "room_event" ||
+    item.currentInboundAudio === true
   );
 }
 
@@ -592,24 +856,41 @@ function collectRuntimeMetadata(
   abortSignal?: AbortSignal,
 ): FollowupRuntimeMetadata {
   const currentTurnSource = items.find(hasCurrentTurnRuntimeMetadata);
+  // Delivery-key equality proves every source has the same turn authority.
+  // Preserve the exact carrier (including hidden intersections); never derive it from identity evidence.
+  const authoritySource = items.at(-1);
   const deliveryCorrelations = items.flatMap((item) => item.deliveryCorrelations ?? []);
   const admissionWaitCallbacks = new Set(
     items.flatMap((item) =>
       item.onFollowupAdmissionWaitChange ? [item.onFollowupAdmissionWaitChange] : [],
     ),
   );
+  const explicitSkillSelections = [
+    ...new Map(
+      items
+        .flatMap((item) => item.explicitSkillSelections ?? [])
+        .map((selection) => [selection.path, selection] as const),
+    ).values(),
+  ];
   return {
     currentInboundEventKind: currentTurnSource?.currentInboundEventKind,
     currentInboundAudio: currentTurnSource?.currentInboundAudio,
     currentInboundContext: collectCurrentInboundContext(items),
+    explicitSkillSelections:
+      explicitSkillSelections.length > 0 ? explicitSkillSelections : undefined,
+    channelAdmissionEvidence: combineChannelAdmissionEvidence(
+      items.map((item) => item.channelAdmissionEvidence),
+    ),
+    toolsAllow: authoritySource?.toolsAllow,
+    disableTools: authoritySource?.disableTools,
     abortSignal,
     queueAbortSignal: items.find((item) => item.queueAbortSignal)?.queueAbortSignal,
     deliveryCorrelations: deliveryCorrelations.length > 0 ? deliveryCorrelations : undefined,
-    queuedLifecycle: items.length === 1 ? items[0]?.queuedLifecycle : undefined,
+    turnAdoptionLifecycle: items.length === 1 ? items[0]?.turnAdoptionLifecycle : undefined,
+    queuedFollowupReplyDisposition: items.at(-1)?.queuedFollowupReplyDisposition,
     queuedDeliveryPayloadTransform:
       items.length === 1 ? items[0]?.queuedDeliveryPayloadTransform : undefined,
-    queuedDeliveryReplyToMode:
-      items.length === 1 ? items[0]?.queuedDeliveryReplyToMode : undefined,
+    queuedDeliveryReplyToMode: items.length === 1 ? items[0]?.queuedDeliveryReplyToMode : undefined,
     queuedDeliveryPayloadDidDeliver:
       items.length === 1 ? items[0]?.queuedDeliveryPayloadDidDeliver : undefined,
     queuedExecutionContext: items.length === 1 ? items[0]?.queuedExecutionContext : undefined,
@@ -624,9 +905,20 @@ function collectRuntimeMetadata(
   };
 }
 
+function resolveQueuedCronCreatorAuthorityUnavailable(
+  items: readonly FollowupRun[],
+): "queued-local-operator" | undefined {
+  return items.some(
+    (item) =>
+      item.turnAdoptionLifecycle?.cronCreatorAuthorityUnavailable === "queued-local-operator",
+  )
+    ? "queued-local-operator"
+    : undefined;
+}
+
 type FollowupQueueSummaryState = {
   cap: number;
-  dropPolicy: "summarize" | "old" | "new";
+  inFlight: Set<FollowupRun>;
   droppedCount: number;
   summaryLines: string[];
   summarySources: FollowupRun[];
@@ -635,6 +927,7 @@ type FollowupQueueSummaryState = {
     contextKey: string;
     count: number;
     sources: FollowupRun[];
+    summaryLines: string[];
     sourceRefs: WeakMap<FollowupRun, FollowupRun>;
   }>;
   evictedSummaryCount: number;
@@ -645,6 +938,16 @@ type QueueSummaryDelivery = {
   droppedCount: number;
   sources: FollowupRun[];
 };
+
+function resolveQueueSummaryLines(
+  queue: Pick<FollowupQueueSummaryState, "summaryLines" | "summarySources">,
+  sources: FollowupRun[],
+): string[] {
+  return sources.map((source) => {
+    const sourceIndex = queue.summarySources.indexOf(source);
+    return expectDefined(queue.summaryLines[sourceIndex], "summary line for retained source");
+  });
+}
 
 function createQueueSummaryDelivery(params: {
   queue: FollowupQueueSummaryState;
@@ -659,11 +962,10 @@ function createQueueSummaryDelivery(params: {
   }
   const droppedCount = params.sources ? sources.length : params.queue.droppedCount;
   const summaryLines = params.sources
-    ? params.queue.summaryLines.slice(0, sources.length)
+    ? resolveQueueSummaryLines(params.queue, sources)
     : [...params.queue.summaryLines];
   const prompt = previewQueueSummaryPrompt({
     state: {
-      dropPolicy: params.queue.dropPolicy,
       droppedCount,
       summaryLines,
     },
@@ -681,7 +983,7 @@ function createQueueSummaryDelivery(params: {
 
 function consumeQueueSummaryDelivery(
   queue: FollowupQueueSummaryState,
-  delivery: QueueSummaryDelivery,
+  delivery: Pick<QueueSummaryDelivery, "droppedCount" | "sources">,
   completeLifecycles = true,
 ): void {
   let consumedCount = delivery.sources.length === 0 ? delivery.droppedCount : 0;
@@ -696,9 +998,15 @@ function consumeQueueSummaryDelivery(
         (entry) => entry.sources.includes(source) || entry.sourceRefs.has(source),
       );
       if (elisionIndex >= 0) {
-        const entry = queue.summaryElisions[elisionIndex];
+        const entry = expectDefined(
+          queue.summaryElisions[elisionIndex],
+          "summary elisions entry at elision index",
+        );
         const elidedSourceIndex = entry.sources.indexOf(entry.sourceRefs.get(source) ?? source);
-        entry.sources.splice(elidedSourceIndex, 1);
+        if (elidedSourceIndex >= 0) {
+          entry.sources.splice(elidedSourceIndex, 1);
+          entry.summaryLines.splice(elidedSourceIndex, 1);
+        }
         entry.count = entry.sources.length;
         consumedCount += 1;
         if (entry.sources.length === 0) {
@@ -722,7 +1030,7 @@ function releaseQueueSummaryDeliveryForRetry(
     if (sourceIndex >= 0) {
       queue.summarySources[sourceIndex] = createOverflowSummaryRetrySource(source);
     }
-    if (!source.queuedLifecycle) {
+    if (!source.turnAdoptionLifecycle) {
       completeFollowupRunLifecycle(source);
     }
   }
@@ -731,7 +1039,7 @@ function releaseQueueSummaryDeliveryForRetry(
 function dropAbortedQueueSummarySources(queue: FollowupQueueSummaryState): number {
   let dropped = 0;
   for (let index = queue.summarySources.length - 1; index >= 0; index -= 1) {
-    const source = queue.summarySources[index];
+    const source = expectDefined(queue.summarySources[index], "summary sources entry at index");
     if (!isFollowupRunAborted(source)) {
       continue;
     }
@@ -759,13 +1067,14 @@ async function runQueueSummaryDelivery(
   );
   for (const source of protectedSources) {
     queue.activeSummarySources.add(source);
+    queue.inFlight.add(source);
   }
   let admitted = false;
   let deferredBeforeAdmission = false;
   const cancellation = createAggregateCancellation(protectedSources);
   const needsAdmission =
     protectedSources.length > 1 ||
-    protectedSources.some((source) => source.queuedLifecycle?.onAdmitted);
+    protectedSources.some((source) => hasExclusiveTurnAdmission(source.turnAdoptionLifecycle));
   const onAdmitted = needsAdmission
     ? async () => {
         if (admitted) {
@@ -826,6 +1135,7 @@ async function runQueueSummaryDelivery(
         ? new Set(protectedSources)
         : inheritedActiveSources;
     for (const source of protectedSources) {
+      queue.inFlight.delete(source);
       if (deferredBeforeAdmission && deferredCarryover.has(source)) {
         continue;
       }
@@ -842,16 +1152,21 @@ async function runQueueSummaryDelivery(
 }
 
 async function dropAbortedFollowups(
-  items: FollowupRun[],
+  queue: Pick<FollowupQueueState, "inFlight" | "items">,
   runFollowup: (run: FollowupRun) => Promise<void>,
 ): Promise<number> {
   let dropped = 0;
-  for (let index = items.length - 1; index >= 0; index -= 1) {
-    const item = items[index];
+  for (let index = queue.items.length - 1; index >= 0; index -= 1) {
+    const item = expectDefined(queue.items[index], "items entry at index");
     if (isFollowupRunAborted(item)) {
-      await runFollowup(item);
-      completeFollowupRunLifecycle(item);
-      items.splice(index, 1);
+      queue.inFlight.add(item);
+      try {
+        await runFollowup(item);
+        completeFollowupRunLifecycle(item);
+        removeQueuedItemsByRef(queue.items, [item]);
+      } finally {
+        queue.inFlight.delete(item);
+      }
       dropped += 1;
     }
   }
@@ -921,11 +1236,37 @@ function resolveOverflowSummarySourceGroup(queue: {
   return sources;
 }
 
+async function drainProtectedPriorityFollowup(
+  queue: Pick<FollowupQueueState, "inFlight" | "items">,
+  runFollowup: (run: FollowupRun) => Promise<void>,
+): Promise<boolean> {
+  const priority = queue.items.find((item) => item.protectFromQueueOverflow === true);
+  if (!priority) {
+    return false;
+  }
+  queue.inFlight.add(priority);
+  try {
+    await runFollowup(priority);
+    removeQueuedItemsByRef(queue.items, [priority]);
+  } finally {
+    queue.inFlight.delete(priority);
+  }
+  return true;
+}
+
 export function createOverflowSummaryRetrySource(source: FollowupRun): FollowupRun {
   return {
     prompt: source.prompt,
     queueAbortSignal: source.queueAbortSignal,
     transcriptPrompt: source.transcriptPrompt,
+    userTurnTranscriptRecorder: source.userTurnTranscriptRecorder,
+    explicitSkillSelections: source.explicitSkillSelections,
+    toolsAllow: source.toolsAllow,
+    disableTools: source.disableTools,
+    images: source.images,
+    imageOrder: source.imageOrder,
+    media: source.media,
+    channelAdmissionEvidence: source.channelAdmissionEvidence,
     messageId: source.messageId,
     summaryLine: source.summaryLine,
     enqueuedAt: source.enqueuedAt,
@@ -938,8 +1279,8 @@ export function createOverflowSummaryRetrySource(source: FollowupRun): FollowupR
     originatingReplyToMode: source.originatingReplyToMode,
     originatingChatType: source.originatingChatType,
     abortSignal: source.abortSignal,
-    queuedLifecycle: source.queuedLifecycle,
-    onFollowupAdmissionWaitChange: source.onFollowupAdmissionWaitChange,
+    turnAdoptionLifecycle: source.turnAdoptionLifecycle,
+    queuedFollowupReplyDisposition: source.queuedFollowupReplyDisposition,
     ...(source.currentInboundEventKind === "room_event"
       ? { currentInboundEventKind: "room_event" }
       : {}),
@@ -982,13 +1323,18 @@ async function runSyntheticOverflowSummary(params: {
     input: {
       text: params.prompt,
       idempotencyKey: `followup-overflow:${params.source.run.sessionId}:${routeHash}:${params.source.messageId ?? params.source.enqueuedAt}:${promptHash}`,
+      senderIsOwner: params.source.run.senderIsOwner,
       provenance: params.source.run.inputProvenance,
     },
     target: () => resolveFollowupTranscriptTarget(params.source),
+    pendingInputSources: params.sources.flatMap(
+      (source) => source.userTurnTranscriptRecorder ?? [],
+    ),
     beforeMessageWrite: runAgentHarnessBeforeMessageWriteHook,
     errorContext: "followup overflow summary transcript",
   });
   const currentInboundEventKind = resolveOverflowSummaryInboundEventKind(params.sources);
+  const runtimeMetadata = collectRuntimeMetadata(params.sources);
   let admitted = false;
   await params.runFollowup({
     prompt: params.prompt,
@@ -996,19 +1342,27 @@ async function runSyntheticOverflowSummary(params: {
     transcriptPrompt: params.prompt,
     messageId: params.source.messageId,
     userTurnTranscriptRecorder,
-    run: params.source.run,
+    run: resolveCollectedRun(params.sources, params.source.run),
     enqueuedAt: Date.now(),
     abortSignal: params.abortSignal,
-    onFollowupAdmissionWaitChange: collectRuntimeMetadata(params.sources)
-      .onFollowupAdmissionWaitChange,
+    explicitSkillSelections: runtimeMetadata.explicitSkillSelections,
+    channelAdmissionEvidence: runtimeMetadata.channelAdmissionEvidence,
+    toolsAllow: runtimeMetadata.toolsAllow,
+    disableTools: runtimeMetadata.disableTools,
+    queuedFollowupReplyDisposition: runtimeMetadata.queuedFollowupReplyDisposition,
     ...(params.onAdmitted
       ? {
-          queuedLifecycle: {
-            onAdmitted: async () => {
+          turnAdoptionLifecycle: {
+            // Synthetic aggregate owner — not a durable exclusive ingress identity.
+            admission: "cancel-only" as const,
+            ...(resolveQueuedCronCreatorAuthorityUnavailable(params.sources)
+              ? { cronCreatorAuthorityUnavailable: "queued-local-operator" as const }
+              : {}),
+            onAdopted: async () => {
               await params.onAdmitted?.();
               admitted = true;
             },
-            onComplete: () => {
+            onSettled: () => {
               if (admitted) {
                 for (const source of params.sources) {
                   completeFollowupRunLifecycle(source);
@@ -1038,11 +1392,12 @@ async function drainElidedOverflowSummary(params: {
         )
       : [];
   for (let index = entry.sources.length - 1; index >= 0; index -= 1) {
-    const source = entry.sources[index];
+    const source = expectDefined(entry.sources[index], "sources entry at index");
     if (!isFollowupRunAborted(source)) {
       continue;
     }
     entry.sources.splice(index, 1);
+    entry.summaryLines.splice(index, 1);
     entry.count = Math.max(0, entry.count - 1);
     params.queue.droppedCount = Math.max(0, params.queue.droppedCount - 1);
     completeFollowupRunLifecycle(source);
@@ -1058,10 +1413,10 @@ async function drainElidedOverflowSummary(params: {
   const elidedCount = entry.sources.length;
   const elidedSources = [...entry.sources];
   const droppedCount = elidedCount + retainedSources.length;
-  const summaryLines = params.queue.summaryLines.slice(0, retainedSources.length);
+  const retainedSummaryLines = resolveQueueSummaryLines(params.queue, retainedSources);
+  const summaryLines = [...entry.summaryLines, ...retainedSummaryLines].slice(-params.queue.cap);
   const prompt = previewQueueSummaryPrompt({
     state: {
-      dropPolicy: params.queue.dropPolicy,
       droppedCount,
       summaryLines,
     },
@@ -1178,8 +1533,11 @@ export function scheduleFollowupDrain(
   if (!queue) {
     return;
   }
+  const drainOwner = {};
+  queue.drainOwner = drainOwner;
   const effectiveRunFollowup = FOLLOWUP_RUN_CALLBACKS.get(key) ?? runFollowup;
   const reserveOptions = {
+    inFlight: queue.inFlight,
     shouldRestoreOnError: () =>
       FOLLOWUP_QUEUES.get(key) === queue && !queue.abortController.signal.aborted,
     onDiscard: (item: FollowupRun) => completeFollowupRunLifecycle(item),
@@ -1187,19 +1545,37 @@ export function scheduleFollowupDrain(
   // Cache callback only when a drain actually starts. Avoid keeping stale
   // callbacks around from finalize calls where no queue work is pending.
   rememberFollowupDrainCallback(key, effectiveRunFollowup);
-  void (async () => {
+  const drainQueuedFollowups = async (): Promise<void> => {
     let retryDeferred = false;
+    let waitingForSteer = false;
     try {
       const collectState = { forceIndividualCollect: false };
       while (queue.items.length > 0 || queue.droppedCount > 0) {
-        await dropAbortedFollowups(queue.items, effectiveRunFollowup);
+        await dropAbortedFollowups(queue, effectiveRunFollowup);
         if (queue.items.length === 0 && queue.droppedCount === 0) {
           break;
         }
-        await waitForQueueDebounce(queue);
-        await dropAbortedFollowups(queue.items, effectiveRunFollowup);
+        if (queue.items.some((item) => item.steerPending)) {
+          waitingForSteer = true;
+          break;
+        }
+        await waitForQueueDebounce(queue, queue.abortController.signal);
+        await dropAbortedFollowups(queue, effectiveRunFollowup);
         if (queue.items.length === 0 && queue.droppedCount === 0) {
           break;
+        }
+        if (queue.items.some((item) => item.steerPending)) {
+          waitingForSteer = true;
+          break;
+        }
+        if (await drainProtectedPriorityFollowup(queue, effectiveRunFollowup)) {
+          continue;
+        }
+        if (queue.droppedCount > 0 && queue.items.some((item) => item.steerAnchor)) {
+          if (!(await drainNextQueueItem(queue.items, effectiveRunFollowup, reserveOptions))) {
+            break;
+          }
+          continue;
         }
         if (
           queue.droppedCount > 0 &&
@@ -1223,7 +1599,7 @@ export function scheduleFollowupDrain(
           const summarySources = queue.summarySources ?? [];
           const isCrossChannel =
             hasCrossChannelItems(queue.items, resolveCrossChannelKey) ||
-            queue.items.some(hasUncombinableFollowupMetadata) ||
+            queue.items.some(requiresIndividualCollectDrain) ||
             hasMixedSummarySourceContexts(summarySources) ||
             summarySources.some(hasRuntimeOnlyFollowupMetadata) ||
             (summarySources.length > 0 &&
@@ -1271,7 +1647,9 @@ export function scheduleFollowupDrain(
             }
             assertSingleAdmissionOwner(activeGroupItems);
             const groupSource = activeGroupItems.at(-1);
-            const run = groupSource?.run ?? queue.lastRun;
+            const run = groupSource
+              ? resolveCollectedRun(activeGroupItems, groupSource.run)
+              : queue.lastRun;
             if (!run) {
               break;
             }
@@ -1289,13 +1667,17 @@ export function scheduleFollowupDrain(
             const cancellation = createAggregateCancellation(activeGroupItems);
             let admitted = false;
             removeQueuedItemsByRef(queue.items, activeGroupItems);
-            const restoreGroupItems = (itemsToRestore: FollowupRun[]) => {
-              const missingItems = itemsToRestore.filter((item) => !queue.items.includes(item));
+            const restoreGroupItems = (groupItemsToRestore: FollowupRun[]) => {
+              const missingItems = groupItemsToRestore.filter(
+                (item) => !queue.items.includes(item),
+              );
               queue.items.unshift(...missingItems);
             };
             const needsGroupAdmission =
               activeGroupItems.length > 1 ||
-              activeGroupItems.some((item) => item.queuedLifecycle?.onAdmitted);
+              activeGroupItems.some((item) =>
+                hasExclusiveTurnAdmission(item.turnAdoptionLifecycle),
+              );
             const consumeAdmittedGroup = () => {
               cancellation.admit();
               admitted = true;
@@ -1330,9 +1712,14 @@ export function scheduleFollowupDrain(
                 ...collectRuntimeMetadata(activeGroupItems, cancellation.signal),
                 ...(needsGroupAdmission
                   ? {
-                      queuedLifecycle: {
-                        onAdmitted: admitGroupSources,
-                        onComplete: () => {
+                      turnAdoptionLifecycle: {
+                        // Synthetic aggregate owner — sources keep their own admission.
+                        admission: "cancel-only" as const,
+                        ...(resolveQueuedCronCreatorAuthorityUnavailable(activeGroupItems)
+                          ? { cronCreatorAuthorityUnavailable: "queued-local-operator" as const }
+                          : {}),
+                        onAdopted: admitGroupSources,
+                        onSettled: () => {
                           if (admitted) {
                             completeGroup();
                           }
@@ -1340,10 +1727,15 @@ export function scheduleFollowupDrain(
                       },
                     }
                   : {}),
-                ...collectQueuedImages(activeGroupItems),
+                ...collectQueuedPromptMedia(activeGroupItems),
               });
             };
             try {
+              // Mark active group items as in-flight so the drop policy does not
+              // select them as overflow victims while the group drain is awaited.
+              for (const item of activeGroupItems) {
+                queue.inFlight.add(item);
+              }
               await drainGroup();
             } catch (err) {
               if (admitted) {
@@ -1360,6 +1752,9 @@ export function scheduleFollowupDrain(
               }
               throw err;
             } finally {
+              for (const item of activeGroupItems) {
+                queue.inFlight.delete(item);
+              }
               cancellation.dispose();
             }
             if (!admitted) {
@@ -1397,19 +1792,28 @@ export function scheduleFollowupDrain(
       queue.lastEnqueuedAt = Date.now();
       if (isFollowupRunDeferredError(err)) {
         retryDeferred = true;
+      } else if (isGatewayRestartDrainError(err)) {
+        // A reversible signal fence may reopen. One-way abort synchronously
+        // retires the queue above; rollback leaves it here for normal retry.
+        await waitForGatewayRestartFenceSettlement();
       } else {
         defaultRuntime.error?.(`followup queue drain failed for ${key}: ${String(err)}`);
       }
     } finally {
-      queue.draining = false;
-      const hasPendingQueueWork = queue.items.length > 0 || queue.droppedCount > 0;
-      if (retryDeferred && hasPendingQueueWork) {
-        scheduleFollowupDrain(key, effectiveRunFollowup);
-      } else if (!hasPendingQueueWork) {
-        // Only remove the map entry if it still points to this queue instance.
-        // clearSessionQueues can replace the entry mid-drain; deleting
-        // unconditionally would orphan the replacement queue.
-        if (FOLLOWUP_QUEUES.get(key) === queue) {
+      // A recovery or explicit clear can replace this generation while its
+      // callback is still settling. Only the current owner may reschedule or
+      // mutate the key-scoped callback registry.
+      if (FOLLOWUP_QUEUES.get(key) === queue) {
+        queue.draining = false;
+        delete queue.drainOwner;
+        const hasPendingQueueWork = queue.items.length > 0 || queue.droppedCount > 0;
+        if (waitingForSteer && hasPendingQueueWork) {
+          if (!queue.items.some((item) => item.steerPending)) {
+            scheduleFollowupDrain(key, effectiveRunFollowup);
+          }
+        } else if (retryDeferred && hasPendingQueueWork) {
+          scheduleFollowupDrain(key, effectiveRunFollowup);
+        } else if (!hasPendingQueueWork) {
           FOLLOWUP_QUEUES.delete(key);
           clearFollowupDrainCallback(key);
           // Every item that was in this queue has now been executed, dropped,
@@ -1421,10 +1825,26 @@ export function scheduleFollowupDrain(
               `failed to clear persisted followup replays for ${key}: ${String(err)}`,
             );
           });
+        } else {
+          scheduleFollowupDrain(key, effectiveRunFollowup);
         }
-      } else {
-        scheduleFollowupDrain(key, effectiveRunFollowup);
       }
     }
-  })();
+  };
+  // Queue drains outlive their enqueue request across debounce and retries.
+  // Give the detached chain its own root so inherited request admission cannot go stale.
+  // Queued turns re-admit on the generation current at drain time: the detached
+  // drain runs outside any ambient prepared-generation scope, so a parked turn
+  // never inherits the predecessor run's replaced generation.
+  void runWithGatewayIndependentRootWorkContinuation(
+    () => runOutsidePreparedModelRuntimePluginGenerationScope(drainQueuedFollowups),
+    "session:followup-drain",
+  ).catch((err: unknown) => {
+    if (FOLLOWUP_QUEUES.get(key) === queue && queue.drainOwner === drainOwner) {
+      queue.draining = false;
+      delete queue.drainOwner;
+    }
+    defaultRuntime.error?.(`followup queue drain admission failed for ${key}: ${String(err)}`);
+  });
 }
+/* oxlint-disable max-lines -- TODO: split this grandfathered oversized file. */

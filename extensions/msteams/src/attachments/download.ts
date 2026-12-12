@@ -18,6 +18,7 @@ import {
   normalizeContentType,
   resolveMediaSsrfPolicy,
   resolveAttachmentFetchPolicy,
+  resolveMSTeamsMediaKind,
   resolveRequestUrl,
   safeFetchWithPolicy,
   tryBuildGraphSharesUrlForSharedLink,
@@ -314,6 +315,7 @@ export async function downloadMSTeamsAttachments(params: {
       out.push({
         path: saved.path,
         contentType: saved.contentType,
+        kind: resolveMSTeamsMediaKind({ contentType: saved.contentType ?? contentType }),
         placeholder: inferPlaceholder({ contentType: saved.contentType ?? contentType }),
       });
     } catch (err) {

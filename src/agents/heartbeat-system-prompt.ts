@@ -4,13 +4,17 @@
 import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
 import {
   DEFAULT_HEARTBEAT_EVERY,
-  resolveHeartbeatPrompt as resolveHeartbeatPromptText,
+  resolveHeartbeatPromptCore as resolveHeartbeatPromptText,
 } from "../auto-reply/heartbeat.js";
 import { parseDurationMs } from "../cli/parse-duration.js";
 import type { AgentDefaultsConfig } from "../config/types.agent-defaults.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { normalizeAgentId } from "../routing/session-key.js";
-import { listAgentEntries, resolveAgentConfig, resolveDefaultAgentId } from "./agent-scope.js";
+import {
+  listAgentEntries,
+  resolveAgentConfig,
+  resolveDefaultAgentId,
+} from "./agent-scope-config.js";
 
 type HeartbeatConfig = AgentDefaultsConfig["heartbeat"];
 
@@ -72,10 +76,10 @@ export function shouldIncludeHeartbeatGuidanceForSystemPrompt(params: {
   if (params.config && !isHeartbeatEnabledByAgentPolicy(params.config, agentId)) {
     return false;
   }
+  // Upstream retired the includeSystemPromptSection toggle (config-surface
+  // reduction tranche 3); the section is now unconditionally on whenever the
+  // cadence itself is enabled.
   const heartbeat = resolveHeartbeatConfigForSystemPrompt(params.config, agentId);
-  if (heartbeat?.includeSystemPromptSection === false) {
-    return false;
-  }
   return isHeartbeatCadenceEnabled(heartbeat);
 }
 

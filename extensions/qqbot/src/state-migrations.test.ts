@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { expectDefined } from "openclaw/plugin-sdk/expect-runtime";
 import {
   createPluginStateKeyedStoreForTests,
   resetPluginStateStoreForTests,
@@ -13,6 +14,8 @@ import type {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stateMigrations } from "../doctor-contract-api.js";
 import { buildQQBotStateKey } from "./engine/utils/state-keys.js";
+
+const migration = expectDefined(stateMigrations[0], "qqbot doctor migration");
 
 type CredentialBackup = {
   accountId: string;
@@ -127,7 +130,6 @@ describe("qqbot doctor state migration", () => {
     };
     await writeJson(sourcePath, backup);
 
-    const migration = stateMigrations[0];
     await expect(migration.detectLegacyState(migrationParams())).resolves.toMatchObject({
       preview: [expect.stringContaining("QQBot credential backups: 1 file")],
     });
@@ -171,7 +173,7 @@ describe("qqbot doctor state migration", () => {
       savedAt: "2026-06-02T00:00:00.000Z",
     });
 
-    const result = await stateMigrations[0].migrateLegacyState(migrationParams());
+    const result = await migration.migrateLegacyState(migrationParams());
 
     expect(result.warnings).toEqual([]);
     await expect(
@@ -194,7 +196,7 @@ describe("qqbot doctor state migration", () => {
       savedAt: "2026-06-02T00:00:00.000Z",
     });
 
-    await expect(stateMigrations[0].detectLegacyState(migrationParams())).resolves.toBeNull();
+    await expect(migration.detectLegacyState(migrationParams())).resolves.toBeNull();
   });
 
   it("does not scan credential backups outside the active state directory", async () => {
@@ -210,7 +212,7 @@ describe("qqbot doctor state migration", () => {
       },
     );
 
-    await expect(stateMigrations[0].detectLegacyState(migrationParams())).resolves.toBeNull();
+    await expect(migration.detectLegacyState(migrationParams())).resolves.toBeNull();
   });
 
   it("restores credential state and preserves sources when plugin capacity evicts a row", async () => {
@@ -233,7 +235,7 @@ describe("qqbot doctor state migration", () => {
     const params = migrationParams();
     params.context = createEvictingDoctorContext({ values, evictedKey: existingKey });
 
-    const result = await stateMigrations[0].migrateLegacyState(params);
+    const result = await migration.migrateLegacyState(params);
 
     expect(result.changes).toEqual([]);
     expect(result.warnings).toEqual([expect.stringContaining("plugin state capacity evicted")]);
@@ -250,6 +252,6 @@ describe("qqbot doctor state migration", () => {
     await writeJson(path.join(stateDir, "qqbot", "data", "known-users.json"), []);
     await fs.writeFile(path.join(stateDir, "qqbot", "data", "ref-index.jsonl"), "{}\n");
 
-    await expect(stateMigrations[0].detectLegacyState(migrationParams())).resolves.toBeNull();
+    await expect(migration.detectLegacyState(migrationParams())).resolves.toBeNull();
   });
 });

@@ -6,21 +6,15 @@ import {
 import { getAcpSessionManager } from "../../acp/control-plane/manager.js";
 import { resolveSessionAgentId } from "../../agents/agent-scope.js";
 import { killExecProcessesForSessions } from "../../agents/bash-process-abort.js";
-import {
-  abortEmbeddedAgentRun,
-  resolveActiveEmbeddedRunSessionId,
-} from "../../agents/embedded-agent-runner/runs.js";
-import {
-  getLatestSubagentRunByChildSessionKey,
-  listSubagentRunsForController,
-  markSubagentRunTerminated,
-} from "../../agents/subagent-registry.js";
-import type { SubagentRunRecord } from "../../agents/subagent-registry.js";
+import { resolveActiveEmbeddedRunSessionId } from "../../agents/embedded-agent-runner/active-run-projections.js";
+import { abortEmbeddedAgentRun } from "../../agents/embedded-agent-runner/runs.js";
+import { killAllControlledSubagentRuns } from "../../agents/subagents/registry/subagent-control.js";
+import { listSubagentRunsForController } from "../../agents/subagents/registry/subagent-registry-read.js";
 import {
   resolveInternalSessionKey,
   resolveMainSessionAlias,
 } from "../../agents/tools/sessions-helpers.js";
-import { resolveStorePath } from "../../config/sessions.js";
+import { resolveSessionStorePathCore } from "../../config/sessions.js";
 import {
   loadSessionEntry,
   markSessionAbortTarget,
@@ -33,101 +27,22 @@ import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import { logVerbose } from "../../globals.js";
 import { formatErrorMessage } from "../../infra/errors.js";
 import { enqueueSystemEvent } from "../../infra/system-events.js";
-import { isAcpSessionKey, parseAgentSessionKey } from "../../routing/session-key.js";
-import { findTaskByRunId, updateTaskNotifyPolicyById } from "../../tasks/runtime-internal.js";
+import { isAcpSessionKey, isSubagentSessionKey } from "../../routing/session-key.js";
 import { resolveCommandAuthorization } from "../command-auth.js";
-import type { FinalizedMsgContext } from "../templating.js";
+import type { FinalizedRuntimeMsgContext } from "../templating.js";
 import {
   type AbortCutoff,
   resolveAbortCutoffFromContext,
   shouldPersistAbortCutoff,
 } from "./abort-cutoff.js";
-import {
-  getAbortMemory,
-  getAbortMemorySizeForTest,
-  isAbortRequestText,
-  isAbortTrigger,
-  resetAbortMemoryForTest,
-  setAbortMemory,
-} from "./abort-primitives.js";
+import { isAbortRequestText, isAbortTrigger, setAbortMemory } from "./abort-primitives.js";
 import { resolveEffectiveResetTargetSessionKey } from "./acp-reset-target.js";
 import { resolveConversationBindingContextFromMessage } from "./conversation-binding-input.js";
 import { stripMentions, stripStructuralPrefixes } from "./mentions.js";
 import { clearSessionQueues } from "./queue.js";
 import { replyRunRegistry } from "./reply-run-registry.js";
 
-export { resolveAbortCutoffFromContext, shouldSkipMessageByAbortCutoff } from "./abort-cutoff.js";
-export {
-  getAbortMemory,
-  getAbortMemorySizeForTest,
-  isAbortRequestText,
-  isAbortTrigger,
-  resetAbortMemoryForTest,
-  setAbortMemory,
-};
-
-const defaultAbortDeps = {
-  getAcpSessionManager,
-  abortEmbeddedAgentRun,
-  resolveActiveEmbeddedRunSessionId,
-  markSessionAbortTarget,
-  resolveSessionAbortTarget,
-  getLatestSubagentRunByChildSessionKey,
-  listSubagentRunsForController,
-  markSubagentRunTerminated,
-  findTaskByRunId,
-  updateTaskNotifyPolicyById,
-  killExecProcessesForSessions,
-  enqueueSystemEvent,
-};
-
-const abortDeps = {
-  ...defaultAbortDeps,
-};
-
-export const testing = {
-  setDepsForTests(deps: Partial<typeof defaultAbortDeps> | undefined): void {
-    abortDeps.getAcpSessionManager =
-      deps?.getAcpSessionManager ?? defaultAbortDeps.getAcpSessionManager;
-    abortDeps.abortEmbeddedAgentRun =
-      deps?.abortEmbeddedAgentRun ?? defaultAbortDeps.abortEmbeddedAgentRun;
-    abortDeps.resolveActiveEmbeddedRunSessionId =
-      deps?.resolveActiveEmbeddedRunSessionId ?? defaultAbortDeps.resolveActiveEmbeddedRunSessionId;
-    abortDeps.markSessionAbortTarget =
-      deps?.markSessionAbortTarget ?? defaultAbortDeps.markSessionAbortTarget;
-    abortDeps.resolveSessionAbortTarget =
-      deps?.resolveSessionAbortTarget ?? defaultAbortDeps.resolveSessionAbortTarget;
-    abortDeps.getLatestSubagentRunByChildSessionKey =
-      deps?.getLatestSubagentRunByChildSessionKey ??
-      defaultAbortDeps.getLatestSubagentRunByChildSessionKey;
-    abortDeps.listSubagentRunsForController =
-      deps?.listSubagentRunsForController ?? defaultAbortDeps.listSubagentRunsForController;
-    abortDeps.markSubagentRunTerminated =
-      deps?.markSubagentRunTerminated ?? defaultAbortDeps.markSubagentRunTerminated;
-    abortDeps.findTaskByRunId = deps?.findTaskByRunId ?? defaultAbortDeps.findTaskByRunId;
-    abortDeps.updateTaskNotifyPolicyById =
-      deps?.updateTaskNotifyPolicyById ?? defaultAbortDeps.updateTaskNotifyPolicyById;
-    abortDeps.killExecProcessesForSessions =
-      deps?.killExecProcessesForSessions ?? defaultAbortDeps.killExecProcessesForSessions;
-    abortDeps.enqueueSystemEvent = deps?.enqueueSystemEvent ?? defaultAbortDeps.enqueueSystemEvent;
-  },
-  resetDepsForTests(): void {
-    abortDeps.getAcpSessionManager = defaultAbortDeps.getAcpSessionManager;
-    abortDeps.abortEmbeddedAgentRun = defaultAbortDeps.abortEmbeddedAgentRun;
-    abortDeps.resolveActiveEmbeddedRunSessionId =
-      defaultAbortDeps.resolveActiveEmbeddedRunSessionId;
-    abortDeps.markSessionAbortTarget = defaultAbortDeps.markSessionAbortTarget;
-    abortDeps.resolveSessionAbortTarget = defaultAbortDeps.resolveSessionAbortTarget;
-    abortDeps.getLatestSubagentRunByChildSessionKey =
-      defaultAbortDeps.getLatestSubagentRunByChildSessionKey;
-    abortDeps.listSubagentRunsForController = defaultAbortDeps.listSubagentRunsForController;
-    abortDeps.markSubagentRunTerminated = defaultAbortDeps.markSubagentRunTerminated;
-    abortDeps.findTaskByRunId = defaultAbortDeps.findTaskByRunId;
-    abortDeps.updateTaskNotifyPolicyById = defaultAbortDeps.updateTaskNotifyPolicyById;
-    abortDeps.killExecProcessesForSessions = defaultAbortDeps.killExecProcessesForSessions;
-    abortDeps.enqueueSystemEvent = defaultAbortDeps.enqueueSystemEvent;
-  },
-};
+export { isAbortRequestText, isAbortTrigger, setAbortMemory };
 
 export function abortSessionRunTargetWithOutcome(params: { key?: string; sessionId?: string }): {
   active: boolean;
@@ -137,7 +52,7 @@ export function abortSessionRunTargetWithOutcome(params: { key?: string; session
   const key = normalizeOptionalString(params.key);
   let active = key ? replyRunRegistry.isActive(key) : false;
   if (key) {
-    const activeSessionId = abortDeps.resolveActiveEmbeddedRunSessionId(key);
+    const activeSessionId = resolveActiveEmbeddedRunSessionId(key);
     if (activeSessionId) {
       active = true;
       sessionIds.add(activeSessionId);
@@ -150,7 +65,7 @@ export function abortSessionRunTargetWithOutcome(params: { key?: string; session
 
   let aborted = key ? replyRunRegistry.abort(key) : false;
   for (const sessionId of sessionIds) {
-    aborted = abortDeps.abortEmbeddedAgentRun(sessionId) || aborted;
+    aborted = abortEmbeddedAgentRun(sessionId) || aborted;
   }
   return { active, aborted };
 }
@@ -158,20 +73,25 @@ export function abortSessionRunTargetWithOutcome(params: { key?: string; session
 export function formatAbortReplyText(
   stoppedSubagents?: number,
   rejectionReason?: "finalizing",
+  failedSubagents?: number,
 ): string {
+  const failureSuffix =
+    typeof failedSubagents === "number" && failedSubagents > 0
+      ? ` Cancellation was incomplete for ${failedSubagents} sub-agent${failedSubagents === 1 ? "" : "s"}. Retry /stop.`
+      : "";
   if (rejectionReason === "finalizing") {
     const base = "Agent reply is already finalizing and can no longer be aborted.";
     if (typeof stoppedSubagents !== "number" || stoppedSubagents <= 0) {
-      return base;
+      return `${base}${failureSuffix}`;
     }
     const label = stoppedSubagents === 1 ? "sub-agent" : "sub-agents";
-    return `${base} Stopped ${stoppedSubagents} ${label}.`;
+    return `${base} Stopped ${stoppedSubagents} ${label}.${failureSuffix}`;
   }
   if (typeof stoppedSubagents !== "number" || stoppedSubagents <= 0) {
-    return "⚙️ Agent was aborted.";
+    return `⚙️ Agent was aborted.${failureSuffix}`;
   }
   const label = stoppedSubagents === 1 ? "sub-agent" : "sub-agents";
-  return `⚙️ Agent was aborted. Stopped ${stoppedSubagents} ${label}.`;
+  return `⚙️ Agent was aborted. Stopped ${stoppedSubagents} ${label}.${failureSuffix}`;
 }
 
 function resolveStoredSessionId(params: {
@@ -182,7 +102,7 @@ function resolveStoredSessionId(params: {
     sessionKey: params.sessionKey,
     config: params.cfg,
   });
-  const storePath = resolveStorePath(params.cfg.session?.store, { agentId });
+  const storePath = resolveSessionStorePathCore(params.cfg.session?.store, { agentId });
   try {
     return loadSessionEntry({
       agentId,
@@ -196,7 +116,7 @@ function resolveStoredSessionId(params: {
 }
 
 function resolveBoundAcpAbortTargetSessionKey(params: {
-  ctx: FinalizedMsgContext;
+  ctx: FinalizedRuntimeMsgContext;
   cfg: OpenClawConfig;
   activeSessionKey: string;
 }): string | undefined {
@@ -231,22 +151,10 @@ function normalizeRequesterSessionKey(
   return resolveInternalSessionKey({ key: cleaned, alias, mainKey });
 }
 
-// A killed subagent's terminal task update would otherwise post "Background task cancelled".
-function silenceKilledSubagentTask(runId: string): void {
-  try {
-    const task = abortDeps.findTaskByRunId(runId);
-    if (task && task.notifyPolicy !== "silent") {
-      abortDeps.updateTaskNotifyPolicyById({ taskId: task.taskId, notifyPolicy: "silent" });
-    }
-  } catch (error) {
-    logVerbose(`abort: failed to silence task for run ${runId}: ${formatErrorMessage(error)}`);
-  }
-}
-
 function killStoppedSessionExecProcesses(sessionKeys: Array<string | undefined>): void {
   const keys = [...new Set(sessionKeys.filter((key): key is string => Boolean(key)))];
   try {
-    const killed = abortDeps.killExecProcessesForSessions(keys);
+    const killed = killExecProcessesForSessions(keys);
     if (killed > 0) {
       logVerbose(`abort: killed ${killed} exec process(es) for ${keys.join(",")}`);
     }
@@ -271,152 +179,70 @@ function notifyRequesterOfStoppedSubagents(requesterKey: string, names: string[]
   if (names.length === 0) {
     return;
   }
-  abortDeps.enqueueSystemEvent(formatStoppedSubagentsNote(names), {
+  enqueueSystemEvent(formatStoppedSubagentsNote(names), {
     sessionKey: requesterKey,
     contextKey: "user-stop:subagents",
   });
 }
 
-function markSubagentRunTerminatedBestEffort(
-  params: Parameters<typeof markSubagentRunTerminated>[0],
-): number {
-  try {
-    return abortDeps.markSubagentRunTerminated(params);
-  } catch (error) {
-    // The runtime abort already happened. Keep stopping siblings and descendants;
-    // durable reconciliation can retry the rolled-back registry transition later.
-    logVerbose(
-      `abort: failed to persist killed subagent ${params.runId ?? params.childSessionKey ?? "unknown"}: ${formatErrorMessage(error)}`,
-    );
-    return 0;
-  }
-}
-
-export function stopSubagentsForRequester(params: {
+export async function stopSubagentsForRequester(params: {
   cfg: OpenClawConfig;
   requesterSessionKey?: string;
+  requesterAgentId?: string;
   notifyRequester?: boolean;
-}): { stopped: number; childSessionKeys: string[] } {
+  beforeKill?: Parameters<typeof killAllControlledSubagentRuns>[0]["beforeKill"];
+}): Promise<{ stopped: number; failed: number }> {
   const requesterKey = normalizeRequesterSessionKey(params.cfg, params.requesterSessionKey);
   if (!requesterKey) {
-    return { stopped: 0, childSessionKeys: [] };
+    await params.beforeKill?.();
+    return { stopped: 0, failed: 0 };
   }
-  const dedupedRunsByChildKey = new Map<string, SubagentRunRecord>();
-  for (const run of abortDeps.listSubagentRunsForController(requesterKey)) {
-    const childKey = normalizeOptionalString(run.childSessionKey);
-    if (!childKey) {
-      continue;
-    }
-    const latest = abortDeps.getLatestSubagentRunByChildSessionKey(childKey);
-    if (!latest) {
-      const existing = dedupedRunsByChildKey.get(childKey);
-      if (!existing || run.createdAt >= existing.createdAt) {
-        dedupedRunsByChildKey.set(childKey, run);
-      }
-      continue;
-    }
-    const latestControllerSessionKey =
-      normalizeOptionalString(latest?.controllerSessionKey) ??
-      normalizeOptionalString(latest?.requesterSessionKey);
-    if (latest.runId !== run.runId || latestControllerSessionKey !== requesterKey) {
-      continue;
-    }
-    const existing = dedupedRunsByChildKey.get(childKey);
-    if (!existing || run.createdAt >= existing.createdAt) {
-      dedupedRunsByChildKey.set(childKey, run);
-    }
+  const controllerAgentId = resolveSessionAgentId({
+    config: params.cfg,
+    sessionKey: requesterKey,
+    fallbackAgentId: params.requesterAgentId,
+  });
+  const result = await killAllControlledSubagentRuns({
+    cfg: params.cfg,
+    controller: {
+      controllerSessionKey: requesterKey,
+      controllerAgentId,
+      callerSessionKey: requesterKey,
+      callerIsSubagent: isSubagentSessionKey(requesterKey),
+      controlScope: "children",
+    },
+    runs: listSubagentRunsForController(requesterKey),
+    suppressTaskDelivery: true,
+    beforeKill: params.beforeKill,
+  });
+  if (result.status === "error") {
+    logVerbose(`abort: failed to stop subagents for ${requesterKey}: ${result.error}`);
   }
-  const runs = Array.from(dedupedRunsByChildKey.values());
-  if (runs.length === 0) {
-    return { stopped: 0, childSessionKeys: [] };
-  }
-
-  const seenChildKeys = new Set<string>();
-  const childSessionKeys: string[] = [];
-  const stoppedNames: string[] = [];
-  let stopped = 0;
-
-  for (const run of runs) {
-    const childKey = normalizeOptionalString(run.childSessionKey);
-    if (!childKey || seenChildKeys.has(childKey)) {
-      continue;
-    }
-    seenChildKeys.add(childKey);
-    childSessionKeys.push(childKey);
-
-    if (!run.endedAt || run.pauseReason === "sessions_yield") {
-      const cleared = clearSessionQueues([childKey]);
-      const parsed = parseAgentSessionKey(childKey);
-      const storePath = resolveStorePath(params.cfg.session?.store, { agentId: parsed?.agentId });
-      const sessionId =
-        replyRunRegistry.resolveSessionId(childKey) ??
-        loadSessionEntry({
-          agentId: parsed?.agentId,
-          clone: false,
-          sessionKey: childKey,
-          storePath,
-        })?.sessionId;
-      const abortOutcome = abortSessionRunTargetWithOutcome({ key: childKey, sessionId });
-      const abortRejected = abortOutcome.active && !abortOutcome.aborted;
-      const markedTerminated = abortRejected
-        ? false
-        : markSubagentRunTerminatedBestEffort({
-            runId: run.runId,
-            childSessionKey: childKey,
-            reason: "killed",
-            suppressTaskDelivery: true,
-          }) > 0;
-      if (markedTerminated) {
-        silenceKilledSubagentTask(run.runId);
-      }
-
-      if (
-        !abortRejected &&
-        (markedTerminated ||
-          abortOutcome.aborted ||
-          cleared.followupCleared > 0 ||
-          cleared.laneCleared > 0)
-      ) {
-        stopped += 1;
-        stoppedNames.push(
-          normalizeOptionalString(run.taskName) ?? normalizeOptionalString(run.label) ?? "unnamed",
-        );
-      }
-    }
-
-    // Cascade: also stop any sub-sub-agents spawned by this child.
-    const cascadeResult = stopSubagentsForRequester({
-      cfg: params.cfg,
-      requesterSessionKey: childKey,
-    });
-    stopped += cascadeResult.stopped;
-    childSessionKeys.push(...cascadeResult.childSessionKeys);
-  }
-
-  if (stopped > 0) {
-    logVerbose(`abort: stopped ${stopped} subagent run(s) for ${requesterKey}`);
+  if (result.killed > 0) {
+    logVerbose(`abort: stopped ${result.killed} subagent run(s) for ${requesterKey}`);
   }
   if (params.notifyRequester) {
-    notifyRequesterOfStoppedSubagents(requesterKey, stoppedNames);
+    notifyRequesterOfStoppedSubagents(requesterKey, result.labels);
   }
-  return { stopped, childSessionKeys };
+  killStoppedSessionExecProcesses([requesterKey]);
+  return { stopped: result.killed, failed: result.status === "error" ? result.failed : 0 };
 }
 
 export async function tryFastAbortFromMessage(params: {
-  ctx: FinalizedMsgContext;
+  ctx: FinalizedRuntimeMsgContext;
   cfg: OpenClawConfig;
 }): Promise<{
   handled: boolean;
   aborted: boolean;
   rejectionReason?: "finalizing";
   stoppedSubagents?: number;
+  failedSubagents?: number;
 }> {
   const { ctx, cfg } = params;
   const commandSessionKey =
     normalizeOptionalString(ctx.SessionKey) ?? normalizeOptionalString(ctx.ParentSessionKey);
   const targetKey = normalizeOptionalString(ctx.CommandTargetSessionKey) ?? commandSessionKey;
-  // Use RawBody/CommandBody for abort detection (clean message without structural context).
-  const raw = stripStructuralPrefixes(ctx.CommandBody ?? ctx.RawBody ?? ctx.Body ?? "");
+  const raw = stripStructuralPrefixes(ctx.commandText);
   const isGroup = normalizeOptionalLowercaseString(ctx.ChatType) === "group";
   const stripped = isGroup
     ? stripMentions(
@@ -447,12 +273,13 @@ export async function tryFastAbortFromMessage(params: {
   const agentId = resolveSessionAgentId({
     sessionKey: targetKey ?? ctx.SessionKey ?? "",
     config: cfg,
+    fallbackAgentId: ctx.AgentId,
   });
   const abortKey = targetKey ?? auth.from ?? auth.to;
   const requesterSessionKey = targetKey ?? ctx.SessionKey ?? abortKey;
 
   if (targetKey) {
-    const storePath = resolveStorePath(cfg.session?.store, { agentId });
+    const storePath = resolveSessionStorePathCore(cfg.session?.store, { agentId });
     const abortCutoffForTarget = (target: SessionAbortTargetContext): AbortCutoff | undefined =>
       shouldPersistAbortCutoff({
         commandSessionKey,
@@ -462,7 +289,7 @@ export async function tryFastAbortFromMessage(params: {
         : undefined;
     let resolvedAbortTarget: SessionAbortTargetIdentity | null = null;
     try {
-      resolvedAbortTarget = abortDeps.resolveSessionAbortTarget({
+      resolvedAbortTarget = resolveSessionAbortTarget({
         agentId,
         sessionKey: targetKey,
         storePath,
@@ -487,129 +314,161 @@ export async function tryFastAbortFromMessage(params: {
     if (boundAcpTargetKey && boundAcpTargetKey !== resolvedTargetKey) {
       abortTargetKeys.push(boundAcpTargetKey);
     }
-    const acpManager = abortDeps.getAcpSessionManager();
-    for (const acpTargetKey of abortTargetKeys.filter(isAcpSessionKey)) {
-      const acpResolution = acpManager.resolveSession({
-        cfg,
-        sessionKey: acpTargetKey,
-      });
-      if (acpResolution.kind === "none") {
-        continue;
-      }
-      try {
-        await acpManager.cancelSession({
-          cfg,
-          sessionKey: acpTargetKey,
-          reason: "fast-abort",
-        });
-      } catch (error) {
-        logVerbose(`abort: ACP cancel failed for ${acpTargetKey}: ${formatErrorMessage(error)}`);
-      }
-    }
-    const sourceAbortKey =
-      commandSessionKey &&
-      !abortTargetKeys.includes(commandSessionKey) &&
-      conversationBoundAcpTargetKey &&
-      abortTargetKeys.includes(conversationBoundAcpTargetKey)
-        ? commandSessionKey
-        : undefined;
-    const sessionIdsByKey = new Map<string, string | undefined>(
-      abortTargetKeys.map((abortTargetKey) => [
-        abortTargetKey,
-        replyRunRegistry.resolveSessionId(abortTargetKey) ??
-          (abortTargetKey === resolvedTargetKey
-            ? resolvedAbortTarget?.sessionId
-            : resolveStoredSessionId({ cfg, sessionKey: abortTargetKey })),
-      ]),
-    );
     let aborted = false;
     let activeAbortRejected = false;
-    for (const abortTargetKey of abortTargetKeys) {
-      const outcome = abortSessionRunTargetWithOutcome({
-        key: abortTargetKey,
-        sessionId: sessionIdsByKey.get(abortTargetKey),
+    let resolvedSourceAbortKey: string | undefined;
+    const acpCancellations: Promise<void>[] = [];
+    try {
+      const { stopped, failed } = await stopSubagentsForRequester({
+        cfg,
+        requesterSessionKey,
+        requesterAgentId: agentId,
+        notifyRequester: true,
+        beforeKill: () => {
+          try {
+            const sourceAbortKey =
+              commandSessionKey &&
+              !abortTargetKeys.includes(commandSessionKey) &&
+              conversationBoundAcpTargetKey &&
+              abortTargetKeys.includes(conversationBoundAcpTargetKey)
+                ? commandSessionKey
+                : undefined;
+            resolvedSourceAbortKey = sourceAbortKey;
+            const sessionIdsByKey = new Map<string, string | undefined>(
+              abortTargetKeys.map((abortTargetKey) => [
+                abortTargetKey,
+                replyRunRegistry.resolveSessionId(abortTargetKey) ??
+                  (abortTargetKey === resolvedTargetKey
+                    ? resolvedAbortTarget?.sessionId
+                    : resolveStoredSessionId({ cfg, sessionKey: abortTargetKey })),
+              ]),
+            );
+            for (const abortTargetKey of abortTargetKeys) {
+              const outcome = abortSessionRunTargetWithOutcome({
+                key: abortTargetKey,
+                sessionId: sessionIdsByKey.get(abortTargetKey),
+              });
+              activeAbortRejected ||= outcome.active && !outcome.aborted;
+              aborted = outcome.aborted || aborted;
+            }
+            const sourceSessionId = sourceAbortKey
+              ? (replyRunRegistry.resolveSessionId(sourceAbortKey) ??
+                resolveStoredSessionId({ cfg, sessionKey: sourceAbortKey }))
+              : undefined;
+            if (sourceAbortKey) {
+              const outcome = abortSessionRunTargetWithOutcome({
+                key: sourceAbortKey,
+                sessionId: sourceSessionId,
+              });
+              activeAbortRejected ||= outcome.active && !outcome.aborted;
+              aborted = outcome.aborted || aborted;
+            }
+            const cleared = clearSessionQueues(
+              abortTargetKeys
+                .flatMap((abortTargetKey) => [abortTargetKey, sessionIdsByKey.get(abortTargetKey)])
+                .concat(sourceAbortKey, sourceSessionId),
+            );
+            if (cleared.followupCleared > 0 || cleared.laneCleared > 0) {
+              logVerbose(
+                `abort: cleared followups=${cleared.followupCleared} lane=${cleared.laneCleared} keys=${cleared.keys.join(",")}`,
+              );
+            }
+          } finally {
+            // The tree already holds queued reservations. Initiate ACP without awaiting
+            // either backend so native cleanup cannot delay signal-less ACP steer turns.
+            const acpManager = getAcpSessionManager();
+            for (const acpTargetKey of abortTargetKeys) {
+              const resolution = acpManager.resolveSession({
+                cfg,
+                sessionKey: acpTargetKey,
+                agentId: acpTargetKey === resolvedTargetKey ? agentId : undefined,
+              });
+              if (resolution.kind === "none") {
+                continue;
+              }
+              acpCancellations.push(
+                acpManager
+                  .cancelSession({
+                    cfg,
+                    sessionKey: resolution.sessionKey,
+                    agentId: resolution.agentId,
+                    reason: "fast-abort",
+                  })
+                  .catch((error: unknown) => {
+                    logVerbose(
+                      `abort: ACP cancel failed for ${acpTargetKey}: ${formatErrorMessage(error)}`,
+                    );
+                  }),
+              );
+            }
+          }
+          return true;
+        },
       });
-      activeAbortRejected ||= outcome.active && !outcome.aborted;
-      aborted = outcome.aborted || aborted;
-    }
-    const sourceSessionId = sourceAbortKey
-      ? (replyRunRegistry.resolveSessionId(sourceAbortKey) ??
-        resolveStoredSessionId({ cfg, sessionKey: sourceAbortKey }))
-      : undefined;
-    if (sourceAbortKey) {
-      const outcome = abortSessionRunTargetWithOutcome({
-        key: sourceAbortKey,
-        sessionId: sourceSessionId,
-      });
-      activeAbortRejected ||= outcome.active && !outcome.aborted;
-      aborted = outcome.aborted || aborted;
-    }
-    const cleared = clearSessionQueues(
-      abortTargetKeys
-        .flatMap((abortTargetKey) => [abortTargetKey, sessionIdsByKey.get(abortTargetKey)])
-        .concat(sourceAbortKey, sourceSessionId),
-    );
-    if (cleared.followupCleared > 0 || cleared.laneCleared > 0) {
-      logVerbose(
-        `abort: cleared followups=${cleared.followupCleared} lane=${cleared.laneCleared} keys=${cleared.keys.join(",")}`,
-      );
-    }
-    const { stopped, childSessionKeys } = stopSubagentsForRequester({
-      cfg,
-      requesterSessionKey,
-      notifyRequester: true,
-    });
-    killStoppedSessionExecProcesses([
-      ...abortTargetKeys,
-      sourceAbortKey,
-      requesterSessionKey,
-      ...childSessionKeys,
-    ]);
-    if (activeAbortRejected && !aborted) {
+      // Best-effort cleanup for exec children of the targeted/source sessions; the
+      // cascaded descendant session keys killed deeper in the subagent tree are not
+      // surfaced here, so their exec processes are left to the registry's own reaping.
+      killStoppedSessionExecProcesses([
+        ...abortTargetKeys,
+        resolvedSourceAbortKey,
+        requesterSessionKey,
+      ]);
+      const rejectionReason = activeAbortRejected && !aborted ? "finalizing" : undefined;
+      if (!rejectionReason) {
+        let persistedAbortTarget: SessionAbortTargetResult | null = null;
+        try {
+          persistedAbortTarget = await markSessionAbortTarget({
+            scope: {
+              agentId,
+              sessionKey: targetKey,
+              storePath,
+            },
+            resolveAbortCutoff: abortCutoffForTarget,
+          });
+        } catch (error) {
+          logVerbose(
+            `abort: failed to persist abort metadata for ${targetKey}: ${formatErrorMessage(error)}`,
+          );
+        }
+        if (persistedAbortTarget?.persisted === false) {
+          logVerbose(
+            `abort: failed to persist abort metadata for ${targetKey}: ${persistedAbortTarget.persistenceError ?? "unknown error"}`,
+          );
+        }
+        const abortMemoryKey =
+          persistedAbortTarget?.sessionKey ?? resolvedAbortTarget?.sessionKey ?? abortKey;
+        const hasAbortTargetEntry = Boolean(
+          persistedAbortTarget?.entry ?? resolvedAbortTarget?.entry,
+        );
+        if (persistedAbortTarget?.persisted !== true && abortMemoryKey && !hasAbortTargetEntry) {
+          setAbortMemory(abortMemoryKey, true);
+        }
+      }
       return {
         handled: true,
-        aborted: false,
-        rejectionReason: "finalizing",
+        aborted,
+        ...(rejectionReason ? { rejectionReason } : {}),
         stoppedSubagents: stopped,
+        failedSubagents: failed,
       };
+    } finally {
+      // Join even when native signaling or metadata exits exceptionally.
+      await Promise.all(acpCancellations);
     }
-    let persistedAbortTarget: SessionAbortTargetResult | null = null;
-    try {
-      persistedAbortTarget = await abortDeps.markSessionAbortTarget({
-        scope: {
-          agentId,
-          sessionKey: targetKey,
-          storePath,
-        },
-        resolveAbortCutoff: abortCutoffForTarget,
-      });
-    } catch (error) {
-      logVerbose(
-        `abort: failed to persist abort metadata for ${targetKey}: ${formatErrorMessage(error)}`,
-      );
-    }
-    if (persistedAbortTarget?.persisted === false) {
-      logVerbose(
-        `abort: failed to persist abort metadata for ${targetKey}: ${persistedAbortTarget.persistenceError ?? "unknown error"}`,
-      );
-    }
-    const abortMemoryKey =
-      persistedAbortTarget?.sessionKey ?? resolvedAbortTarget?.sessionKey ?? abortKey;
-    const hasAbortTargetEntry = Boolean(persistedAbortTarget?.entry ?? resolvedAbortTarget?.entry);
-    if (persistedAbortTarget?.persisted !== true && abortMemoryKey && !hasAbortTargetEntry) {
-      setAbortMemory(abortMemoryKey, true);
-    }
-    return { handled: true, aborted, stoppedSubagents: stopped };
   }
 
   if (abortKey) {
     setAbortMemory(abortKey, true);
   }
-  const { stopped } = stopSubagentsForRequester({
+  const { stopped, failed } = await stopSubagentsForRequester({
     cfg,
     requesterSessionKey,
     notifyRequester: true,
   });
-  return { handled: true, aborted: false, stoppedSubagents: stopped };
+  return {
+    handled: true,
+    aborted: false,
+    stoppedSubagents: stopped,
+    failedSubagents: failed,
+  };
 }
-export { testing as __testing };

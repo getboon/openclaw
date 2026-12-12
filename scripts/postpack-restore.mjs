@@ -1,10 +1,10 @@
 #!/usr/bin/env node
+import { restoreWorkspacePackDependencies } from "./lib/resolve-workspace-pack-deps.mjs";
 // Runs every postpack restore step unconditionally: a `&&`-chained shell
 // command would skip the rest after the first failure and leave a source
 // checkout with un-restored packaging state (a rewritten package.json, a
 // packaged-only CHANGELOG.md) with nothing left to fix it.
 import { restorePackageChangelog } from "./package-changelog.mjs";
-import { restoreWorkspacePackDependencies } from "./lib/resolve-workspace-pack-deps.mjs";
 
 /**
  * @param {string} name

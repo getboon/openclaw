@@ -1,6 +1,10 @@
+import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
 import { DEFAULT_LOCAL_MODEL } from "./embedding-defaults.js";
 import { sanitizeAndNormalizeEmbedding } from "./embedding-vectors.js";
-import { createLocalEmbeddingWorkerProvider } from "./embeddings-worker.js";
+import {
+  createLocalEmbeddingWorkerProvider,
+  type LocalEmbeddingProviderRuntimeOptions,
+} from "./embeddings-worker.js";
 import type { EmbeddingProvider, EmbeddingProviderOptions } from "./embeddings.types.js";
 import {
   importNodeLlamaCpp,
@@ -10,7 +14,6 @@ import {
 } from "./node-llama.js";
 // Memory Host SDK module implements embeddings behavior.
 import { toLintErrorObject } from "./retry-utils.js";
-import { normalizeOptionalString } from "./string-utils.js";
 
 type DisposableResource = {
   dispose?: () => Promise<void> | void;
@@ -20,16 +23,15 @@ export type { EmbeddingProvider } from "./embeddings.types.js";
 
 export { DEFAULT_LOCAL_MODEL } from "./embedding-defaults.js";
 
-export type LocalEmbeddingProviderRuntimeOptions = {
-  workerScriptPath?: string;
-  nodeLlamaCppImportUrl?: string;
-};
-
 function copyEmbeddingVector(vector: ArrayLike<number>, maxLength?: number): number[] {
   const length = Math.min(maxLength ?? vector.length, vector.length);
+  // Index up to `length` directly instead of `Array.from(vector).slice(0, length)`: the
+  // latter iterates the full vector first, reading coordinates beyond the requested
+  // dimensions before truncating them away.
   const values: number[] = [];
   for (let index = 0; index < length; index += 1) {
-    values.push(vector[index]);
+    // SAFETY: length is clamped to vector.length above, so every index here is in bounds.
+    values.push(vector[index] as number);
   }
   return values;
 }
@@ -66,7 +68,9 @@ export async function createLocalEmbeddingProviderInProcess(
     (options.local as EmbeddingProviderOptions["local"] & { nodeLlamaCppImportUrl?: string })
       ?.nodeLlamaCppImportUrl,
   );
-  const contextSize: number | "auto" = options.local?.contextSize ?? 4096;
+  // EmbeddingProviderCreateOptions.local no longer carries a contextSize field;
+  // use node-llama-cpp's same prior default rather than reintroducing the knob.
+  const contextSize: number | "auto" = 4096;
 
   // Lazy-load node-llama-cpp to keep startup light unless local is enabled.
   const { getLlama, resolveModelFile, LlamaLogLevel } =
@@ -145,32 +149,34 @@ export async function createLocalEmbeddingProviderInProcess(
   };
 
   const outputDimensionality =
-    typeof options.outputDimensionality === "number" ? options.outputDimensionality : undefined;
+    typeof options.dimensions === "number" ? options.dimensions : undefined;
   const normalize = (vector: ArrayLike<number>): number[] =>
     sanitizeAndNormalizeEmbedding(copyEmbeddingVector(vector, outputDimensionality));
 
   return {
     id: "local",
     model: modelPath,
-    embedQuery: async (text, optionsValue) => {
+    embed: async (input, callOptions) => {
       throwIfClosed();
-      optionsValue?.signal?.throwIfAborted();
+      callOptions?.signal?.throwIfAborted();
+      const text = typeof input === "string" ? input : input.text;
       const ctx = await ensureContext();
       throwIfClosed();
-      optionsValue?.signal?.throwIfAborted();
+      callOptions?.signal?.throwIfAborted();
       const embedding = await ctx.getEmbeddingFor(text);
       return normalize(embedding.vector);
     },
-    embedBatch: async (texts, optionsLocal) => {
+    embedBatch: async (inputs, callOptions) => {
       throwIfClosed();
-      optionsLocal?.signal?.throwIfAborted();
+      callOptions?.signal?.throwIfAborted();
       const ctx = await ensureContext();
       throwIfClosed();
-      optionsLocal?.signal?.throwIfAborted();
+      callOptions?.signal?.throwIfAborted();
       const embeddings: number[][] = [];
-      for (const text of texts) {
+      for (const input of inputs) {
         throwIfClosed();
-        optionsLocal?.signal?.throwIfAborted();
+        callOptions?.signal?.throwIfAborted();
+        const text = typeof input === "string" ? input : input.text;
         const embedding = await ctx.getEmbeddingFor(text);
         embeddings.push(normalize(embedding.vector));
       }

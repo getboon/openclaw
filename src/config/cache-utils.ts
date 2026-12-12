@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { parseStrictNonNegativeInteger } from "../infra/parse-finite-number.js";
 
 /** Resolves a cache TTL from an env override, falling back unless the override is exact. */
-export function resolveCacheTtlMs(params: {
+export function resolveCacheTtlMsFromEnv(params: {
   envValue: string | undefined;
   defaultTtlMs: number;
 }): number {

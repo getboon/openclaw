@@ -3,10 +3,25 @@ import { EventEmitter } from "node:events";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { withMockedPlatform } from "../test-utils/vitest-spies.js";
 
-const { spawnMock, procTable } = vi.hoisted(() => ({
-  spawnMock: vi.fn(),
+const { procTable, readFileSyncMock, spawnMock, spawnSyncMock } = vi.hoisted(() => ({
   procTable: { stats: new Map<number, string>(), readdirError: false },
+  readFileSyncMock: vi.fn(),
+  spawnMock: vi.fn(),
+  spawnSyncMock: vi.fn(),
 }));
+
+// Default readFileSync mirrors reading real procfs: resolve a pid planted by
+// setProcParents, or throw ENOENT. Tests that need /proc to look unavailable
+// (forcing the ps-based group-leader fallback) rely on this default throwing
+// for any pid they never registered via setProcParents.
+function readProcStatFromTable(file: string): string {
+  const match = /^\/proc\/(\d+)\/stat$/.exec(file);
+  const stat = match ? procTable.stats.get(Number(match[1])) : undefined;
+  if (stat === undefined) {
+    throw new Error(`ENOENT ${file}`);
+  }
+  return stat;
+}
 
 vi.mock("node:fs", async () => {
   const { mockNodeBuiltinModule } = await import("openclaw/plugin-sdk/test-node-mocks");
@@ -22,14 +37,8 @@ vi.mock("node:fs", async () => {
         }
         return [...procTable.stats.keys()].map(String).concat("self", "uptime");
       }) as unknown as typeof import("node:fs").readdirSync,
-      readFileSync: ((file: string) => {
-        const match = /^\/proc\/(\d+)\/stat$/.exec(file);
-        const stat = match ? procTable.stats.get(Number(match[1])) : undefined;
-        if (stat === undefined) {
-          throw new Error(`ENOENT ${file}`);
-        }
-        return stat;
-      }) as unknown as typeof import("node:fs").readFileSync,
+      readFileSync: ((...args: unknown[]) =>
+        readFileSyncMock(...args)) as unknown as typeof import("node:fs").readFileSync,
     },
     { mirrorToDefault: true },
   );
@@ -53,11 +62,13 @@ vi.mock("node:child_process", async () => {
     () => vi.importActual<typeof import("node:child_process")>("node:child_process"),
     {
       spawn: (...args: unknown[]) => spawnMock(...args),
+      spawnSync: (...args: unknown[]) => spawnSyncMock(...args),
     },
   );
 });
 
 let killProcessTree: typeof import("./kill-tree.js").killProcessTree;
+let signalPtySessionTree: typeof import("./kill-tree.js").signalPtySessionTree;
 let signalProcessTree: typeof import("./kill-tree.js").signalProcessTree;
 
 function expectTaskkillCall(index: number, args: string[]) {
@@ -72,17 +83,32 @@ function expectTaskkillCall(index: number, args: string[]) {
   ]);
 }
 
+function mockIsProcessGroupLeader(...pids: number[]) {
+  spawnSyncMock.mockImplementation((command: string, args: string[]) => {
+    if (command === "ps" && args[0] === "-p" && args[2] === "-o" && args[3] === "pgid=") {
+      const pid = Number.parseInt(args[1] ?? "", 10);
+      if (pids.includes(pid)) {
+        return { status: 0, stdout: String(pid) };
+      }
+    }
+    return { status: 1, stdout: "" };
+  });
+}
+
 describe("killProcessTree", () => {
   let killSpy: ReturnType<typeof vi.spyOn>;
 
   beforeAll(async () => {
-    ({ killProcessTree, signalProcessTree } = await import("./kill-tree.js"));
+    ({ killProcessTree, signalProcessTree, signalPtySessionTree } = await import("./kill-tree.js"));
   });
 
   beforeEach(() => {
     procTable.stats.clear();
     procTable.readdirError = false;
-    spawnMock.mockClear();
+    readFileSyncMock.mockReset();
+    readFileSyncMock.mockImplementation(readProcStatFromTable);
+    spawnMock.mockReset();
+    spawnSyncMock.mockClear();
     killSpy = vi.spyOn(process, "kill");
     vi.useFakeTimers();
   });
@@ -131,6 +157,92 @@ describe("killProcessTree", () => {
     });
   });
 
+  it("on Windows force-kills immediately when graceful taskkill refuses a live process tree", async () => {
+    const gracefulTaskkill = new EventEmitter();
+    spawnMock.mockReturnValueOnce(gracefulTaskkill);
+    killSpy.mockImplementation(() => true);
+
+    await withMockedPlatform("win32", async () => {
+      killProcessTree(4711, { graceMs: 30_000 });
+
+      expectTaskkillCall(0, ["/T", "/PID", "4711"]);
+      gracefulTaskkill.emit("close", 128);
+
+      expect(spawnMock).toHaveBeenCalledTimes(2);
+      expectTaskkillCall(1, ["/F", "/T", "/PID", "4711"]);
+    });
+  });
+
+  it("on Windows does not force-kill a disappeared or reused PID after taskkill fails", async () => {
+    const gracefulTaskkill = new EventEmitter();
+    spawnMock.mockReturnValueOnce(gracefulTaskkill);
+    let processWasReused = false;
+    killSpy.mockImplementation(((pid: number, signal?: NodeJS.Signals | number) => {
+      if (pid === 4712 && signal === 0 && !processWasReused) {
+        throw new Error("ESRCH");
+      }
+      return true;
+    }) as typeof process.kill);
+
+    await withMockedPlatform("win32", async () => {
+      killProcessTree(4712, { graceMs: 25 });
+      gracefulTaskkill.emit("close", 128);
+      expect(spawnMock).toHaveBeenCalledTimes(1);
+
+      processWasReused = true;
+      await vi.advanceTimersByTimeAsync(25);
+
+      expect(spawnMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("on Windows force-kills only once when taskkill failure races the grace timer", async () => {
+    const gracefulTaskkill = new EventEmitter();
+    spawnMock.mockReturnValueOnce(gracefulTaskkill);
+    killSpy.mockImplementation(() => true);
+
+    await withMockedPlatform("win32", async () => {
+      killProcessTree(4713, { graceMs: 20 });
+      gracefulTaskkill.emit("close", 128);
+      await vi.advanceTimersByTimeAsync(20);
+
+      expect(spawnMock).toHaveBeenCalledTimes(2);
+      expectTaskkillCall(1, ["/F", "/T", "/PID", "4713"]);
+    });
+  });
+
+  it("on Windows waits for the grace timer when graceful taskkill cannot start", async () => {
+    const gracefulTaskkill = new EventEmitter();
+    spawnMock.mockReturnValueOnce(gracefulTaskkill);
+    killSpy.mockImplementation(() => true);
+
+    await withMockedPlatform("win32", async () => {
+      killProcessTree(4714, { graceMs: 15 });
+      expect(() => gracefulTaskkill.emit("error", new Error("spawn ENOENT"))).not.toThrow();
+      gracefulTaskkill.emit("close", -4058);
+      expect(spawnMock).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(15);
+
+      expect(spawnMock).toHaveBeenCalledTimes(2);
+      expectTaskkillCall(1, ["/F", "/T", "/PID", "4714"]);
+    });
+  });
+
+  it("on Windows keeps an explicitly requested failed tree signal single-shot", async () => {
+    const gracefulTaskkill = new EventEmitter();
+    spawnMock.mockReturnValueOnce(gracefulTaskkill);
+
+    await withMockedPlatform("win32", async () => {
+      signalProcessTree(4715, "SIGTERM");
+      gracefulTaskkill.emit("close", 128);
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(spawnMock).toHaveBeenCalledTimes(1);
+      expectTaskkillCall(0, ["/T", "/PID", "4715"]);
+    });
+  });
+
   it("on Unix sends SIGTERM first and skips SIGKILL when process exits", async () => {
     killSpy.mockImplementation(((pid: number, signal?: NodeJS.Signals | number) => {
       if (pid === -3333 && signal === 0) {
@@ -143,6 +255,7 @@ describe("killProcessTree", () => {
     }) as typeof process.kill);
 
     await withMockedPlatform("linux", async () => {
+      mockIsProcessGroupLeader(3333);
       killProcessTree(3333, { graceMs: 10 });
 
       await vi.advanceTimersByTimeAsync(10);
@@ -162,6 +275,7 @@ describe("killProcessTree", () => {
     }) as typeof process.kill);
 
     await withMockedPlatform("linux", async () => {
+      mockIsProcessGroupLeader(4444);
       killProcessTree(4444, { graceMs: 5 });
 
       await vi.advanceTimersByTimeAsync(5);
@@ -175,6 +289,7 @@ describe("killProcessTree", () => {
     killSpy.mockImplementation(() => true);
 
     await withMockedPlatform("linux", async () => {
+      mockIsProcessGroupLeader(4949);
       killProcessTree(4949, { force: true });
       await vi.advanceTimersByTimeAsync(60_000);
 
@@ -196,6 +311,7 @@ describe("killProcessTree", () => {
     }) as typeof process.kill);
 
     await withMockedPlatform("linux", async () => {
+      mockIsProcessGroupLeader(4545);
       killProcessTree(4545, { graceMs: 5 });
 
       await vi.advanceTimersByTimeAsync(5);
@@ -227,7 +343,7 @@ describe("killProcessTree", () => {
     });
   });
 
-  it("on Unix uses group kill by default (detached:true preserved as the existing behavior)", async () => {
+  it("on Unix uses group kill when the omitted option resolves to a group leader", async () => {
     killSpy.mockImplementation(((pid: number, signal?: NodeJS.Signals | number) => {
       if (pid === -6666 && signal === 0) {
         throw new Error("ESRCH");
@@ -239,6 +355,7 @@ describe("killProcessTree", () => {
     }) as typeof process.kill);
 
     await withMockedPlatform("linux", async () => {
+      mockIsProcessGroupLeader(6666);
       killProcessTree(6666, { graceMs: 10 });
       await vi.advanceTimersByTimeAsync(10);
 
@@ -246,10 +363,69 @@ describe("killProcessTree", () => {
     });
   });
 
+  it.each([
+    [
+      "throws",
+      () => {
+        throw new Error("ps ENOENT");
+      },
+    ],
+    ["exits non-zero", () => ({ status: 1, stdout: "" })],
+    ["returns non-numeric output", () => ({ status: 0, stdout: "not-a-pgid" })],
+    ["returns empty output", () => ({ status: 0, stdout: "" })],
+  ])("on Unix falls back to single-pid kill when ps %s", async (_label, psResult) => {
+    killSpy.mockImplementation(() => true);
+
+    await withMockedPlatform("darwin", async () => {
+      spawnSyncMock.mockImplementation(psResult);
+      killProcessTree(8888, { graceMs: 10 });
+      await vi.advanceTimersByTimeAsync(10);
+
+      expect(killSpy).toHaveBeenCalledWith(8888, "SIGTERM");
+      expect(killSpy).not.toHaveBeenCalledWith(-8888, "SIGTERM");
+      expect(killSpy).not.toHaveBeenCalledWith(-8888, "SIGKILL");
+    });
+  });
+
+  it("on Unix falls back to single-pid kill when ps returns different PGID", async () => {
+    killSpy.mockImplementation(() => true);
+
+    await withMockedPlatform("linux", async () => {
+      spawnSyncMock.mockImplementation((command: string, args: string[]) => {
+        if (command === "ps" && args[0] === "-p" && args[2] === "-o" && args[3] === "pgid=") {
+          const pid = Number.parseInt(args[1] ?? "", 10);
+          if (pid === 9999) {
+            return { status: 0, stdout: "12345\n" };
+          }
+        }
+        return { status: 1, stdout: "" };
+      });
+      killProcessTree(9999, { graceMs: 10 });
+      await vi.advanceTimersByTimeAsync(10);
+
+      expect(killSpy).toHaveBeenCalledWith(9999, "SIGTERM");
+      expect(killSpy).not.toHaveBeenCalledWith(-9999, "SIGTERM");
+      expect(killSpy).not.toHaveBeenCalledWith(-9999, "SIGKILL");
+    });
+  });
+
+  it("on Linux reads process-group ownership from procfs without spawning ps", async () => {
+    killSpy.mockImplementation(() => true);
+    readFileSyncMock.mockReturnValue("7777 (shell worker) S 1 7777 7777 0");
+
+    await withMockedPlatform("linux", async () => {
+      signalProcessTree(7777, "SIGTERM");
+
+      expect(killSpy).toHaveBeenCalledWith(-7777, "SIGTERM");
+      expect(spawnSyncMock).not.toHaveBeenCalled();
+    });
+  });
+
   it("on Unix sends a single requested tree signal without scheduling escalation", async () => {
     killSpy.mockImplementation(() => true);
 
     await withMockedPlatform("linux", async () => {
+      mockIsProcessGroupLeader(7777);
       signalProcessTree(7777, "SIGTERM");
 
       await vi.advanceTimersByTimeAsync(60_000);
@@ -323,6 +499,28 @@ describe("killProcessTree", () => {
     expect(killSpy.mock.calls).toEqual([[-(PID_BASE + 500), "SIGTERM"]]);
   });
 
+  it("rescans a PTY session for job-control groups created after the first snapshot", async () => {
+    killSpy.mockImplementation(() => true);
+    spawnSyncMock
+      .mockReturnValueOnce({ status: 0, stdout: "ttys001\n" })
+      .mockReturnValueOnce({ status: 0, stdout: "9000 9000\n9001 9001\n" })
+      .mockReturnValueOnce({ status: 0, stdout: "9002 9002\n" });
+
+    await withMockedPlatform("darwin", async () => {
+      signalPtySessionTree(9000, "SIGKILL");
+
+      expect(spawnSyncMock).toHaveBeenCalledTimes(3);
+      expect(spawnSyncMock.mock.calls[1]?.[1]).toEqual(["-t", "ttys001", "-o", "pid=,pgid="]);
+      expect(spawnSyncMock.mock.calls[2]?.[1]).toEqual(spawnSyncMock.mock.calls[1]?.[1]);
+      expect(killSpy).toHaveBeenCalledWith(-9002, "SIGKILL");
+      expect(killSpy).toHaveBeenCalledWith(9002, "SIGKILL");
+      const leaderGroupCall = killSpy.mock.calls.findIndex((call: unknown[]) => call[0] === -9000);
+      expect(spawnSyncMock.mock.invocationCallOrder[2]).toBeLessThan(
+        killSpy.mock.invocationCallOrder[leaderGroupCall]!,
+      );
+    });
+  });
+
   it("on Windows maps requested tree signals to taskkill force mode", async () => {
     await withMockedPlatform("win32", async () => {
       signalProcessTree(8888, "SIGTERM");
@@ -331,6 +529,41 @@ describe("killProcessTree", () => {
       expect(spawnMock).toHaveBeenCalledTimes(2);
       expectTaskkillCall(0, ["/T", "/PID", "8888"]);
       expectTaskkillCall(1, ["/F", "/T", "/PID", "8888"]);
+    });
+  });
+
+  it("on Windows exposes taskkill completion", async () => {
+    const taskkillChild = new EventEmitter();
+    spawnMock.mockReturnValueOnce(taskkillChild);
+
+    await withMockedPlatform("win32", async () => {
+      const completed = vi.fn();
+      signalProcessTree(8989, "SIGKILL", { onComplete: completed });
+      await Promise.resolve();
+      expect(completed).not.toHaveBeenCalled();
+
+      taskkillChild.emit("close", 0);
+      await Promise.resolve();
+
+      expect(completed).toHaveBeenCalledOnce();
+      expectTaskkillCall(0, ["/F", "/T", "/PID", "8989"]);
+    });
+  });
+
+  it("on Windows bounds taskkill completion when no event arrives", async () => {
+    const taskkillChild = new EventEmitter();
+    spawnMock.mockReturnValueOnce(taskkillChild);
+
+    await withMockedPlatform("win32", async () => {
+      const completed = vi.fn();
+      signalProcessTree(9090, "SIGKILL", { onComplete: completed });
+
+      await vi.advanceTimersByTimeAsync(2_999);
+      expect(completed).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(completed).toHaveBeenCalledOnce();
+      expectTaskkillCall(0, ["/F", "/T", "/PID", "9090"]);
     });
   });
 

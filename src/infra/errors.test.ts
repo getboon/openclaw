@@ -1,14 +1,17 @@
-// Tests shared infra error formatting and classification.
+// Tests shared infra error formatting helpers.
 import { describe, expect, it } from "vitest";
+import { collectNestedErrorCandidates, extractErrorCodeOrErrno } from "./error-graph-internal.js";
 import {
   collectErrorGraphCandidates,
-  detectErrorKind,
   extractErrorCode,
   formatErrorMessage,
+  formatErrorMessageWithCode,
   formatUncaughtError,
   hasErrnoCode,
   isErrno,
+  isMissingPathError,
   isReplySessionInitializationConflictError,
+  readErrorCause,
   readErrorName,
 } from "./errors.js";
 
@@ -34,6 +37,34 @@ describe("error helpers", () => {
     { value: null, expected: "" },
   ])("reads error names from %j", ({ value, expected }) => {
     expect(readErrorName(value)).toBe(expected);
+  });
+
+  it.each([
+    ["missing cause", {}, undefined],
+    ["undefined cause", { cause: undefined }, undefined],
+    ["null cause", { cause: null }, null],
+    ["arbitrary cause", { cause: "boom" }, "boom"],
+    ["null input", null, undefined],
+    ["primitive input", "boom", undefined],
+    ["function input", Object.assign(() => {}, { cause: "boom" }), undefined],
+  ])("reads %s directly", (_name, value, expected) => {
+    expect(readErrorCause(value)).toBe(expected);
+  });
+
+  it("preserves self-referential causes", () => {
+    const error: { cause?: unknown } = {};
+    error.cause = error;
+    expect(readErrorCause(error)).toBe(error);
+  });
+
+  it("propagates cause accessor failures", () => {
+    const failure = new Error("cause access failed");
+    const error = {
+      get cause(): never {
+        throw failure;
+      },
+    };
+    expect(() => readErrorCause(error)).toThrow(failure);
   });
 
   it("walks nested error graphs once in breadth-first order", () => {
@@ -77,12 +108,62 @@ describe("error helpers", () => {
     expect(isReplySessionInitializationConflictError(null)).toBe(false);
   });
 
+  it("walks every canonical wrapper edge once despite duplicates and cycles", () => {
+    const cause = { name: "cause" } as { name: string; cause?: unknown };
+    const reason = { name: "reason" };
+    const original = { name: "original" };
+    const error = { name: "error" };
+    const data = { name: "data" };
+    const aggregate = { name: "aggregate" };
+    const root = {
+      name: "root",
+      cause,
+      reason,
+      original,
+      error,
+      data,
+      errors: [aggregate, cause],
+    };
+    cause.cause = root;
+
+    expect(collectNestedErrorCandidates(root)).toEqual([
+      root,
+      cause,
+      reason,
+      original,
+      error,
+      data,
+      aggregate,
+    ]);
+  });
+
+  it.each([
+    { value: { code: " econnreset " }, expected: "ECONNRESET" },
+    { value: { errno: " eai_again " }, expected: "EAI_AGAIN" },
+    { value: { errno: -3001 }, expected: "-3001" },
+    { value: { errno: false }, expected: undefined },
+  ])("normalizes error code or errno from %#", ({ value, expected }) => {
+    expect(extractErrorCodeOrErrno(value)).toBe(expected);
+  });
+
   it("matches errno-shaped errors by code", () => {
     const err = Object.assign(new Error("busy"), { code: "EADDRINUSE" });
     expect(isErrno(err)).toBe(true);
     expect(hasErrnoCode(err, "EADDRINUSE")).toBe(true);
     expect(hasErrnoCode(err, "ENOENT")).toBe(false);
     expect(isErrno("busy")).toBe(false);
+  });
+
+  it.each(["ENOENT", "ENOTDIR", "not-found"])(
+    "classifies %s as a missing path without requiring Error identity",
+    (code) => {
+      expect(isMissingPathError({ code })).toBe(true);
+    },
+  );
+
+  it("does not classify other fs-safe or errno failures as missing paths", () => {
+    expect(isMissingPathError({ code: "path-alias" })).toBe(false);
+    expect(isMissingPathError(new Error("ENOENT"))).toBe(false);
   });
 
   it.each([
@@ -99,8 +180,7 @@ describe("error helpers", () => {
       cause: rootCause,
     });
     const formatted = formatErrorMessage(httpError);
-    expect(formatted).toContain("Network request for 'sendMessage' failed!");
-    expect(formatted).toContain("ECONNRESET");
+    expect(formatted).toBe("Network request for 'sendMessage' failed! | ECONNRESET");
   });
 
   it("handles circular .cause references without infinite loop", () => {
@@ -122,8 +202,13 @@ describe("error helpers", () => {
   it("redacts sensitive tokens from formatted error messages", () => {
     const token = "sk-abcdefghijklmnopqrstuv";
     const formatted = formatErrorMessage(new Error(`Authorization: Bearer ${token}`));
+    const codeFormatted = formatErrorMessageWithCode(
+      Object.assign(new Error("request failed"), { code: `token=${token}` }),
+    );
     expect(formatted).toContain("Authorization: Bearer");
     expect(formatted).not.toContain(token);
+    expect(codeFormatted).toContain("request failed");
+    expect(codeFormatted).not.toContain(token);
   });
 
   it("redacts HTTP client config secrets from formatted error chains", () => {
@@ -143,43 +228,6 @@ describe("error helpers", () => {
     expect(formatted).toContain("authorization:");
     expect(formatted).not.toContain(appSecret);
     expect(formatted).not.toContain(tenantToken);
-  });
-
-  it.each([
-    {
-      value: new Error("Unhandled stop reason: refusal_policy"),
-      expected: "refusal",
-    },
-    {
-      value: Object.assign(new Error("request timed out"), { code: "ETIMEDOUT" }),
-      expected: "timeout",
-    },
-    {
-      value: Object.assign(new Error("Too many requests"), { code: 429 }),
-      expected: "rate_limit",
-    },
-    {
-      value: new Error("Rate limit exceeded, timeout: 30s"),
-      expected: "rate_limit",
-    },
-    {
-      value: Object.assign(new Error("HTTP 429 Too Many Requests"), { code: "ETIMEDOUT" }),
-      expected: "rate_limit",
-    },
-    {
-      value: new Error("context_window exceeded with too many tokens"),
-      expected: "context_length",
-    },
-    {
-      value: new Error("plain provider failure"),
-      expected: undefined,
-    },
-    {
-      value: undefined,
-      expected: undefined,
-    },
-  ] as const)("detects error kind for case %#", ({ value, expected }) => {
-    expect(detectErrorKind(value)).toBe(expected);
   });
 
   it("uses message-only formatting for INVALID_CONFIG and stack formatting otherwise", () => {

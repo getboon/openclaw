@@ -1,11 +1,10 @@
 {
   "name": "@openclaw/oc-path",
-  "version": "2026.7.35-boon.7",
+  "version": "2026.8.35",
   "private": true,
   "description": "OpenClaw oc:// workspace path plugin",
   "type": "module",
   "dependencies": {
-    "commander": "15.0.0",
     "jsonc-parser": "3.3.1",
     "markdown-it": "15.0.3",
     "yaml": "2.9.0"
@@ -15,7 +14,7 @@
     "openclaw": "workspace:*"
   },
   "peerDependencies": {
-    "openclaw": ">=2026.7.35-boon.7"
+    "openclaw": ">=2026.8.35"
   },
   "peerDependenciesMeta": {
     "openclaw": {

@@ -1,3 +1,4 @@
+import { toErrorObject } from "@openclaw/normalization-core/error-coercion";
 // Agent Core module implements agent harness behavior.
 import type {
   AssistantMessage,
@@ -47,13 +48,7 @@ import type {
   Session,
   Skill,
 } from "./types.js";
-import {
-  AgentHarnessError,
-  BranchSummaryError,
-  CompactionError,
-  SessionError,
-  toError,
-} from "./types.js";
+import { AgentHarnessError, BranchSummaryError, CompactionError, SessionError } from "./types.js";
 
 // CoreAgentHarness coordinates session state, resources, tools, compaction, and
 // streaming callbacks around the lower-level agent loop.
@@ -180,7 +175,7 @@ function normalizeHarnessError(
   if (error instanceof AgentHarnessError) {
     return error;
   }
-  const cause = toError(error);
+  const cause = toErrorObject(error, "Agent harness error");
   if (cause instanceof SessionError) {
     return new AgentHarnessError("session", cause.message, cause);
   }
@@ -553,6 +548,9 @@ export class CoreAgentHarness<
   private async flushPendingSessionWrites(): Promise<void> {
     while (this.pendingSessionWrites.length > 0) {
       const write = this.pendingSessionWrites[0];
+      if (!write) {
+        break;
+      }
       if (write.type === "message") {
         await this.session.appendMessage(write.message);
       } else if (write.type === "model_change") {
@@ -595,7 +593,7 @@ export class CoreAgentHarness<
       const hadPendingMutations = this.pendingSessionWrites.length > 0;
       await this.flushPendingSessionWrites();
       if (eventError) {
-        throw toLintErrorObject(eventError, "Non-Error thrown");
+        throw toErrorObject(eventError, "Non-Error thrown");
       }
       await this.emitOwn({ type: "save_point", hadPendingMutations });
       return;
@@ -633,7 +631,8 @@ export class CoreAgentHarness<
     options?: { images?: ImageContent[] },
   ): Promise<AssistantMessage> {
     let activeTurnState = turnState;
-    let messages: AgentMessage[] = [createUserMessage(text, options?.images)];
+    const userMessage = createUserMessage(text, options?.images);
+    let messages: AgentMessage[] = [userMessage];
     if (this.nextTurnQueue.length > 0) {
       const queuedMessages = this.nextTurnQueue.splice(0);
       try {
@@ -642,7 +641,7 @@ export class CoreAgentHarness<
         this.nextTurnQueue.unshift(...queuedMessages);
         throw normalizeHookError(error);
       }
-      messages = [...queuedMessages, messages[0]];
+      messages = [...queuedMessages, userMessage];
     }
     const beforeResult = await this.emitHook({
       type: "before_agent_start",
@@ -681,7 +680,10 @@ export class CoreAgentHarness<
           );
         } catch (failureError) {
           const cause = new AggregateError(
-            [toError(error), toError(failureError)],
+            [
+              toErrorObject(error, "Agent run failed"),
+              toErrorObject(failureError, "Agent run failure reporting failed"),
+            ],
             "Agent run failed and failure reporting failed",
           );
           throw new AgentHarnessError("unknown", cause.message, cause);
@@ -692,7 +694,7 @@ export class CoreAgentHarness<
       const newMessages = await runResultPromise;
       for (let i = newMessages.length - 1; i >= 0; i--) {
         const message = newMessages[i];
-        if (message.role === "assistant") {
+        if (message && message.role === "assistant") {
           return message;
         }
       }
@@ -1140,17 +1142,17 @@ export class CoreAgentHarness<
     try {
       await this.emitQueueUpdate();
     } catch (error) {
-      errors.push(toError(error));
+      errors.push(toErrorObject(error, "Queue update emit failed during abort"));
     }
     try {
       await this.waitForIdle();
     } catch (error) {
-      errors.push(toError(error));
+      errors.push(toErrorObject(error, "Wait for idle failed during abort"));
     }
     try {
       await this.emitOwn({ type: "abort", clearedSteer, clearedFollowUp });
     } catch (error) {
-      errors.push(toError(error));
+      errors.push(toErrorObject(error, "Abort event emit failed"));
     }
     if (errors.length > 0) {
       const cause =
@@ -1196,17 +1198,3 @@ export class CoreAgentHarness<
 }
 
 export { CoreAgentHarness as AgentHarness };
-
-function toLintErrorObject(value: unknown, fallbackMessage: string): Error {
-  if (value instanceof Error) {
-    return value;
-  }
-  if (typeof value === "string") {
-    return new Error(value);
-  }
-  const error = new Error(fallbackMessage, { cause: value });
-  if ((typeof value === "object" && value !== null) || typeof value === "function") {
-    Object.assign(error, value);
-  }
-  return error;
-}

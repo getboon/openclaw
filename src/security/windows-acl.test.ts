@@ -1,11 +1,22 @@
-// Covers Windows ACL audit and permission detection behavior.
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+// Covers Windows ACL audit, remediation, and permission detection behavior.
+import { expectDefined } from "@openclaw/normalization-core";
+import { describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_WINDOWS_SYSTEM_ROOT,
   resetWindowsInstallRootsForTests,
 } from "../infra/windows-install-roots.js";
 import { withEnvAsync } from "../test-utils/env.js";
-import type { WindowsAclEntry, WindowsAclSummary } from "./windows-acl.js";
+import {
+  createIcaclsResetCommand,
+  formatIcaclsResetCommand,
+  formatWindowsAclSummary,
+  inspectWindowsAcl,
+  parseIcaclsOutput,
+  resolveWindowsUserPrincipal,
+  summarizeWindowsAcl,
+  type WindowsAclEntry,
+  type WindowsAclSummary,
+} from "./windows-acl.js";
 
 const MOCK_USERNAME = "MockUser";
 const mockUserInfo = () => ({ username: MOCK_USERNAME });
@@ -21,30 +32,6 @@ const principalSidTranslation = {
   ]),
   stderr: "",
 };
-
-let createIcaclsResetCommand: typeof import("./windows-acl.js").createIcaclsResetCommand;
-let formatIcaclsResetCommand: typeof import("./windows-acl.js").formatIcaclsResetCommand;
-let formatWindowsAclSummary: typeof import("./windows-acl.js").formatWindowsAclSummary;
-let inspectWindowsAcl: typeof import("./windows-acl.js").inspectWindowsAcl;
-let parseIcaclsOutput: typeof import("./windows-acl.js").parseIcaclsOutput;
-let resolveWindowsUserPrincipal: typeof import("./windows-acl.js").resolveWindowsUserPrincipal;
-let summarizeWindowsAcl: typeof import("./windows-acl.js").summarizeWindowsAcl;
-
-beforeAll(async () => {
-  ({
-    createIcaclsResetCommand,
-    formatIcaclsResetCommand,
-    formatWindowsAclSummary,
-    inspectWindowsAcl,
-    parseIcaclsOutput,
-    resolveWindowsUserPrincipal,
-    summarizeWindowsAcl,
-  } = await import("./windows-acl.js"));
-});
-
-beforeEach(() => {
-  resetWindowsInstallRootsForTests();
-});
 
 function aclEntry(params: {
   principal: string;
@@ -64,7 +51,7 @@ function aclEntry(params: {
 
 function expectSinglePrincipal(entries: WindowsAclEntry[], principal: string): void {
   expect(entries).toHaveLength(1);
-  expect(entries[0].principal).toBe(principal);
+  expect(expectDefined(entries[0], "entries[0] test invariant").principal).toBe(principal);
 }
 
 function expectAccessRights(
@@ -73,8 +60,12 @@ function expectAccessRights(
 ): void {
   const output = `C:\\test\\file.txt BUILTIN\\Users:${rights}`;
   const entries = parseIcaclsOutput(output, "C:\\test\\file.txt");
-  expect(entries[0].canWrite, rights).toBe(expected.canWrite);
-  expect(entries[0].canRead, rights).toBe(expected.canRead);
+  expect(expectDefined(entries[0], "entries[0] test invariant").canWrite, rights).toBe(
+    expected.canWrite,
+  );
+  expect(expectDefined(entries[0], "entries[0] test invariant").canRead, rights).toBe(
+    expected.canRead,
+  );
 }
 
 function expectTrustedOnly(
@@ -114,6 +105,60 @@ function expectSummaryCounts(
   expect(summary.untrustedWorld).toHaveLength(expected.untrustedWorld ?? 0);
   expect(summary.untrustedGroup).toHaveLength(expected.untrustedGroup ?? 0);
 }
+
+describe("windows ACL remediation", () => {
+  it("builds a file reset command for the current principal and SYSTEM", () => {
+    const command = createIcaclsResetCommand("C:\\test\\file.txt", {
+      isDir: false,
+      env: {
+        SystemRoot: "C:\\Windows",
+        USERNAME: "TestUser",
+        USERDOMAIN: "WORKGROUP",
+      },
+    });
+
+    expect(command).toMatchObject({
+      command: DEFAULT_ICACLS,
+      args: [
+        "C:\\test\\file.txt",
+        "/inheritance:r",
+        "/grant:r",
+        "WORKGROUP\\TestUser:F",
+        "/grant:r",
+        "*S-1-5-18:F",
+      ],
+    });
+  });
+
+  it("adds inheritance flags for directory remediation", () => {
+    const display = formatIcaclsResetCommand("C:\\test\\dir", {
+      isDir: true,
+      env: { SystemRoot: "C:\\Windows", USERNAME: "TestUser" },
+    });
+
+    expect(display).toContain("(OI)(CI)F");
+    expect(display).toContain("*S-1-5-18:(OI)(CI)F");
+  });
+
+  it("uses a validated SystemRoot for the executable", () => {
+    const command = createIcaclsResetCommand("C:\\test\\file.txt", {
+      isDir: false,
+      env: { SystemRoot: "D:\\Windows", USERNAME: "TestUser" },
+    });
+
+    expect(command?.command).toBe("D:\\Windows\\System32\\icacls.exe");
+  });
+
+  it("returns null when no user principal can be resolved", () => {
+    const command = createIcaclsResetCommand("C:\\test\\file.txt", {
+      isDir: false,
+      env: { USERNAME: "", USERDOMAIN: "" },
+      userInfo: () => ({ username: "" }),
+    });
+
+    expect(command).toBeNull();
+  });
+});
 
 describe("windows-acl", () => {
   describe("resolveWindowsUserPrincipal", () => {
@@ -163,9 +208,9 @@ Successfully processed 1 files`;
       const output = `C:\\test\\dir BUILTIN\\Users:(OI)(CI)(R)`;
       const entries = parseIcaclsOutput(output, "C:\\test\\dir");
       expect(entries).toHaveLength(1);
-      expect(entries[0].rights).toEqual(["R"]);
-      expect(entries[0].canRead).toBe(true);
-      expect(entries[0].canWrite).toBe(false);
+      expect(expectDefined(entries[0], "entries[0] test invariant").rights).toEqual(["R"]);
+      expect(expectDefined(entries[0], "entries[0] test invariant").canRead).toBe(true);
+      expect(expectDefined(entries[0], "entries[0] test invariant").canWrite).toBe(false);
     });
 
     it("filters out DENY entries", () => {
@@ -191,7 +236,9 @@ Successfully processed 1 files`;
         "\u043d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u043e\u0431\u0440\u0430\u0431\u043e\u0442\u0430\u0442\u044c 0 \u0444\u0430\u0439\u043b\u043e\u0432";
       const entries = parseIcaclsOutput(output, "C:\\Users\\karte\\.openclaw");
       expect(entries).toHaveLength(1);
-      expect(entries[0].principal).toBe("NT AUTHORITY\\\u0421\u0418\u0421\u0422\u0415\u041c\u0410");
+      expect(expectDefined(entries[0], "entries[0] test invariant").principal).toBe(
+        "NT AUTHORITY\\\u0421\u0418\u0421\u0422\u0415\u041c\u0410",
+      );
     });
 
     it("parses SID-format principals", () => {
@@ -200,8 +247,10 @@ Successfully processed 1 files`;
         "                  S-1-5-21-1824257776-4070701511-781240313-1001:(F)";
       const entries = parseIcaclsOutput(output, "C:\\test\\file.txt");
       expect(entries).toHaveLength(2);
-      expect(entries[0].principal).toBe("S-1-5-18");
-      expect(entries[1].principal).toBe("S-1-5-21-1824257776-4070701511-781240313-1001");
+      expect(expectDefined(entries[0], "entries[0] test invariant").principal).toBe("S-1-5-18");
+      expect(expectDefined(entries[1], "entries[1] test invariant").principal).toBe(
+        "S-1-5-21-1824257776-4070701511-781240313-1001",
+      );
     });
 
     it("ignores malformed ACL lines that contain ':' but no rights tokens", () => {

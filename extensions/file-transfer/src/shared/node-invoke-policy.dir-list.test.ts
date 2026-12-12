@@ -1,12 +1,13 @@
 import type { OpenClawPluginNodeInvokePolicyContext } from "openclaw/plugin-sdk/plugin-entry";
+import { createRequireRecord } from "openclaw/plugin-sdk/test-fixtures";
 import { describe, expect, it, vi } from "vitest";
 import { createFileTransferNodeInvokePolicy } from "./node-invoke-policy.js";
-import { requireRecord } from "./test-helpers.js";
 
 vi.mock("./audit.js", () => ({
   appendFileTransferAudit: vi.fn(async () => undefined),
 }));
 
+const requireRecord = createRequireRecord("object", "label-not-object");
 const EXISTING_BINDING = { kind: "existing", device: "1", inode: "2" } as const;
 
 describe("file-transfer dir.list policy", () => {

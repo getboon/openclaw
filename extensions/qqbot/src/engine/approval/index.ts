@@ -197,8 +197,13 @@ export function resolveApprovalTarget(
   if (!m) {
     return null;
   }
-  const type: ChatScope = m[1].toLowerCase() === "group" ? "group" : "c2c";
-  return { type, id: m[2] };
+  const scope = m[1];
+  const id = m[2];
+  if (!scope || !id) {
+    return null;
+  }
+  const type: ChatScope = scope.toLowerCase() === "group" ? "group" : "c2c";
+  return { type, id };
 }
 
 // ============ Interaction Parser ============
@@ -218,8 +223,13 @@ export function parseApprovalButtonData(buttonData: string): ParsedApprovalActio
   if (!m) {
     return null;
   }
+  const approvalId = m[1];
+  const decision = m[2];
+  if (!approvalId || !decision) {
+    return null;
+  }
   return {
-    approvalId: m[1],
-    decision: m[2] as ApprovalDecision,
+    approvalId,
+    decision: decision as ApprovalDecision,
   };
 }

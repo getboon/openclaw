@@ -2,15 +2,13 @@
 import { formatAllowlistMatchMeta } from "openclaw/plugin-sdk/allow-from";
 import {
   buildChannelInboundEventContext,
+  hasFinalInboundReplyDispatch,
   logInboundDrop,
   resolveInboundMentionDecision,
+  resolveInboundReplyDispatchCounts,
   resolveInboundSessionEnvelopeContext,
 } from "openclaw/plugin-sdk/channel-inbound";
-import {
-  dispatchReplyFromConfigWithSettledDispatcher,
-  hasFinalInboundReplyDispatch,
-  resolveInboundReplyDispatchCounts,
-} from "openclaw/plugin-sdk/channel-inbound";
+import { bindIngressLifecycleToReplyOptions } from "openclaw/plugin-sdk/channel-outbound";
 import {
   filterSupplementalContextItems,
   resolveChannelContextVisibilityMode,
@@ -48,6 +46,7 @@ import {
   translateMSTeamsDmConversationIdForGraph,
   wasMSTeamsBotMentioned,
 } from "../inbound.js";
+import type { MSTeamsIngressLifecycle } from "../msteams-ingress.js";
 import {
   fetchParentMessageCached,
   formatParentContextEvent,
@@ -213,6 +212,7 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
     attachments: MSTeamsAttachmentLike[];
     wasMentioned: boolean;
     implicitMentionKinds: Array<"reply_to_bot">;
+    turnAdoptionLifecycle?: MSTeamsIngressLifecycle;
   };
 
   const handleTeamsMessageNow = async (params: MSTeamsDebounceEntry) => {
@@ -220,6 +220,7 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
     const activity = context.activity;
     const rawText = params.rawText;
     const text = params.text;
+    const turnAdoptionLifecycle = params.turnAdoptionLifecycle;
     const attachments = params.attachments;
     const attachmentPresentation = resolveMSTeamsInboundAttachmentPresentation(attachments, {
       maxInlineBytes: mediaMaxBytes,
@@ -294,6 +295,7 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
       commandAccess,
       allowNameMatching,
       groupPolicy,
+      channelIngress,
     } = await resolveMSTeamsSenderAccess({
       cfg,
       activity,
@@ -614,7 +616,12 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
         ?.preserveFilenames,
     });
 
-    const mediaPayload = buildMSTeamsMediaPayload(mediaList, mediaFailures);
+    const mediaPayload = buildMSTeamsMediaPayload(
+      mediaList.flatMap((media) =>
+        media.path ? [{ path: media.path, contentType: media.contentType }] : [],
+      ),
+      mediaFailures,
+    );
     const materializedMediaPlaceholder = resolveMSTeamsInboundAttachmentPresentation(
       mediaList.map((media) => ({ contentType: media.contentType, name: media.path })),
     ).placeholder;
@@ -710,7 +717,7 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
     quoteSenderName ??= quoteInfo?.sender;
 
     const envelopeFrom = isDirectMessage ? senderName : conversationType;
-    const { storePath, envelopeOptions, previousTimestamp } = resolveInboundSessionEnvelopeContext({
+    const { envelopeOptions, previousTimestamp } = resolveInboundSessionEnvelopeContext({
       cfg,
       agentId: route.agentId,
       sessionKey: route.sessionKey,
@@ -774,6 +781,7 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
     // own because channel Graph endpoints require the owning team id too.
     const nativeChannelId = isChannel && teamId ? `${teamId}/${conversationId}` : undefined;
     const ctxPayload = buildChannelInboundEventContext({
+      channelIngress,
       channel: "msteams",
       finalize: core.channel.reply.finalizeInboundContext,
       contextVisibility: contextVisibilityMode,
@@ -825,7 +833,7 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
           wasMentioned: isDirectMessage || mentionDecision.effectiveWasMentioned,
         },
         commands: {
-          authorized: commandAuthorized,
+          authorized: commandAuthorized === true,
         },
       },
       extra: {
@@ -838,7 +846,7 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
     logVerboseMessage(`msteams inbound: from=${ctxPayload.From} preview="${preview}"`);
 
     const sharePointSiteId = msteamsCfg?.sharePointSiteId;
-    const { dispatcher, replyOptions, markDispatchIdle } = createMSTeamsReplyDispatcher({
+    const { dispatcherOptions, delivery, replyOptions } = createMSTeamsReplyDispatcher({
       cfg,
       agentId: route.agentId,
       sessionKey: route.sessionKey,
@@ -867,14 +875,16 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
       | { timezone?: string }
       | undefined;
     const senderTimezone = activityClientInfo?.timezone || conversationRef.timezone;
-    const configOverride =
+    const effectiveCfg =
       senderTimezone && !cfg.agents?.defaults?.userTimezone
         ? {
+            ...cfg,
             agents: {
+              ...cfg.agents,
               defaults: { ...cfg.agents?.defaults, userTimezone: senderTimezone },
             },
           }
-        : undefined;
+        : cfg;
 
     log.info("dispatching to agent", { sessionKey: route.sessionKey });
     try {
@@ -892,12 +902,11 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
             raw: activity,
           }),
           resolveTurn: () => ({
+            cfg: effectiveCfg,
             channel: "msteams",
             accountId: route.accountId,
-            routeSessionKey: route.sessionKey,
-            storePath,
+            route: { agentId: route.agentId, sessionKey: route.sessionKey },
             ctxPayload,
-            recordInboundSession: core.channel.session.recordInboundSession,
             record: {
               onRecordError: (err) => {
                 logVerboseMessage(
@@ -911,20 +920,14 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
               historyMap: conversationHistories,
               limit: historyLimit,
             },
-            onPreDispatchFailure: () =>
-              core.channel.reply.settleReplyDispatcher({
-                dispatcher,
-                onSettled: () => markDispatchIdle(),
-              }),
-            runDispatch: () =>
-              dispatchReplyFromConfigWithSettledDispatcher({
-                cfg,
-                ctxPayload,
-                dispatcher,
-                onSettled: () => markDispatchIdle(),
-                replyOptions,
-                configOverride,
-              }),
+            dispatcherOptions,
+            delivery,
+            replyOptions: {
+              ...replyOptions,
+              ...(turnAdoptionLifecycle
+                ? bindIngressLifecycleToReplyOptions(turnAdoptionLifecycle)
+                : {}),
+            },
           }),
         },
       });
@@ -975,46 +978,57 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
       }
       return !core.channel.commands.isControlCommandMessage(entry.text, cfg);
     },
-    onFlush: async (entries) => {
-      const last = entries.at(-1);
-      if (!last) {
-        return;
-      }
-      if (entries.length === 1) {
-        await handleTeamsMessageNow(last);
-        return;
-      }
-      const combinedText = entries
-        .map((entry) => entry.text)
-        .filter(Boolean)
-        .join("\n");
-      if (!combinedText.trim()) {
-        return;
-      }
-      const combinedRawText = entries
-        .map((entry) => entry.rawText)
-        .filter(Boolean)
-        .join("\n");
-      const wasMentioned = entries.some((entry) => entry.wasMentioned);
-      const implicitMentionKinds = entries.flatMap((entry) => entry.implicitMentionKinds);
-      await handleTeamsMessageNow({
-        context: last.context,
-        rawText: combinedRawText,
-        text: combinedText,
-        attachments: [],
-        wasMentioned,
-        implicitMentionKinds,
-      });
-    },
+    // No per-entry admission signal is wired here: a durable ingress turn
+    // adopts via the resolveTurn `replyOptions` lifecycle binding below, so
+    // the generic debounce lifecycle resolves at completion like the
+    // pre-contract `await`-to-completion behavior it replaces.
+    onFlush: (entries, createFlush) =>
+      createFlush({
+        dispatch: async () => {
+          const last = entries.at(-1);
+          if (!last) {
+            return;
+          }
+          if (entries.length === 1) {
+            await handleTeamsMessageNow(last);
+            return;
+          }
+          const combinedText = entries
+            .map((entry) => entry.text)
+            .filter(Boolean)
+            .join("\n");
+          if (!combinedText.trim()) {
+            return;
+          }
+          const combinedRawText = entries
+            .map((entry) => entry.rawText)
+            .filter(Boolean)
+            .join("\n");
+          const wasMentioned = entries.some((entry) => entry.wasMentioned);
+          const implicitMentionKinds = entries.flatMap((entry) => entry.implicitMentionKinds);
+          await handleTeamsMessageNow({
+            context: last.context,
+            rawText: combinedRawText,
+            text: combinedText,
+            attachments: [],
+            wasMentioned,
+            implicitMentionKinds,
+            turnAdoptionLifecycle: last.turnAdoptionLifecycle,
+          });
+        },
+      }),
     onError: (err) => {
       runtime.error(`msteams debounce flush failed: ${formatUnknownError(err)}`);
     },
   });
 
-  return async function handleTeamsMessage(context: MSTeamsTurnContext) {
+  return async function handleTeamsMessage(
+    context: MSTeamsTurnContext,
+    turnAdoptionLifecycle?: MSTeamsIngressLifecycle,
+  ) {
     const activity = context.activity;
     const attachments = Array.isArray(activity.attachments)
-      ? (activity.attachments as unknown as MSTeamsAttachmentLike[])
+      ? (activity.attachments as MSTeamsAttachmentLike[])
       : [];
     const rawText = activity.text?.trim() ?? "";
     const htmlText = extractTextFromHtmlAttachments(attachments);
@@ -1038,6 +1052,7 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
       attachments,
       wasMentioned,
       implicitMentionKinds,
+      turnAdoptionLifecycle,
     });
   };
 }

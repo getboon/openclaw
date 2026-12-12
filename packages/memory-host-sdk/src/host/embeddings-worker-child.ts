@@ -1,4 +1,3 @@
-// Memory Host SDK module implements embeddings worker child behavior.
 import { createLocalEmbeddingProviderInProcess } from "./embeddings.js";
 import type { EmbeddingProvider, EmbeddingProviderOptions } from "./embeddings.types.js";
 
@@ -91,7 +90,7 @@ async function handleRequest(request: LocalEmbeddingWorkerRequest): Promise<void
     return;
   }
   if (request.type === "embedQuery") {
-    const value = await currentProvider.embedQuery(request.text);
+    const value = await currentProvider.embed(request.text);
     send({ id: request.id, ok: true, value });
     return;
   }

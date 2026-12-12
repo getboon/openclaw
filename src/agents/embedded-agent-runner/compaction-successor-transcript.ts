@@ -7,8 +7,8 @@ import { resolveTimestampMsToIsoString } from "@openclaw/normalization-core/numb
 import { CURRENT_SESSION_VERSION } from "../../config/sessions/version.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import type { CompactionEntry, SessionEntry, SessionHeader } from "../sessions/index.js";
+import { stripThinkingSignaturesFromMessage } from "../thinking-signatures.js";
 import { collectDuplicateUserMessageEntryIdsForCompaction } from "./compaction-duplicate-user-messages.js";
-import { stripThinkingSignaturesFromMessage } from "./thinking.js";
 import {
   readTranscriptFileState,
   TranscriptFileState,
@@ -237,6 +237,9 @@ function buildSuccessorEntries(params: {
   const originalIndexById = new Map<string, number>();
   for (let index = 0; index < allEntries.length; index += 1) {
     const entry = allEntries[index];
+    if (!entry) {
+      continue;
+    }
     entryById.set(entry.id, entry);
     originalIndexById.set(entry.id, index);
   }

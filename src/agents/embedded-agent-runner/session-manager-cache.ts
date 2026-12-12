@@ -6,7 +6,7 @@ import fs from "node:fs/promises";
 import {
   createExpiringMapCache,
   isCacheEnabled,
-  resolveCacheTtlMs,
+  resolveCacheTtlMsFromEnv,
 } from "../../config/cache-utils.js";
 
 const DEFAULT_SESSION_MANAGER_TTL_MS = 45_000; // 45 seconds
@@ -14,7 +14,7 @@ const MIN_SESSION_MANAGER_CACHE_PRUNE_INTERVAL_MS = 1_000;
 const MAX_SESSION_MANAGER_CACHE_PRUNE_INTERVAL_MS = 30_000;
 
 function getSessionManagerTtl(): number {
-  return resolveCacheTtlMs({
+  return resolveCacheTtlMsFromEnv({
     envValue: process.env.OPENCLAW_SESSION_MANAGER_CACHE_TTL_MS,
     defaultTtlMs: DEFAULT_SESSION_MANAGER_TTL_MS,
   });

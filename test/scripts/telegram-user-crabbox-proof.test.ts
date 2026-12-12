@@ -617,7 +617,9 @@ setInterval(() => {}, 1000);
           return false;
         }
         descendantPid = Number.parseInt(fs.readFileSync(descendantPidPath, "utf8"), 10);
-        return Number.isInteger(descendantPid) && descendantPid > 1 && isProcessAlive(descendantPid);
+        return (
+          Number.isInteger(descendantPid) && descendantPid > 1 && isProcessAlive(descendantPid)
+        );
       });
       expect(Number.isInteger(descendantPid)).toBe(true);
       await waitFor(() => fs.existsSync(commandSettledPath));
@@ -689,6 +691,8 @@ process.exit(2);
           }),
           drainUpdates: async () => ({
             drained: 0,
+            pendingAfter: undefined,
+            pendingBefore: undefined,
             webhookUrlSet: false,
           }),
         },
@@ -752,6 +756,8 @@ process.exit(2);
             }),
             drainUpdates: async () => ({
               drained: 0,
+              pendingAfter: undefined,
+              pendingBefore: undefined,
               webhookUrlSet: false,
             }),
             waitForOutputReady: async (child, _pattern, output, label) => {

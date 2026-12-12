@@ -12,6 +12,7 @@ import {
 import type { GatewayFailureCode } from "../../channels/message/message-origin.js";
 import type { OpenClawConfig } from "../../config/config.js";
 import type { SessionEntry } from "../../config/sessions.js";
+import { loadSessionEntry } from "../../config/sessions/session-accessor.js";
 import { createAbortError } from "../../infra/abort-signal.js";
 import { getReplyPayloadMetadata, setReplyPayloadMetadata } from "../reply-payload.js";
 import { SILENT_REPLY_TOKEN } from "../tokens.js";
@@ -25,11 +26,8 @@ import {
   resolveReplyTurnRunEvidence,
 } from "./agent-runner-poison-session.js";
 import { createTestFollowupRun, writeTestSessionStore } from "./agent-runner.test-fixtures.js";
-import {
-  createReplyOperation,
-  testing as replyRunTesting,
-  type ReplyOperationResult,
-} from "./reply-run-registry.js";
+import { createReplyOperation, type ReplyOperationResult } from "./reply-run-registry.js";
+import { testing as replyRunTesting } from "./reply-run-registry.test-support.js";
 
 const THREAD_KEY = "agent:main:slack:channel:c1:thread:1700000000.000100";
 
@@ -472,9 +470,8 @@ describe("failed-turn streak persistence", () => {
     await fs.rm(rootDir, { recursive: true, force: true });
   });
 
-  async function readEntry(): Promise<SessionEntry | undefined> {
-    const store = JSON.parse(await fs.readFile(storePath, "utf8")) as Record<string, SessionEntry>;
-    return store[THREAD_KEY];
+  function readEntry(): SessionEntry | undefined {
+    return loadSessionEntry({ storePath, sessionKey: THREAD_KEY });
   }
 
   it("increments on failure, resets on success, and ignores neutral turns", async () => {
@@ -493,7 +490,7 @@ describe("failed-turn streak persistence", () => {
 
   it("does not write a success when the streak is already clear", async () => {
     await writeTestSessionStore(storePath, THREAD_KEY, { sessionId: "s1", updatedAt: 1 });
-    const before = await fs.readFile(storePath, "utf8");
+    const before = await readEntry();
 
     await recordReplyTurnOutcome({
       sessionKey: THREAD_KEY,
@@ -502,7 +499,7 @@ describe("failed-turn streak persistence", () => {
       outcome: "success",
     });
 
-    expect(await fs.readFile(storePath, "utf8")).toBe(before);
+    expect(await readEntry()).toEqual(before);
   });
 
   it("skips the write when the session rotated under the turn", async () => {

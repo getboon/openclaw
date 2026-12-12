@@ -397,7 +397,7 @@ describe("applyDefaultModel", () => {
     });
   });
 
-  it("adds the model to the allowlist", () => {
+  it("adds the model to per-model config", () => {
     const config = {
       agents: { defaults: { models: { "anthropic/claude-sonnet-4-6": {} } } },
     } as OpenClawConfig;

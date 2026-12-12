@@ -1,6 +1,14 @@
 // Verifies OpenAI-compatible streaming payloads, failures, and transport wrapping.
 import { createServer } from "node:http";
 import { SYSTEM_PROMPT_CACHE_BOUNDARY } from "@openclaw/ai/internal/shared";
+import {
+  buildTransportAwareSimpleStreamFn,
+  createBoundaryAwareStreamFnForModel,
+  createOpenClawTransportStreamFnForModel,
+  prepareTransportAwareSimpleModel,
+  resolveTransportAwareSimpleApi,
+} from "@openclaw/ai/transports";
+import { expectDefined } from "@openclaw/normalization-core";
 import OpenAI from "openai";
 import type { ChatCompletionChunk } from "openai/resources/chat/completions.js";
 import type { Api, Model } from "openclaw/plugin-sdk/llm";
@@ -19,17 +27,9 @@ import {
   testing,
 } from "./openai-transport-stream.js";
 import { attachModelProviderRequestTransport } from "./provider-request-config.js";
-import {
-  buildTransportAwareSimpleStreamFn,
-  createBoundaryAwareStreamFnForModel,
-  createOpenClawTransportStreamFnForModel,
-  isTransportAwareApiSupported,
-  prepareTransportAwareSimpleModel,
-  resolveTransportAwareSimpleApi,
-} from "./provider-transport-stream.js";
 
 type OpenAICompletionsOutput = Parameters<typeof testing.processOpenAICompletionsStream>[1];
-type OpenAIResponsesOutput = Parameters<typeof testing.processResponsesStream>[1];
+type OpenAIResponsesOutput = Parameters<typeof testing.processOpenAIResponsesStreamLocal>[1];
 
 type CapturedStreamEvent = {
   type?: string;
@@ -157,7 +157,7 @@ describe("openai transport stream", () => {
       const model = createAzureResponsesModel();
       const abortFirstEventStream = vi.fn();
       const onFirstEventTimeout = vi.fn();
-      const resultPromise = testing.processResponsesStream(
+      const resultPromise = testing.processOpenAIResponsesStreamLocal(
         neverYieldsStream(),
         createResponsesAssistantOutput(model),
         { push: vi.fn() },
@@ -296,7 +296,7 @@ describe("openai transport stream", () => {
     const output = createResponsesAssistantOutput(model);
 
     await expect(
-      testing.processResponsesStream(
+      testing.processOpenAIResponsesStreamLocal(
         streamChunks([
           {
             type: "response.failed",
@@ -321,7 +321,7 @@ describe("openai transport stream", () => {
     const output = createResponsesAssistantOutput(model);
 
     await expect(
-      testing.processResponsesStream(
+      testing.processOpenAIResponsesStreamLocal(
         streamChunks([
           {
             type: "response.failed",
@@ -374,7 +374,7 @@ describe("openai transport stream", () => {
       timestamp: Date.now(),
     };
 
-    await testing.processResponsesStream(
+    await testing.processOpenAIResponsesStreamLocal(
       streamChunks([
         { type: "response.output_item.added", item: { type: "reasoning" } },
         {
@@ -418,7 +418,7 @@ describe("openai transport stream", () => {
     const model = createAzureResponsesModel();
     const output = createResponsesAssistantOutput(model);
 
-    await testing.processResponsesStream(
+    await testing.processOpenAIResponsesStreamLocal(
       streamChunks([
         {
           type: "response.completed",
@@ -458,7 +458,7 @@ describe("openai transport stream", () => {
     } satisfies Model<"azure-openai-responses">;
     const output = createResponsesAssistantOutput(model);
 
-    await testing.processResponsesStream(
+    await testing.processOpenAIResponsesStreamLocal(
       streamChunks([
         {
           type: "response.completed",
@@ -499,7 +499,7 @@ describe("openai transport stream", () => {
     const model = createAzureResponsesModel();
     const output = createResponsesAssistantOutput(model);
 
-    await testing.processResponsesStream(
+    await testing.processOpenAIResponsesStreamLocal(
       streamChunks([
         {
           type: "response.completed",
@@ -547,7 +547,7 @@ describe("openai transport stream", () => {
       content: [{ type: "output_text", text }],
     });
 
-    await testing.processResponsesStream(
+    await testing.processOpenAIResponsesStreamLocal(
       streamChunks([
         {
           type: "response.output_item.added",
@@ -607,7 +607,7 @@ describe("openai transport stream", () => {
       },
     ];
 
-    await testing.processResponsesStream(
+    await testing.processOpenAIResponsesStreamLocal(
       streamChunks([
         ...messageEvents("msg_1", "Done."),
         {
@@ -650,7 +650,7 @@ describe("openai transport stream", () => {
     const model = createAzureResponsesModel();
     const output = createResponsesAssistantOutput(model);
 
-    await testing.processResponsesStream(
+    await testing.processOpenAIResponsesStreamLocal(
       streamChunks([
         {
           type: "response.completed",
@@ -705,7 +705,7 @@ describe("openai transport stream", () => {
     const model = createAzureResponsesModel();
     const output = createResponsesAssistantOutput(model);
 
-    await testing.processResponsesStream(
+    await testing.processOpenAIResponsesStreamLocal(
       streamChunks([
         {
           type: "response.completed",
@@ -747,7 +747,7 @@ describe("openai transport stream", () => {
     const model = createAzureResponsesModel();
     const output = createResponsesAssistantOutput(model);
 
-    await testing.processResponsesStream(
+    await testing.processOpenAIResponsesStreamLocal(
       streamChunks([
         {
           type: "response.completed",
@@ -846,7 +846,6 @@ describe("openai transport stream", () => {
         apiKey: "sk-abcdefghijklmnopqrstuvwxyz",
       });
       expect(summary).toContain("payload=");
-      expect(summary).toContain("sk-abc");
       expect(summary).not.toContain("sk-abcdefghijklmnopqrstuvwxyz");
     } finally {
       if (previous === undefined) {
@@ -1205,15 +1204,6 @@ describe("openai transport stream", () => {
     });
   });
 
-  it("reports the supported transport-aware APIs", () => {
-    expect(isTransportAwareApiSupported("openai-responses")).toBe(true);
-    expect(isTransportAwareApiSupported("openai-chatgpt-responses")).toBe(true);
-    expect(isTransportAwareApiSupported("openai-completions")).toBe(true);
-    expect(isTransportAwareApiSupported("azure-openai-responses")).toBe(true);
-    expect(isTransportAwareApiSupported("anthropic-messages")).toBe(true);
-    expect(isTransportAwareApiSupported("google-generative-ai")).toBe(true);
-  });
-
   it("builds boundary-aware stream shapers for supported default agent transports", () => {
     expect(
       createBoundaryAwareStreamFnForModel({
@@ -1330,9 +1320,11 @@ describe("openai transport stream", () => {
 
     const prepared = prepareTransportAwareSimpleModel(model);
 
-    expect(resolveTransportAwareSimpleApi(model.api)).toBe("openclaw-openai-responses-transport");
+    expect(resolveTransportAwareSimpleApi(model.api)).toBe(
+      "openclaw-openai-chatgpt-responses-transport",
+    );
     expectRecordFields(prepared, {
-      api: "openclaw-openai-responses-transport",
+      api: "openclaw-openai-chatgpt-responses-transport",
       provider: "openai",
       id: "codex-mini-latest",
     });
@@ -2636,7 +2628,7 @@ describe("openai transport stream", () => {
     }, 0);
 
     await expect(
-      testing.processResponsesStream(mockStream(), output, stream, model, {
+      testing.processOpenAIResponsesStreamLocal(mockStream(), output, stream, model, {
         signal: abort.signal,
       }),
     ).rejects.toThrow("Request was aborted");
@@ -2649,7 +2641,7 @@ describe("openai transport stream", () => {
     const output = createResponsesAssistantOutput(model);
     const events: CapturedStreamEvent[] = [];
 
-    await testing.processResponsesStream(
+    await testing.processOpenAIResponsesStreamLocal(
       streamChunks([
         { type: "response.output_item.added", item: { type: "message" } },
         { type: "response.output_text.delta", delta: "a" },
@@ -2671,7 +2663,7 @@ describe("openai transport stream", () => {
     const output = createResponsesAssistantOutput(model);
     const events: CapturedStreamEvent[] = [];
 
-    await testing.processResponsesStream(
+    await testing.processOpenAIResponsesStreamLocal(
       streamChunks([
         {
           type: "response.output_item.added",
@@ -5357,14 +5349,15 @@ describe("openai transport stream", () => {
     ) as typeof params;
 
     expect(stripped).not.toBe(params);
-    expect(stripped.input[0]).toMatchObject({
+    const strippedFirst = expectDefined(stripped.input[0], "stripped reasoning item");
+    expect(strippedFirst).toMatchObject({
       type: "reasoning",
       id: "rs_prior",
       summary: [{ type: "summary_text", text: "checked" }],
       nested: { keep: "value" },
     });
-    expect(stripped.input[0]).not.toHaveProperty("encrypted_content");
-    expect(stripped.input[0].nested).not.toHaveProperty("encrypted_content");
+    expect(strippedFirst).not.toHaveProperty("encrypted_content");
+    expect(strippedFirst.nested).not.toHaveProperty("encrypted_content");
     expect(stripped.input[1]).toEqual(params.input[1]);
   });
 
@@ -7171,7 +7164,7 @@ describe("openai transport stream", () => {
     ) as { reasoning_effort?: unknown; tools?: unknown };
 
     expect(params.tools).toHaveLength(1);
-    const tool = (params.tools as Array<Record<string, unknown>>)[0];
+    const tool = expectDefined((params.tools as Array<Record<string, unknown>>)[0], "first tool");
     expectRecordFields(tool, { type: "function" });
     expectRecordFields(tool.function, { name: "lookup_weather" });
     expect(params).not.toHaveProperty("reasoning_effort");
@@ -11012,8 +11005,8 @@ describe("openai transport stream", () => {
 
     await testing.processOpenAICompletionsStream(mockStream(), output, model, stream);
 
-    const thinkingBlock = output.content[0] as { type: string; thinking: string };
-    const textBlock = output.content[1] as { type: string; text: string };
+    const thinkingBlock = output.content[0] as unknown as { type: string; thinking: string };
+    const textBlock = output.content[1] as unknown as { type: string; text: string };
 
     expect(output.content.length).toBe(2);
     expect(thinkingBlock.type).toBe("thinking");

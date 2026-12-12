@@ -8,9 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   acquireFileLock,
   drainFileLockStateForTest,
+  FILE_LOCK_STALE_ERROR_CODE,
   FILE_LOCK_TIMEOUT_ERROR_CODE,
+  reclaimDefinitelyStaleFileLock,
   resetFileLockStateForTest,
-  withFileLock,
 } from "./file-lock.js";
 
 describe("acquireFileLock", () => {
@@ -23,6 +24,7 @@ describe("acquireFileLock", () => {
 
   afterEach(async () => {
     await drainFileLockStateForTest();
+    vi.restoreAllMocks();
     if (tempDir) {
       await fs.rm(tempDir, { recursive: true, force: true });
     }
@@ -59,43 +61,7 @@ describe("acquireFileLock", () => {
     );
   }, 5_000);
 
-  it("lets the same caller nest acquisitions of one file and keeps the lock until the final release", async () => {
-    const filePath = path.join(tempDir, "nested.json");
-    const options = {
-      retries: { retries: 0, factor: 1, minTimeout: 1, maxTimeout: 1 },
-      stale: 60_000,
-    } as const;
-
-    // Release each handle exactly once: fs-safe's release is not idempotent per
-    // handle, so a second inner.release() would drop the outer's reference and
-    // make the final ENOENT check pass without outer.release() doing anything.
-    const outer = await acquireFileLock(filePath, options);
-    try {
-      const inner = await acquireFileLock(filePath, options);
-      expect(inner.lockPath).toBe(outer.lockPath);
-      await inner.release();
-      await expect(fs.access(outer.lockPath)).resolves.toBeUndefined();
-    } finally {
-      await outer.release();
-    }
-    await expect(fs.access(outer.lockPath)).rejects.toMatchObject({ code: "ENOENT" });
-  });
-
-  it("lets withFileLock nest inside withFileLock on the same file", async () => {
-    const filePath = path.join(tempDir, "nested-with.json");
-    const options = {
-      retries: { retries: 0, factor: 1, minTimeout: 1, maxTimeout: 1 },
-      stale: 60_000,
-    } as const;
-
-    const result = await withFileLock(filePath, options, async () =>
-      withFileLock(filePath, options, async () => "inner-done"),
-    );
-    expect(result).toBe("inner-done");
-    await expect(fs.access(`${filePath}.lock`)).rejects.toMatchObject({ code: "ENOENT" });
-  });
-
-  it("removes a reported stale lock when its owner pid is dead", async () => {
+  it("reclaims a stale lock when its owner pid is dead", async () => {
     const filePath = path.join(tempDir, "auth-profiles.json");
     const lockPath = `${filePath}.lock`;
     const options = {
@@ -108,7 +74,7 @@ describe("acquireFileLock", () => {
       stale: 10,
     } as const;
 
-    const deadPid = -1;
+    const deadPid = 2 ** 30;
     await fs.writeFile(
       lockPath,
       JSON.stringify({ pid: deadPid, createdAt: new Date(Date.now() - 60_000).toISOString() }),
@@ -116,15 +82,84 @@ describe("acquireFileLock", () => {
     );
 
     const lock = await acquireFileLock(filePath, options);
+    await expect(fs.readFile(lockPath, "utf8")).resolves.toContain(`"pid": ${process.pid}`);
+    await lock.release();
+  });
+
+  it.runIf(process.platform !== "win32")(
+    "shares canonical aliases for one logical owner until the final release",
+    async () => {
+      const realDir = path.join(tempDir, "real");
+      const linkDir = path.join(tempDir, "link");
+      await fs.mkdir(realDir);
+      await fs.symlink(realDir, linkDir, "dir");
+      const realPath = path.join(realDir, "state.json");
+      const linkPath = path.join(linkDir, "state.json");
+      const options = {
+        retries: { retries: 0, factor: 1, minTimeout: 1, maxTimeout: 1 },
+        stale: 60_000,
+        reentrantOwner: "test-operation:alias",
+      } as const;
+
+      const first = await acquireFileLock(realPath, options);
+      const second = await acquireFileLock(linkPath, options);
+      try {
+        expect(second.lockPath).toBe(first.lockPath);
+        await first.release();
+        await expect(fs.access(first.lockPath)).resolves.toBeUndefined();
+        await second.release();
+        await expect(fs.access(first.lockPath)).rejects.toMatchObject({ code: "ENOENT" });
+      } finally {
+        await first.release();
+        await second.release();
+      }
+    },
+  );
+
+  it.each([
+    ["different", "test-operation:second"],
+    ["absent", undefined],
+  ] as const)("makes a %s logical owner contend normally", async (_label, reentrantOwner) => {
+    const filePath = path.join(tempDir, "owner-isolation.json");
+    const first = await acquireFileLock(filePath, {
+      retries: { retries: 0, factor: 1, minTimeout: 1, maxTimeout: 1 },
+      stale: 60_000,
+      reentrantOwner: "test-operation:first",
+    });
     try {
-      await expect(fs.realpath(lock.lockPath)).resolves.toBe(await fs.realpath(lockPath));
-      await expect(fs.readFile(lockPath, "utf8")).resolves.toContain(`"pid"`);
+      await expect(
+        acquireFileLock(filePath, {
+          retries: { retries: 0, factor: 1, minTimeout: 1, maxTimeout: 1 },
+          stale: 60_000,
+          reentrantOwner,
+        }),
+      ).rejects.toMatchObject({ code: FILE_LOCK_TIMEOUT_ERROR_CODE });
     } finally {
-      await lock.release();
+      await first.release();
     }
   });
 
-  it("keeps a reported stale lock when its payload is not readable", async () => {
+  it("fails closed for a security-sensitive stale lock", async () => {
+    const filePath = path.join(tempDir, "exec-approvals.json");
+    const lockPath = `${filePath}.lock`;
+    const deadPid = 2 ** 30;
+    await fs.writeFile(
+      lockPath,
+      JSON.stringify({ pid: deadPid, createdAt: new Date(Date.now() - 60_000).toISOString() }),
+      "utf8",
+    );
+
+    await expect(
+      acquireFileLock(filePath, {
+        retries: { retries: 0, factor: 1, minTimeout: 1, maxTimeout: 1 },
+        stale: 10,
+        staleRecovery: "fail-closed",
+      }),
+    ).rejects.toMatchObject({ code: FILE_LOCK_STALE_ERROR_CODE });
+    await expect(fs.readFile(lockPath, "utf8")).resolves.toContain(`"pid":${deadPid}`);
+  });
+
+  it("keeps a fresh lock when its payload is not readable", async () => {
     const filePath = path.join(tempDir, "payload-pending");
     const lockPath = `${filePath}.lock`;
     const options = {
@@ -134,7 +169,7 @@ describe("acquireFileLock", () => {
         minTimeout: 1,
         maxTimeout: 1,
       },
-      stale: 10,
+      stale: 60_000,
     } as const;
 
     await fs.writeFile(lockPath, "{", "utf8");
@@ -153,6 +188,55 @@ describe("acquireFileLock", () => {
       code: FILE_LOCK_TIMEOUT_ERROR_CODE,
     });
     await expect(fs.realpath(caught?.lockPath ?? "")).resolves.toBe(await fs.realpath(lockPath));
+    await expect(fs.readFile(lockPath, "utf8")).resolves.toBe("{");
+  });
+
+  it("does not unlink an ownerless sidecar while its creator still holds it", async () => {
+    const filePath = path.join(tempDir, "payload-pending-open");
+    const lockPath = `${filePath}.lock`;
+    const owner = await fs.open(lockPath, "wx");
+    try {
+      const staleAt = new Date(Date.now() - 60_000);
+      await owner.utimes(staleAt, staleAt);
+      const before = await owner.stat();
+
+      await expect(
+        acquireFileLock(filePath, {
+          retries: { retries: 0, factor: 1, minTimeout: 1, maxTimeout: 1 },
+          stale: 10,
+        }),
+      ).rejects.toMatchObject({ code: FILE_LOCK_TIMEOUT_ERROR_CODE });
+
+      const after = await fs.stat(lockPath);
+      expect({ dev: after.dev, ino: after.ino }).toEqual({ dev: before.dev, ino: before.ino });
+      await owner.writeFile(`${JSON.stringify({ pid: process.pid })}\n`, "utf8");
+      await expect(fs.readFile(lockPath, "utf8")).resolves.toContain(`"pid":${process.pid}`);
+    } finally {
+      await owner.close();
+      await fs.rm(lockPath, { force: true });
+    }
+  });
+
+  it("keeps an expired malformed lock because ownership cannot be proven", async () => {
+    const filePath = path.join(tempDir, "payload-crashed");
+    const lockPath = `${filePath}.lock`;
+    const options = {
+      retries: {
+        retries: 0,
+        factor: 1,
+        minTimeout: 1,
+        maxTimeout: 1,
+      },
+      stale: 10,
+    } as const;
+
+    await fs.writeFile(lockPath, "{", "utf8");
+    const staleAt = new Date(Date.now() - 60_000);
+    await fs.utimes(lockPath, staleAt, staleAt);
+
+    await expect(acquireFileLock(filePath, options)).rejects.toMatchObject({
+      code: FILE_LOCK_TIMEOUT_ERROR_CODE,
+    });
     await expect(fs.readFile(lockPath, "utf8")).resolves.toBe("{");
   });
 
@@ -214,5 +298,72 @@ describe("acquireFileLock", () => {
     ).rejects.toThrow(writeError);
 
     expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("reclaims a definitely stale retired lock sidecar", async () => {
+    const lockPath = path.join(tempDir, "embed.lock.lock");
+    await fs.writeFile(
+      lockPath,
+      `${JSON.stringify({ pid: 2 ** 30, createdAt: new Date().toISOString() })}\n`,
+      "utf8",
+    );
+
+    await expect(reclaimDefinitelyStaleFileLock(lockPath)).resolves.toBe("removed");
+    await expect(fs.access(lockPath)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(reclaimDefinitelyStaleFileLock(lockPath)).resolves.toBe("missing");
+  });
+
+  it("retains live, malformed, and symlink lock sidecars", async () => {
+    const livePath = path.join(tempDir, "live.lock.lock");
+    const malformedPath = path.join(tempDir, "malformed.lock.lock");
+    const staleTargetPath = path.join(tempDir, "stale-target.lock");
+    const symlinkPath = path.join(tempDir, "symlink.lock.lock");
+    await fs.writeFile(
+      livePath,
+      `${JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() })}\n`,
+      "utf8",
+    );
+    await fs.writeFile(malformedPath, "{", "utf8");
+    await fs.writeFile(
+      staleTargetPath,
+      `${JSON.stringify({ pid: 2 ** 30, createdAt: new Date().toISOString() })}\n`,
+      "utf8",
+    );
+    await fs.symlink(staleTargetPath, symlinkPath);
+
+    await expect(reclaimDefinitelyStaleFileLock(livePath)).resolves.toBe("retained");
+    await expect(reclaimDefinitelyStaleFileLock(malformedPath)).resolves.toBe("retained");
+    await expect(reclaimDefinitelyStaleFileLock(symlinkPath)).resolves.toBe("retained");
+    await expect(fs.readFile(livePath, "utf8")).resolves.toContain(`"pid":${process.pid}`);
+    await expect(fs.readFile(malformedPath, "utf8")).resolves.toBe("{");
+    await expect(fs.lstat(symlinkPath)).resolves.toMatchObject({ mode: expect.any(Number) });
+    expect((await fs.lstat(symlinkPath)).isSymbolicLink()).toBe(true);
+    await expect(fs.readFile(staleTargetPath, "utf8")).resolves.toContain(`"pid":${2 ** 30}`);
+  });
+
+  it("retains a stale snapshot replaced before reclaim approval", async () => {
+    const lockPath = path.join(tempDir, "replaced.lock.lock");
+    await fs.writeFile(
+      lockPath,
+      `${JSON.stringify({ pid: 2 ** 30, createdAt: new Date().toISOString() })}\n`,
+      "utf8",
+    );
+    const originalLstat = fs.lstat.bind(fs);
+    let lockLstatCalls = 0;
+    vi.spyOn(fs, "lstat").mockImplementation(async (...args) => {
+      const [candidate] = args;
+      if (candidate === lockPath && ++lockLstatCalls === 3) {
+        await fs.rm(lockPath);
+        await fs.writeFile(
+          lockPath,
+          `${JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() })}\n`,
+          "utf8",
+        );
+      }
+      return await originalLstat(...args);
+    });
+
+    await expect(reclaimDefinitelyStaleFileLock(lockPath)).resolves.toBe("retained");
+    await expect(fs.readFile(lockPath, "utf8")).resolves.toContain(`"pid":${process.pid}`);
   });
 });

@@ -11,7 +11,6 @@ vi.mock("./shared.js", async (importOriginal) => {
     inferPlaceholder: vi.fn(({ contentType }: { contentType?: string }) =>
       contentType?.startsWith("image/") ? "[image]" : "[file]",
     ),
-    isRecord: (v: unknown) => typeof v === "object" && v !== null && !Array.isArray(v),
     isUrlAllowed: vi.fn(() => true),
     normalizeContentType: vi.fn((ct: string | null | undefined) => ct ?? undefined),
     resolveMediaSsrfPolicy: vi.fn(() => undefined),
@@ -383,6 +382,7 @@ describe("downloadMSTeamsGraphMedia hosted content $value fallback", () => {
       return {
         path: "/tmp/file.docx",
         contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        kind: "document",
         placeholder: "[file]",
       };
     });
@@ -458,6 +458,7 @@ describe("downloadMSTeamsGraphMedia attachment sourcing and error logging", () =
     vi.mocked(downloadAndStoreMSTeamsRemoteMedia).mockResolvedValue({
       path: "/tmp/inline.pdf",
       contentType: "application/pdf",
+      kind: "document",
       placeholder: "[file]",
     });
 

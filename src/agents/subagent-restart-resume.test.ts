@@ -5,13 +5,13 @@ import {
   resetAllLanes,
   resetCommandQueueStateForTest,
 } from "../process/command-queue.js";
-import type { SubagentRunRecord } from "./subagent-registry.types.js";
 import {
   resolveRestoredSubagentRunResumeAction,
   resolveSubagentRunResumeAgeMs,
   shouldKeepSubagentRunUnendedOnGatewayClose,
 } from "./subagent-restart-resume.js";
-import { STALE_UNENDED_SUBAGENT_RUN_MS } from "./subagent-run-liveness.js";
+import type { SubagentRunRecord } from "./subagents/registry/subagent-registry.types.js";
+import { STALE_UNENDED_SUBAGENT_RUN_MS } from "./subagents/registry/subagent-run-liveness.js";
 
 const enabled = () => ({});
 const disabled = () => ({ agents: { defaults: { subagents: { restartResume: false } } } });
@@ -20,7 +20,9 @@ function keep(params: {
   childSessionKey?: string;
   outcomeStatus?: "ok" | "error" | "timeout";
   explicitKill?: boolean;
-  run?: Pick<SubagentRunRecord, "createdAt" | "startedAt" | "runTimeoutSeconds">;
+  run?: Pick<SubagentRunRecord, "createdAt" | "runTimeoutSeconds"> & {
+    execution: Pick<SubagentRunRecord["execution"], "startedAt">;
+  };
   getConfig?: () => object;
 }) {
   return shouldKeepSubagentRunUnendedOnGatewayClose({
@@ -62,7 +64,7 @@ describe("shouldKeepSubagentRunUnendedOnGatewayClose", () => {
     vi.useFakeTimers({ now });
     try {
       markGatewayClosing();
-      const run = { createdAt: now - 120_000, startedAt: now - 120_000 };
+      const run = { createdAt: now - 120_000, execution: { startedAt: now - 120_000 } };
       expect(keep({ outcomeStatus: "timeout", run: { ...run, runTimeoutSeconds: 60 } })).toBe(
         false,
       );
@@ -90,8 +92,9 @@ describe("resolveRestoredSubagentRunResumeAction", () => {
     status: "running" as const,
     updatedAt: now - 1,
   };
-  const run = (overrides: Partial<SubagentRunRecord>) =>
-    ({
+  const run = (overrides: Partial<SubagentRunRecord> & { startedAt?: number }) => {
+    const { startedAt, execution, ...rest } = overrides;
+    return {
       runId: "run-restored",
       childSessionKey: "agent:main:subagent:child",
       requesterSessionKey: "agent:main:main",
@@ -99,9 +102,11 @@ describe("resolveRestoredSubagentRunResumeAction", () => {
       task: "long task",
       cleanup: "keep",
       createdAt: now - hours(1),
-      ...overrides,
-    }) as SubagentRunRecord;
-  const action = (overrides: Partial<SubagentRunRecord>) =>
+      ...rest,
+      execution: { status: "running", startedAt, ...execution },
+    } as SubagentRunRecord;
+  };
+  const action = (overrides: Partial<SubagentRunRecord> & { startedAt?: number }) =>
     resolveRestoredSubagentRunResumeAction({
       run: run(overrides),
       session: crashedSession,

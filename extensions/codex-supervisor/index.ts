@@ -14,6 +14,9 @@ export default definePluginEntry({
   id: "codex-supervisor",
   name: "Codex Supervisor",
   description: "Supervise Codex app-server sessions from OpenClaw.",
+  // TypeBox's TObject has no index signature, so it fails the plain
+  // Record-shaped JsonSchemaObject param structurally even though it
+  // serializes to valid JSON Schema at runtime.
   configSchema: buildJsonPluginConfigSchema(
     CodexSupervisorPluginConfigSchema as unknown as Parameters<
       typeof buildJsonPluginConfigSchema

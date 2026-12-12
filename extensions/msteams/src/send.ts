@@ -2,10 +2,10 @@
 import {
   createMessageReceiptFromOutboundResults,
   type MessageReceipt,
+  type MessageReceiptPart,
   type MessageReceiptPartKind,
 } from "openclaw/plugin-sdk/channel-outbound";
 import { resolveMarkdownTableMode } from "openclaw/plugin-sdk/markdown-table-runtime";
-import { convertMarkdownTables } from "openclaw/plugin-sdk/text-chunking";
 import {
   loadOutboundMediaFromUrl,
   type MSTeamsReplyStyle,
@@ -24,6 +24,7 @@ import {
   MSTEAMS_MAX_MEDIA_BYTES,
   resolveMSTeamsOutboundFilePlan,
 } from "./file-plan.js";
+import { formatMSTeamsMarkdown } from "./format.js";
 import { uploadAndShareSharePoint } from "./graph-upload.js";
 import { extractFilename, extractMessageId, isLocalPath } from "./media-helpers.js";
 import { buildConversationReference, sendMSTeamsMessages } from "./messenger.js";
@@ -67,11 +68,23 @@ type SendMSTeamsMessageResult = {
   pendingUploadId?: string;
 };
 
+function createMSTeamsSendError(errorPrefix: string, error: unknown): Error {
+  const classification = classifyMSTeamsSendError(error);
+  const hint = formatMSTeamsSendErrorHint(classification);
+  const status = classification.statusCode ? ` (HTTP ${classification.statusCode})` : "";
+  return new Error(
+    `${errorPrefix} failed${status}: ${formatMSTeamsErrorDetail(error)}${hint ? ` (${hint})` : ""}`,
+    { cause: error },
+  );
+}
+
 function createMSTeamsSendResult(params: {
   conversationId: string;
   messageId: string;
   platformMessageIds?: readonly string[];
   kind: MessageReceiptPartKind;
+  /** Per-part kind override when distinct platform messages carry different content (e.g. text then media). */
+  kinds?: readonly MessageReceiptPartKind[];
   pendingUploadId?: string;
 }): SendMSTeamsMessageResult {
   const platformMessageIds = (
@@ -79,17 +92,40 @@ function createMSTeamsSendResult(params: {
   )
     .map((messageId) => messageId.trim())
     .filter((messageId) => messageId && messageId !== "unknown");
+  const receipt = createMessageReceiptFromOutboundResults({
+    kind: params.kind,
+    results: platformMessageIds.map((messageId) => ({
+      channel: "msteams",
+      messageId,
+      conversationId: params.conversationId,
+    })),
+  });
+  const kinds = params.kinds;
   return {
     messageId: params.messageId,
     conversationId: params.conversationId,
-    receipt: createMessageReceiptFromOutboundResults({
-      kind: params.kind,
-      results: platformMessageIds.map((messageId) => ({
-        channel: "msteams",
-        messageId,
-        conversationId: params.conversationId,
-      })),
-    }),
+    receipt: kinds
+      ? {
+          ...receipt,
+          parts: receipt.parts.map((part, index) => {
+            const nextPart: MessageReceiptPart = {
+              platformMessageId: part.platformMessageId,
+              kind: kinds[index] ?? params.kind,
+              index: part.index,
+            };
+            if (part.threadId) {
+              nextPart.threadId = part.threadId;
+            }
+            if (part.replyToId) {
+              nextPart.replyToId = part.replyToId;
+            }
+            if (part.raw) {
+              nextPart.raw = part.raw;
+            }
+            return nextPart;
+          }),
+        }
+      : receipt,
     ...(params.pendingUploadId ? { pendingUploadId: params.pendingUploadId } : {}),
   };
 }
@@ -162,7 +198,7 @@ export async function sendMessageMSTeams(
     cfg,
     channel: "msteams",
   });
-  const messageText = convertMarkdownTables(text ?? "", tableMode);
+  const messageText = formatMSTeamsMarkdown(text ?? "", tableMode);
   const ctx = await resolveMSTeamsSendContext({ cfg, to, replyStyleOverride });
   const { conversationId, log, conversationType, tokenProvider, sharePointSiteId } = ctx;
 
@@ -327,6 +363,8 @@ async function sendTextWithMedia(
     mediaMaxBytes,
     replyStyle,
   } = ctx;
+  const messages =
+    text && mediaUrl ? [{ text }, { mediaUrl }] : [{ text: text || undefined, mediaUrl }];
 
   let platformMessageIds: string[];
   try {
@@ -335,7 +373,7 @@ async function sendTextWithMedia(
       app,
       appId,
       conversationRef: ref,
-      messages: [{ text: text || undefined, mediaUrl }],
+      messages,
       retry: {},
       onRetry: (event) => {
         log.debug?.("retrying send", { conversationId, ...event });
@@ -346,13 +384,7 @@ async function sendTextWithMedia(
       serviceUrlBoundary: ctx.sdkCloudOptions,
     });
   } catch (err) {
-    const classification = classifyMSTeamsSendError(err);
-    const hint = formatMSTeamsSendErrorHint(classification);
-    const status = classification.statusCode ? ` (HTTP ${classification.statusCode})` : "";
-    throw new Error(
-      `msteams send failed${status}: ${formatMSTeamsErrorDetail(err)}${hint ? ` (${hint})` : ""}`,
-      { cause: err },
-    );
+    throw createMSTeamsSendError("msteams send", err);
   }
 
   const messageId = platformMessageIds[0] ?? "unknown";
@@ -363,6 +395,7 @@ async function sendTextWithMedia(
     messageId,
     platformMessageIds,
     kind: receiptKind ?? (mediaUrl ? "media" : "text"),
+    ...(text && mediaUrl ? { kinds: ["text", "media"] } : {}),
   });
 }
 
@@ -384,13 +417,7 @@ async function sendProactiveActivity(
     });
     return extractMessageId(response) ?? "unknown";
   } catch (err) {
-    const classification = classifyMSTeamsSendError(err);
-    const hint = formatMSTeamsSendErrorHint(classification);
-    const status = classification.statusCode ? ` (HTTP ${classification.statusCode})` : "";
-    throw new Error(
-      `${errorPrefix} failed${status}: ${formatMSTeamsErrorDetail(err)}${hint ? ` (${hint})` : ""}`,
-      { cause: err },
-    );
+    throw createMSTeamsSendError(errorPrefix, err);
   }
 }
 
@@ -475,31 +502,16 @@ export async function sendAdaptiveCardMSTeams(
   };
 }
 
-type EditMSTeamsMessageParams = {
+type MSTeamsMessageMutationParams = {
   /** Full config (for credentials) */
   cfg: OpenClawConfig;
   /** Conversation ID or user ID */
   to: string;
-  /** Activity ID of the message to edit */
-  activityId: string;
-  /** New message text */
-  text: string;
-};
-
-type EditMSTeamsMessageResult = {
-  conversationId: string;
-};
-
-type DeleteMSTeamsMessageParams = {
-  /** Full config (for credentials) */
-  cfg: OpenClawConfig;
-  /** Conversation ID or user ID */
-  to: string;
-  /** Activity ID of the message to delete */
+  /** Activity ID of the message to edit or delete */
   activityId: string;
 };
 
-type DeleteMSTeamsMessageResult = {
+type MSTeamsMessageMutationResult = {
   conversationId: string;
 };
 
@@ -510,37 +522,54 @@ type DeleteMSTeamsMessageResult = {
  * original turn context.
  */
 export async function editMessageMSTeams(
-  params: EditMSTeamsMessageParams,
-): Promise<EditMSTeamsMessageResult> {
-  const { cfg, to, activityId, text } = params;
+  params: MSTeamsMessageMutationParams & { text: string },
+): Promise<MSTeamsMessageMutationResult> {
+  return updateMSTeamsMessageActivity({
+    ...params,
+    activity: {
+      type: "message",
+      id: params.activityId,
+      text: params.text,
+    },
+  });
+}
+
+export async function editAdaptiveCardMSTeams(
+  params: MSTeamsMessageMutationParams & { card: Record<string, unknown> },
+): Promise<MSTeamsMessageMutationResult> {
+  return updateMSTeamsMessageActivity({
+    ...params,
+    activity: {
+      type: "message",
+      id: params.activityId,
+      attachments: [
+        {
+          contentType: "application/vnd.microsoft.card.adaptive",
+          content: params.card,
+        },
+      ],
+    },
+  });
+}
+
+async function updateMSTeamsMessageActivity(
+  params: MSTeamsMessageMutationParams & { activity: Record<string, unknown> },
+): Promise<MSTeamsMessageMutationResult> {
+  const { cfg, to, activityId, activity } = params;
   const { app, conversationId, ref, log, sdkCloudOptions } = await resolveMSTeamsSendContext({
     cfg,
     to,
   });
 
-  log.debug?.("editing proactive message", { conversationId, activityId, textLength: text.length });
+  log.debug?.("editing proactive message", { conversationId, activityId });
 
   try {
     const baseRef = buildConversationReference(ref);
-    await updateMSTeamsActivityWithReference(
-      app,
-      baseRef,
-      activityId,
-      {
-        type: "message",
-        id: activityId,
-        text,
-      } as Record<string, unknown>,
-      { serviceUrlBoundary: sdkCloudOptions },
-    );
+    await updateMSTeamsActivityWithReference(app, baseRef, activityId, activity, {
+      serviceUrlBoundary: sdkCloudOptions,
+    });
   } catch (err) {
-    const classification = classifyMSTeamsSendError(err);
-    const hint = formatMSTeamsSendErrorHint(classification);
-    const status = classification.statusCode ? ` (HTTP ${classification.statusCode})` : "";
-    throw new Error(
-      `msteams edit failed${status}: ${formatMSTeamsErrorDetail(err)}${hint ? ` (${hint})` : ""}`,
-      { cause: err },
-    );
+    throw createMSTeamsSendError("msteams edit", err);
   }
 
   log.info("edited proactive message", { conversationId, activityId });
@@ -555,8 +584,8 @@ export async function editMessageMSTeams(
  * original turn context.
  */
 export async function deleteMessageMSTeams(
-  params: DeleteMSTeamsMessageParams,
-): Promise<DeleteMSTeamsMessageResult> {
+  params: MSTeamsMessageMutationParams,
+): Promise<MSTeamsMessageMutationResult> {
   const { cfg, to, activityId } = params;
   const { app, conversationId, ref, log, sdkCloudOptions } = await resolveMSTeamsSendContext({
     cfg,
@@ -571,13 +600,7 @@ export async function deleteMessageMSTeams(
       serviceUrlBoundary: sdkCloudOptions,
     });
   } catch (err) {
-    const classification = classifyMSTeamsSendError(err);
-    const hint = formatMSTeamsSendErrorHint(classification);
-    const status = classification.statusCode ? ` (HTTP ${classification.statusCode})` : "";
-    throw new Error(
-      `msteams delete failed${status}: ${formatMSTeamsErrorDetail(err)}${hint ? ` (${hint})` : ""}`,
-      { cause: err },
-    );
+    throw createMSTeamsSendError("msteams delete", err);
   }
 
   log.info("deleted proactive message", { conversationId, activityId });

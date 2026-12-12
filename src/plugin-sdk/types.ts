@@ -1,4 +1,32 @@
 /**
  * Public SDK type barrel for plugin hook contracts.
  */
-export type * from "../plugins/hook-types.js";
+export type {
+  PluginHookAfterToolCallEvent,
+  PluginHookAgentContext,
+  PluginHookAgentEndEvent,
+  PluginHookAgentTrigger,
+  PluginHookBeforeToolCallEvent,
+  PluginHookBeforeToolCallFailedEvent,
+  PluginHookBeforeToolCallResult,
+  PluginHookCronChangedEvent,
+  PluginHookDeliveryRecoveryExhaustedEvent,
+  PluginHookMessageSentEvent,
+  PluginHookModelCallEndedEvent,
+  PluginHookSessionEndEvent,
+  PluginHookSkillArtifact,
+  PluginHookSkillBundleFile,
+  PluginHookSkillBundleSnapshot,
+  PluginHookSkillChangedEvent,
+  PluginHookSkillContext,
+  PluginHookSkillEvaluationFinding,
+  PluginHookSkillProposalChangedEvent,
+  PluginHookSkillProposalEvaluateEvent,
+  PluginHookSkillProposalEvaluateResult,
+  PluginHookSkillProposalEvaluationOutcome,
+  PluginHookSkillProposalKind,
+  PluginHookSubagentEndedEvent,
+  PluginHookToolContext,
+  PluginHookToolResultPersistEvent,
+  PluginHookToolResultPersistResult,
+} from "../plugins/hook-types.js";

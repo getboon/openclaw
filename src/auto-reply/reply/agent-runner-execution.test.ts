@@ -1,22 +1,24 @@
 // Tests agent runner execution setup, command args, and model fallback routing.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OAuthRefreshFailureError } from "../../agents/auth-profiles/oauth-refresh-failure.js";
-import { testing as cliBackendsTesting } from "../../agents/cli-backends.js";
+import { testing as cliBackendsTesting } from "../../agents/cli-backends.test-support.js";
 import { formatBillingErrorMessage } from "../../agents/embedded-agent-helpers.js";
 import { FailoverError } from "../../agents/failover-error.js";
+import {
+  HEARTBEAT_EXTERNAL_RUN_FAILURE_TEXT,
+  PROVIDER_AUTHENTICATION_ERROR_USER_MESSAGE,
+  PROVIDER_CONVERSATION_STATE_ERROR_USER_MESSAGE,
+  PROVIDER_INTERNAL_ERROR_USER_MESSAGE,
+  PROVIDER_RATE_LIMIT_OR_QUOTA_ERROR_USER_MESSAGE,
+} from "../../agents/failover/user-copy.js";
 import { LiveSessionModelSwitchError } from "../../agents/live-model-switch-error.js";
 import { MissingProviderAuthError } from "../../agents/model-auth.js";
-import { FallbackSummaryError } from "../../agents/model-fallback.js";
-import type { FallbackAttempt } from "../../agents/model-fallback.types.js";
 import { createAgentRunRestartAbortError } from "../../agents/run-termination.js";
 import { resolveSessionRuntimeOverrideForProvider } from "../../agents/session-runtime-compat.js";
 import { messageOriginCodeCopy } from "../../channels/message/message-origin.js";
 import type { SessionEntry } from "../../config/sessions.js";
 import type { ModelDefinitionConfig } from "../../config/types.models.js";
-import {
-  HEARTBEAT_RUN_SCOPE,
-  type ReplyOptionsWithHeartbeatRunScope,
-} from "../../infra/heartbeat-run-scope.js";
+import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import { resetLogger, setLoggerOverride } from "../../logging/logger.js";
 import { loggingState } from "../../logging/state.js";
 import { CommandLaneClearedError, GatewayDrainingError } from "../../process/command-queue.js";
@@ -31,22 +33,15 @@ import type { GetReplyOptions, ReplyPayload } from "../types.js";
 import {
   buildEmptyInteractiveReplyPayload,
   buildContextOverflowRecoveryText,
-  buildRateLimitCooldownMessage,
   computeContextAwareReserveTokensFloor,
   MAX_LIVE_SWITCH_RETRIES,
   MAX_TRANSIENT_BUSY_RETRIES,
   resolveRunAfterAutoFallbackPrimaryProbeRecheck,
   resolveTransientRetryBackoffMs,
 } from "./agent-runner-execution.js";
-import { HEARTBEAT_EXTERNAL_RUN_FAILURE_TEXT } from "./agent-runner-failure-copy.js";
-import {
-  PROVIDER_AUTHENTICATION_ERROR_USER_MESSAGE,
-  PROVIDER_CONVERSATION_STATE_ERROR_USER_MESSAGE,
-  PROVIDER_INTERNAL_ERROR_USER_MESSAGE,
-  PROVIDER_RATE_LIMIT_OR_QUOTA_ERROR_USER_MESSAGE,
-} from "./provider-request-error-classifier.js";
 import type { FollowupRun } from "./queue.js";
 import { createReplyOperation, type ReplyOperation } from "./reply-run-registry.js";
+import { createMockReplyOperation } from "./test-helpers.js";
 import type { TypingSignaler } from "./typing-mode.js";
 
 const state = vi.hoisted(() => ({
@@ -132,7 +127,7 @@ describe("resolveSessionRuntimeOverrideForProvider", () => {
           },
         },
       },
-    };
+    } as OpenClawConfig;
 
     expect(
       resolveSessionRuntimeOverrideForProvider({
@@ -172,26 +167,42 @@ vi.mock("../../agents/cli-runner.js", () => ({
   runCliAgent: (params: unknown) => state.runCliAgentMock(params),
 }));
 
-vi.mock("../../agents/model-fallback.js", () => {
-  class MockFallbackSummaryError extends Error {
-    readonly attempts: unknown[];
-    readonly soonestCooldownExpiry: number | null;
-    constructor(message: string, attempts: unknown[], soonestCooldownExpiry: number | null) {
-      super(message);
-      this.name = "FallbackSummaryError";
-      this.attempts = attempts;
-      this.soonestCooldownExpiry = soonestCooldownExpiry;
-    }
-  }
-  return {
-    runWithModelFallback: (params: unknown) => state.runWithModelFallbackMock(params),
-    isFallbackSummaryError: (err: unknown) =>
-      err instanceof Error &&
-      err.name === "FallbackSummaryError" &&
-      Array.isArray((err as { attempts?: unknown[] }).attempts),
-    FallbackSummaryError: MockFallbackSummaryError,
-  };
-});
+// `FallbackSummaryError` is a test-only fixture shape, not a real production
+// export: the live module (model-fallback-attempt.ts) only exposes
+// `isFallbackSummaryError` as a type-predicate over a plain FailoverError
+// carrying `attempts`/`soonestCooldownExpiry` fields, not an instantiable
+// class. Tests construct fixtures with `Object.assign(new Error(...), {...})`
+// instead of importing a class through the mocked module.
+vi.mock("../../agents/model-fallback-attempt.js", () => ({
+  isFallbackSummaryError: (err: unknown) =>
+    err instanceof Error &&
+    err.name === "FallbackSummaryError" &&
+    Array.isArray((err as { attempts?: unknown[] }).attempts),
+}));
+
+// `runWithModelFallback` lives in model-fallback-runner.js (split out of
+// model-fallback-attempt.js), which is what run-entry.ts actually imports.
+// run-entry.ts's own `run` candidate callback now requires a truthy 3rd
+// `options` argument (it throws "missing routing provenance" otherwise), so
+// default it here once rather than touching every `params.run(provider,
+// model)` call site below that predates that requirement.
+const DEFAULT_MODEL_ROUTING_OPTIONS = {
+  modelRoutingProvenance: {
+    requestedProvider: "anthropic",
+    requestedModel: "claude",
+    stage: "initial" as const,
+  },
+};
+vi.mock("../../agents/model-fallback-runner.js", () => ({
+  runWithModelFallback: (params: {
+    run: (provider: string, model: string, options?: unknown) => Promise<unknown>;
+  }) =>
+    state.runWithModelFallbackMock({
+      ...params,
+      run: (provider: string, model: string, options?: unknown) =>
+        params.run(provider, model, options ?? DEFAULT_MODEL_ROUTING_OPTIONS),
+    }),
+}));
 
 vi.mock("../../agents/model-selection.js", async () => {
   const actual = await vi.importActual<typeof import("../../agents/model-selection.js")>(
@@ -212,8 +223,7 @@ vi.mock("../../agents/embedded-agent-helpers.js", async () => {
     "../../agents/embedded-agent-helpers.js",
   );
   return {
-    BILLING_ERROR_USER_MESSAGE: "billing",
-    formatBillingErrorMessage: actual.formatBillingErrorMessage,
+    ...actual,
     formatRateLimitOrOverloadedErrorCopy: (message: string) => {
       if (/model\s+(?:is\s+)?at capacity/i.test(message)) {
         return "⚠️ Selected model is at capacity. Try a different model, or wait and retry.";
@@ -228,8 +238,6 @@ vi.mock("../../agents/embedded-agent-helpers.js", async () => {
     },
     isCompactionFailureError: (message?: string) => state.isCompactionFailureErrorMock(message),
     isContextOverflowError: (message?: string) => state.isContextOverflowErrorMock(message),
-    isBillingErrorMessage: actual.isBillingErrorMessage,
-    isEdgeBlockErrorBody: actual.isEdgeBlockErrorBody,
     isLikelyContextOverflowError: (message?: string) =>
       state.isLikelyContextOverflowErrorMock(message),
     isOverloadedErrorMessage: (message: string) => /overloaded|capacity/i.test(message),
@@ -259,8 +267,17 @@ vi.mock("../../infra/agent-events.js", async () => {
   );
   return {
     ...actual,
-    clearAgentRunContext: vi.fn(),
     emitAgentEvent,
+  };
+});
+
+vi.mock("../../infra/agent-run-registry.js", async () => {
+  const actual = await vi.importActual<typeof import("../../infra/agent-run-registry.js")>(
+    "../../infra/agent-run-registry.js",
+  );
+  return {
+    ...actual,
+    clearAgentRunContext: vi.fn(),
     registerAgentRunContext: vi.fn(),
   };
 });
@@ -272,12 +289,15 @@ vi.mock("../../runtime.js", () => ({
 }));
 
 vi.mock("../../utils/message-channel.js", () => ({
+  INTERNAL_MESSAGE_CHANNEL: "webchat",
   isMarkdownCapableMessageChannel: () => true,
   resolveMessageChannel: () => "whatsapp",
   isInternalMessageChannel: (value: unknown) => state.isInternalMessageChannelMock(value),
+  normalizeMessageChannel: (raw?: string | null) => raw?.toLowerCase() || undefined,
 }));
 
-vi.mock("../heartbeat.js", () => ({
+vi.mock("../heartbeat.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../heartbeat.js")>()),
   stripHeartbeatToken: (text: string) => ({
     text,
     didStrip: false,
@@ -358,12 +378,11 @@ vi.mock("./reply-media-paths.runtime.js", () => ({
   createReplyMediaPathNormalizer: () => (payload: unknown) => payload,
 }));
 
+// `runAgentTurnWithFallback` was replaced by `executeAgentTurn` in the
+// agent-runner-execution split; keep the historical local name so the large
+// number of call sites below don't need touching.
 async function getRunAgentTurnWithFallback() {
-  return (await import("./agent-runner-execution.js")).runAgentTurnWithFallback;
-}
-
-async function getApplyFallbackCandidateSelectionToEntry() {
-  return (await import("./agent-runner-execution.js")).applyFallbackCandidateSelectionToEntry;
+  return (await import("./agent-runner-execution.js")).executeAgentTurn;
 }
 
 type FallbackRunnerParams = {
@@ -487,56 +506,9 @@ function createFollowupRun(): FollowupRun {
 function createTestUserTurnRecorder(message: PersistedUserTurnMessage) {
   return createUserTurnTranscriptRecorder({
     message,
-    target: { transcriptPath: "/tmp/session.jsonl" },
+    target: () => undefined,
     updateMode: "none",
   });
-}
-
-function createMockReplyOperation(): {
-  replyOperation: ReplyOperation;
-  failMock: ReturnType<typeof vi.fn>;
-  freezeAbortMock: ReturnType<typeof vi.fn>;
-  retainFailureUntilCompleteMock: ReturnType<typeof vi.fn>;
-  updateSessionIdMock: ReturnType<typeof vi.fn>;
-} {
-  const failMock = vi.fn();
-  const freezeAbortMock = vi.fn();
-  const retainFailureUntilCompleteMock = vi.fn();
-  const updateSessionIdMock = vi.fn();
-  return {
-    failMock,
-    freezeAbortMock,
-    retainFailureUntilCompleteMock,
-    updateSessionIdMock,
-    replyOperation: {
-      key: "main",
-      sessionId: "session",
-      abortSignal: new AbortController().signal,
-      resetTriggered: false,
-      terminalRecovery: false,
-      acceptedSteeredInboundAudio: false,
-      phase: "running",
-      result: null,
-      startedAt: 0,
-      lastActivityAtMs: Date.now(),
-      recordActivity: vi.fn(),
-      hasOwnedSessionId: vi.fn((sessionId: string) => sessionId === "session"),
-      setPhase: vi.fn(),
-      updateSessionId: updateSessionIdMock,
-      attachBackend: vi.fn(),
-      detachBackend: vi.fn(),
-      freezeAbort: freezeAbortMock,
-      retainFailureUntilComplete: retainFailureUntilCompleteMock,
-      complete: vi.fn(),
-      completeThen: vi.fn((afterClear: () => void) => afterClear()),
-      completeWithAfterClearBarrier: vi.fn(),
-      fail: failMock,
-      abortByUser: vi.fn(() => true),
-      abortForRestart: vi.fn(() => true),
-      markTerminalRecovery: vi.fn(),
-      markAcceptedSteeredInboundAudio: vi.fn(),
-    },
-  };
 }
 
 function requireRecord(value: unknown, label: string): Record<string, unknown> {
@@ -613,7 +585,7 @@ function expectBlockReplyCall(
 
 function createMinimalRunAgentTurnParams(overrides?: {
   followupRun?: FollowupRun;
-  opts?: GetReplyOptions & ReplyOptionsWithHeartbeatRunScope;
+  opts?: GetReplyOptions;
   replyOperation?: ReplyOperation;
   sessionCtx?: TemplateContext;
   typingSignals?: TypingSignaler;
@@ -712,6 +684,7 @@ describe("buildEmptyInteractiveReplyPayload", () => {
     hasPendingContinuation: false,
     hasExplicitSilentReply: false,
     hasCommittedDelivery: false,
+    hasIntentionalTerminalCompletion: false,
     sessionCtx: {
       Provider: "discord",
       Surface: "discord",
@@ -744,143 +717,13 @@ describe("buildContextOverflowRecoveryText", () => {
       primaryModel: "qwen3.6-plus",
     });
 
-    expect(text).toContain("reserveTokensFloor");
-    expect(text).toContain("20000");
+    expect(text).toContain(
+      "Try starting a fresh session or using a model with a larger context window.",
+    );
     expect(text).not.toContain("heartbeat model bleed");
   });
 
-  it("suggests 100000 reserveTokensFloor for 1M context models", () => {
-    const text = buildContextOverflowRecoveryText({
-      cfg: {
-        models: {
-          providers: {
-            openrouter: {
-              baseUrl: "https://openrouter.test",
-              models: [makeTestModel("qwen3.6-plus", 1_000_000)],
-            },
-          },
-        },
-      },
-      primaryProvider: "openrouter",
-      primaryModel: "qwen3.6-plus",
-    });
-
-    expect(text).toContain("reserveTokensFloor");
-    expect(text).toContain("100000");
-    expect(text).not.toContain("heartbeat model bleed");
-  });
-
-  it("suggests 50000 reserveTokensFloor for 200k context models", () => {
-    const text = buildContextOverflowRecoveryText({
-      cfg: {
-        models: {
-          providers: {
-            openrouter: {
-              baseUrl: "https://openrouter.test",
-              models: [makeTestModel("gpt-5.5-200k", 200_000)],
-            },
-          },
-        },
-      },
-      primaryProvider: "openrouter",
-      primaryModel: "gpt-5.5-200k",
-    });
-
-    expect(text).toContain("reserveTokensFloor");
-    expect(text).toContain("50000");
-    expect(text).not.toContain("heartbeat model bleed");
-  });
-
-  it("suggests 35000 reserveTokensFloor for 100k context models", () => {
-    const text = buildContextOverflowRecoveryText({
-      cfg: {
-        models: {
-          providers: {
-            openrouter: {
-              baseUrl: "https://openrouter.test",
-              models: [makeTestModel("gpt-5.5", 100_000)],
-            },
-          },
-        },
-      },
-      primaryProvider: "openrouter",
-      primaryModel: "gpt-5.5",
-    });
-
-    expect(text).toContain("reserveTokensFloor");
-    expect(text).toContain("35000");
-    expect(text).not.toContain("heartbeat model bleed");
-  });
-
-  it("suggests 20000 reserveTokensFloor for small context windows", () => {
-    const text = buildContextOverflowRecoveryText({
-      cfg: {
-        models: {
-          providers: {
-            ollama: {
-              baseUrl: "http://ollama.test",
-              models: [makeTestModel("qwen3.5-9b-32k:latest", 32_768)],
-            },
-          },
-        },
-      },
-      primaryProvider: "ollama",
-      primaryModel: "qwen3.5-9b-32k:latest",
-    });
-
-    expect(text).toContain("reserveTokensFloor");
-    expect(text).toContain("20000");
-    expect(text).not.toContain("heartbeat model bleed");
-  });
-
-  it("uses session contextTokens as fallback when model metadata is unavailable", () => {
-    const text = buildContextOverflowRecoveryText({
-      cfg: {},
-      primaryProvider: "openrouter",
-      primaryModel: "unknown-model",
-      activeSessionEntry: {
-        sessionId: "session",
-        updatedAt: 1,
-        modelProvider: "openrouter",
-        model: "unknown-model",
-        contextTokens: 200_000,
-      },
-    });
-
-    expect(text).toContain("reserveTokensFloor");
-    expect(text).toContain("50000");
-    expect(text).not.toContain("heartbeat model bleed");
-  });
-
-  it("prefers model metadata over session contextTokens", () => {
-    const text = buildContextOverflowRecoveryText({
-      cfg: {
-        models: {
-          providers: {
-            openrouter: {
-              baseUrl: "https://openrouter.test",
-              models: [makeTestModel("qwen3.6-plus", 1_000_000)],
-            },
-          },
-        },
-      },
-      primaryProvider: "openrouter",
-      primaryModel: "qwen3.6-plus",
-      activeSessionEntry: {
-        sessionId: "session",
-        updatedAt: 1,
-        modelProvider: "openrouter",
-        model: "qwen3.6-plus",
-        contextTokens: 32_768,
-      },
-    });
-
-    expect(text).toContain("reserveTokensFloor");
-    expect(text).toContain("100000");
-    expect(text).not.toContain("heartbeat model bleed");
-  });
-
-  it("keeps the preserved-session copy with the existing overflow hint", () => {
+  it("keeps the preserved-session copy distinct from the reset-conversation copy", () => {
     const text = buildContextOverflowRecoveryText({
       preserveSessionMapping: true,
       cfg: {},
@@ -888,286 +731,8 @@ describe("buildContextOverflowRecoveryText", () => {
       primaryModel: "qwen3.6-plus",
     });
 
-    expect(text).toContain("Your history is preserved");
-    expect(text).toContain("checkpoint");
-    expect(text).toContain("reserveTokensFloor");
-    // Never tell the user to start over to keep working.
-    expect(text).not.toContain("reset our conversation");
-    expect(text).not.toContain("/new");
-  });
-
-  it("falls back to session entry model when runtimeProvider is not provided", () => {
-    const text = buildContextOverflowRecoveryText({
-      cfg: {
-        models: {
-          providers: {
-            ollama: {
-              baseUrl: "http://ollama.test",
-              models: [makeTestModel("qwen3.5-9b-32k:latest", 32_768)],
-            },
-          },
-        },
-      },
-      primaryProvider: "openrouter",
-      primaryModel: "unknown-model",
-      activeSessionEntry: {
-        sessionId: "session",
-        updatedAt: 1,
-        modelProvider: "ollama",
-        model: "qwen3.5-9b-32k:latest",
-        contextTokens: 200_000,
-      },
-    });
-
-    expect(text).toContain("reserveTokensFloor");
-    expect(text).toContain("20000");
-    expect(text).not.toContain("heartbeat model bleed");
-  });
-
-  it("prefers session entry model context over session contextTokens numeric value", () => {
-    const text = buildContextOverflowRecoveryText({
-      cfg: {
-        models: {
-          providers: {
-            ollama: {
-              baseUrl: "http://ollama.test",
-              models: [makeTestModel("qwen3.5-9b-32k:latest", 32_768)],
-            },
-          },
-        },
-      },
-      primaryProvider: "openrouter",
-      primaryModel: "unknown-model",
-      activeSessionEntry: {
-        sessionId: "session",
-        updatedAt: 1,
-        modelProvider: "ollama",
-        model: "qwen3.5-9b-32k:latest",
-        contextTokens: 1_000_000,
-      },
-    });
-
-    expect(text).toContain("reserveTokensFloor");
-    expect(text).toContain("20000");
-    expect(text).not.toContain("heartbeat model bleed");
-  });
-
-  it("uses session contextTokens before primary metadata for uncataloged runtime models", () => {
-    const text = buildContextOverflowRecoveryText({
-      cfg: {
-        models: {
-          providers: {
-            openrouter: {
-              baseUrl: "https://openrouter.test",
-              models: [makeTestModel("qwen3.6-plus", 1_000_000)],
-            },
-          },
-        },
-      },
-      primaryProvider: "openrouter",
-      primaryModel: "qwen3.6-plus",
-      activeSessionEntry: {
-        sessionId: "session",
-        updatedAt: 1,
-        modelProvider: "custom",
-        model: "uncataloged-32k",
-        contextTokens: 32_768,
-      },
-    });
-
-    expect(text).toContain("reserveTokensFloor");
-    expect(text).toContain("20000");
-    expect(text).not.toContain("100000");
-    expect(text).not.toContain("heartbeat model bleed");
-  });
-
-  it("does not use primary metadata for explicit uncataloged runtime models", () => {
-    const text = buildContextOverflowRecoveryText({
-      cfg: {
-        models: {
-          providers: {
-            openrouter: {
-              baseUrl: "https://openrouter.test",
-              models: [makeTestModel("qwen3.6-plus", 1_000_000)],
-            },
-          },
-        },
-      },
-      primaryProvider: "openrouter",
-      primaryModel: "qwen3.6-plus",
-      runtimeProvider: "custom",
-      runtimeModel: "uncataloged-32k",
-    });
-
-    expect(text).toContain("reserveTokensFloor");
-    expect(text).toContain("20000");
-    expect(text).not.toContain("100000");
-    expect(text).not.toContain("heartbeat model bleed");
-  });
-
-  it("does not use stale session contextTokens for explicit uncataloged runtime models", () => {
-    const text = buildContextOverflowRecoveryText({
-      cfg: {},
-      primaryProvider: "openrouter",
-      primaryModel: "qwen3.6-plus",
-      runtimeProvider: "custom",
-      runtimeModel: "uncataloged-32k",
-      activeSessionEntry: {
-        sessionId: "session",
-        updatedAt: 1,
-        modelProvider: "openrouter",
-        model: "qwen3.6-plus",
-        contextTokens: 1_000_000,
-      },
-    });
-
-    expect(text).toContain("reserveTokensFloor");
-    expect(text).toContain("20000");
-    expect(text).not.toContain("100000");
-    expect(text).not.toContain("heartbeat model bleed");
-  });
-
-  it("caps reserveTokensFloor hint by agent.defaults.contextTokens", () => {
-    const text = buildContextOverflowRecoveryText({
-      cfg: {
-        models: {
-          providers: {
-            openrouter: {
-              baseUrl: "https://openrouter.test",
-              models: [makeTestModel("qwen3.6-plus", 1_000_000)],
-            },
-          },
-        },
-        agents: {
-          defaults: {
-            contextTokens: 100_000,
-          },
-        },
-      },
-      primaryProvider: "openrouter",
-      primaryModel: "qwen3.6-plus",
-    });
-
-    expect(text).toContain("reserveTokensFloor");
-    expect(text).toContain("35000");
-    expect(text).not.toContain("100000");
-    expect(text).not.toContain("heartbeat model bleed");
-  });
-
-  it("caps reserveTokensFloor hint by per-agent contextTokens over defaults", () => {
-    const text = buildContextOverflowRecoveryText({
-      cfg: {
-        models: {
-          providers: {
-            openrouter: {
-              baseUrl: "https://openrouter.test",
-              models: [makeTestModel("qwen3.6-plus", 1_000_000)],
-            },
-          },
-        },
-        agents: {
-          defaults: {
-            contextTokens: 200_000,
-          },
-          list: [
-            {
-              id: "capped-agent",
-              contextTokens: 32_768,
-            },
-          ],
-        },
-      },
-      primaryProvider: "openrouter",
-      primaryModel: "qwen3.6-plus",
-      agentId: "capped-agent",
-    });
-
-    expect(text).toContain("reserveTokensFloor");
-    expect(text).toContain("20000");
-    expect(text).not.toContain("50000");
-    expect(text).not.toContain("heartbeat model bleed");
-  });
-
-  it("caps the session contextTokens fallback by agent contextTokens", () => {
-    const text = buildContextOverflowRecoveryText({
-      cfg: {
-        agents: {
-          defaults: {
-            contextTokens: 200_000,
-          },
-        },
-      },
-      primaryProvider: "openrouter",
-      primaryModel: "unknown-model",
-      activeSessionEntry: {
-        sessionId: "session",
-        updatedAt: 1,
-        modelProvider: "openrouter",
-        model: "unknown-model",
-        contextTokens: 32_768,
-      },
-    });
-
-    expect(text).toContain("reserveTokensFloor");
-    expect(text).toContain("20000");
-    expect(text).not.toContain("50000");
-    expect(text).not.toContain("heartbeat model bleed");
-  });
-
-  it("uses runtime model over primary model when both are available", () => {
-    const text = buildContextOverflowRecoveryText({
-      cfg: {
-        models: {
-          providers: {
-            openrouter: {
-              baseUrl: "https://openrouter.test",
-              models: [makeTestModel("qwen3.6-plus", 1_000_000)],
-            },
-            ollama: {
-              baseUrl: "http://ollama.test",
-              models: [makeTestModel("qwen3.5-9b-32k:latest", 32_768)],
-            },
-          },
-        },
-      },
-      primaryProvider: "openrouter",
-      primaryModel: "qwen3.6-plus",
-      runtimeProvider: "ollama",
-      runtimeModel: "qwen3.5-9b-32k:latest",
-    });
-
-    expect(text).toContain("reserveTokensFloor");
-    expect(text).toContain("20000");
-    expect(text).not.toContain("100000");
-    expect(text).not.toContain("heartbeat model bleed");
-  });
-
-  it("uses runtime model with 200k context when primary is 1M", () => {
-    const text = buildContextOverflowRecoveryText({
-      cfg: {
-        models: {
-          providers: {
-            openrouter: {
-              baseUrl: "https://openrouter.test",
-              models: [makeTestModel("qwen3.6-plus", 1_000_000)],
-            },
-            openai: {
-              baseUrl: "https://openai.test",
-              models: [makeTestModel("gpt-5.5-200k", 200_000)],
-            },
-          },
-        },
-      },
-      primaryProvider: "openrouter",
-      primaryModel: "qwen3.6-plus",
-      runtimeProvider: "openai",
-      runtimeModel: "gpt-5.5-200k",
-    });
-
-    expect(text).toContain("reserveTokensFloor");
-    expect(text).toContain("50000");
-    expect(text).not.toContain("100000");
-    expect(text).not.toContain("heartbeat model bleed");
+    expect(text).toContain("I kept this conversation mapped to the current session");
+    expect(text).not.toContain("I've reset our conversation to start fresh");
   });
 
   it("does not use stale heartbeat bleed hints for different explicit runtime refs", () => {
@@ -1192,8 +757,9 @@ describe("buildContextOverflowRecoveryText", () => {
       },
     });
 
-    expect(text).toContain("reserveTokensFloor");
-    expect(text).toContain("20000");
+    expect(text).toContain(
+      "Try starting a fresh session or using a model with a larger context window.",
+    );
     expect(text).not.toContain("heartbeat model bleed");
   });
 
@@ -1250,7 +816,6 @@ describe("buildContextOverflowRecoveryText", () => {
         },
         agents: {
           defaults: {
-            contextTokens: 100_000,
             heartbeat: { model: "ollama/custom-32k" },
           },
         },
@@ -1272,41 +837,7 @@ describe("buildContextOverflowRecoveryText", () => {
     expect(text).toContain("heartbeat model bleed");
   });
 
-  it("does not blame heartbeat when the stored session fallback matches the capped primary window", () => {
-    const text = buildContextOverflowRecoveryText({
-      cfg: {
-        models: {
-          providers: {
-            openrouter: {
-              baseUrl: "https://openrouter.test",
-              models: [makeTestModel("qwen3.6-plus", 1_000_000)],
-            },
-          },
-        },
-        agents: {
-          defaults: {
-            contextTokens: 100_000,
-            heartbeat: { model: "ollama/custom-large" },
-          },
-        },
-      },
-      agentId: "agent",
-      primaryProvider: "openrouter",
-      primaryModel: "qwen3.6-plus",
-      activeSessionEntry: {
-        sessionId: "session",
-        updatedAt: 1,
-        modelProvider: "ollama",
-        model: "custom-large",
-        contextTokens: 200_000,
-      },
-    });
-
-    expect(text).toContain("reserveTokensFloor");
-    expect(text).not.toContain("heartbeat model bleed");
-  });
-
-  it("does not blame heartbeat when the same agent cap constrains both cataloged models", () => {
+  it("does not blame heartbeat when the cataloged runtime and primary windows are equal", () => {
     const text = buildContextOverflowRecoveryText({
       cfg: {
         models: {
@@ -1323,7 +854,6 @@ describe("buildContextOverflowRecoveryText", () => {
         },
         agents: {
           defaults: {
-            contextTokens: 100_000,
             heartbeat: { model: "ollama/custom-large" },
           },
         },
@@ -1340,7 +870,6 @@ describe("buildContextOverflowRecoveryText", () => {
       },
     });
 
-    expect(text).toContain("reserveTokensFloor");
     expect(text).not.toContain("heartbeat model bleed");
   });
 
@@ -1364,7 +893,6 @@ describe("buildContextOverflowRecoveryText", () => {
       },
     });
 
-    expect(text).toContain("reserveTokensFloor");
     expect(text).not.toContain("heartbeat model bleed");
   });
 });
@@ -1408,11 +936,26 @@ describe("runAgentTurnWithFallback", () => {
   });
 
   it("passes the reply abort signal to fallback orchestration and candidates", async () => {
-    const { replyOperation } = createMockReplyOperation();
-    state.runEmbeddedAgentMock.mockResolvedValueOnce({
-      payloads: [{ text: "ok" }],
-      meta: {},
-    });
+    const abortController = new AbortController();
+    const { replyOperation } = createMockReplyOperation({ abortSignal: abortController.signal });
+    let observedFallbackAborted: boolean | undefined;
+    let observedEmbeddedAborted: boolean | undefined;
+    state.runEmbeddedAgentMock.mockImplementationOnce(
+      async (params: { abortSignal?: AbortSignal }) => {
+        // The reply abort signal is combined with internal lifecycle
+        // cancellation into one composite signal (AbortSignal.any), so
+        // candidates see a derived signal rather than the exact same
+        // reference. Abort mid-flight, while every reference in this chain
+        // is still alive on the stack, and observe follow-through instead
+        // of asserting reference identity.
+        abortController.abort();
+        observedFallbackAborted = (
+          state.runWithModelFallbackMock.mock.calls[0]?.[0] as { abortSignal?: AbortSignal }
+        )?.abortSignal?.aborted;
+        observedEmbeddedAborted = params.abortSignal?.aborted;
+        return { payloads: [{ text: "ok" }], meta: {} };
+      },
+    );
 
     const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
     await runAgentTurnWithFallback({
@@ -1424,13 +967,11 @@ describe("runAgentTurnWithFallback", () => {
       state.runWithModelFallbackMock.mock.calls[0]?.[0],
       "runWithModelFallback params",
     );
-    const embeddedCall = requireRecord(
-      state.runEmbeddedAgentMock.mock.calls[0]?.[0],
-      "runEmbeddedAgent params",
-    );
-    expect(fallbackCall.abortSignal).toBe(replyOperation.abortSignal);
+    requireRecord(state.runEmbeddedAgentMock.mock.calls[0]?.[0], "runEmbeddedAgent params");
+    expect(fallbackCall.abortSignal).toBeInstanceOf(AbortSignal);
+    expect(observedFallbackAborted).toBe(true);
+    expect(observedEmbeddedAborted).toBe(true);
     expect(fallbackCall.sessionId).toBe("session");
-    expect(embeddedCall.abortSignal).toBe(replyOperation.abortSignal);
   });
 
   it("passes per-turn model request headers to embedded execution", async () => {
@@ -1587,9 +1128,12 @@ describe("runAgentTurnWithFallback", () => {
     expect(freezeAbortMock).not.toHaveBeenCalled();
     releaseToolTask();
 
+    // Upstream `abortByUser()` sets `replyOperation.result` to an aborted-by-user
+    // record; `executeAgentTurn` now surfaces that directly as an `aborted`
+    // outcome (reason "user") instead of a silent-token final payload.
     await expect(pending).resolves.toEqual({
-      kind: "final",
-      payload: { text: SILENT_REPLY_TOKEN },
+      runId: expect.any(String),
+      outcome: { kind: "aborted", reason: "user" },
     });
     expect(freezeAbortMock).toHaveBeenCalledTimes(1);
   });
@@ -1640,8 +1184,8 @@ describe("runAgentTurnWithFallback", () => {
       releaseFallback();
 
       await expect(pending).resolves.toEqual({
-        kind: "final",
-        payload: { text: SILENT_REPLY_TOKEN },
+        runId: expect.any(String),
+        outcome: { kind: "aborted", reason: "user" },
       });
     } finally {
       replyOperation.complete();
@@ -1692,11 +1236,8 @@ describe("runAgentTurnWithFallback", () => {
       releaseFallback();
 
       await expect(pending).resolves.toEqual({
-        kind: "final",
-        payload: {
-          isError: true,
-          text: "⚠️ Gateway is restarting. Please wait a few seconds and try again.",
-        },
+        runId: expect.any(String),
+        outcome: { kind: "aborted", reason: "restart" },
       });
     } finally {
       replyOperation.complete();
@@ -1756,7 +1297,7 @@ describe("runAgentTurnWithFallback", () => {
       typingSignals,
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(typingSignals.signalExecutionActivity).toHaveBeenCalledOnce();
     expect(typingSignals.signalRunStart).not.toHaveBeenCalled();
     expect(onAgentRunStart).toHaveBeenCalledOnce();
@@ -1792,7 +1333,7 @@ describe("runAgentTurnWithFallback", () => {
       }),
     );
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(typingSignals.signalExecutionActivity).toHaveBeenCalledOnce();
     expectMockCallArgFields(state.runCliAgentMock, 0, "CLI run params", {
       provider: "codex-cli",
@@ -1800,44 +1341,9 @@ describe("runAgentTurnWithFallback", () => {
     });
   });
 
-  it("propagates commitment-only bootstrap scope to CLI runs", async () => {
-    state.isCliProviderMock.mockReturnValue(true);
-    state.runWithModelFallbackMock.mockImplementationOnce(async (params: FallbackRunnerParams) => ({
-      result: await params.run("claude-cli", "sonnet-4.6"),
-      provider: "claude-cli",
-      model: "sonnet-4.6",
-      attempts: [],
-    }));
-    state.runCliAgentMock.mockResolvedValueOnce({
-      payloads: [{ text: "final" }],
-      meta: {},
-    });
-    const followupRun = createFollowupRun();
-    followupRun.run.provider = "claude-cli";
-    followupRun.run.model = "sonnet-4.6";
-    const params = createMinimalRunAgentTurnParams({
-      followupRun,
-      opts: {
-        isHeartbeat: true,
-        bootstrapContextMode: "lightweight",
-        [HEARTBEAT_RUN_SCOPE]: "commitment-only",
-      },
-    });
-    params.isHeartbeat = true;
-
-    const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
-    await runAgentTurnWithFallback(params);
-
-    expectMockCallArgFields(state.runCliAgentMock, 0, "CLI run params", {
-      trigger: "heartbeat",
-      bootstrapContextMode: "lightweight",
-      bootstrapContextRunKind: "commitment-only",
-    });
-  });
-
   it("registers run ownership before asynchronous image preflight", async () => {
-    const agentEvents = await import("../../infra/agent-events.js");
-    const registerAgentRunContext = vi.mocked(agentEvents.registerAgentRunContext);
+    const agentRunRegistry = await import("../../infra/agent-run-registry.js");
+    const registerAgentRunContext = vi.mocked(agentRunRegistry.registerAgentRunContext);
     let resolveImages: (() => void) | undefined;
     state.resolveCurrentTurnImagesMock.mockImplementationOnce(
       () =>
@@ -1867,8 +1373,8 @@ describe("runAgentTurnWithFallback", () => {
   });
 
   it("clears run ownership when image preflight fails", async () => {
-    const agentEvents = await import("../../infra/agent-events.js");
-    const clearAgentRunContext = vi.mocked(agentEvents.clearAgentRunContext);
+    const agentRunRegistry = await import("../../infra/agent-run-registry.js");
+    const clearAgentRunContext = vi.mocked(agentRunRegistry.clearAgentRunContext);
     state.resolveCurrentTurnImagesMock.mockRejectedValueOnce(new Error("invalid image metadata"));
 
     const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
@@ -2214,12 +1720,11 @@ describe("runAgentTurnWithFallback", () => {
       getActiveSessionEntry: () => activeSessionStore[sessionKey],
     });
 
-    expect(result).toMatchObject({
-      kind: "success",
-      fallbackExhausted: true,
-      fallbackProvider: probe.provider,
-      fallbackModel: probe.model,
-      runResult: exhaustedResult,
+    expect(result.outcome).toMatchObject({
+      kind: "settled",
+      fallback: { exhausted: true },
+      resolved: { provider: probe.provider, model: probe.model },
+      result: exhaustedResult,
     });
     expect(activeSessionStore[sessionKey]).toMatchObject({
       providerOverride: probe.fallbackProvider,
@@ -2287,7 +1792,7 @@ describe("runAgentTurnWithFallback", () => {
       }),
     );
 
-    expect(result).toMatchObject({ kind: "success", runResult: terminalErrorResult });
+    expect(result.outcome).toMatchObject({ kind: "settled", result: terminalErrorResult });
     expect(retainFailureUntilCompleteMock).toHaveBeenCalledTimes(1);
     expect(failMock).toHaveBeenCalledWith("run_failed", expect.any(Error));
     const lifecycleEvents = emitAgentEvent.mock.calls
@@ -2361,13 +1866,14 @@ describe("runAgentTurnWithFallback", () => {
       isHeartbeat: testCase.isHeartbeat,
     });
 
-    expect(result).toMatchObject({
-      kind: "success",
+    expect(result.outcome).toMatchObject({
+      kind: "settled",
+      status: "failed",
       terminalFailurePayload: {
         text: testCase.expectedText,
         isError: true,
       },
-      runResult: {
+      result: {
         payloads: [],
       },
     });
@@ -2407,7 +1913,7 @@ describe("runAgentTurnWithFallback", () => {
       }),
     );
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(failMock).not.toHaveBeenCalled();
     const lifecyclePhases = emitAgentEvent.mock.calls
       .map((call) => call[0])
@@ -2460,7 +1966,7 @@ describe("runAgentTurnWithFallback", () => {
       }),
     );
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(failMock).not.toHaveBeenCalled();
     const lifecycleEvents = emitAgentEvent.mock.calls
       .map((call) => call[0])
@@ -2576,11 +2082,10 @@ describe("runAgentTurnWithFallback", () => {
       }),
     );
 
-    expect(result).toMatchObject({
-      kind: "success",
-      fallbackExhausted: true,
-      fallbackProvider: "codex-cli",
-      fallbackModel: "gpt-5.4",
+    expect(result.outcome).toMatchObject({
+      kind: "settled",
+      fallback: { exhausted: true },
+      resolved: { provider: "codex-cli", model: "gpt-5.4" },
     });
     expect(retainFailureUntilCompleteMock).toHaveBeenCalledTimes(1);
     expect(failMock).toHaveBeenCalledWith("run_failed", expect.any(Error));
@@ -3005,7 +2510,7 @@ describe("runAgentTurnWithFallback", () => {
       getActiveSessionEntry: () => activeSessionStore[sessionKey],
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(attemptedProviders).toEqual(["anthropic", "openai"]);
     expectMockCallArgFields(state.runEmbeddedAgentMock, 1, "embedded run", {
       provider: "openai",
@@ -3060,7 +2565,7 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expectMockCallArgFields(state.runCliAgentMock, 0, "CLI run params", {
       extraSystemPrompt: "dynamic inbound metadata\n\nstable group prompt",
       extraSystemPromptStatic: "stable group prompt",
@@ -3092,7 +2597,7 @@ describe("runAgentTurnWithFallback", () => {
     const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
     const result = await runAgentTurnWithFallback(createMinimalRunAgentTurnParams({ followupRun }));
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expectMockCallArgFields(state.runCliAgentMock, 0, "CLI run params", {
       explicitSkillName: "steel-prices",
     });
@@ -3130,7 +2635,7 @@ describe("runAgentTurnWithFallback", () => {
       }),
     );
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expectMockCallArgFields(state.runCliAgentMock, 0, "CLI run params", {
       provider: "claude-cli",
       model: "claude-sonnet-4-6",
@@ -3183,7 +2688,7 @@ describe("runAgentTurnWithFallback", () => {
       getActiveSessionEntry: () => activeSessionStore.main,
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(state.runCliAgentMock).toHaveBeenCalledOnce();
     expectMockCallArgFields(state.runCliAgentMock, 0, "CLI runtime", {
       sessionKey: "main",
@@ -3241,7 +2746,7 @@ describe("runAgentTurnWithFallback", () => {
       getActiveSessionEntry: () => sessionEntry,
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expectMockCallArgFields(state.runCliAgentMock, 0, "CLI run params", {
       currentInboundEventKind: "room_event",
       persistAssistantTranscript: false,
@@ -3250,11 +2755,11 @@ describe("runAgentTurnWithFallback", () => {
         sessionId: "existing-cli-session",
       },
     });
-    if (result.kind !== "success") {
+    if (result.outcome.kind !== "settled") {
       throw new Error("expected success");
     }
-    expect(result.runResult.meta?.agentMeta?.sessionId).toBe("existing-cli-session");
-    expect(result.runResult.meta?.agentMeta?.cliSessionBinding).toEqual({
+    expect(result.outcome.result.meta?.agentMeta?.sessionId).toBe("existing-cli-session");
+    expect(result.outcome.result.meta?.agentMeta?.cliSessionBinding).toEqual({
       sessionId: "existing-cli-session",
       authProfileId: "profile",
     });
@@ -3293,17 +2798,17 @@ describe("runAgentTurnWithFallback", () => {
       getActiveSessionEntry: () => sessionEntry,
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expectMockCallArgFields(state.runCliAgentMock, 0, "CLI run params", {
       currentInboundEventKind: "room_event",
       cliSessionId: undefined,
       cliSessionBinding: undefined,
     });
-    if (result.kind !== "success") {
+    if (result.outcome.kind !== "settled") {
       throw new Error("expected success");
     }
-    expect(result.runResult.meta?.agentMeta?.sessionId).toBe("new-cli-session");
-    expect(result.runResult.meta?.agentMeta?.cliSessionBinding).toEqual({
+    expect(result.outcome.result.meta?.agentMeta?.sessionId).toBe("new-cli-session");
+    expect(result.outcome.result.meta?.agentMeta?.cliSessionBinding).toEqual({
       sessionId: "new-cli-session",
       authProfileId: "profile",
     });
@@ -3349,7 +2854,7 @@ describe("runAgentTurnWithFallback", () => {
       getActiveSessionEntry: () => sessionEntry,
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expectMockCallArgFields(state.runCliAgentMock, 0, "CLI run params", {
       currentInboundEventKind: "room_event",
       cliSessionId: "existing-cli-session",
@@ -3357,12 +2862,12 @@ describe("runAgentTurnWithFallback", () => {
         sessionId: "existing-cli-session",
       },
     });
-    if (result.kind !== "success") {
+    if (result.outcome.kind !== "settled") {
       throw new Error("expected success");
     }
-    expect(result.runResult.meta?.agentMeta?.sessionId).toBe("");
-    expect(result.runResult.meta?.agentMeta?.cliSessionBinding).toBeUndefined();
-    expect(result.runResult.meta?.agentMeta?.clearCliSessionBinding).toBeUndefined();
+    expect(result.outcome.result.meta?.agentMeta?.sessionId).toBe("");
+    expect(result.outcome.result.meta?.agentMeta?.cliSessionBinding).toBeUndefined();
+    expect(result.outcome.result.meta?.agentMeta?.clearCliSessionBinding).toBeUndefined();
     expect(activeSessionStore.main.cliSessionBindings?.["codex-cli"]).toBeUndefined();
   });
 
@@ -3403,12 +2908,12 @@ describe("runAgentTurnWithFallback", () => {
       getActiveSessionEntry: () => sessionEntry,
     });
 
-    expect(result.kind).toBe("success");
-    if (result.kind !== "success") {
+    expect(result.outcome.kind).toBe("settled");
+    if (result.outcome.kind !== "settled") {
       throw new Error("expected success");
     }
-    expect(result.runResult.meta?.agentMeta?.sessionId).toBe("");
-    expect(result.runResult.meta?.agentMeta?.cliSessionBinding).toBeUndefined();
+    expect(result.outcome.result.meta?.agentMeta?.sessionId).toBe("");
+    expect(result.outcome.result.meta?.agentMeta?.cliSessionBinding).toBeUndefined();
     expect(activeSessionStore.main.cliSessionBindings?.["codex-cli"]).toEqual({
       sessionId: "existing-cli-session",
     });
@@ -3452,13 +2957,13 @@ describe("runAgentTurnWithFallback", () => {
       getActiveSessionEntry: () => sessionEntry,
     });
 
-    expect(result.kind).toBe("success");
-    if (result.kind !== "success") {
+    expect(result.outcome.kind).toBe("settled");
+    if (result.outcome.kind !== "settled") {
       throw new Error("expected success");
     }
-    expect(result.runResult.meta?.agentMeta?.sessionId).toBe("");
-    expect(result.runResult.meta?.agentMeta?.cliSessionBinding).toBeUndefined();
-    expect(result.runResult.meta?.agentMeta?.clearCliSessionBinding).toBeUndefined();
+    expect(result.outcome.result.meta?.agentMeta?.sessionId).toBe("");
+    expect(result.outcome.result.meta?.agentMeta?.cliSessionBinding).toBeUndefined();
+    expect(result.outcome.result.meta?.agentMeta?.clearCliSessionBinding).toBeUndefined();
     expect(activeSessionStore.main.cliSessionBindings?.["codex-cli"]).toBeUndefined();
   });
 
@@ -4272,7 +3777,7 @@ describe("runAgentTurnWithFallback", () => {
         }) as SessionEntry,
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(state.runCliAgentMock).not.toHaveBeenCalled();
     expect(state.runEmbeddedAgentMock).toHaveBeenCalledOnce();
     expect(
@@ -4310,7 +3815,7 @@ describe("runAgentTurnWithFallback", () => {
         }) as SessionEntry,
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expectMockCallArgFields(state.runEmbeddedAgentMock, 0, "embedded run params", {
       provider: "openai",
       model: "gpt-5.4",
@@ -4353,7 +3858,7 @@ describe("runAgentTurnWithFallback", () => {
         }) as SessionEntry,
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(state.runCliAgentMock).not.toHaveBeenCalled();
     expectMockCallArgFields(state.runEmbeddedAgentMock, 0, "embedded run params", {
       provider: "openai",
@@ -4399,7 +3904,7 @@ describe("runAgentTurnWithFallback", () => {
 
     await Promise.all(pendingToolTasks);
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(typingSignals.signalTextDelta).not.toHaveBeenCalled();
     expect(onToolResult).toHaveBeenCalledTimes(1);
     expectMockCallArgFields(onToolResult, 0, "tool result payload", {
@@ -4433,9 +3938,9 @@ describe("runAgentTurnWithFallback", () => {
         }),
       );
 
-      expect(result.kind).toBe("success");
-      if (result.kind === "success") {
-        expect(result.runResult.payloads).toEqual([
+      expect(result.outcome.kind).toBe("settled");
+      if (result.outcome.kind === "settled") {
+        expect(result.outcome.result.payloads).toEqual([
           {
             text: "⚠️ Selected model is at capacity. Try a different model, or wait and retry.",
             isError: true,
@@ -4479,10 +3984,14 @@ describe("runAgentTurnWithFallback", () => {
     });
 
     expect(result).toEqual({
-      kind: "final",
-      payload: {
-        isError: true,
-        text: "⚠️ Selected model is at capacity. Try a different model, or wait and retry.",
+      runId: expect.any(String),
+      outcome: {
+        kind: "rejected",
+        payload: {
+          isError: true,
+          text: "⚠️ Selected model is at capacity. Try a different model, or wait and retry.",
+        },
+        resolved: { provider: "openai", model: "gpt-5.5" },
       },
     });
   });
@@ -4513,7 +4022,10 @@ describe("runAgentTurnWithFallback", () => {
         code: "planning_only_result",
       });
       return {
-        result: { payloads: [{ text: "fallback ok" }], meta: {} },
+        result: {
+          result: { payloads: [{ text: "fallback ok" }], meta: {} },
+          turnAttempt: undefined,
+        },
         provider: "anthropic",
         model: "claude",
         attempts: [
@@ -4530,11 +4042,11 @@ describe("runAgentTurnWithFallback", () => {
     const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
     const result = await runAgentTurnWithFallback(createMinimalRunAgentTurnParams({ followupRun }));
 
-    expect(result.kind).toBe("success");
-    if (result.kind === "success") {
-      expect(result.runResult.payloads?.[0]?.text).toBe("fallback ok");
-      expect(result.fallbackProvider).toBe("anthropic");
-      expect(result.fallbackAttempts[0]?.reason).toBe("format");
+    expect(result.outcome.kind).toBe("settled");
+    if (result.outcome.kind === "settled") {
+      expect(result.outcome.result.payloads?.[0]?.text).toBe("fallback ok");
+      expect(result.outcome.resolved.provider).toBe("anthropic");
+      expect(result.outcome.fallback.attempts[0]?.reason).toBe("format");
     }
   });
 
@@ -4543,7 +4055,7 @@ describe("runAgentTurnWithFallback", () => {
       const result = { payloads: [{ text: "NO_REPLY" }], meta: {} };
       expect(
         await params.classifyResult?.({
-          result,
+          result: { result, turnAttempt: undefined },
           provider: "openai",
           model: "gpt-5.4",
           attempt: 1,
@@ -4551,7 +4063,7 @@ describe("runAgentTurnWithFallback", () => {
         }),
       ).toBeNull();
       return {
-        result,
+        result: { result, turnAttempt: undefined },
         provider: "openai",
         model: "gpt-5.4",
         attempts: [],
@@ -4561,7 +4073,7 @@ describe("runAgentTurnWithFallback", () => {
     const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
     const result = await runAgentTurnWithFallback(createMinimalRunAgentTurnParams());
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
   });
 
   it("does not classify empty final payloads after block replies were sent", async () => {
@@ -4606,7 +4118,7 @@ describe("runAgentTurnWithFallback", () => {
       }),
     );
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
   });
 
   it("does not classify empty final payloads while block replies are buffered", async () => {
@@ -4627,7 +4139,7 @@ describe("runAgentTurnWithFallback", () => {
       const result = { payloads: [], meta: {} };
       expect(
         await params.classifyResult?.({
-          result,
+          result: { result, turnAttempt: undefined },
           provider: "openai",
           model: "gpt-5.4",
           attempt: 1,
@@ -4635,7 +4147,7 @@ describe("runAgentTurnWithFallback", () => {
         }),
       ).toBeNull();
       return {
-        result,
+        result: { result, turnAttempt: undefined },
         provider: "openai",
         model: "gpt-5.4",
         attempts: [],
@@ -4650,14 +4162,14 @@ describe("runAgentTurnWithFallback", () => {
       opts: { onBlockReply: vi.fn() } satisfies GetReplyOptions,
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
   });
 
   it("classifies final GPT-5 terminal-empty results instead of silently succeeding", async () => {
     state.runWithModelFallbackMock.mockImplementationOnce(async (params: FallbackRunnerParams) => {
       const result = { payloads: [], meta: {} };
       const classification = await params.classifyResult?.({
-        result,
+        result: { result, turnAttempt: undefined },
         provider: "openai",
         model: "gpt-5.4",
         attempt: 1,
@@ -4668,7 +4180,7 @@ describe("runAgentTurnWithFallback", () => {
         code: "empty_result",
       });
       return {
-        result,
+        result: { result, turnAttempt: undefined },
         provider: "openai",
         model: "gpt-5.4",
         attempts: [],
@@ -4678,7 +4190,7 @@ describe("runAgentTurnWithFallback", () => {
     const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
     const result = await runAgentTurnWithFallback(createMinimalRunAgentTurnParams());
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
   });
 
   it("rolls back persisted fallback selection when result classification rejects a candidate", async () => {
@@ -4710,7 +4222,10 @@ describe("runAgentTurnWithFallback", () => {
       expect(sessionEntry.providerOverride).toBeUndefined();
       expect(sessionEntry.modelOverride).toBeUndefined();
       return {
-        result: { payloads: [{ text: "fallback ok" }], meta: {} },
+        result: {
+          result: { payloads: [{ text: "fallback ok" }], meta: {} },
+          turnAttempt: undefined,
+        },
         provider: "anthropic",
         model: "claude",
         attempts: [],
@@ -4724,7 +4239,7 @@ describe("runAgentTurnWithFallback", () => {
       getActiveSessionEntry: () => sessionEntry,
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(sessionEntry.providerOverride).toBeUndefined();
     expect(sessionEntry.modelOverride).toBeUndefined();
   });
@@ -4766,7 +4281,7 @@ describe("runAgentTurnWithFallback", () => {
 
     await Promise.all(pendingToolTasks);
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(typingSignals.signalTextDelta).toHaveBeenCalledWith("The user is saying hello");
     expect(onToolResult).toHaveBeenCalledWith({ text: "The user is saying hello" });
   });
@@ -4812,7 +4327,7 @@ describe("runAgentTurnWithFallback", () => {
 
     await Promise.all(pendingToolTasks);
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(onToolResult).toHaveBeenCalledTimes(2);
     expect(delivered).toEqual(["second"]);
   });
@@ -4859,7 +4374,7 @@ describe("runAgentTurnWithFallback", () => {
 
     await Promise.all(pendingToolTasks);
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(onToolResult).toHaveBeenCalledTimes(2);
     expect(deliveryOrder).toEqual(["first", "second"]);
   });
@@ -4912,7 +4427,7 @@ describe("runAgentTurnWithFallback", () => {
 
     await Promise.all(pendingToolTasks);
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(onItemEvent).toHaveBeenCalledWith({
       itemId: "tool:read-1",
       toolCallId: "read-1",
@@ -4964,7 +4479,7 @@ describe("runAgentTurnWithFallback", () => {
       }),
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(onItemEvent).not.toHaveBeenCalled();
     expect(onToolStart).toHaveBeenCalledWith({
       itemId: "cmd-1",
@@ -5014,7 +4529,7 @@ describe("runAgentTurnWithFallback", () => {
       }),
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(onItemEvent).toHaveBeenCalledWith({
       itemId: "cmd-1",
       toolCallId: "cmd-1",
@@ -5088,7 +4603,7 @@ describe("runAgentTurnWithFallback", () => {
       }),
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(onToolStart).toHaveBeenCalledTimes(2);
     expect(onToolStart).toHaveBeenCalledWith(
       expect.objectContaining({ name: "exec", phase: "start" }),
@@ -5126,7 +4641,7 @@ describe("runAgentTurnWithFallback", () => {
       toolProgressDetail: "raw",
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(onToolStart).toHaveBeenCalledWith({
       itemId: undefined,
       toolCallId: undefined,
@@ -5172,7 +4687,7 @@ describe("runAgentTurnWithFallback", () => {
     });
 
     try {
-      expect(result.kind).toBe("success");
+      expect(result.outcome.kind).toBe("settled");
       expect(onToolStart).toHaveBeenCalledWith({
         itemId: undefined,
         toolCallId: undefined,
@@ -5226,7 +4741,7 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expectNoMockCallWithFields(emitAgentEvent, {
       runId: "run-codex",
       stream: "codex_app_server.guardian",
@@ -5271,7 +4786,7 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     const lifecycleEvent = requireRecord(
       requireMockCallArgWithFields(
         emitAgentEvent,
@@ -5332,7 +4847,7 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("final");
+    expect(result.outcome.kind).toBe("rejected");
     const lifecycleEvents = emitAgentEvent.mock.calls
       .map((call) => call[0])
       .filter(
@@ -5393,7 +4908,7 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expectNoMockCallWithFields(emitAgentEvent, {
       runId: "run-complete",
       stream: "lifecycle",
@@ -5449,9 +4964,9 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("success");
-    if (result.kind === "success") {
-      expect(result.runResult.payloads?.[0]?.text).toBe(
+    expect(result.outcome.kind).toBe("settled");
+    if (result.outcome.kind === "settled") {
+      expect(result.outcome.result.payloads?.[0]?.text).toBe(
         [
           "I updated the prompt overlay and tightened the runtime guard.",
           "I also added the ack-turn fast path so short approvals skip the recap.",
@@ -5509,9 +5024,9 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("success");
-    if (result.kind === "success") {
-      expect(result.runResult.payloads?.[0]?.text).toBe(longDetailedReply);
+    expect(result.outcome.kind).toBe("settled");
+    if (result.outcome.kind === "settled") {
+      expect(result.outcome.result.payloads?.[0]?.text).toBe(longDetailedReply);
     }
   });
 
@@ -5600,7 +5115,11 @@ describe("runAgentTurnWithFallback", () => {
       phase: "update",
       title: "Assistant proposed a plan",
       explanation: "Inspect code, patch it, run tests.",
-      steps: ["Inspect code", "Patch code", "Run tests"],
+      steps: [
+        { step: "Inspect code", status: "pending" },
+        { step: "Patch code", status: "pending" },
+        { step: "Run tests", status: "pending" },
+      ],
       source: undefined,
     });
     expect(onApprovalEvent).toHaveBeenCalledWith({
@@ -6134,7 +5653,7 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(onBlockReply).not.toHaveBeenCalled();
   });
 
@@ -6179,7 +5698,7 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(onCompactionStart).toHaveBeenCalledTimes(1);
     expect(onCompactionEnd).toHaveBeenCalledTimes(1);
     expect(onBlockReply).not.toHaveBeenCalled();
@@ -6236,7 +5755,7 @@ describe("runAgentTurnWithFallback", () => {
         }),
       });
 
-      expect(result.kind).toBe("success");
+      expect(result.outcome.kind).toBe("settled");
       expect(onBlockReply).not.toHaveBeenCalled();
       expect(consoleLog.mock.calls.map(([line]) => String(line)).join("\n")).toContain(
         "codex app-server auto-compaction succeeded for openai/gpt-5.5; refreshed session context",
@@ -6290,7 +5809,7 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(onBlockReply).toHaveBeenCalledTimes(1);
     expectBlockReplyCall(onBlockReply, 0, {
       text: "🧹 Compacting context...",
@@ -6346,7 +5865,7 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expectBlockReplyCall(onBlockReply, 0, {
       text: "🧹 Compacting context...",
       replyToId: "msg",
@@ -6410,7 +5929,7 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(onBlockReply).toHaveBeenCalledTimes(4);
     expectBlockReplyCall(onBlockReply, 0, {
       text: "Hook before",
@@ -6486,7 +6005,7 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     // Internal callbacks (Control UI etc.) and the user-channel notifyUser
     // notices are independent audiences; both must fire when opted in.
     expect(onCompactionStart).toHaveBeenCalledTimes(1);
@@ -6548,7 +6067,7 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expectBlockReplyCall(onBlockReply, 0, {
       text: "🧹 Compacting context...",
       isCompactionNotice: true,
@@ -6606,7 +6125,7 @@ describe("runAgentTurnWithFallback", () => {
       onCompactionNoticePayload,
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(onCompactionNoticePayload).toHaveBeenCalledTimes(2);
     expectBlockReplyCall(onCompactionNoticePayload, 0, {
       text: "🧹 Compacting context...",
@@ -6663,12 +6182,12 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toBe("billing");
-      expect(result.payload.text).not.toContain("All models failed");
-      expect(result.payload.text).not.toContain("402 (billing)");
-      expect(result.payload.text).not.toContain("Rate-limited");
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toContain("out of Boon Agent tokens");
+      expect(result.outcome.payload.text).not.toContain("All models failed");
+      expect(result.outcome.payload.text).not.toContain("402 (billing)");
+      expect(result.outcome.payload.text).not.toContain("Rate-limited");
     }
   });
 
@@ -6687,9 +6206,9 @@ describe("runAgentTurnWithFallback", () => {
       getActiveSessionEntry: () => undefined,
     });
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(getReplyPayloadGatewayFailure(result.payload)).toEqual({
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(getReplyPayloadGatewayFailure(result.outcome.payload)).toEqual({
         code: "token_allocation_exhausted",
         retryAffordance: "requires_billing_action",
       });
@@ -6754,7 +6273,7 @@ describe("runAgentTurnWithFallback", () => {
       const result = await resultPromise;
 
       expect(state.runWithModelFallbackMock).toHaveBeenCalledTimes(3);
-      expect(result.kind).toBe("success");
+      expect(result.outcome.kind).toBe("settled");
     } finally {
       vi.useRealTimers();
     }
@@ -6777,9 +6296,9 @@ describe("runAgentTurnWithFallback", () => {
 
       // Initial attempt + MAX_TRANSIENT_BUSY_RETRIES backoff retries.
       expect(state.runWithModelFallbackMock).toHaveBeenCalledTimes(1 + MAX_TRANSIENT_BUSY_RETRIES);
-      expect(result.kind).toBe("final");
-      if (result.kind === "final") {
-        const text = result.payload.text ?? "";
+      expect(result.outcome.kind).toBe("rejected");
+      if (result.outcome.kind === "rejected") {
+        const text = result.outcome.payload.text ?? "";
         expect(text).toBe(
           "⚠️ The AI service is briefly busy — retrying automatically… If it persists, please try again in a few minutes.",
         );
@@ -6790,7 +6309,7 @@ describe("runAgentTurnWithFallback", () => {
         expect(text).not.toContain("All models");
         expect(text).not.toContain("boon-llm-gateway");
         // Terminal: the "retrying automatically" class is downgraded, never claimed.
-        expect(getReplyPayloadGatewayFailure(result.payload)).toEqual({
+        expect(getReplyPayloadGatewayFailure(result.outcome.payload)).toEqual({
           code: "agent_failed_transient_after_retries",
           retryAffordance: "user_can_retry",
         });
@@ -6851,7 +6370,7 @@ describe("runAgentTurnWithFallback", () => {
       const result = await resultPromise;
 
       expect(state.runWithModelFallbackMock).toHaveBeenCalledTimes(3);
-      expect(result.kind).toBe("success");
+      expect(result.outcome.kind).toBe("settled");
     } finally {
       vi.useRealTimers();
     }
@@ -6887,7 +6406,7 @@ describe("runAgentTurnWithFallback", () => {
       const result = await resultPromise;
 
       expect(state.runWithModelFallbackMock).toHaveBeenCalledTimes(1);
-      expect(result.kind).toBe("final");
+      expect(result.outcome.kind).toBe("rejected");
     } finally {
       vi.useRealTimers();
     }
@@ -6923,9 +6442,9 @@ describe("runAgentTurnWithFallback", () => {
       const result = await resultPromise;
 
       expect(state.runWithModelFallbackMock).toHaveBeenCalledTimes(1);
-      expect(result.kind).toBe("final");
-      if (result.kind === "final") {
-        expect(result.payload.text ?? "").toMatch(/ready in ~\d+s/);
+      expect(result.outcome.kind).toBe("rejected");
+      if (result.outcome.kind === "rejected") {
+        expect(result.outcome.payload.text ?? "").toMatch(/ready in ~\d+s/);
       }
     } finally {
       vi.useRealTimers();
@@ -6974,13 +6493,16 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toBe(`⚠️ ${codexMessage}`);
-      expect(result.payload.text).not.toContain("All models failed");
-      expectRecordFields(requireRecord(getReplyPayloadMetadata(result.payload), "reply metadata"), {
-        deliverDespiteSourceReplySuppression: true,
-      });
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toBe(`⚠️ ${codexMessage}`);
+      expect(result.outcome.payload.text).not.toContain("All models failed");
+      expectRecordFields(
+        requireRecord(getReplyPayloadMetadata(result.outcome.payload), "reply metadata"),
+        {
+          deliverDespiteSourceReplySuppression: true,
+        },
+      );
     }
   });
 
@@ -7013,12 +6535,15 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toBe(`⚠️ ${codexMessage}`);
-      expectRecordFields(requireRecord(getReplyPayloadMetadata(result.payload), "reply metadata"), {
-        deliverDespiteSourceReplySuppression: true,
-      });
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toBe(`⚠️ ${codexMessage}`);
+      expectRecordFields(
+        requireRecord(getReplyPayloadMetadata(result.outcome.payload), "reply metadata"),
+        {
+          deliverDespiteSourceReplySuppression: true,
+        },
+      );
     }
   });
 
@@ -7073,9 +6598,9 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toBe("billing");
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toContain("out of Boon Agent tokens");
     }
   });
 
@@ -7121,9 +6646,9 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toBe(
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toBe(
         "⚠️ Gateway is restarting. Please wait a few seconds and try again.",
       );
     }
@@ -7174,9 +6699,9 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toBe(
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toBe(
         "⚠️ Gateway is restarting. Please wait a few seconds and try again.",
       );
     }
@@ -7223,9 +6748,12 @@ describe("runAgentTurnWithFallback", () => {
       isRestartRecoveryArmed: () => true,
     });
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toBe(SILENT_REPLY_TOKEN);
+    // Reply-operation result already records an aborted-for-restart state;
+    // executeAgentTurn surfaces that as an `aborted` outcome directly instead
+    // of a silent-token final payload.
+    expect(result.outcome.kind).toBe("aborted");
+    if (result.outcome.kind === "aborted") {
+      expect(result.outcome.reason).toBe("restart");
     }
     expect(failMock).not.toHaveBeenCalled();
     expect(
@@ -7279,10 +6807,8 @@ describe("runAgentTurnWithFallback", () => {
     });
 
     expect(result).toEqual({
-      kind: "final",
-      payload: expect.objectContaining({
-        text: SILENT_REPLY_TOKEN,
-      }),
+      runId: expect.any(String),
+      outcome: { kind: "aborted", reason: "restart" },
     });
     expect(
       emitAgentEvent.mock.calls.some(
@@ -7326,12 +6852,12 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
       // An unclassified failure now surfaces deterministic
       // class-specific copy instead of the single generic string.
-      expect(result.payload.text).toBe(TRANSIENT_CODED_FAILURE_TEXT);
-      expect(result.payload.text).not.toBe(GENERIC_RUN_FAILURE_TEXT);
+      expect(result.outcome.payload.text).toBe(TRANSIENT_CODED_FAILURE_TEXT);
+      expect(result.outcome.payload.text).not.toBe(GENERIC_RUN_FAILURE_TEXT);
     }
     const terminalFailureEvent = emitAgentEvent.mock.calls
       .map((call) => call[0])
@@ -7361,13 +6887,13 @@ describe("runAgentTurnWithFallback", () => {
       isHeartbeat: true,
     });
 
-    expect(result.kind).toBe("final");
-    if (result.kind !== "final") {
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind !== "rejected") {
       throw new Error("expected final reply");
     }
-    expect(result.payload.text).toBe(HEARTBEAT_EXTERNAL_RUN_FAILURE_TEXT);
-    expect(result.payload.text).not.toBe(GENERIC_RUN_FAILURE_TEXT);
-    expect(result.payload.text).not.toContain("/new");
+    expect(result.outcome.payload.text).toBe(HEARTBEAT_EXTERNAL_RUN_FAILURE_TEXT);
+    expect(result.outcome.payload.text).not.toBe(GENERIC_RUN_FAILURE_TEXT);
+    expect(result.outcome.payload.text).not.toContain("/new");
   });
 
   it.each([
@@ -7375,11 +6901,15 @@ describe("runAgentTurnWithFallback", () => {
       rejection: new Error("CLI exceeded timeout (300s) and was terminated."),
       modeLabel: "overall CLI turn budget" as const,
       routingSubstring: undefined as string | undefined,
+      expectedPrefix: "CLI turn",
+      expectedDetail: "overall turn limit",
     },
     {
       rejection: new Error("CLI produced no output for 120s and was terminated."),
       modeLabel: "no-output stall" as const,
       routingSubstring: undefined,
+      expectedPrefix: "CLI subprocess",
+      expectedDetail: "no-output watchdog",
     },
     {
       rejection: new Error(
@@ -7387,15 +6917,19 @@ describe("runAgentTurnWithFallback", () => {
       ),
       modeLabel: "overall CLI turn budget" as const,
       routingSubstring: "(routing anthropic/claude-opus-4-7)",
+      expectedPrefix: "CLI turn",
+      expectedDetail: "overall turn limit",
     },
     {
       rejection: new Error("codex-cli/gpt-5.5: CLI exceeded timeout (60s) and was terminated."),
       modeLabel: "overall CLI turn budget" as const,
       routingSubstring: "(routing codex-cli/gpt-5.5)",
+      expectedPrefix: "CLI turn",
+      expectedDetail: "overall turn limit",
     },
   ])(
     "surfaces CLI subprocess timeout copy instead of generic failure when verbose is off ($modeLabel)",
-    async ({ rejection, modeLabel, routingSubstring }) => {
+    async ({ rejection, routingSubstring, expectedPrefix, expectedDetail }) => {
       state.runWithModelFallbackMock.mockRejectedValueOnce(rejection);
 
       const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
@@ -7403,18 +6937,17 @@ describe("runAgentTurnWithFallback", () => {
         ...createMinimalRunAgentTurnParams(),
       });
 
-      expect(result.kind).toBe("final");
-      if (result.kind !== "final") {
+      expect(result.outcome.kind).toBe("rejected");
+      if (result.outcome.kind !== "rejected") {
         throw new Error("expected final reply");
       }
-      expect(result.payload.text).not.toBe(GENERIC_RUN_FAILURE_TEXT);
-      expect(result.payload.text).toContain("CLI subprocess");
-      expect(result.payload.text).not.toContain("Claude CLI");
-      expect(result.payload.text).toContain(modeLabel);
-      expect(result.payload.text).toContain("gateway may still be healthy");
-      expect(result.payload.text).toContain("cliBackends.<your-runtime>");
+      expect(result.outcome.payload.text).not.toBe(GENERIC_RUN_FAILURE_TEXT);
+      expect(result.outcome.payload.text).toContain(expectedPrefix);
+      expect(result.outcome.payload.text).not.toContain("Claude CLI");
+      expect(result.outcome.payload.text).toContain(expectedDetail);
+      expect(result.outcome.payload.text).toContain("gateway is unaffected");
       if (routingSubstring) {
-        expect(result.payload.text).toContain(routingSubstring);
+        expect(result.outcome.payload.text).toContain(routingSubstring);
       }
     },
   );
@@ -7438,13 +6971,13 @@ describe("runAgentTurnWithFallback", () => {
         ...createMinimalRunAgentTurnParams(),
       });
 
-      expect(result.kind).toBe("final");
-      if (result.kind !== "final") {
+      expect(result.outcome.kind).toBe("rejected");
+      if (result.outcome.kind !== "rejected") {
         throw new Error("expected final reply");
       }
-      expect(result.payload.text).not.toBe(GENERIC_RUN_FAILURE_TEXT);
-      expect(result.payload.text).toContain("Codex app-server");
-      expect(result.payload.text).toContain(expected);
+      expect(result.outcome.payload.text).not.toBe(GENERIC_RUN_FAILURE_TEXT);
+      expect(result.outcome.payload.text).toContain("Codex app-server");
+      expect(result.outcome.payload.text).toContain(expected);
     },
   );
 
@@ -7477,9 +7010,9 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "on",
     });
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toBe(
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toBe(
         "⚠️ Agent failed before reply: INVALID_ARGUMENT: some other failure. Please try again, or use /new to start a fresh session.",
       );
     }
@@ -7499,9 +7032,9 @@ describe("runAgentTurnWithFallback", () => {
         }),
       );
 
-      expect(result.kind).toBe("final");
-      if (result.kind === "final") {
-        expect(result.payload.text).toBe(SILENT_REPLY_TOKEN);
+      expect(result.outcome.kind).toBe("rejected");
+      if (result.outcome.kind === "rejected") {
+        expect(result.outcome.payload.text).toBe(SILENT_REPLY_TOKEN);
       }
     },
   );
@@ -7537,12 +7070,12 @@ describe("runAgentTurnWithFallback", () => {
         }),
       );
 
-      expect(result.kind).toBe("final");
-      if (result.kind === "final") {
+      expect(result.outcome.kind).toBe("rejected");
+      if (result.outcome.kind === "rejected") {
         // disallow policy surfaces the failure in groups; this makes that
         // surfaced text the deterministic coded copy, not the generic string.
-        expect(result.payload.text).not.toBe(SILENT_REPLY_TOKEN);
-        expect(result.payload.text).toBe(TRANSIENT_CODED_FAILURE_TEXT);
+        expect(result.outcome.payload.text).not.toBe(SILENT_REPLY_TOKEN);
+        expect(result.outcome.payload.text).toBe(TRANSIENT_CODED_FAILURE_TEXT);
       }
     },
   );
@@ -7581,10 +7114,10 @@ describe("runAgentTurnWithFallback", () => {
       }),
     );
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
       // Per-surface disallow surfaces the failure; this makes it coded.
-      expect(result.payload.text).toBe(TRANSIENT_CODED_FAILURE_TEXT);
+      expect(result.outcome.payload.text).toBe(TRANSIENT_CODED_FAILURE_TEXT);
     }
   });
 
@@ -7606,9 +7139,9 @@ describe("runAgentTurnWithFallback", () => {
         }),
       );
 
-      expect(result.kind).toBe("final");
-      if (result.kind === "final") {
-        expect(result.payload.text).toBe(SILENT_REPLY_TOKEN);
+      expect(result.outcome.kind).toBe("rejected");
+      if (result.outcome.kind === "rejected") {
+        expect(result.outcome.payload.text).toBe(SILENT_REPLY_TOKEN);
       }
     },
   );
@@ -7627,10 +7160,10 @@ describe("runAgentTurnWithFallback", () => {
         }),
       );
 
-      expect(result.kind).toBe("final");
-      if (result.kind === "final") {
-        expect(result.payload.text).not.toBe(SILENT_REPLY_TOKEN);
-        expect(result.payload.text).toContain('Missing API key for provider "openai"');
+      expect(result.outcome.kind).toBe("rejected");
+      if (result.outcome.kind === "rejected") {
+        expect(result.outcome.payload.text).not.toBe(SILENT_REPLY_TOKEN);
+        expect(result.outcome.payload.text).toContain('Missing API key for provider "openai"');
       }
     },
   );
@@ -7657,12 +7190,12 @@ describe("runAgentTurnWithFallback", () => {
         }),
       );
 
-      expect(result.kind).toBe("final");
-      if (result.kind === "final") {
-        expect(result.payload.isError).toBe(true);
-        expect(result.payload.text).toBe(PROVIDER_AUTHENTICATION_ERROR_USER_MESSAGE);
-        expect(result.payload.text).not.toBe(SILENT_REPLY_TOKEN);
-        expect(result.payload.text).not.toContain(rawError);
+      expect(result.outcome.kind).toBe("rejected");
+      if (result.outcome.kind === "rejected") {
+        expect(result.outcome.payload.isError).toBe(true);
+        expect(result.outcome.payload.text).toBe(PROVIDER_AUTHENTICATION_ERROR_USER_MESSAGE);
+        expect(result.outcome.payload.text).not.toBe(SILENT_REPLY_TOKEN);
+        expect(result.outcome.payload.text).not.toContain(rawError);
       }
     },
   );
@@ -7679,14 +7212,14 @@ describe("runAgentTurnWithFallback", () => {
         }),
       );
 
-      expect(result.kind).toBe("final");
-      if (result.kind === "final") {
-        expect(result.payload.isError).toBe(true);
-        expect(result.payload.text).not.toBe(SILENT_REPLY_TOKEN);
+      expect(result.outcome.kind).toBe("rejected");
+      if (result.outcome.kind === "rejected") {
+        expect(result.outcome.payload.isError).toBe(true);
+        expect(result.outcome.payload.text).not.toBe(SILENT_REPLY_TOKEN);
         // Fork (#28): a bare 429 with no fallback summary and no known cooldown
         // is treated as an unexplained transient edge block, so the honest
         // "briefly busy" copy is surfaced instead of "rate-limited".
-        expect(result.payload.text).toContain("briefly busy");
+        expect(result.outcome.payload.text).toContain("briefly busy");
       }
     },
   );
@@ -7703,11 +7236,11 @@ describe("runAgentTurnWithFallback", () => {
         }),
       );
 
-      expect(result.kind).toBe("final");
-      if (result.kind === "final") {
-        expect(result.payload.isError).toBe(true);
-        expect(result.payload.text).not.toBe(SILENT_REPLY_TOKEN);
-        expect(result.payload.text).toContain("overloaded");
+      expect(result.outcome.kind).toBe("rejected");
+      if (result.outcome.kind === "rejected") {
+        expect(result.outcome.payload.isError).toBe(true);
+        expect(result.outcome.payload.text).not.toBe(SILENT_REPLY_TOKEN);
+        expect(result.outcome.payload.text).toContain("overloaded");
       }
     },
   );
@@ -7739,12 +7272,12 @@ describe("runAgentTurnWithFallback", () => {
       }),
     );
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.isError).toBe(true);
-      expect(result.payload.text).not.toBe(SILENT_REPLY_TOKEN);
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.isError).toBe(true);
+      expect(result.outcome.payload.text).not.toBe(SILENT_REPLY_TOKEN);
       // Fork (#28): bare 429 → honest "briefly busy" copy, not "rate-limited".
-      expect(result.payload.text).toContain("briefly busy");
+      expect(result.outcome.payload.text).toContain("briefly busy");
     }
   });
 
@@ -7765,11 +7298,11 @@ describe("runAgentTurnWithFallback", () => {
       }),
     );
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
       // DM surfaces the deterministic coded copy for this class.
-      expect(result.payload.text).toBe(TRANSIENT_CODED_FAILURE_TEXT);
-      expect(result.payload.text).not.toBe(GENERIC_RUN_FAILURE_TEXT);
+      expect(result.outcome.payload.text).toBe(TRANSIENT_CODED_FAILURE_TEXT);
+      expect(result.outcome.payload.text).not.toBe(GENERIC_RUN_FAILURE_TEXT);
     }
   });
 
@@ -7791,10 +7324,10 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "on",
     });
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toContain("Agent failed before reply");
-      expect(result.payload.text).toContain("incomplete terminal response");
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toContain("Agent failed before reply");
+      expect(result.outcome.payload.text).toContain("incomplete terminal response");
     }
   });
 
@@ -7817,10 +7350,10 @@ describe("runAgentTurnWithFallback", () => {
       }),
     );
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toBe(PROVIDER_RATE_LIMIT_OR_QUOTA_ERROR_USER_MESSAGE);
-      expect(result.payload.text).not.toBe(GENERIC_RUN_FAILURE_TEXT);
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toBe(PROVIDER_RATE_LIMIT_OR_QUOTA_ERROR_USER_MESSAGE);
+      expect(result.outcome.payload.text).not.toBe(GENERIC_RUN_FAILURE_TEXT);
     }
   });
 
@@ -7849,11 +7382,11 @@ describe("runAgentTurnWithFallback", () => {
       }),
     );
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toBe(PROVIDER_INTERNAL_ERROR_USER_MESSAGE);
-      expect(result.payload.text).not.toContain("/new");
-      expect(result.payload.text).not.toBe(GENERIC_RUN_FAILURE_TEXT);
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toBe(PROVIDER_INTERNAL_ERROR_USER_MESSAGE);
+      expect(result.outcome.payload.text).not.toContain("/new");
+      expect(result.outcome.payload.text).not.toBe(GENERIC_RUN_FAILURE_TEXT);
     }
   });
 
@@ -7876,10 +7409,10 @@ describe("runAgentTurnWithFallback", () => {
       }),
     );
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toBe("billing");
-      expect(result.payload.text).not.toBe(GENERIC_RUN_FAILURE_TEXT);
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toContain("out of Boon Agent tokens");
+      expect(result.outcome.payload.text).not.toBe(GENERIC_RUN_FAILURE_TEXT);
     }
   });
 
@@ -7896,13 +7429,13 @@ describe("runAgentTurnWithFallback", () => {
     const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
     const result = await runAgentTurnWithFallback(createMinimalRunAgentTurnParams());
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
       // Boon fork: all billing failures point at the Boon billing page, never
       // provider-API-key wording.
-      expect(result.payload.text).toContain("out of Boon Agent tokens");
-      expect(result.payload.text).toContain("app.getboon.ai/billing?open=agent");
-      expect(result.payload.text).not.toContain("API key");
+      expect(result.outcome.payload.text).toContain("out of Boon Agent tokens");
+      expect(result.outcome.payload.text).toContain("app.getboon.ai/billing?open=agent");
+      expect(result.outcome.payload.text).not.toContain("API key");
     }
   });
 
@@ -7926,11 +7459,11 @@ describe("runAgentTurnWithFallback", () => {
     const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
     const result = await runAgentTurnWithFallback(createMinimalRunAgentTurnParams());
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toContain("out of Boon Agent tokens");
-      expect(result.payload.text).toContain("app.getboon.ai/billing?open=agent");
-      expect(result.payload.text).not.toContain("API key");
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toContain("out of Boon Agent tokens");
+      expect(result.outcome.payload.text).toContain("app.getboon.ai/billing?open=agent");
+      expect(result.outcome.payload.text).not.toContain("API key");
     }
   });
 
@@ -7965,9 +7498,9 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "on",
     });
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toBe(
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toBe(
         "⚠️ Agent failed before reply: LLM error server_error: Something exploded. Please try again, or use /new to start a fresh session.",
       );
     }
@@ -7987,9 +7520,12 @@ describe("runAgentTurnWithFallback", () => {
     const activeSessionEntry = { sessionId: "session", updatedAt: 1 } as SessionEntry;
     const activeSessionStore = { "agent:main:main": activeSessionEntry };
     const { replyOperation, failMock, updateSessionIdMock } = createMockReplyOperation();
+    const followupRun = createFollowupRun();
+    followupRun.run.agentId = "main";
     const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
     const result = await runAgentTurnWithFallback({
       ...createMinimalRunAgentTurnParams({
+        followupRun,
         sessionCtx: {
           Provider: "webchat",
           MessageSid: "msg",
@@ -8002,13 +7538,20 @@ describe("runAgentTurnWithFallback", () => {
       storePath: "/tmp/sessions.json",
     });
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toContain("Your history is preserved");
-      expect(result.payload.text).toContain("reserveTokensFloor");
-      expectRecordFields(requireRecord(getReplyPayloadMetadata(result.payload), "reply metadata"), {
-        deliverDespiteSourceReplySuppression: true,
-      });
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toContain(
+        "kept this conversation mapped to the current session",
+      );
+      expect(result.outcome.payload.text).toContain(
+        "fresh session or using a model with a larger context window",
+      );
+      expectRecordFields(
+        requireRecord(getReplyPayloadMetadata(result.outcome.payload), "reply metadata"),
+        {
+          deliverDespiteSourceReplySuppression: true,
+        },
+      );
     }
     expect(failMock).toHaveBeenCalledWith(
       "run_failed",
@@ -8030,9 +7573,12 @@ describe("runAgentTurnWithFallback", () => {
     const activeSessionEntry = { sessionId: "session", updatedAt: 1 } as SessionEntry;
     const activeSessionStore = { "agent:main:main": activeSessionEntry };
     const { replyOperation, failMock, updateSessionIdMock } = createMockReplyOperation();
+    const followupRun = createFollowupRun();
+    followupRun.run.agentId = "main";
     const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
     const result = await runAgentTurnWithFallback({
       ...createMinimalRunAgentTurnParams({
+        followupRun,
         sessionCtx: {
           Provider: "webchat",
           MessageSid: "msg",
@@ -8045,13 +7591,20 @@ describe("runAgentTurnWithFallback", () => {
       storePath: "/tmp/sessions.json",
     });
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toContain("Your history is preserved");
-      expect(result.payload.text).toContain("reserveTokensFloor");
-      expectRecordFields(requireRecord(getReplyPayloadMetadata(result.payload), "reply metadata"), {
-        deliverDespiteSourceReplySuppression: true,
-      });
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toContain(
+        "kept this conversation mapped to the current session",
+      );
+      expect(result.outcome.payload.text).toContain(
+        "fresh session or using a model with a larger context window",
+      );
+      expectRecordFields(
+        requireRecord(getReplyPayloadMetadata(result.outcome.payload), "reply metadata"),
+        {
+          deliverDespiteSourceReplySuppression: true,
+        },
+      );
     }
     expect(failMock).toHaveBeenCalledWith(
       "run_failed",
@@ -8060,41 +7613,6 @@ describe("runAgentTurnWithFallback", () => {
     expect(activeSessionStore["agent:main:main"]?.sessionId).toBe("session");
     expect(updateSessionIdMock).not.toHaveBeenCalled();
     expect(state.updateSessionStoreMock).not.toHaveBeenCalled();
-  });
-
-  it("uses the throwing fallback candidate model for compaction failure hints", async () => {
-    state.isCompactionFailureErrorMock.mockReturnValue(true);
-    state.runWithModelFallbackMock.mockImplementationOnce(async (params: FallbackRunnerParams) => {
-      await params.run("custom", "uncataloged-32k");
-      throw new Error("expected fallback candidate to throw");
-    });
-    state.runEmbeddedAgentMock.mockRejectedValueOnce(
-      new Error("Auto-compaction failed: nothing to compact"),
-    );
-
-    const followupRun = createFollowupRun();
-    followupRun.run.provider = "openrouter";
-    followupRun.run.model = "qwen3.6-plus";
-    followupRun.run.config = {
-      models: {
-        providers: {
-          openrouter: {
-            baseUrl: "https://openrouter.test",
-            models: [makeTestModel("qwen3.6-plus", 1_000_000)],
-          },
-        },
-      },
-    };
-
-    const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
-    const result = await runAgentTurnWithFallback(createMinimalRunAgentTurnParams({ followupRun }));
-
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toContain("reserveTokensFloor");
-      expect(result.payload.text).toContain("20000");
-      expect(result.payload.text).not.toContain("100000");
-    }
   });
 
   it("surfaces gateway reauth guidance for known OAuth refresh failures", async () => {
@@ -8128,10 +7646,10 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toBe(
-        "⚠️ Model login expired on the gateway for openai. Send `/login codex` from a private chat or Web UI session to pair a new Codex login, or re-auth with `openclaw models auth login --provider openai` in a terminal, then try again.",
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toBe(
+        "⚠️ OpenAI needs a new login. Send `/login codex` from a private chat or Web UI session. Where shown, you can also select **Log in to Codex**. You can also re-auth with `openclaw models auth login --provider openai` on the gateway.",
       );
     }
   });
@@ -8148,10 +7666,10 @@ describe("runAgentTurnWithFallback", () => {
     const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
     const result = await runAgentTurnWithFallback(createMinimalRunAgentTurnParams());
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toBe(
-        "⚠️ Model login expired on the gateway for openai. Send `/login codex` from a private chat or Web UI session to pair a new Codex login, or re-auth with `openclaw models auth login --provider openai --profile-id 'openai:user@example.com'` in a terminal, then try again.",
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toBe(
+        "⚠️ OpenAI needs a new login. Send `/login codex` from a private chat or Web UI session. Where shown, you can also select **Log in to Codex**. You can also re-auth with `openclaw models auth login --provider openai --profile-id 'openai:user@example.com'` on the gateway.",
       );
     }
   });
@@ -8177,9 +7695,9 @@ describe("runAgentTurnWithFallback", () => {
     const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
     const result = await runAgentTurnWithFallback(createMinimalRunAgentTurnParams());
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toContain("--profile-id 'openai:user@example.com'");
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toContain("--profile-id 'openai:user@example.com'");
     }
   });
 
@@ -8216,9 +7734,9 @@ describe("runAgentTurnWithFallback", () => {
     const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
     const result = await runAgentTurnWithFallback(createMinimalRunAgentTurnParams());
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toContain("--profile-id 'openai:user@example.com'");
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toContain("--profile-id 'openai:user@example.com'");
     }
   });
 
@@ -8242,12 +7760,12 @@ describe("runAgentTurnWithFallback", () => {
       }),
     );
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toContain(
-        "openclaw models auth login --provider openai` in a terminal",
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toContain(
+        "openclaw models auth login --provider openai` on the gateway",
       );
-      expect(result.payload.text).not.toContain("user@example.com");
+      expect(result.outcome.payload.text).not.toContain("user@example.com");
     }
   });
 
@@ -8262,12 +7780,12 @@ describe("runAgentTurnWithFallback", () => {
     const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
     const result = await runAgentTurnWithFallback(createMinimalRunAgentTurnParams());
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toBe(
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toBe(
         "⚠️ Model login expired on the gateway for anthropic. Re-auth with `openclaw models auth login --provider anthropic` in a terminal, then try again.",
       );
-      expect(result.payload.text).not.toContain("/login codex");
+      expect(result.outcome.payload.text).not.toContain("/login codex");
     }
   });
 
@@ -8293,9 +7811,9 @@ describe("runAgentTurnWithFallback", () => {
     const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
     const result = await runAgentTurnWithFallback(createMinimalRunAgentTurnParams());
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toBe(
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toBe(
         "⚠️ Model login expired on the gateway for claude-cli. Re-auth with `claude auth login && openclaw models auth login --provider anthropic --method cli` in a terminal, then try again.",
       );
     }
@@ -8317,9 +7835,9 @@ describe("runAgentTurnWithFallback", () => {
     const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
     const result = await runAgentTurnWithFallback(createMinimalRunAgentTurnParams());
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toBe(
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toBe(
         "⚠️ Model login expired on the gateway for claude-cli. Re-auth with `claude auth login && openclaw models auth login --provider anthropic --method cli` in a terminal, then try again.",
       );
     }
@@ -8356,9 +7874,9 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toBe(
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toBe(
         "⚠️ Missing API key for OpenAI on the gateway. Use `openai/gpt-5.6-sol` with the OpenAI OAuth profile, or set `OPENAI_API_KEY` for direct OpenAI API-key runs.",
       );
     }
@@ -8375,9 +7893,9 @@ describe("runAgentTurnWithFallback", () => {
     const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
     const result = await runAgentTurnWithFallback(createMinimalRunAgentTurnParams());
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toBe(
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toBe(
         '⚠️ Missing API key for provider "openai". Run `openclaw doctor --fix` to repair stale OpenAI model/session routes, restart the gateway if doctor asks, then try again. If doctor has nothing to repair or the error persists, re-auth with `openclaw models auth login --provider openai` or run `openclaw configure`.',
       );
     }
@@ -8397,12 +7915,12 @@ describe("runAgentTurnWithFallback", () => {
     const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
     const result = await runAgentTurnWithFallback(createMinimalRunAgentTurnParams());
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toContain("Couldn't sign in to openai.");
-      expect(result.payload.text).toContain("openclaw configure");
-      expect(result.payload.text).toContain("(invalid_grant)");
-      expect(result.payload.text).not.toContain("Auth profile failover exhausted");
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toContain("Couldn't sign in to openai.");
+      expect(result.outcome.payload.text).toContain("openclaw configure");
+      expect(result.outcome.payload.text).toContain("(invalid_grant)");
+      expect(result.outcome.payload.text).not.toContain("Auth profile failover exhausted");
     }
   });
 
@@ -8419,12 +7937,12 @@ describe("runAgentTurnWithFallback", () => {
     const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
     const result = await runAgentTurnWithFallback(createMinimalRunAgentTurnParams());
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toContain("Couldn't reach openai");
-      expect(result.payload.text).toContain("messages must alternate roles");
-      expect(result.payload.text).not.toContain("models auth login");
-      expect(result.payload.text).not.toContain("openclaw configure");
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toContain("Couldn't reach openai");
+      expect(result.outcome.payload.text).toContain("messages must alternate roles");
+      expect(result.outcome.payload.text).not.toContain("models auth login");
+      expect(result.outcome.payload.text).not.toContain("openclaw configure");
     }
   });
 
@@ -8436,9 +7954,9 @@ describe("runAgentTurnWithFallback", () => {
     const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
     const result = await runAgentTurnWithFallback(createMinimalRunAgentTurnParams());
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toBe(
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toBe(
         '⚠️ Missing API key for provider "openai". Run `openclaw doctor --fix` to repair stale OpenAI model/session routes, restart the gateway if doctor asks, then try again. If doctor has nothing to repair or the error persists, re-auth with `openclaw models auth login --provider openai` or run `openclaw configure`.',
       );
     }
@@ -8473,9 +7991,9 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toBe(
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toBe(
         "⚠️ Missing API key for the selected provider on the gateway. Configure provider auth, then try again.",
       );
     }
@@ -8512,9 +8030,9 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toBe(
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toBe(
         "⚠️ Model login expired on the gateway. Re-auth with `openclaw models auth login` in a terminal, then try again.",
       );
     }
@@ -8551,9 +8069,9 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toBe(PROVIDER_CONVERSATION_STATE_ERROR_USER_MESSAGE);
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toBe(PROVIDER_CONVERSATION_STATE_ERROR_USER_MESSAGE);
     }
   });
 
@@ -8586,9 +8104,9 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toBe(PROVIDER_CONVERSATION_STATE_ERROR_USER_MESSAGE);
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toBe(PROVIDER_CONVERSATION_STATE_ERROR_USER_MESSAGE);
     }
   });
 
@@ -8621,9 +8139,9 @@ describe("runAgentTurnWithFallback", () => {
     });
 
     expect(resetSessionAfterRoleOrderingConflict).not.toHaveBeenCalled();
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toBe(PROVIDER_CONVERSATION_STATE_ERROR_USER_MESSAGE);
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toBe(PROVIDER_CONVERSATION_STATE_ERROR_USER_MESSAGE);
     }
   });
 
@@ -8658,11 +8176,11 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("final");
-    if (result.kind === "final") {
-      expect(result.payload.text).toContain("Agent failed before reply");
-      expect(result.payload.text).toContain("INVALID_ARGUMENT: some other failure");
-      expect(result.payload.text).toContain("Logs: openclaw logs --follow");
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toContain("Agent failed before reply");
+      expect(result.outcome.payload.text).toContain("INVALID_ARGUMENT: some other failure");
+      expect(result.outcome.payload.text).toContain("openclaw logs --follow");
     }
   });
 
@@ -8727,7 +8245,7 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(state.runEmbeddedAgentMock).toHaveBeenCalledTimes(2);
     expect(followupRun.run.provider).toBe("openai");
     expect(followupRun.run.model).toBe("gpt-5.4");
@@ -8786,7 +8304,7 @@ describe("runAgentTurnWithFallback", () => {
 
     // After MAX_LIVE_SWITCH_RETRIES (2) the loop must break instead of continuing
     // forever. The result should be a final error, not an infinite hang.
-    expect(result.kind).toBe("final");
+    expect(result.outcome.kind).toBe("rejected");
     // 1 initial + MAX_LIVE_SWITCH_RETRIES retries = exact total invocations
     expect(switchCallCount).toBe(1 + MAX_LIVE_SWITCH_RETRIES);
   });
@@ -8869,7 +8387,7 @@ describe("runAgentTurnWithFallback", () => {
     });
 
     // Two switches (within the limit of 2) then success on third attempt
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(state.runEmbeddedAgentMock).toHaveBeenCalledTimes(3);
     expect(followupRun.run.provider).toBe("openai");
     expect(followupRun.run.model).toBe("gpt-5.4");
@@ -8926,7 +8444,7 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("final");
+    expect(result.outcome.kind).toBe("rejected");
     expect(sessionEntry.providerOverride).toBe("zai");
     expect(sessionEntry.modelOverride).toBe("glm-5");
     expect(sessionEntry.authProfileOverride).toBe("zai:work");
@@ -8988,7 +8506,7 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(state.runEmbeddedAgentMock).toHaveBeenCalledTimes(1);
     expectMockCallArgFields(state.runEmbeddedAgentMock, 0, "embedded run params", {
       provider: "openai",
@@ -9064,7 +8582,7 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     // Legacy user override must survive the fallback unchanged.
     expect(sessionEntry.providerOverride).toBe("anthropic");
     expect(sessionEntry.modelOverride).toBe("claude-opus-4-6");
@@ -9127,7 +8645,7 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     expect(sessionEntry.providerOverride).toBe("openai");
     expect(sessionEntry.modelOverride).toBe("gpt-5.4");
     expect(sessionEntry.modelOverrideSource).toBe("auto");
@@ -9193,82 +8711,11 @@ describe("runAgentTurnWithFallback", () => {
       resolvedVerboseLevel: "off",
     });
 
-    expect(result.kind).toBe("success");
+    expect(result.outcome.kind).toBe("settled");
     // The user's /models selection must survive the fallback.
     expect(sessionEntry.providerOverride).toBe("anthropic");
     expect(sessionEntry.modelOverride).toBe("claude-opus-4-6");
     expect(sessionEntry.modelOverrideSource).toBe("user");
-  });
-
-  it("keeps same-provider auth profile when fallback only changes model", async () => {
-    const applyFallbackCandidateSelectionToEntry =
-      await getApplyFallbackCandidateSelectionToEntry();
-    const entry = {
-      sessionId: "session",
-      updatedAt: 1,
-      authProfileOverride: "anthropic:openclaw",
-      authProfileOverrideSource: "user" as const,
-    } as SessionEntry;
-
-    const { updated } = applyFallbackCandidateSelectionToEntry({
-      entry,
-      run: {
-        provider: "anthropic",
-        model: "claude-opus",
-        authProfileId: "anthropic:openclaw",
-        authProfileIdSource: "user",
-      } as FollowupRun["run"],
-      provider: "anthropic",
-      model: "claude-sonnet",
-      now: 123,
-    });
-
-    expect(updated).toBe(true);
-    expectRecordFields(entry as unknown as Record<string, unknown>, {
-      updatedAt: 123,
-      providerOverride: "anthropic",
-      modelOverride: "claude-sonnet",
-      modelOverrideSource: "auto",
-      modelOverrideFallbackOriginProvider: "anthropic",
-      modelOverrideFallbackOriginModel: "claude-opus",
-      authProfileOverride: "anthropic:openclaw",
-      authProfileOverrideSource: "user",
-    });
-  });
-
-  it("preserves original auto-fallback origin across chained fallbacks", async () => {
-    const applyFallbackCandidateSelectionToEntry =
-      await getApplyFallbackCandidateSelectionToEntry();
-    const entry = {
-      sessionId: "session",
-      updatedAt: 1,
-      providerOverride: "openrouter",
-      modelOverride: "fallback-b",
-      modelOverrideSource: "auto" as const,
-      modelOverrideFallbackOriginProvider: "anthropic",
-      modelOverrideFallbackOriginModel: "claude-opus",
-    } as SessionEntry;
-
-    const { updated } = applyFallbackCandidateSelectionToEntry({
-      entry,
-      run: {
-        provider: "openrouter",
-        model: "fallback-b",
-      } as FollowupRun["run"],
-      provider: "openrouter",
-      model: "fallback-c",
-      now: 123,
-    });
-
-    expect(updated).toBe(true);
-    expectRecordFields(entry as unknown as Record<string, unknown>, {
-      updatedAt: 123,
-      providerOverride: "openrouter",
-      modelOverride: "fallback-c",
-      modelOverrideSource: "auto",
-      modelOverrideFallbackOriginProvider: "anthropic",
-      modelOverrideFallbackOriginModel: "claude-opus",
-    });
   });
 
   it("latches assistant error stub suppression across main reply fallback candidates", async () => {
@@ -9388,45 +8835,6 @@ describe("runAgentTurnWithFallback", () => {
   });
 });
 
-describe("buildRateLimitCooldownMessage", () => {
-  function makeAttempt(reason: FallbackAttempt["reason"]): FallbackAttempt {
-    return {
-      provider: "boon-llm-gateway",
-      model: "claude-opus-4-6",
-      error: "429 <!doctype html><html><title>Blocked</title></html>",
-      reason,
-      status: 429,
-    };
-  }
-
-  it("surfaces honest 'briefly busy, retrying automatically' copy when no cooldown expiry is known", () => {
-    const err = new FallbackSummaryError(
-      "All models failed (2)",
-      [makeAttempt("rate_limit"), makeAttempt("rate_limit")],
-      null,
-    );
-
-    const message = buildRateLimitCooldownMessage(err);
-
-    expect(message).toBe(
-      "⚠️ The AI service is briefly busy — retrying automatically… If it persists, please try again in a few minutes.",
-    );
-    // The old wording falsely claimed every model was rate-limited.
-    expect(message).not.toContain("All models are temporarily rate-limited");
-  });
-
-  it("keeps the existing countdown when a cooldown expiry is known", () => {
-    const now = Date.now();
-    const err = new FallbackSummaryError(
-      "All models failed (1)",
-      [makeAttempt("rate_limit")],
-      now + 30_000,
-    );
-
-    expect(buildRateLimitCooldownMessage(err)).toMatch(/ready in ~\d+s/);
-  });
-});
-
 describe("resolveTransientRetryBackoffMs", () => {
   it("grows exponentially with base 5s, doubling, capped at 60s/step (un-jittered upper bound)", () => {
     // rng()→1 yields just under the full `temp` (half fixed + floor(~1 * half)).
@@ -9471,6 +8879,19 @@ describe("resolveTransientRetryBackoffMs", () => {
 });
 
 describe("runAgentTurnWithFallback — contextual coded copy", () => {
+  beforeEach(() => {
+    state.runEmbeddedAgentMock.mockReset();
+    state.runWithModelFallbackMock.mockReset();
+    state.isInternalMessageChannelMock.mockReset();
+    state.isInternalMessageChannelMock.mockReturnValue(false);
+    state.runWithModelFallbackMock.mockImplementation(async (params: FallbackRunnerParams) => ({
+      result: await params.run("anthropic", "claude"),
+      provider: "anthropic",
+      model: "claude",
+      attempts: [],
+    }));
+  });
+
   const directCtx = {
     Provider: "discord",
     Surface: "discord",
@@ -9493,7 +8914,7 @@ describe("runAgentTurnWithFallback — contextual coded copy", () => {
     state.runEmbeddedAgentMock.mockRejectedValueOnce(err);
     const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
     const result = await runAgentTurnWithFallback(createMinimalRunAgentTurnParams({ sessionCtx }));
-    return result.kind === "final" ? result.payload.text : undefined;
+    return result.outcome.kind === "rejected" ? result.outcome.payload.text : undefined;
   }
 
   const runDirectFailure = (err: unknown) => runFailure(err, directCtx);

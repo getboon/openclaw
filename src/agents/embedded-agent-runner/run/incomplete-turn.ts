@@ -8,6 +8,7 @@ import {
   isSilentReplyText,
   SILENT_REPLY_TOKEN,
 } from "../../../auto-reply/tokens.js";
+import { isReplayUnsafeAssistantError } from "../../../llm/utils/retry.js";
 import { hasAcceptedSessionSpawn } from "../../accepted-session-spawn.js";
 import { collectTextContentBlocks } from "../../content-blocks.js";
 import {
@@ -56,9 +57,11 @@ type IncompleteTurnAttempt = Pick<
   | "lastToolError"
   | "lastAssistant"
   | "itemLifecycle"
+  | "messagesSnapshot"
   | "replayMetadata"
   | "promptErrorSource"
   | "timedOutDuringCompaction"
+  | "terminal"
   | "toolMetas"
 > &
   Partial<Pick<EmbeddedRunAttemptResult, "acceptedSessionSpawns">>;
@@ -101,9 +104,14 @@ export function isIncompleteTerminalAssistantTurn(params: {
   lastAssistant?: { stopReason?: string } | null;
 }): boolean {
   const stopReason = params.lastAssistant?.stopReason;
-  // Tool-use expects a post-tool continuation; length means the output budget
-  // ended before a complete final answer. Partial visible text completes neither.
-  return stopReason === "toolUse" || (stopReason === "length" && !params.hasTerminalOutput);
+  // Tool-use expects a post-tool continuation, so partial visible text completes
+  // nothing. Length is different: the output budget ended, no continuation is
+  // pending, and any visible text the model did emit is the answer so far. Only
+  // a length stop with nothing to show is an incomplete turn.
+  return (
+    stopReason === "toolUse" ||
+    (stopReason === "length" && !params.hasTerminalOutput && !params.hasAssistantVisibleText)
+  );
 }
 
 const GEMINI_INCOMPLETE_TURN_PROVIDER_IDS = new Set([
@@ -240,8 +248,9 @@ export function resolveIncompleteTurnPayloadText(params: {
   // still point at the pre-tool turn after a post-tool answer completes. (#80918)
   const assistant = params.attempt.currentAttemptAssistant ?? params.attempt.lastAssistant;
   const hasTerminalOutput = hasAttemptTerminalState(params.attempt);
-  // Tool-use expects a post-tool continuation, while length means the output
-  // budget ended. Partial visible text completes neither. (#76477)
+  // Tool-use expects a post-tool continuation, so partial visible text completes
+  // nothing. A length stop that did produce visible text is a partial answer,
+  // not an incomplete turn. (#76477)
   const incompleteTerminalAssistant = isIncompleteTerminalAssistantTurn({
     hasAssistantVisibleText: params.payloadCount > 0,
     hasTerminalOutput,
@@ -574,6 +583,7 @@ export function shouldRetrySilentErrorAssistantTurn(params: {
     | "didDeliverSourceReplyViaMessageTool"
     | "messagingToolSourceReplyPayloads"
     | "replayMetadata"
+    | "currentAttemptReplayMetadata"
   >;
   assistant: EmbeddedRunAttemptResult["lastAssistant"] | null | undefined;
 }): boolean {
@@ -583,12 +593,16 @@ export function shouldRetrySilentErrorAssistantTurn(params: {
   if (hasAttemptTerminalState(params.attempt)) {
     return false;
   }
-  if (resolveAttemptReplayMetadata(params.attempt).hadPotentialSideEffects) {
+  // Current-attempt evidence avoids blocking on prior committed effects; older
+  // harnesses retain the cumulative, fail-closed behavior.
+  const replayMetadata =
+    params.attempt.currentAttemptReplayMetadata ?? params.attempt.replayMetadata;
+  if (!replayMetadata.replaySafe || replayMetadata.hadPotentialSideEffects) {
     return false;
   }
 
   const assistant = params.assistant;
-  if (!assistant || assistant.stopReason !== "error") {
+  if (!assistant || assistant.stopReason !== "error" || isReplayUnsafeAssistantError(assistant)) {
     return false;
   }
 
@@ -670,28 +684,42 @@ function shouldSkipNonVisibleTurnRetry(params: {
   aborted: boolean;
   timedOut: boolean;
   attempt: IncompleteTurnAttempt;
+  /** Reply-optional silent classification tolerates committed side effects; retries never can. */
+  tolerateSideEffects?: boolean;
 }): boolean {
   return Boolean(
     params.aborted ||
     params.timedOut ||
+    params.attempt.terminal.kind === "failed" ||
     params.attempt.clientToolCalls ||
     params.attempt.yieldDetected ||
     params.attempt.didSendDeterministicApprovalPrompt ||
     params.attempt.lastToolError ||
     hasAcceptedSessionSpawn(params.attempt.acceptedSessionSpawns) ||
-    resolveAttemptReplayMetadata(params.attempt).hadPotentialSideEffects,
+    (params.tolerateSideEffects !== true &&
+      resolveAttemptReplayMetadata(params.attempt).hadPotentialSideEffects),
   );
 }
 
 /** Allows configured silent handling for replay-safe empty, reasoning-only, or explicit silent turns. */
 export function shouldTreatEmptyAssistantReplyAsSilent(params: {
   allowEmptyAssistantReplyAsSilent?: boolean;
+  onlyExplicitSilentReply?: boolean;
+  terminalReplyExpectation?: "required" | "optional";
   payloadCount: number;
   aborted: boolean;
   timedOut: boolean;
   attempt: IncompleteTurnAttempt;
 }): boolean {
-  if (!params.allowEmptyAssistantReplyAsSilent || shouldSkipNonVisibleTurnRetry(params)) {
+  // "optional" is the run consumer's declaration that no user-facing reply is
+  // owed (e.g. cron without a delivery route). Silence after side-effecting
+  // tools is intentional there; retry is replay-unsafe, so erroring would mark
+  // successful tool-only runs as failures.
+  const terminalReplyOptional = params.terminalReplyExpectation === "optional";
+  if (
+    !params.allowEmptyAssistantReplyAsSilent ||
+    shouldSkipNonVisibleTurnRetry({ ...params, tolerateSideEffects: terminalReplyOptional })
+  ) {
     return false;
   }
   if (hasCommittedMessagingToolDeliveryEvidence(params.attempt)) {
@@ -705,15 +733,10 @@ export function shouldTreatEmptyAssistantReplyAsSilent(params: {
   ) {
     return true;
   }
-  // Post-tool empty stops are ambiguous provider failures, not intentional silence.
-  // Let the retry/incomplete-turn paths decide whether replay is safe.
-  if (
-    params.attempt.toolMetas.length > 0 &&
-    isEmptyResponseAssistantTurn({
-      payloadCount: params.payloadCount,
-      attempt: params.attempt,
-    })
-  ) {
+  // A visible turn owes a reply unless the model explicitly chose NO_REPLY.
+  // Bare empty and reasoning-only stops are provider failures, even when the
+  // conversation policy permits deliberate silence.
+  if (params.onlyExplicitSilentReply || !terminalReplyOptional) {
     return false;
   }
   return isNonVisibleAssistantTurnEligibleForSilentReply({

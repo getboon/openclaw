@@ -29,6 +29,13 @@ function normalizePositiveInt(value: unknown): number | null {
   return int > 0 ? int : null;
 }
 
+function resolveBoundedContextTokens(...values: unknown[]): number | null {
+  const normalized = values
+    .map((value) => normalizePositiveInt(value))
+    .filter((value): value is number => value !== null);
+  return normalized.length > 0 ? Math.min(...normalized) : null;
+}
+
 function modelIdMatchesProviderScope(params: {
   configuredId?: string;
   provider: string;
@@ -75,26 +82,19 @@ export function resolveContextWindowInfo(params: {
         modelId: params.modelId,
       }),
     );
-    return normalizePositiveInt(match?.contextTokens) ?? normalizePositiveInt(match?.contextWindow);
+    return resolveBoundedContextTokens(match?.contextTokens, match?.contextWindow);
   })();
-  const fromModel =
-    normalizePositiveInt(params.modelContextTokens) ??
-    normalizePositiveInt(params.modelContextWindow);
+  const fromModel = resolveBoundedContextTokens(
+    params.modelContextTokens,
+    params.modelContextWindow,
+  );
   const defaultTokens =
     normalizePositiveInt(params.defaultTokens) ?? CONTEXT_WINDOW_WARN_BELOW_TOKENS;
-  const baseInfo = fromModelsConfig
+  return fromModelsConfig
     ? { tokens: fromModelsConfig, source: "modelsConfig" as const }
     : fromModel
       ? { tokens: fromModel, source: "model" as const }
       : { tokens: defaultTokens, source: "default" as const };
-
-  const capTokens = normalizePositiveInt(params.cfg?.agents?.defaults?.contextTokens);
-  if (capTokens && capTokens < baseInfo.tokens) {
-    // Agent defaults can intentionally cap a larger model context window.
-    return { tokens: capTokens, referenceTokens: baseInfo.tokens, source: "agentContextTokens" };
-  }
-
-  return baseInfo;
 }
 
 type ContextWindowGuardResult = ContextWindowInfo & {
@@ -153,12 +153,6 @@ export function formatContextWindowWarningMessage(params: {
   if (!hint.likelySelfHosted) {
     return base;
   }
-  if (params.guard.source === "agentContextTokens") {
-    return (
-      `${base}; OpenClaw is capped by agents.defaults.contextTokens, so raise that cap ` +
-      `if you want to use more of the model context window`
-    );
-  }
   if (params.guard.source === "modelsConfig") {
     return (
       `${base}; OpenClaw is using the configured model context limit for this model, ` +
@@ -182,9 +176,6 @@ export function formatContextWindowBlockMessage(params: {
   const hint = resolveContextWindowGuardHint({ runtimeBaseUrl: params.runtimeBaseUrl });
   if (!hint.likelySelfHosted) {
     return base;
-  }
-  if (params.guard.source === "agentContextTokens") {
-    return `${base} OpenClaw is capped by agents.defaults.contextTokens. Raise that cap.`;
   }
   if (params.guard.source === "modelsConfig") {
     return (

@@ -1,22 +1,29 @@
 // Telegram plugin module implements bot message behavior.
-import type { ReplyToMode } from "openclaw/plugin-sdk/config-contracts";
-import type { TelegramAccountConfig } from "openclaw/plugin-sdk/config-contracts";
+import type {
+  OpenClawConfig,
+  ReplyToMode,
+  TelegramAccountConfig,
+} from "openclaw/plugin-sdk/config-contracts";
+import { resolveTextChunkLimit } from "openclaw/plugin-sdk/reply-chunking";
+import { DEFAULT_GROUP_HISTORY_LIMIT } from "openclaw/plugin-sdk/reply-history";
 import {
   createSubsystemLogger,
   danger,
   logVerbose,
   shouldLogVerbose,
   sleepWithAbort,
+  type RuntimeEnv,
 } from "openclaw/plugin-sdk/runtime-env";
-import type { RuntimeEnv } from "openclaw/plugin-sdk/runtime-env";
 import type { TelegramBotDeps } from "./bot-deps.js";
 import {
   buildTelegramMessageContext,
   type BuildTelegramMessageContextParams,
   type TelegramMediaRef,
 } from "./bot-message-context.js";
-import type { TelegramMessageContextOptions } from "./bot-message-context.types.js";
-import type { TelegramPromptContextEntry } from "./bot-message-context.types.js";
+import type {
+  TelegramMessageContextOptions,
+  TelegramPromptContextEntry,
+} from "./bot-message-context.types.js";
 import { dispatchTelegramMessage } from "./bot-message-dispatch.js";
 import {
   createTelegramSpooledReplayParticipant,
@@ -28,9 +35,12 @@ import {
   type TelegramSpooledReplayDeferredParticipant,
 } from "./bot-processing-outcome.js";
 import type { TelegramBotOptions } from "./bot.types.js";
-import { buildTelegramThreadParams } from "./bot/helpers.js";
+import { buildTelegramThreadParams, resolveTelegramStreamMode } from "./bot/helpers.js";
 import type { TelegramContext, TelegramStreamMode } from "./bot/types.js";
+import { resolveTelegramDmHistoryLimit } from "./dm-history.js";
 import type { TelegramReplyChainEntry } from "./message-cache.js";
+import { TELEGRAM_TEXT_CHUNK_LIMIT } from "./outbound-adapter.js";
+import { TELEGRAM_RICH_TEXT_LIMIT } from "./rich-message.js";
 import { resolveSpooledUpdatePersistenceRetryDelayMs } from "./spooled-update-retry-policy.js";
 
 const telegramInboundLog = createSubsystemLogger("gateway/channels/telegram").child("inbound");
@@ -46,9 +56,49 @@ export function formatTelegramInboundLogLine(params: {
   return `Inbound message ${params.from} -> ${params.to} (${params.chatType}${kindLabel}, ${params.body.length} chars)`;
 }
 
+export function resolveTelegramMessageTurnSettings(params: {
+  accountId: string;
+  senderId?: string | number;
+  cfg: OpenClawConfig;
+  telegramCfg: TelegramAccountConfig;
+  opts: Pick<TelegramBotOptions, "allowFrom" | "groupAllowFrom" | "replyToMode">;
+}) {
+  const allowFrom = params.opts.allowFrom ?? params.telegramCfg.allowFrom;
+  const telegramTextLimit =
+    params.telegramCfg.richMessages === true ? TELEGRAM_RICH_TEXT_LIMIT : TELEGRAM_TEXT_CHUNK_LIMIT;
+  return {
+    ackReactionScope: params.cfg.messages?.ackReactionScope ?? "group-mentions",
+    allowFrom,
+    dmPolicy: params.telegramCfg.dmPolicy ?? "pairing",
+    dmHistoryLimit: resolveTelegramDmHistoryLimit({
+      config: params.telegramCfg,
+      senderId: params.senderId,
+    }),
+    groupAllowFrom:
+      params.opts.groupAllowFrom ??
+      params.telegramCfg.groupAllowFrom ??
+      params.telegramCfg.allowFrom ??
+      allowFrom,
+    historyLimit: Math.max(
+      0,
+      params.telegramCfg.historyLimit ??
+        params.cfg.messages?.groupChat?.historyLimit ??
+        DEFAULT_GROUP_HISTORY_LIMIT,
+    ),
+    replyToMode: params.opts.replyToMode ?? params.telegramCfg.replyToMode ?? "off",
+    streamMode: resolveTelegramStreamMode(params.telegramCfg),
+    textLimit: Math.min(
+      resolveTextChunkLimit(params.cfg, "telegram", params.accountId, {
+        fallbackLimit: telegramTextLimit,
+      }),
+      telegramTextLimit,
+    ),
+  };
+}
+
 type TelegramMessageProcessorDeps = Omit<
   BuildTelegramMessageContextParams,
-  "primaryCtx" | "allMedia" | "storeAllowFrom" | "options"
+  "primaryCtx" | "allMedia" | "storeAllowFrom" | "options" | "ownerAgentId" | "dmHistoryLimit"
 > & {
   telegramCfg: TelegramAccountConfig;
   runtime: RuntimeEnv;
@@ -56,7 +106,13 @@ type TelegramMessageProcessorDeps = Omit<
   streamMode: TelegramStreamMode;
   textLimit: number;
   telegramDeps: TelegramBotDeps;
-  opts: Pick<TelegramBotOptions, "token" | "replyToMode">;
+  opts: Pick<TelegramBotOptions, "token" | "ownerAgentId" | "replyToMode">;
+  /**
+   * Accepted for bot-core.ts wiring compatibility; buildTelegramMessageContext
+   * no longer consumes a stale-config reload hook, so this is intentionally
+   * unused here.
+   */
+  loadFreshConfig?: () => OpenClawConfig;
 };
 
 export type TelegramMessageProcessorLifecycle = {
@@ -89,7 +145,6 @@ export const createTelegramMessageProcessor = (deps: TelegramMessageProcessorDep
     resolveGroupActivation,
     resolveGroupRequireMention,
     resolveTelegramGroupConfig,
-    loadFreshConfig,
     sendChatActionHandler,
     runtime,
     replyToMode,
@@ -151,6 +206,12 @@ export const createTelegramMessageProcessor = (deps: TelegramMessageProcessorDep
       }
       recordTelegramMessageProcessingResult(result);
     };
+    // Per-DM history-limit overrides are keyed by sender, so they can only be
+    // resolved once the inbound message is known, not at processor creation.
+    const dmHistoryLimit = resolveTelegramDmHistoryLimit({
+      config: telegramCfg,
+      senderId: primaryCtx.message.from?.id,
+    });
     const context = await buildTelegramMessageContext({
       primaryCtx,
       allMedia,
@@ -162,7 +223,9 @@ export const createTelegramMessageProcessor = (deps: TelegramMessageProcessorDep
       bot,
       cfg,
       account,
+      ownerAgentId: opts.ownerAgentId,
       historyLimit,
+      dmHistoryLimit,
       groupHistories,
       dmPolicy,
       allowFrom,
@@ -173,7 +236,6 @@ export const createTelegramMessageProcessor = (deps: TelegramMessageProcessorDep
       resolveGroupRequireMention,
       resolveTelegramGroupConfig,
       sendChatActionHandler,
-      loadFreshConfig,
       runtime: contextRuntime,
       sessionRuntime,
       upsertPairingRequest: telegramDeps.upsertChannelPairingRequest,
@@ -212,7 +274,7 @@ export const createTelegramMessageProcessor = (deps: TelegramMessageProcessorDep
           : context.ctxPayload.To,
         chatType: context.ctxPayload.ChatType,
         body: context.ctxPayload.RawBody,
-        mediaType: allMedia[0]?.contentType,
+        mediaType: allMedia[0]?.contentType ?? allMedia[0]?.kind,
       }),
     );
     const spooledReplay =
@@ -383,6 +445,22 @@ export const createTelegramMessageProcessor = (deps: TelegramMessageProcessorDep
         }
         if (settledResult) {
           return settledResult;
+        }
+        // Dispatch can resolve "completed" without ever invoking onTurnAdopted
+        // when the owner cancels first (e.g. a handler-timeout dead-letter).
+        // Without this check a cancelled-before-adoption turn would settle as
+        // completed instead of surfacing the cancellation as retryable.
+        if (turnAbortSignal.aborted) {
+          const abortResult: TelegramMessageProcessingResult =
+            turnAbortSignal.reason === "skipped"
+              ? { kind: "skipped" }
+              : {
+                  kind: "failed-retryable",
+                  error:
+                    turnAbortSignal.reason ??
+                    new Error("telegram spooled replay owner cancelled before adoption"),
+                };
+          return await settle(abortResult, "terminal");
         }
         if (adoptionAttempted && !deferred && result.kind === "completed") {
           runtime.error?.(

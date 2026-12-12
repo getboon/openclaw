@@ -11,6 +11,7 @@ import {
   type MSTeamsAttachmentFetchPolicy,
   type MSTeamsAttachmentResolveFn,
   resolveAttachmentFetchPolicy,
+  resolveMSTeamsMediaKind,
   safeFetchWithPolicy,
 } from "./shared.js";
 import type {
@@ -313,6 +314,7 @@ export async function downloadMSTeamsBotFrameworkAttachment(params: {
   return {
     path: saved.path,
     contentType: saved.contentType,
+    kind: resolveMSTeamsMediaKind({ contentType: saved.contentType, fileName: fileNameHint }),
     placeholder: inferPlaceholder({ contentType: saved.contentType, fileName: fileNameHint }),
   };
 }

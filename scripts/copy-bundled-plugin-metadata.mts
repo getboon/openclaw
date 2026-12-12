@@ -45,7 +45,7 @@ function shouldCopyBundledPluginMetadata(
   return env.OPENCLAW_BUILD_PRIVATE_QA === "1";
 }
 
-export function rewritePackageExtensions(entries: unknown): string[] | undefined {
+function rewritePackageExtensions(entries: unknown): string[] | undefined {
   if (!Array.isArray(entries)) {
     return undefined;
   }

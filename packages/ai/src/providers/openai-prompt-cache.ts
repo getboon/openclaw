@@ -15,6 +15,8 @@ export function resolveOpenAIResponsesCacheParams(
       endpoint?.protocol === "https:" &&
       (endpoint.hostname === "api.openai.com" || endpoint.hostname.endsWith(".api.openai.com"))
     ) {
+      // Astra replaces legacy retention with a single supported 30-minute TTL.
+      // https://developers.openai.com/api/docs/guides/latest-model
       return { prompt_cache_options: { ttl: "30m" } };
     }
   }

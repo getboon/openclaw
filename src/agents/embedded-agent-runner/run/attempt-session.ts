@@ -19,7 +19,6 @@ type EmbeddedAgentSessionOptions = {
   settingsManager: unknown;
   resourceLoader: unknown;
   resolveDeferredTool?: CreateAgentSessionOptions["resolveDeferredTool"];
-  withSessionWriteLock?: CreateAgentSessionOptions["withSessionWriteLock"];
 };
 
 /** Invokes the supplied session factory with the prepared embedded-agent session options. */

@@ -52,7 +52,7 @@ function trimTrailingSeparators(value: string): string {
  * Windows install roots should be local absolute directories, not drive-relative
  * paths, UNC shares, or PATH-like lists that could widen trust unexpectedly.
  */
-export function normalizeWindowsInstallRoot(raw: string | undefined): string | null {
+function normalizeWindowsInstallRoot(raw: string | undefined): string | null {
   if (typeof raw !== "string") {
     return null;
   }
@@ -240,6 +240,11 @@ export function getWindowsCmdExePath(
   return getWindowsSystem32ExePath("cmd.exe", env);
 }
 
+/** Queries one Windows registry string value via reg.exe; null when absent or unreadable. */
+export function queryWindowsRegistryValue(key: string, valueName: string): string | null {
+  return queryRegistryValueFn(key, valueName);
+}
+
 export function getWindowsSystem32ExePath(
   executableName: string,
   env: Record<string, string | undefined> = process.env,
@@ -271,6 +276,10 @@ export function getWindowsWmicExePath(
   return path.win32.join(getWindowsInstallRoots(env).systemRoot, "System32", "wbem", "wmic.exe");
 }
 
+// Test-only reset hook: restores the registry/readable-file probes to their real
+// implementations (or an injected override) and drops the cached process-level
+// install roots, so per-test mocks never leak into later tests via the singleton
+// cache in getWindowsInstallRoots.
 export function resetWindowsInstallRootsForTests(
   overrides: WindowsInstallRootsTestOverrides = {},
 ): void {
@@ -278,8 +287,3 @@ export function resetWindowsInstallRootsForTests(
   isReadableFileFn = overrides.isReadableFile ?? defaultIsReadableFile;
   cachedProcessInstallRoots = null;
 }
-
-export const privateTestApi = {
-  getWindowsRegExeCandidates,
-  locateWindowsRegExe,
-};

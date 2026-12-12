@@ -84,9 +84,7 @@ function makeRuntime(): GatewayPluginRuntime {
       reply: {
         dispatchReplyWithBufferedBlockDispatcher: vi.fn(),
         finalizeInboundContext: vi.fn((fields: Record<string, unknown>) => fields),
-        formatInboundEnvelope: vi.fn(() => "formatted inbound"),
         resolveEffectiveMessagesConfig: vi.fn(() => ({})),
-        resolveEnvelopeFormatOptions: vi.fn(() => ({})),
       },
       session: {
         resolveStorePath: vi.fn(() => "/tmp/openclaw/qqbot-sessions.json"),

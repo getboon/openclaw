@@ -1,6 +1,6 @@
 {
   "name": "@openclaw/qqbot",
-  "version": "2026.7.35-boon.7",
+  "version": "2026.8.35",
   "private": false,
   "description": "OpenClaw QQ Bot channel plugin for group and direct-message workflows.",
   "repository": {
@@ -12,7 +12,7 @@
     "@tencent-connect/qqbot-connector": "1.1.0",
     "mpg123-decoder": "1.0.3",
     "silk-wasm": "3.7.1",
-    "ws": "8.23.0",
+    "ws": "8.21.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
@@ -21,7 +21,7 @@
     "openclaw": "workspace:*"
   },
   "peerDependencies": {
-    "openclaw": ">=2026.7.35-boon.7"
+    "openclaw": ">=2026.8.35"
   },
   "peerDependenciesMeta": {
     "openclaw": {
@@ -41,7 +41,39 @@
       "docsPath": "/channels/qqbot",
       "docsLabel": "qqbot",
       "blurb": "connect to QQ via official QQ Bot API with group chat and direct message support.",
-      "systemImage": "bubble.left.and.bubble.right"
+      "systemImage": "bubble.left.and.bubble.right",
+      "setup": {
+        "fields": [
+          {
+            "key": "token",
+            "kind": "string",
+            "sensitive": true,
+            "cli": {
+              "flags": "--token <token>",
+              "description": "QQ Bot token (format: appId:clientSecret)"
+            }
+          },
+          {
+            "key": "tokenFile",
+            "kind": "string",
+            "sensitive": true,
+            "cli": {
+              "flags": "--token-file <path>",
+              "description": "QQ Bot client secret file"
+            }
+          },
+          {
+            "key": "useEnv",
+            "kind": "boolean",
+            "cli": {
+              "flags": "--use-env",
+              "description": "Use QQBOT_APP_ID/QQBOT_CLIENT_SECRET"
+            },
+            "envVars": ["QQBOT_APP_ID", "QQBOT_CLIENT_SECRET"],
+            "envVarMode": "all"
+          }
+        ]
+      }
     },
     "install": {
       "npmSpec": "@openclaw/qqbot",
@@ -50,10 +82,10 @@
       "minHostVersion": ">=2026.4.10"
     },
     "compat": {
-      "pluginApi": ">=2026.7.35-boon.7"
+      "pluginApi": ">=2026.8.35"
     },
     "build": {
-      "openclawVersion": "2026.7.35-boon.7"
+      "openclawVersion": "2026.8.35"
     },
     "release": {
       "publishToClawHub": true,

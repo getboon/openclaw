@@ -63,9 +63,16 @@ describe("readWorkspacePackagePatterns", () => {
     const workspaceYamlPath = path.join(dir, "pnpm-workspace.yaml");
     writeFileSync(
       workspaceYamlPath,
-      ["packages:", "  - .", "  - ui", "  - packages/*", "  - extensions/*", "", "onlyPatch: true", ""].join(
-        "\n",
-      ),
+      [
+        "packages:",
+        "  - .",
+        "  - ui",
+        "  - packages/*",
+        "  - extensions/*",
+        "",
+        "onlyPatch: true",
+        "",
+      ].join("\n"),
     );
     expect(readWorkspacePackagePatterns(workspaceYamlPath)).toEqual([
       ".",
@@ -81,7 +88,10 @@ describe("collectWorkspaceMembers", () => {
     const dir = makeTempDir();
     makeFixture(dir, { name: "openclaw", version: "2026.7.35-boon.1" });
     const members = collectWorkspaceMembers(dir);
-    expect(members.get("@openclaw/ai")).toEqual({ dir: "packages/ai", version: "2026.7.35-boon.1" });
+    expect(members.get("@openclaw/ai")).toEqual({
+      dir: "packages/ai",
+      version: "2026.7.35-boon.1",
+    });
     expect(members.get("@openclaw/slack")).toEqual({
       dir: "extensions/slack",
       version: "2026.7.35-boon.1",

@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { clampTimerTimeoutMs } from "@openclaw/normalization-core/number-coercion";
 import { sleep } from "../lib/sleep.mjs";
 import { resolveWindowsTaskkillPath } from "../lib/windows-taskkill.mjs";
-import { createPnpmRunnerSpawnSpec } from "../pnpm-runner.mjs";
+import { createPnpmRunnerSpawnSpec } from "../pnpm-runner.mts";
 import { readPositiveIntEnv } from "./lib/env-limits.mjs";
 import { telegramBotApi } from "./telegram-bot-api.ts";
 
@@ -27,7 +27,15 @@ type CommandResult = {
 type GatewaySpawnSpec = {
   args: string[];
   command: string;
-  options: SpawnOptionsWithoutStdio;
+  // Mirrors createPnpmRunnerSpawnSpec's concrete return shape (string cwd,
+  // boolean shell), narrower than SpawnOptionsWithoutStdio so it stays
+  // assignable to spawnDaemon's stricter params below.
+  options: {
+    cwd?: string;
+    env: NodeJS.ProcessEnv;
+    shell?: boolean;
+    windowsVerbatimArguments?: boolean;
+  };
 };
 
 type JsonObject = Record<string, unknown>;
@@ -329,10 +337,10 @@ export function parseArgs(argvInput: string[]): Options {
   let expectWasPassed = false;
   const seenSingleValueOptions = new Set<string>();
   for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
+    const arg = argv[index]!;
     const readValue = (options: { repeatable?: boolean } = {}) => {
       const value = argv[index + 1];
-      if (isMissingOptionValue(value)) {
+      if (value === undefined || isMissingOptionValue(value)) {
         usage();
       }
       if (!options.repeatable) {
@@ -621,6 +629,14 @@ let commandCleanupHandlersInstalled = false;
 
 type CommandTreeTarget = Pick<ChildProcess, "kill" | "pid">;
 
+// Only the error/status fields below are ever read; narrower than
+// typeof spawnSync so tests can inject a minimal stub.
+type TaskkillRunner = (
+  command: string,
+  args: string[],
+  options: { stdio: "ignore" },
+) => { error?: Error; status: number | null } | undefined;
+
 export function signalCommandTree(
   child: CommandTreeTarget,
   signal: NodeJS.Signals,
@@ -630,7 +646,7 @@ export function signalCommandTree(
     useProcessGroup = platform !== "win32",
   }: {
     platform?: NodeJS.Platform;
-    runTaskkill?: typeof spawnSync;
+    runTaskkill?: TaskkillRunner;
     useProcessGroup?: boolean;
   } = {},
 ) {
@@ -1206,10 +1222,11 @@ export async function startLocalSut(
       cwd: params.repoRoot,
       env: mockServerEnv({ ...params, requestLog }),
     });
+    const mockHandle = mock;
     await waitForOutputReady(
-      mock.child,
+      mockHandle.child,
       /mock-openai listening/u,
-      () => mock.output,
+      () => mockHandle.output,
       "mock-openai",
       10_000,
     );
@@ -1219,23 +1236,24 @@ export async function startLocalSut(
       repoRoot: params.repoRoot,
     });
     gateway = spawnLoggedCommand(gatewaySpec.command, gatewaySpec.args, gatewaySpec.options);
+    const gatewayHandle = gateway;
     await waitForOutputReady(
-      gateway.child,
+      gatewayHandle.child,
       /\[gateway\] ready/u,
-      () => gateway.output,
+      () => gatewayHandle.output,
       "gateway",
       60_000,
     );
     return {
       ...config,
       drained,
-      gateway: gateway.child,
+      gateway: gatewayHandle.child,
       get gatewayLog() {
-        return gateway.output;
+        return gatewayHandle.output;
       },
-      mock: mock.child,
+      mock: mockHandle.child,
       get mockLog() {
-        return mock.output;
+        return mockHandle.output;
       },
       requestLog,
     };

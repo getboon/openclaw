@@ -143,7 +143,7 @@ describe("buildAgentDecisionTrace", () => {
         invocations: [{ name: "message", status: "blocked", detail: longDetail }],
       },
     });
-    expect(trace.toolInvocations[0].detail).toHaveLength(500);
+    expect(trace.toolInvocations[0]!.detail).toHaveLength(500);
   });
 
   it("truncates on a UTF-16 boundary without splitting a surrogate pair", () => {
@@ -158,7 +158,7 @@ describe("buildAgentDecisionTrace", () => {
         invocations: [{ name: "message", status: "blocked", detail }],
       },
     });
-    const truncated = trace.toolInvocations[0].detail ?? "";
+    const truncated = trace.toolInvocations[0]!.detail ?? "";
     expect(truncated).toBe("E".repeat(499));
     // No lone/unpaired surrogate at the end.
     expect(truncated.charCodeAt(truncated.length - 1)).toBeLessThan(0xd800);
@@ -461,7 +461,7 @@ describe("attachAgentDecisionTrace", () => {
       },
     });
 
-    const [traced] = attachAgentDecisionTrace([terminal], auditTrace);
+    const traced = attachAgentDecisionTrace([terminal], auditTrace)[0]!;
 
     expect(traced.auditTrace).toBe(auditTrace);
     expect(getReplyPayloadMetadata(traced)?.replyToIdExplicit).toBe(true);

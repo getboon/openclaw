@@ -10,7 +10,7 @@ import {
 } from "../test-support/home-env.test-support.js";
 import { createCanonicalFixtureSkill } from "../test-support/test-helpers.js";
 import type { SkillEntry } from "../types.js";
-import { formatSkillsForPrompt, type Skill } from "./skill-contract.js";
+import { formatSkillsForPromptCore, type Skill } from "./skill-contract.js";
 import {
   formatSkillsCompact,
   buildWorkspaceSkillsPrompt,
@@ -66,16 +66,20 @@ function requireIncludedCounts(prompt: string): [included: number, total: number
 
 describe("formatSkillsCompact", () => {
   it("keeps the full-format XML output aligned with the upstream formatter for visible skills", () => {
+    // formatSkillsForPromptCore is a dumb, order-preserving renderer; the
+    // upstream formatter sorts skills alphabetically before rendering them.
+    // Pre-sort here so the comparison isolates XML/escaping parity from that
+    // separate, intentional sorting-policy difference between the two layers.
     const skills = [
-      { ...makeSkill("weather", "Get weather <data> & forecasts"), promptVersion: "sha256:abc123" },
       makeSkill("notes", "Summarize notes", "/tmp/notes/SKILL.md"),
+      { ...makeSkill("weather", "Get weather <data> & forecasts"), promptVersion: "sha256:abc123" },
     ];
-    expect(formatSkillsForPrompt(skills)).toBe(upstreamFormatSkillsForPrompt(skills));
+    expect(formatSkillsForPromptCore(skills)).toBe(upstreamFormatSkillsForPrompt(skills));
   });
 
   it("renders all passed skills in the full formatter without reapplying visibility policy", () => {
     const hidden: Skill = { ...makeSkill("hidden"), disableModelInvocation: true };
-    const out = formatSkillsForPrompt([makeSkill("visible"), hidden]);
+    const out = formatSkillsForPromptCore([makeSkill("visible"), hidden]);
     expect(out).toContain("visible");
     expect(out).toContain("hidden");
   });
@@ -158,7 +162,7 @@ describe("applySkillsPromptLimits (via buildWorkspaceSkillsPrompt)", () => {
 
   it("tier 2: compact when full exceeds budget but compact fits", () => {
     const skills = Array.from({ length: 20 }, (_, i) => makeSkill(`skill-${i}`, "A".repeat(200)));
-    const fullLen = formatSkillsForPrompt(skills).length;
+    const fullLen = formatSkillsForPromptCore(skills).length;
     const compactLen = formatSkillsCompact(skills).length;
     const budget = Math.floor((fullLen + compactLen) / 2);
     // Verify preconditions: full exceeds budget, compact fits within overhead-adjusted budget
@@ -190,7 +194,7 @@ describe("applySkillsPromptLimits (via buildWorkspaceSkillsPrompt)", () => {
     const compactLen = formatSkillsCompact(skills).length;
     const budget = compactLen + 250;
     // Verify precondition: full format must not fit so tier 2 is actually exercised
-    expect(formatSkillsForPrompt(skills).length).toBeGreaterThan(budget);
+    expect(formatSkillsForPromptCore(skills).length).toBeGreaterThan(budget);
     const prompt = buildPrompt(skills, { maxChars: budget });
     // All 50 fit in compact — no truncation, just compact notice
     expect(prompt).toContain("compact format");
@@ -203,7 +207,7 @@ describe("applySkillsPromptLimits (via buildWorkspaceSkillsPrompt)", () => {
     // 30 skills but maxCount=10, and full format of 10 exceeds budget
     const skills = Array.from({ length: 30 }, (_, i) => makeSkill(`skill-${i}`, "A".repeat(200)));
     const tenSkills = skills.slice(0, 10);
-    const fullLen = formatSkillsForPrompt(tenSkills).length;
+    const fullLen = formatSkillsForPromptCore(tenSkills).length;
     const compactLen = formatSkillsCompact(tenSkills).length;
     const budget = compactLen + 200;
     // Verify precondition: full format of 10 skills exceeds budget

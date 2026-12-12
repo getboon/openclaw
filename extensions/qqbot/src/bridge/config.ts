@@ -84,12 +84,12 @@ function resolveQQBotClientSecretInput(params: {
 
 /** List all configured QQBot account IDs. */
 export function listQQBotAccountIds(cfg: OpenClawConfig): string[] {
-  return listAccountIds(cfg as unknown as Record<string, unknown>);
+  return listAccountIds(cfg as Record<string, unknown>);
 }
 
 /** Resolve the default QQBot account ID. */
 export function resolveDefaultQQBotAccountId(cfg: OpenClawConfig): string {
-  return resolveDefaultAccountId(cfg as unknown as Record<string, unknown>);
+  return resolveDefaultAccountId(cfg as Record<string, unknown>);
 }
 
 /** Resolve QQBot account config for runtime or setup flows. */
@@ -98,7 +98,7 @@ export function resolveQQBotAccount(
   accountId?: string | null,
   opts?: { allowUnresolvedSecretRef?: boolean },
 ): ResolvedQQBotAccount {
-  const raw = cfg as unknown as Record<string, unknown>;
+  const raw = cfg as Record<string, unknown>;
   const base = resolveAccountBase(raw, accountId);
 
   const qqbot = cfg.channels?.qqbot as QQBotChannelConfig | undefined;
@@ -169,9 +169,5 @@ export function applyQQBotAccountConfig(
     name?: string;
   },
 ): OpenClawConfig {
-  return applyAccountConfig(
-    cfg as unknown as Record<string, unknown>,
-    accountId,
-    input,
-  ) as OpenClawConfig;
+  return applyAccountConfig(cfg as Record<string, unknown>, accountId, input) as OpenClawConfig;
 }

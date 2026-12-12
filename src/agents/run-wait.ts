@@ -6,6 +6,7 @@
 import {
   addTimerTimeoutGraceMs,
   asDateTimestampMs,
+  asPositiveSafeInteger,
   clampTimerTimeoutMs,
   parseFiniteNumber,
   resolveDateTimestampMs,
@@ -13,27 +14,28 @@ import {
 } from "@openclaw/normalization-core/number-coercion";
 import { callGateway } from "../gateway/call.js";
 import { formatErrorMessage } from "../infra/errors.js";
+import { hasRetryableConnectionErrorCode } from "../infra/retryable-network-errors.js";
 import { normalizeBlockedLivenessWaitStatus } from "../shared/agent-liveness.js";
+import {
+  isOpenClawInternalSourceReplyMirrorAssistantMessage,
+  isOpenClawMessageToolMirrorAssistantMessage,
+  isTranscriptOnlyOpenClawAssistantMessage,
+} from "../shared/transcript-only-openclaw-assistant.js";
 import {
   buildAgentRunTerminalOutcomeFromWaitResult,
   type AgentRunTerminalOutcome,
 } from "./agent-run-terminal-outcome.js";
+import { normalizeAgentRunTerminalReplySnapshot } from "./agent-run-terminal-reply.js";
 import {
   normalizeAgentRunTimeoutPhase,
   normalizeProviderStarted,
-  type AgentRunTimeoutPhase,
 } from "./run-timeout-attribution.js";
-import { extractAssistantText, stripToolMessages } from "./tools/chat-history-text.js";
+import type { AgentWaitResult } from "./run-wait.types.js";
+import { extractStoredAssistantText, stripToolMessages } from "./tools/chat-history-text.js";
+
+export type { AgentWaitResult };
 
 type GatewayCaller = typeof callGateway;
-
-const defaultRunWaitDeps = {
-  callGateway,
-};
-
-let runWaitDeps: {
-  callGateway: GatewayCaller;
-} = defaultRunWaitDeps;
 
 function resolveRunWaitTimeoutMs(value: number | undefined): number {
   return clampTimerTimeoutMs(parseFiniteNumber(value) ?? 1) ?? 1;
@@ -55,19 +57,16 @@ export type AssistantReplySnapshot = {
   fingerprint?: string;
 };
 
-/** Normalized terminal or pending state returned by `agent.wait`. */
-export type AgentWaitResult = {
-  status: "ok" | "timeout" | "error" | "pending";
-  error?: string;
-  startedAt?: number;
-  endedAt?: number;
-  stopReason?: string;
-  livenessState?: string;
-  yielded?: boolean;
-  pendingError?: boolean;
-  timeoutPhase?: AgentRunTimeoutPhase;
-  providerStarted?: boolean;
+type ResolvedAssistantReplySnapshot = AssistantReplySnapshot & {
+  messageId?: string;
+  truncated?: boolean;
 };
+
+function toAssistantReplySnapshot(
+  snapshot: ResolvedAssistantReplySnapshot,
+): AssistantReplySnapshot {
+  return { text: snapshot.text, fingerprint: snapshot.fingerprint };
+}
 
 /** Summary returned after waiting for a dynamic set of pending runs to drain. */
 type AgentRunsDrainResult = {
@@ -87,6 +86,7 @@ type RawAgentWaitResponse = {
   pendingError?: unknown;
   timeoutPhase?: unknown;
   providerStarted?: unknown;
+  terminalReply?: unknown;
 };
 
 function normalizeAgentWaitResult(
@@ -107,6 +107,7 @@ function normalizeAgentWaitResult(
     pendingError: wait?.pendingError === true ? true : undefined,
     timeoutPhase: normalizeAgentRunTimeoutPhase(wait?.timeoutPhase),
     providerStarted: normalizeProviderStarted(wait?.providerStarted),
+    terminalReply: normalizeAgentRunTerminalReplySnapshot(wait?.terminalReply),
   };
 }
 
@@ -133,7 +134,6 @@ const RECOVERABLE_AGENT_WAIT_ERROR_PATTERNS: readonly RegExp[] = [
   /gateway not connected/i,
   /no active .* listener/i,
   /socket hang up/i,
-  /\b(ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|EHOSTUNREACH|ENETUNREACH)\b/i,
 ];
 
 /** Return true for transient gateway/transport failures that callers may retry. */
@@ -142,10 +142,13 @@ export function isRecoverableAgentWaitError(error: string | undefined): boolean 
   if (!message) {
     return false;
   }
-  if (message.includes("gateway timeout")) {
+  if (message.includes("gateway timeout") || message.includes("gateway request timeout")) {
     return false;
   }
-  return RECOVERABLE_AGENT_WAIT_ERROR_PATTERNS.some((pattern) => pattern.test(message));
+  return (
+    hasRetryableConnectionErrorCode(message) ||
+    RECOVERABLE_AGENT_WAIT_ERROR_PATTERNS.some((pattern) => pattern.test(message))
+  );
 }
 
 function normalizePendingRunIds(runIds: Iterable<string>): string[] {
@@ -160,56 +163,234 @@ function normalizePendingRunIds(runIds: Iterable<string>): string[] {
   return [...seen];
 }
 
-function resolveLatestAssistantReplySnapshot(messages: unknown[]): AssistantReplySnapshot {
+function isWaitedReplyTranscriptArtifact(message: unknown): boolean {
+  return (
+    isTranscriptOnlyOpenClawAssistantMessage(message) ||
+    isOpenClawMessageToolMirrorAssistantMessage(message) ||
+    isInterSessionInputMessage(message)
+  );
+}
+
+function isInterSessionInputMessage(message: unknown): boolean {
+  if (!message || typeof message !== "object" || Array.isArray(message)) {
+    return false;
+  }
+  const provenance = (message as { provenance?: unknown }).provenance;
+  return (
+    Boolean(provenance) &&
+    typeof provenance === "object" &&
+    !Array.isArray(provenance) &&
+    (provenance as { kind?: unknown }).kind === "inter_session"
+  );
+}
+
+function isWaitedReplyTurnBoundary(message: unknown): boolean {
+  if (!message || typeof message !== "object" || Array.isArray(message)) {
+    return false;
+  }
+  return (message as { role?: unknown }).role === "user" || isInterSessionInputMessage(message);
+}
+
+function snapshotAssistantReply(message: unknown): ResolvedAssistantReplySnapshot | undefined {
+  const text = extractStoredAssistantText(message);
+  if (!text?.trim()) {
+    return undefined;
+  }
+  let fingerprint: string | undefined;
+  try {
+    fingerprint = JSON.stringify(message);
+  } catch {
+    fingerprint = text;
+  }
+  const meta =
+    message && typeof message === "object" && !Array.isArray(message)
+      ? Reflect.get(message, "__openclaw")
+      : undefined;
+  const messageId = meta && typeof meta === "object" ? Reflect.get(meta, "id") : undefined;
+  const truncated = meta && typeof meta === "object" ? Reflect.get(meta, "truncated") : undefined;
+  return {
+    text,
+    fingerprint,
+    messageId: typeof messageId === "string" ? messageId : undefined,
+    truncated: truncated === true ? true : undefined,
+  };
+}
+
+function readTranscriptMessageSeq(message: unknown): number | undefined {
+  if (!message || typeof message !== "object" || Array.isArray(message)) {
+    return undefined;
+  }
+  const meta = (message as { __openclaw?: unknown })["__openclaw"];
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) {
+    return undefined;
+  }
+  return asPositiveSafeInteger((meta as { seq?: unknown }).seq);
+}
+
+function readInternalSourceReplyMessageSeq(message: unknown): number | undefined {
+  if (!message || typeof message !== "object" || Array.isArray(message)) {
+    return undefined;
+  }
+  const marker = (message as { openclawMessageToolMirror?: unknown }).openclawMessageToolMirror;
+  if (!marker || typeof marker !== "object" || Array.isArray(marker)) {
+    return undefined;
+  }
+  return asPositiveSafeInteger((marker as { sourceMessageSeq?: unknown }).sourceMessageSeq);
+}
+
+function resolveLatestAssistantReplySnapshot(
+  messages: unknown[],
+  opts?: { stopAtTranscriptArtifact?: boolean },
+): ResolvedAssistantReplySnapshot {
+  let latestReply: ResolvedAssistantReplySnapshot = {};
+  const internalSourceReplies: Array<{
+    snapshot: ResolvedAssistantReplySnapshot;
+    sourceMessageSeq?: number;
+  }> = [];
+  let sawTranscriptArtifact = false;
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const candidate = messages[i];
     if (!candidate || typeof candidate !== "object") {
       continue;
     }
+    if (opts?.stopAtTranscriptArtifact === true && isWaitedReplyTurnBoundary(candidate)) {
+      const boundarySeq = readTranscriptMessageSeq(candidate);
+      const currentInternalSourceReply = boundarySeq
+        ? internalSourceReplies.find(
+            (reply) => reply.sourceMessageSeq !== undefined && reply.sourceMessageSeq > boundarySeq,
+          )
+        : undefined;
+      if (currentInternalSourceReply) {
+        return currentInternalSourceReply.snapshot;
+      }
+      if (!boundarySeq && internalSourceReplies.length > 0) {
+        sawTranscriptArtifact = true;
+      }
+      internalSourceReplies.length = 0;
+      break;
+    }
     if ((candidate as { role?: unknown }).role !== "assistant") {
       continue;
     }
-    const text = extractAssistantText(candidate);
-    if (!text?.trim()) {
+    if (
+      opts?.stopAtTranscriptArtifact === true &&
+      isOpenClawInternalSourceReplyMirrorAssistantMessage(candidate)
+    ) {
+      // Internal source replies still need the outer A2A flow to deliver them.
+      // The source seq prevents a late old result from crossing a new turn.
+      const snapshot = snapshotAssistantReply(candidate);
+      const sourceMessageSeq = readInternalSourceReplyMessageSeq(candidate);
+      if (snapshot) {
+        internalSourceReplies.push({ snapshot, sourceMessageSeq });
+      }
+      if (!sourceMessageSeq) {
+        sawTranscriptArtifact = true;
+      }
       continue;
     }
-    let fingerprint: string | undefined;
-    try {
-      fingerprint = JSON.stringify(candidate);
-    } catch {
-      fingerprint = text;
+    if (isWaitedReplyTranscriptArtifact(candidate)) {
+      if (opts?.stopAtTranscriptArtifact === true) {
+        sawTranscriptArtifact = true;
+      }
+      continue;
     }
-    return { text, fingerprint };
+    const snapshot = snapshotAssistantReply(candidate);
+    if (!snapshot) {
+      continue;
+    }
+    if (opts?.stopAtTranscriptArtifact !== true) {
+      return snapshot;
+    }
+    if (!latestReply.text) {
+      latestReply = snapshot;
+    }
   }
-  return {};
+  if (opts?.stopAtTranscriptArtifact === true) {
+    if (internalSourceReplies.length > 0) {
+      sawTranscriptArtifact = true;
+    }
+    if (sawTranscriptArtifact) {
+      return {};
+    }
+  }
+  return latestReply;
+}
+
+export function hasUpdatedAssistantReplySnapshot(
+  latestReply: AssistantReplySnapshot,
+  baseline: AssistantReplySnapshot | undefined,
+): boolean {
+  if (!latestReply.text) {
+    return false;
+  }
+  if (!baseline) {
+    return true;
+  }
+  if (baseline.fingerprint !== undefined) {
+    return latestReply.fingerprint !== baseline.fingerprint;
+  }
+  if (baseline.text !== undefined) {
+    return latestReply.text !== baseline.text;
+  }
+  return true;
 }
 
 /** Read the latest non-tool assistant message for a session. */
 export async function readLatestAssistantReplySnapshot(params: {
   sessionKey: string;
+  agentId?: string;
   limit?: number;
+  // Waited reply paths stop at transcript artifacts so they do not resurrect
+  // an older assistant message as a fresh post-run reply.
+  stopAtTranscriptArtifact?: boolean;
   callGateway?: GatewayCaller;
 }): Promise<AssistantReplySnapshot> {
-  const history = await (params.callGateway ?? runWaitDeps.callGateway)<{
+  const gatewayCaller = params.callGateway ?? callGateway;
+  const history = await gatewayCaller<{
     messages: Array<unknown>;
   }>({
     method: "chat.history",
-    params: { sessionKey: params.sessionKey, limit: params.limit ?? 50 },
+    params: {
+      sessionKey: params.sessionKey,
+      ...(params.agentId ? { agentId: params.agentId } : {}),
+      limit: params.limit ?? 50,
+    },
   });
-  return resolveLatestAssistantReplySnapshot(
+  const snapshot = resolveLatestAssistantReplySnapshot(
     stripToolMessages(Array.isArray(history?.messages) ? history.messages : []),
+    { stopAtTranscriptArtifact: params.stopAtTranscriptArtifact },
   );
+  if (snapshot.truncated !== true || !snapshot.messageId) {
+    return snapshot.truncated === true ? {} : toAssistantReplySnapshot(snapshot);
+  }
+  const full = await gatewayCaller<{ ok?: boolean; message?: unknown }>({
+    method: "chat.message.get",
+    params: {
+      sessionKey: params.sessionKey,
+      ...(params.agentId ? { agentId: params.agentId } : {}),
+      messageId: snapshot.messageId,
+    },
+  }).catch(() => undefined);
+  if (full?.ok !== true) {
+    return {};
+  }
+  const fullSnapshot = snapshotAssistantReply(full.message);
+  return fullSnapshot && fullSnapshot.truncated !== true
+    ? toAssistantReplySnapshot(fullSnapshot)
+    : {};
 }
 
 /** Read only the latest assistant text for call sites that do not need fingerprints. */
 export async function readLatestAssistantReply(params: {
   sessionKey: string;
+  agentId?: string;
   limit?: number;
   callGateway?: GatewayCaller;
 }): Promise<string | undefined> {
   return (
     await readLatestAssistantReplySnapshot({
       sessionKey: params.sessionKey,
+      agentId: params.agentId,
       limit: params.limit,
       callGateway: params.callGateway,
     })
@@ -224,7 +405,7 @@ export async function waitForAgentRun(params: {
 }): Promise<AgentWaitResult> {
   const timeoutMs = resolveRunWaitTimeoutMs(params.timeoutMs);
   try {
-    const wait = await (params.callGateway ?? runWaitDeps.callGateway)({
+    const wait = await (params.callGateway ?? callGateway)({
       method: "agent.wait",
       params: {
         runId: params.runId,
@@ -245,7 +426,10 @@ export async function waitForAgentRun(params: {
   } catch (err) {
     const error = formatErrorMessage(err);
     return {
-      status: error.includes("gateway timeout") ? "timeout" : "error",
+      status:
+        error.includes("gateway timeout") || error.includes("gateway request timeout")
+          ? "timeout"
+          : "error",
       error,
     };
   }
@@ -255,6 +439,7 @@ export async function waitForAgentRun(params: {
 export async function waitForAgentRunAndReadUpdatedAssistantReply(params: {
   runId: string;
   sessionKey: string;
+  agentId?: string;
   timeoutMs: number;
   limit?: number;
   baseline?: AssistantReplySnapshot;
@@ -268,19 +453,24 @@ export async function waitForAgentRunAndReadUpdatedAssistantReply(params: {
   if (wait.status !== "ok") {
     return wait;
   }
+  if (wait.terminalReply) {
+    return wait.terminalReply.disposition === "visible"
+      ? { ...wait, replyText: wait.terminalReply.text }
+      : wait;
+  }
 
   const latestReply = await readLatestAssistantReplySnapshot({
     sessionKey: params.sessionKey,
+    agentId: params.agentId,
     limit: params.limit,
+    stopAtTranscriptArtifact: true,
     callGateway: params.callGateway,
   });
-  const baselineFingerprint = params.baseline?.fingerprint;
-  const replyText =
-    latestReply.text && (!baselineFingerprint || latestReply.fingerprint !== baselineFingerprint)
-      ? latestReply.text
-      : undefined;
+  const replyText = hasUpdatedAssistantReplySnapshot(latestReply, params.baseline)
+    ? latestReply.text
+    : undefined;
   return {
-    status: "ok",
+    ...wait,
     replyText,
   };
 }
@@ -320,16 +510,3 @@ export async function waitForAgentRunsToDrain(params: {
     deadlineAtMs,
   };
 }
-
-/** Test-only dependency injection for gateway calls. */
-export const testing = {
-  setDepsForTest(overrides?: Partial<{ callGateway: GatewayCaller }>) {
-    runWaitDeps = overrides
-      ? {
-          ...defaultRunWaitDeps,
-          ...overrides,
-        }
-      : defaultRunWaitDeps;
-  },
-};
-export { testing as __testing };

@@ -93,7 +93,9 @@ describe("resolveMSTeamsInboundMedia graph fallback trigger", () => {
     vi.mocked(downloadMSTeamsAttachments).mockResolvedValue([]);
     vi.mocked(extractMSTeamsHtmlAttachmentIds).mockReturnValueOnce(["att-0"]);
     vi.mocked(downloadMSTeamsGraphMedia).mockResolvedValue({
-      media: [{ path: "/tmp/img.png", contentType: "image/png", placeholder: "[image]" }],
+      media: [
+        { path: "/tmp/img.png", contentType: "image/png", kind: "image", placeholder: "[image]" },
+      ],
       failures: [],
     });
 
@@ -153,7 +155,7 @@ describe("resolveMSTeamsInboundMedia graph fallback trigger", () => {
 
   it("does NOT trigger Graph fallback when direct download succeeds", async () => {
     vi.mocked(downloadMSTeamsAttachments).mockResolvedValue([
-      { path: "/tmp/img.png", contentType: "image/png", placeholder: "[image]" },
+      { path: "/tmp/img.png", contentType: "image/png", kind: "image", placeholder: "[image]" },
     ]);
     vi.mocked(downloadMSTeamsGraphMedia).mockClear();
 
@@ -216,7 +218,14 @@ describe("resolveMSTeamsInboundMedia graph fallback trigger", () => {
     vi.mocked(downloadMSTeamsGraphMedia).mockClear();
     vi.mocked(buildMSTeamsGraphMessageUrls).mockClear();
     vi.mocked(downloadMSTeamsGraphMedia).mockResolvedValue({
-      media: [{ path: "/tmp/doc.pdf", contentType: "application/pdf", placeholder: "[file]" }],
+      media: [
+        {
+          path: "/tmp/doc.pdf",
+          contentType: "application/pdf",
+          kind: "document",
+          placeholder: "[file]",
+        },
+      ],
       failures: [],
     });
 
@@ -236,7 +245,12 @@ describe("resolveMSTeamsInboundMedia graph fallback trigger", () => {
     expect(buildMSTeamsGraphMessageUrls).toHaveBeenCalled();
     expect(downloadMSTeamsGraphMedia).toHaveBeenCalled();
     expect(result.media).toEqual([
-      { path: "/tmp/doc.pdf", contentType: "application/pdf", placeholder: "[file]" },
+      {
+        path: "/tmp/doc.pdf",
+        contentType: "application/pdf",
+        kind: "document",
+        placeholder: "[file]",
+      },
     ]);
   });
 
@@ -331,7 +345,14 @@ describe("resolveMSTeamsInboundMedia failure reporting", () => {
     });
     vi.mocked(extractMSTeamsHtmlAttachmentIds).mockReturnValueOnce(["att-0"]);
     vi.mocked(downloadMSTeamsGraphMedia).mockResolvedValue({
-      media: [{ path: "/tmp/doc.pdf", contentType: "application/pdf", placeholder: "[file]" }],
+      media: [
+        {
+          path: "/tmp/doc.pdf",
+          contentType: "application/pdf",
+          kind: "document",
+          placeholder: "[file]",
+        },
+      ],
       failures: [],
     });
 
@@ -360,7 +381,14 @@ describe("resolveMSTeamsInboundMedia failure reporting", () => {
     vi.mocked(downloadMSTeamsAttachments).mockResolvedValue([]);
     vi.mocked(extractMSTeamsHtmlAttachmentIds).mockReturnValueOnce(["att-0"]);
     vi.mocked(downloadMSTeamsGraphMedia).mockResolvedValue({
-      media: [{ path: "/tmp/a.pdf", contentType: "application/pdf", placeholder: "[file]" }],
+      media: [
+        {
+          path: "/tmp/a.pdf",
+          contentType: "application/pdf",
+          kind: "document",
+          placeholder: "[file]",
+        },
+      ],
       failures: [{ name: "b.pdf", contentType: undefined, reason: "fetch_failed" }],
     });
 
@@ -385,7 +413,14 @@ describe("resolveMSTeamsInboundMedia failure reporting", () => {
   it("preserves a sibling failure from a Bot Framework DM batch that also partially succeeded", async () => {
     vi.mocked(downloadMSTeamsAttachments).mockResolvedValue([]);
     vi.mocked(downloadMSTeamsBotFrameworkAttachments).mockResolvedValue({
-      media: [{ path: "/tmp/a.pdf", contentType: "application/pdf", placeholder: "[file]" }],
+      media: [
+        {
+          path: "/tmp/a.pdf",
+          contentType: "application/pdf",
+          kind: "document",
+          placeholder: "[file]",
+        },
+      ],
       failures: [{ name: "b.pdf", contentType: undefined, reason: "fetch_failed" }],
       attachmentCount: 2,
     });
@@ -695,6 +730,7 @@ describe("resolveMSTeamsInboundMedia failure reporting", () => {
     const resolvedMedia = {
       path: "/tmp/dragged.pdf",
       contentType: "application/pdf",
+      kind: "document" as const,
       placeholder: "[file]",
     };
     vi.mocked(downloadMSTeamsGraphMedia).mockImplementationOnce(async (params) => {
@@ -741,6 +777,7 @@ describe("resolveMSTeamsInboundMedia failure reporting", () => {
     const resolvedMedia = {
       path: "/tmp/ok.pdf",
       contentType: "application/pdf",
+      kind: "document" as const,
       placeholder: "[file]",
     };
     vi.mocked(downloadMSTeamsGraphMedia).mockImplementationOnce(async (params) => {
@@ -788,6 +825,7 @@ describe("resolveMSTeamsInboundMedia bot framework DM routing", () => {
         {
           path: "/tmp/report.pdf",
           contentType: "application/pdf",
+          kind: "document",
           placeholder: "<media:document>",
         },
       ],
@@ -812,7 +850,7 @@ describe("resolveMSTeamsInboundMedia bot framework DM routing", () => {
     expect(call?.attachmentIds).toEqual(["att-0", "att-1"]);
     expect(downloadMSTeamsGraphMedia).not.toHaveBeenCalled();
     expect(mediaList).toHaveLength(1);
-    expect(mediaList[0].path).toBe("/tmp/report.pdf");
+    expect(mediaList[0]?.path).toBe("/tmp/report.pdf");
   });
 
   it("skips the Graph fallback entirely for 'a:' conversation IDs", async () => {

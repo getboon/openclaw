@@ -72,6 +72,21 @@ describe("createWhatsAppLoginTool", () => {
     expect(startWebLoginWithQrMock).toHaveBeenCalledOnce();
   });
 
+  it("fully anchors the QR data URL pattern for grammar-constrained models", () => {
+    const tool = createOwnerLoginTool();
+    const pattern = (tool.parameters as { properties: { currentQrDataUrl?: { pattern?: string } } })
+      .properties.currentQrDataUrl?.pattern;
+
+    expect(pattern).toBe("^data:image/png;base64,.+$");
+    expect(pattern?.startsWith("^")).toBe(true);
+    expect(pattern?.endsWith("$")).toBe(true);
+
+    const expression = new RegExp(pattern ?? "");
+    expect(expression.test("data:image/png;base64,YQ==")).toBe(true);
+    expect(expression.test("data:image/png;base64,")).toBe(false);
+    expect(expression.test("data:image/jpeg;base64,YQ==")).toBe(false);
+  });
+
   it("passes the caller's current QR back into wait actions", async () => {
     const accountId = "account-1";
     waitForWebLoginMock.mockResolvedValueOnce({

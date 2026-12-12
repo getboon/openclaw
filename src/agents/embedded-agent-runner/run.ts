@@ -1,5 +1,5 @@
 /**
- * Top-level embedded-agent run orchestration entrypoint.
+ * Public embedded-agent run entrypoint.
  */
 import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
@@ -18,7 +18,6 @@ import { RETRY_NUDGE_TEXT } from "../../auto-reply/reply/commands-retry.js";
 import type { ThinkLevel } from "../../auto-reply/thinking.js";
 import { SILENT_REPLY_TOKEN } from "../../auto-reply/tokens.js";
 import { getRuntimeConfigSnapshot } from "../../config/config.js";
-import { resolveStorePath } from "../../config/sessions.js";
 import { updateSessionEntry } from "../../config/sessions/session-accessor.js";
 import { OPENCLAW_EMBEDDED_CONTEXT_ENGINE_HOST } from "../../context-engine/host-compat.js";
 import { ensureContextEnginesInitialized } from "../../context-engine/init.js";
@@ -28,40 +27,45 @@ import {
 } from "../../context-engine/registry.js";
 import { buildContextEngineRuntimeSettings } from "../../context-engine/runtime-settings.js";
 import { resolveCompactionSuccessorTranscript } from "../../context-engine/types.js";
+import { emitAgentActivityEvent } from "../../infra/agent-activity-events.js";
 import {
   assertAgentRunLifecycleGenerationCurrent,
   captureAgentRunLifecycleGeneration,
-  claimAgentRunContext,
-  emitAgentItemEvent,
   getAgentEventLifecycleGeneration,
-  getAgentRunContext,
-  registerAgentRunContext,
   withAgentRunLifecycleGeneration,
 } from "../../infra/agent-events.js";
+import {
+  claimAgentRunContext,
+  getAgentRunContext,
+  registerAgentRunContext,
+} from "../../infra/agent-run-registry.js";
 import { sleepWithAbort } from "../../infra/backoff.js";
 import { freezeDiagnosticTraceContext } from "../../infra/diagnostic-trace-context.js";
 import { formatErrorMessage, toErrorObject } from "../../infra/errors.js";
 import { redactIdentifier } from "../../logging/redact-identifier.js";
+import { resolveStorePath } from "../../plugin-sdk/session-store-runtime.js";
 import { buildAgentHookContextChannelFields } from "../../plugins/hook-agent-context.js";
 import { getGlobalHookRunner } from "../../plugins/hook-runner-global.js";
 import { resolveProviderAuthProfileId } from "../../plugins/provider-runtime.js";
+import { requireActivePluginRegistry } from "../../plugins/runtime.js";
 import { enqueueCommandInLane, getCommandLaneSnapshot } from "../../process/command-queue.js";
 import type { CommandQueueEnqueueOptions } from "../../process/command-queue.types.js";
 import { createAgentHarnessTaskRuntimeScope } from "../../tasks/agent-harness-task-runtime-scope.js";
 import { resolveUserPath } from "../../utils.js";
 import { isMarkdownCapableMessageChannel } from "../../utils/message-channel.js";
 import { hasAcceptedSessionSpawn, type AcceptedSessionSpawn } from "../accepted-session-spawn.js";
+import { resolvePreparedRunAdmission } from "../admitted-run-context.js";
 import {
   retireSessionMcpRuntime,
   retireSessionMcpRuntimeForSessionKey,
 } from "../agent-bundle-mcp-tools.js";
+import { projectAgentRunAttemptTerminal } from "../agent-run-terminal-outcome.js";
 import {
   resolveAgentDir,
   resolveSessionAgentIds,
   resolveAgentWorkspaceDir,
 } from "../agent-scope.js";
 import type { ToolOutcomeObservation } from "../agent-tools.before-tool-call.js";
-import { resolveProcessToolScopeKey } from "../agent-tools.js";
 import {
   type AuthProfileFailureReason,
   type AuthProfileStore,
@@ -72,8 +76,9 @@ import {
 } from "../auth-profiles.js";
 import { resolveExternalCliAuthOverlayScopeFromSelection } from "../auth-profiles/external-cli-auth-selection.js";
 import { listActiveProcessSessionReferences } from "../bash-process-references.js";
+import { resolveProcessToolScopeKey } from "../bash-process-scope.js";
 import {
-  resolveSessionKeyForRequest,
+  resolveSessionKeyForRequestCore as resolveSessionKeyForRequest,
   resolveStoredSessionKeyForSessionId,
 } from "../command/session.js";
 import { DEFAULT_MODEL, DEFAULT_PROVIDER } from "../defaults.js";
@@ -135,6 +140,7 @@ import {
   resolveContextConfigProviderForRuntime,
   resolveSelectedOpenAIRuntimeProvider,
 } from "../openai-routing.js";
+import { resolveProjectKey } from "../project-memory-scope.js";
 import { resolveProviderIdForAuth } from "../provider-auth-aliases.js";
 import { hasOnlyAssistantReasoningContent } from "../replay-turn-classification.js";
 import { runAgentCleanupStep } from "../run-cleanup-timeout.js";
@@ -152,8 +158,10 @@ import {
   suspendSession,
   type SessionSuspensionParams,
 } from "../session-suspension.js";
-import { getSubagentRunByChildSessionKey } from "../subagent-registry.js";
-import { isLiveUnendedSubagentRun } from "../subagent-run-liveness.js";
+import { SessionManager } from "../sessions/session-manager.js";
+import { getSubagentRunByChildSessionKey } from "../subagents/registry/subagent-registry-read.js";
+import { isLiveUnendedSubagentRun } from "../subagents/registry/subagent-run-liveness.js";
+import { resolveSystemPromptRepoRoot } from "../system-prompt-params.js";
 import { resolveCandidateThinkingLevel } from "../thinking-runtime.js";
 import { DEFAULT_AGENT_TIMEOUT_MS } from "../timeout.js";
 import { classifyToolFailureReason, type ToolErrorSummary } from "../tool-error-summary.js";
@@ -189,13 +197,13 @@ import {
   handleAssistantFailover,
   isShortWindowRateLimitMessage,
 } from "./run/assistant-failover.js";
+import { forgetPromptBuildDrainCacheForRun } from "./run/attempt-prompt-helpers.js";
 import {
   createEmbeddedRunStageTracker,
   EMBEDDED_RUN_ATTEMPT_DISPATCH_STAGE,
   formatEmbeddedRunStageSummary,
   shouldWarnEmbeddedRunStageSummary,
 } from "./run/attempt-stage-timing.js";
-import { forgetPromptBuildDrainCacheForRun } from "./run/attempt.prompt-helpers.js";
 import { createEmbeddedRunAuthController } from "./run/auth-controller.js";
 import { resolveAuthProfileFailureReason } from "./run/auth-profile-failure-policy.js";
 import { runEmbeddedAttemptWithBackend } from "./run/backend.js";
@@ -209,8 +217,9 @@ import { hasEmbeddedRunConfiguredModelFallbacks } from "./run/fallbacks.js";
 import {
   buildErrorAgentMeta,
   buildUsageAgentMetaFields,
-  createCompactionDiagId,
+  createRunRecoveryDiagId,
   isAssistantForModelRef,
+  normalizeAssistantUsageForContext,
   resolveActiveErrorContext,
   resolveFinalAssistantRawText,
   resolveFinalAssistantVisibleText,
@@ -265,11 +274,12 @@ import {
 } from "./run/stream-cutoff-retry.js";
 import { mergeAttemptToolMediaPayloads } from "./run/tool-media-payloads.js";
 import type { EmbeddedRunFastModeParam } from "./run/types.js";
+import { prepareEmbeddedSessionActiveProjectKeys } from "./session-prompt-state.js";
 import {
   resolveLiveToolResultMaxChars,
   resolveRecoveryAggregateToolResultChars,
   sessionLikelyHasOversizedToolResults,
-  truncateOversizedToolResultsInSession,
+  truncateOversizedToolResultsInSessionManager as truncateOversizedToolResultsInSession,
 } from "./tool-result-truncation.js";
 import type {
   EmbeddedAgentMeta,
@@ -659,7 +669,6 @@ function backfillSessionKey(params: {
       : resolveSessionKeyForRequest({
           cfg: params.config,
           sessionId: params.sessionId,
-          clone: false,
         });
     return normalizeOptionalString(resolved.sessionKey);
   } catch (err) {
@@ -772,6 +781,7 @@ async function runEmbeddedAgentInternal(
   });
   const runSessionTarget = await resolveAgentRunSessionTarget({
     ...paramsBase,
+    missingSessionKey: "create",
     sessionKey: effectiveSessionKey,
   });
   let params: RunEmbeddedAgentParamsWithSessionFile = {
@@ -779,7 +789,8 @@ async function runEmbeddedAgentInternal(
     agentId: paramsBase.agentId ?? runSessionTarget.agentId,
     sessionId: runSessionTarget.sessionId,
     sessionKey: normalizeOptionalString(effectiveSessionKey ?? runSessionTarget.sessionKey),
-    sessionFile: runSessionTarget.sessionFile,
+    sessionTarget: runSessionTarget,
+    sessionFile: runSessionTarget.sessionKey,
   };
   const sessionLane = resolveSessionLane(params.sessionKey?.trim() || params.sessionId);
   const globalLane = resolveGlobalLane(params.lane);
@@ -963,8 +974,9 @@ async function runEmbeddedAgentInternal(
       }) => {
         const summary = formatFastModeAutoProgressText(payload);
         try {
-          emitAgentItemEvent({
+          emitAgentActivityEvent({
             runId: params.runId,
+            stream: "item",
             ...(params.sessionKey ? { sessionKey: params.sessionKey } : {}),
             data: {
               itemId: `fast-mode-auto:${payload.enabled ? "on" : "off"}`,
@@ -1103,6 +1115,20 @@ async function runEmbeddedAgentInternal(
       }
       startupStages.mark("workspace");
       notifyExecutionPhase("workspace");
+      // Resolved once per run (not per retry attempt) so project-scoped memory
+      // and the system prompt's repo context stay stable across fallback attempts.
+      const runProjectRepoRoot =
+        resolveSystemPromptRepoRoot({
+          config: params.config,
+          workspaceDir: resolvedWorkspace,
+          cwd: params.cwd,
+        }) ?? null;
+      const runProjectKey = runProjectRepoRoot ? await resolveProjectKey(runProjectRepoRoot) : null;
+      const runProjectContext = {
+        repoRoot: runProjectRepoRoot,
+        projectKey: runProjectKey,
+        activeProjectKeys: prepareEmbeddedSessionActiveProjectKeys(params.sessionId, runProjectKey),
+      };
       ensureRuntimePluginsLoaded({
         config: params.config,
         workspaceDir: resolvedWorkspace,
@@ -1187,6 +1213,7 @@ async function runEmbeddedAgentInternal(
         sessionKey: params.sessionKey,
         agentHarnessRuntimeOverride: params.agentHarnessRuntimeOverride,
         workspaceDir: resolvedWorkspace,
+        pluginRegistry: requireActivePluginRegistry(),
       });
       const agentHarness = selectAgentHarness({
         provider,
@@ -1198,6 +1225,15 @@ async function runEmbeddedAgentInternal(
         agentHarnessRuntimeOverride: params.agentHarnessRuntimeOverride,
       });
       const pluginHarnessOwnsTransport = agentHarness.id !== "openclaw";
+      // Resolved once per run and reused by every retry/fallback attempt below:
+      // the first runtime that actually executes fixes the admitted identity,
+      // so later attempts must not recapture or rederive it (admitted-run-context.js).
+      const admittedRunContext = await resolvePreparedRunAdmission({
+        runId: params.runId,
+        runtimeKind: pluginHarnessOwnsTransport ? "plugin-harness" : "embedded",
+        admittedRunContext: params.admittedRunContext,
+        preparedRunAdmission: params.preparedRunAdmission,
+      });
       const modelConfigProvider = provider;
       const selectedRuntimeProvider = resolveSelectedOpenAIRuntimeProvider({
         provider,
@@ -1327,7 +1363,7 @@ async function runEmbeddedAgentInternal(
               agentId: params.agentId,
               modelId,
               workspaceDir: resolvedWorkspace,
-              userLockedAuthProfileId:
+              userPinnedAuthProfileId:
                 params.authProfileIdSource === "user" ? params.authProfileId : undefined,
             });
       let noExternalAuthStore: AuthProfileStore | undefined;
@@ -1346,7 +1382,7 @@ async function runEmbeddedAgentInternal(
           modelId,
           workspaceDir: resolvedWorkspace,
           store: noExternalAuthStore,
-          userLockedAuthProfileId:
+          userPinnedAuthProfileId:
             params.authProfileIdSource === "user" ? params.authProfileId : undefined,
         });
       }
@@ -1727,11 +1763,7 @@ async function runEmbeddedAgentInternal(
       // ENG-18893: matches booneval's own proven nudge cap (agent-regression
       // scenarios' `nudge.max: 2`) so prod and eval retry the same amount.
       const MAX_UNFINISHED_STEPS_RETRY_ATTEMPTS = 2;
-      const MAX_RUN_LOOP_ITERATIONS = resolveMaxRunRetryIterations(
-        profileCandidates.length,
-        params.config,
-        sessionAgentId,
-      );
+      const MAX_RUN_LOOP_ITERATIONS = resolveMaxRunRetryIterations(profileCandidates.length);
       let overflowCompactionAttempts = 0;
       let toolResultTruncationAttempted = false;
       let bootstrapPromptWarningSignaturesSeen =
@@ -1765,10 +1797,9 @@ async function runEmbeddedAgentInternal(
         cfg: params.config,
         agentId: sessionAgentId,
       });
-      const postCompactionGuard = createPostCompactionLoopGuard(
-        resolvedLoopDetectionConfig?.postCompactionGuard,
-        { enabled: resolvedLoopDetectionConfig?.enabled !== false },
-      );
+      const postCompactionGuard = createPostCompactionLoopGuard({
+        enabled: resolvedLoopDetectionConfig?.enabled !== false,
+      });
       let postCompactionAbortController: AbortController | undefined;
       let postCompactionAbortError: PostCompactionLoopPersistedError | undefined;
       const attemptTerminalToolPresentation = {
@@ -1823,9 +1854,9 @@ async function runEmbeddedAgentInternal(
       let emptyErrorRetries = 0;
       const MAX_MISSING_ASSISTANT_RETRIES = 1;
       let missingAssistantRetryAttempts = 0;
-      const overloadFailoverBackoffMs = resolveOverloadFailoverBackoffMs(params.config);
-      const overloadProfileRotationLimit = resolveOverloadProfileRotationLimit(params.config);
-      const rateLimitProfileRotationLimit = resolveRateLimitProfileRotationLimit(params.config);
+      const overloadFailoverBackoffMs = resolveOverloadFailoverBackoffMs();
+      const overloadProfileRotationLimit = resolveOverloadProfileRotationLimit();
+      const rateLimitProfileRotationLimit = resolveRateLimitProfileRotationLimit();
       let activeSessionId = params.sessionId;
       let activeSessionFile = params.sessionFile;
       const adoptActiveSessionId = (nextSessionId: string | undefined) => {
@@ -1885,6 +1916,17 @@ async function runEmbeddedAgentInternal(
             status,
           },
         );
+      };
+      // Assistant-stage rate-limit rotation shares the prompt stage's escalation
+      // cap check (#maybeEscalateRateLimitProfileFallback throws once rotations
+      // are exhausted) before attempting the same generic profile advance.
+      const advanceRateLimitAuthProfile = async (context: {
+        failoverProvider: string;
+        failoverModel: string;
+        logFallbackDecision: (decision: "fallback_model", extra?: { status?: number }) => void;
+      }): Promise<boolean> => {
+        maybeEscalateRateLimitProfileFallback(context);
+        return advanceAttemptAuthProfile();
       };
       const maybeMarkAuthProfileFailure = async (failure: {
         profileId?: string;
@@ -2108,8 +2150,6 @@ async function runEmbeddedAgentInternal(
         };
         let authRetryPending = false;
         let accumulatedReplayState = createEmbeddedRunReplayState();
-        // Hoisted so the retry-limit error path can use the most recent API total.
-        let lastTurnTotal: number | undefined;
         while (true) {
           if (runLoopIterations >= MAX_RUN_LOOP_ITERATIONS) {
             const message =
@@ -2140,7 +2180,6 @@ async function runEmbeddedAgentInternal(
                 contextTokens: ctxInfo.tokens,
                 usageAccumulator,
                 lastRunPromptUsage,
-                lastTurnTotal,
               }),
               replayInvalid: accumulatedReplayState.replayInvalid ? true : undefined,
               livenessState: "blocked",
@@ -2279,6 +2318,7 @@ async function runEmbeddedAgentInternal(
             maxRunLoopIterations: MAX_RUN_LOOP_ITERATIONS,
           });
           const rawAttempt = await runEmbeddedAttemptWithBackend({
+            admittedRunContext,
             sessionId: activeSessionId,
             sessionKey: resolvedSessionKey,
             modelRequestHeaders: params.modelRequestHeaders,
@@ -2323,6 +2363,7 @@ async function runEmbeddedAgentInternal(
             sessionFile: activeSessionFile,
             workspaceDir: resolvedWorkspace,
             cwd: params.cwd,
+            runProjectContext,
             agentDir,
             explicitSkillName: params.explicitSkillName,
             config: params.config,
@@ -2454,7 +2495,6 @@ async function runEmbeddedAgentInternal(
             bootstrapContextRunKind: params.bootstrapContextRunKind,
             jobId: params.jobId,
             toolsAllow: params.toolsAllow,
-            crestodianTool: params.crestodianTool,
             cleanupBundleMcpOnRunEnd: params.cleanupBundleMcpOnRunEnd,
             disableMessageTool: params.disableMessageTool,
             forceMessageTool: params.forceMessageTool,
@@ -2495,26 +2535,32 @@ async function runEmbeddedAgentInternal(
           }
 
           const {
-            aborted,
-            externalAbort,
-            promptError,
-            promptErrorSource,
             preflightRecovery,
-            timedOut,
-            idleTimedOut,
-            timedOutDuringCompaction,
             sessionIdUsed,
             sessionFileUsed,
             lastAssistant: sessionLastAssistant,
             currentAttemptAssistant,
           } = attempt;
+          // The canonical projection is the single source of truth for these flags;
+          // producers that migrated to setting only `terminal` leave the flat fields
+          // on `attempt` undefined, so reading them directly here would silently
+          // drop timeout/abort handling across every downstream use in this loop.
+          const {
+            aborted,
+            externalAbort,
+            timedOut,
+            idleTimedOut,
+            timedOutDuringCompaction,
+            timedOutDuringToolExecution,
+            timedOutByRunBudget,
+            promptError,
+            promptErrorSource,
+          } = projectAgentRunAttemptTerminal(attempt.terminal);
           const setTerminalLifecycleMeta: NonNullable<typeof attempt.setTerminalLifecycleMeta> = (
             meta,
           ) => {
             attempt.setTerminalLifecycleMeta?.({ ...meta, aborted });
           };
-          const timedOutDuringToolExecution = attempt.timedOutDuringToolExecution ?? false;
-          const timedOutByRunBudget = attempt.timedOutByRunBudget ?? false;
           adoptActiveSessionId(sessionIdUsed);
           if (sessionFileUsed && sessionFileUsed !== activeSessionFile) {
             activeSessionFile = sessionFileUsed;
@@ -2538,14 +2584,14 @@ async function runEmbeddedAgentInternal(
           );
           const callUsage = resolveLatestCallUsage({
             currentAttemptCandidates: [currentAttemptAssistantUsage, promptCacheLastCallUsage],
-            carriedCandidates: [lastRunPromptUsage, lastAssistantUsage],
+            carriedUsage: lastRunPromptUsage,
+            transcriptFallback: lastAssistantUsage,
           });
           const attemptUsage = attempt.attemptUsage ?? callUsage.currentAttempt;
           mergeUsageIntoAccumulator(usageAccumulator, attemptUsage);
           // Keep prompt size from the latest model call so session totalTokens
           // reflects current context usage, not accumulated tool-loop usage.
           lastRunPromptUsage = callUsage.latest;
-          lastTurnTotal = callUsage.latest?.total;
           // Idle-timeout cost-runaway breaker (#76293). Logic lives in the
           // pure helper below so it stays unit-testable; the run loop just
           // feeds it the latest attempt outcome and bails through the
@@ -2590,7 +2636,6 @@ async function runEmbeddedAgentInternal(
                 contextTokens: ctxInfo.tokens,
                 usageAccumulator,
                 lastRunPromptUsage,
-                lastTurnTotal,
               }),
               replayInvalid: accumulatedReplayState.replayInvalid ? true : undefined,
               livenessState: "blocked",
@@ -2719,7 +2764,7 @@ async function runEmbeddedAgentInternal(
                 `[timeout-compaction] already attempted timeout compaction ${timeoutCompactionAttempts} time(s); falling through to failover rotation`,
               );
             } else if (tokenUsedRatio > 0.65) {
-              const timeoutDiagId = createCompactionDiagId();
+              const timeoutDiagId = createRunRecoveryDiagId();
               timeoutCompactionAttempts++;
               log.warn(
                 `[timeout-compaction] LLM timed out with high prompt token usage (${Math.round(tokenUsedRatio * 100)}%); ` +
@@ -2746,7 +2791,7 @@ async function runEmbeddedAgentInternal(
                     senderId: params.senderId,
                     // Gateway-audience OBO → x-boon-gateway-obo-token on the compaction
                     // model call, same as the primary-turn dispatch above.
-                    oboToken: params.oboToken,
+                    oboToken: params.oboToken ?? undefined,
                     provider,
                     modelId,
                     harnessRuntime: agentHarness.id,
@@ -2768,7 +2813,7 @@ async function runEmbeddedAgentInternal(
                   ...resolveContextEngineCapabilities({
                     config: params.config,
                     sessionKey: params.sessionKey,
-                    agentId: sessionAgentId,
+                    explicitAgentId: sessionAgentId,
                     contextEnginePluginId: resolveContextEnginePluginId(),
                     purpose: "context-engine.timeout-compaction",
                   }),
@@ -2789,8 +2834,8 @@ async function runEmbeddedAgentInternal(
                   contextEngine,
                   {
                     sessionId: activeSessionId,
-                    sessionKey: params.sessionKey,
-                    sessionFile: activeSessionFile,
+                    sessionKey: resolvedSessionKey ?? params.sessionId,
+                    sessionTarget: runSessionTarget,
                     tokenBudget: ctxInfo.tokens,
                     force: true,
                     compactionTarget: "budget",
@@ -2872,7 +2917,7 @@ async function runEmbeddedAgentInternal(
             : null;
 
           if (contextOverflowError) {
-            const overflowDiagId = createCompactionDiagId();
+            const overflowDiagId = createRunRecoveryDiagId();
             const errorText = contextOverflowError.text;
             const msgCount = attempt.messagesSnapshot?.length ?? 0;
             const observedOverflowTokens = extractObservedOverflowTokenCount(errorText);
@@ -2958,7 +3003,7 @@ async function runEmbeddedAgentInternal(
                     senderId: params.senderId,
                     // Gateway-audience OBO → x-boon-gateway-obo-token on the compaction
                     // model call, same as the primary-turn dispatch above.
-                    oboToken: params.oboToken,
+                    oboToken: params.oboToken ?? undefined,
                     provider,
                     modelId,
                     harnessRuntime: agentHarness.id,
@@ -2979,7 +3024,7 @@ async function runEmbeddedAgentInternal(
                   ...resolveContextEngineCapabilities({
                     config: params.config,
                     sessionKey: params.sessionKey,
-                    agentId: sessionAgentId,
+                    explicitAgentId: sessionAgentId,
                     contextEnginePluginId: resolveContextEnginePluginId(),
                     purpose: "context-engine.overflow-compaction",
                   }),
@@ -3009,8 +3054,8 @@ async function runEmbeddedAgentInternal(
                   contextEngine,
                   {
                     sessionId: activeSessionId,
-                    sessionKey: params.sessionKey,
-                    sessionFile: activeSessionFile,
+                    sessionKey: resolvedSessionKey ?? params.sessionId,
+                    sessionTarget: runSessionTarget,
                     tokenBudget: ctxInfo.tokens,
                     ...(overflowTokenCountForCompaction !== undefined
                       ? { currentTokenCount: overflowTokenCountForCompaction }
@@ -3080,12 +3125,13 @@ async function runEmbeddedAgentInternal(
                 }
                 if (preflightRecovery?.route === "compact_then_truncate") {
                   const truncResult = await truncateOversizedToolResultsInSession({
+                    // Rewrites go through the canonical session store; open a fresh
+                    // manager scoped to this one-off recovery write (database-first).
+                    sessionManager: SessionManager.open(runSessionTarget),
                     sessionFile: activeSessionFile,
                     contextWindowTokens: ctxInfo.tokens,
                     maxCharsOverride: resolveLiveToolResultMaxChars({
                       contextWindowTokens: ctxInfo.tokens,
-                      cfg: params.config,
-                      agentId: sessionAgentId,
                     }),
                     aggregateMaxCharsOverride: resolveRecoveryAggregateToolResultChars(
                       ctxInfo.tokens,
@@ -3093,7 +3139,6 @@ async function runEmbeddedAgentInternal(
                     sessionId: activeSessionId,
                     sessionKey: params.sessionKey,
                     agentId: sessionAgentId,
-                    config: params.config,
                     protectTrailingToolResults: true,
                   });
                   if (truncResult.truncated) {
@@ -3133,8 +3178,6 @@ async function runEmbeddedAgentInternal(
               const contextWindowTokens = ctxInfo.tokens;
               const toolResultMaxChars = resolveLiveToolResultMaxChars({
                 contextWindowTokens,
-                cfg: params.config,
-                agentId: sessionAgentId,
               });
               // Bound the SUM of tool results to a window fraction so several
               // recent results each under the per-result cap can still be
@@ -3157,6 +3200,9 @@ async function runEmbeddedAgentInternal(
                     `(contextWindow=${contextWindowTokens} tokens)`,
                 );
                 const truncResult = await truncateOversizedToolResultsInSession({
+                  // Rewrites go through the canonical session store; open a fresh
+                  // manager scoped to this one-off recovery write (database-first).
+                  sessionManager: SessionManager.open(runSessionTarget),
                   sessionFile: activeSessionFile,
                   contextWindowTokens,
                   maxCharsOverride: toolResultMaxChars,
@@ -3164,7 +3210,6 @@ async function runEmbeddedAgentInternal(
                   sessionId: activeSessionId,
                   sessionKey: params.sessionKey,
                   agentId: sessionAgentId,
-                  config: params.config,
                   protectTrailingToolResults: preflightRecovery?.route === "compact_then_truncate",
                 });
                 if (truncResult.truncated) {
@@ -3232,8 +3277,7 @@ async function runEmbeddedAgentInternal(
                   contextTokens: ctxInfo.tokens,
                   usageAccumulator,
                   lastRunPromptUsage,
-                  lastAssistant: attemptAssistant,
-                  lastTurnTotal,
+                  currentAttemptAssistant: attemptAssistant,
                 }),
                 systemPromptReport: attempt.systemPromptReport,
                 finalAssistantVisibleText: overflowRecoveryText,
@@ -3270,8 +3314,7 @@ async function runEmbeddedAgentInternal(
                   contextTokens: ctxInfo.tokens,
                   usageAccumulator,
                   lastRunPromptUsage,
-                  lastAssistant: attemptAssistant,
-                  lastTurnTotal,
+                  currentAttemptAssistant: attemptAssistant,
                 }),
                 systemPromptReport: attempt.systemPromptReport,
                 finalAssistantVisibleText: errorText,
@@ -3308,8 +3351,7 @@ async function runEmbeddedAgentInternal(
             // Completion-idle timeouts are timeout outcomes even when the
             // app-server transport is not retryable, or the retry was exhausted.
             shouldSurfaceCodexCompletionTimeout =
-              attempt.codexAppServerFailure?.kind === "turn_completion_idle_timeout" &&
-              attempt.timedOut;
+              attempt.codexAppServerFailure?.kind === "turn_completion_idle_timeout" && timedOut;
             if (
               attempt.codexAppServerFailure &&
               !hasRecoverableCodexAppServerTimeoutOutcome &&
@@ -3386,8 +3428,7 @@ async function runEmbeddedAgentInternal(
                     contextTokens: ctxInfo.tokens,
                     usageAccumulator,
                     lastRunPromptUsage,
-                    lastAssistant: attemptAssistant,
-                    lastTurnTotal,
+                    currentAttemptAssistant: attemptAssistant,
                   }),
                   systemPromptReport: attempt.systemPromptReport,
                   finalPromptText: attempt.finalPromptText,
@@ -3427,8 +3468,7 @@ async function runEmbeddedAgentInternal(
                     contextTokens: ctxInfo.tokens,
                     usageAccumulator,
                     lastRunPromptUsage,
-                    lastAssistant: attemptAssistant,
-                    lastTurnTotal,
+                    currentAttemptAssistant: attemptAssistant,
                   }),
                   systemPromptReport: attempt.systemPromptReport,
                   finalPromptText: attempt.finalPromptText,
@@ -3759,33 +3799,22 @@ async function runEmbeddedAgentInternal(
           const assistantFailoverDecision = resolveRunFailoverDecision({
             stage: "assistant",
             allowFormatRetry: cloudCodeAssistFormatError,
-            aborted,
-            externalAbort,
+            terminal: attempt.terminal,
             fallbackConfigured,
             failoverFailure,
             failoverReason: assistantFailoverReason,
-            timedOut,
-            idleTimedOut,
-            timedOutDuringCompaction,
-            timedOutDuringToolExecution,
             timedOutByRunDeadline: attempt.timedOutByRunDeadline === true,
             harnessOwnsTransport: pluginHarnessOwnsTransport,
-            timedOutByRunBudget,
             profileRotated: false,
           });
           const assistantFailoverOutcome = await handleAssistantFailover({
             initialDecision: assistantFailoverDecision,
-            aborted,
-            externalAbort,
+            terminal: attempt.terminal,
+            signalOwnedInterruption: false,
             fallbackConfigured,
             failoverFailure,
             failoverReason: assistantFailoverReason,
-            timedOut,
-            idleTimedOut,
-            timedOutDuringCompaction,
-            timedOutDuringToolExecution,
-            timedOutByRunBudget,
-            timedOutByRunDeadline: attempt.timedOutByRunDeadline === true,
+            harnessOwnsTransport: pluginHarnessOwnsTransport,
             allowSameModelIdleTimeoutRetry:
               timedOut &&
               idleTimedOut &&
@@ -3793,7 +3822,6 @@ async function runEmbeddedAgentInternal(
               !fallbackConfigured &&
               canRestartForLiveSwitch &&
               sameModelIdleTimeoutRetries < MAX_SAME_MODEL_IDLE_TIMEOUT_RETRIES,
-            allowSameModelRateLimitRetry: rateLimitProfileRotations < rateLimitProfileRotationLimit,
             assistantProfileFailureReason,
             lastProfileId,
             modelId,
@@ -3802,6 +3830,7 @@ async function runEmbeddedAgentInternal(
             lastAssistant: attemptAssistant,
             config: params.config,
             sessionKey: params.sessionKey ?? params.sessionId,
+            agentId: params.agentId,
             authFailure,
             rateLimitFailure,
             billingFailure,
@@ -3816,10 +3845,10 @@ async function runEmbeddedAgentInternal(
             logAssistantFailoverDecision,
             warn: (message) => log.warn(message),
             maybeMarkAuthProfileFailure,
-            maybeEscalateRateLimitProfileFallback,
             maybeRetrySameModelRateLimit,
             maybeBackoffBeforeOverloadFailover,
             advanceAuthProfile: advanceAttemptAuthProfile,
+            advanceRateLimitAuthProfile,
           });
           overloadProfileRotations = assistantFailoverOutcome.overloadProfileRotations;
           if (assistantFailoverOutcome.action === "retry") {
@@ -3883,9 +3912,8 @@ async function runEmbeddedAgentInternal(
           }
           const usageMeta = buildUsageAgentMetaFields({
             usageAccumulator,
-            lastAssistantUsage: attemptAssistant?.usage as UsageLike | undefined,
+            latestUsage: normalizeAssistantUsageForContext(attemptAssistant),
             lastRunPromptUsage,
-            lastTurnTotal,
           });
           const reportedModelRef = resolveReportedModelRef({
             provider,
@@ -3913,7 +3941,8 @@ async function runEmbeddedAgentInternal(
           // continuation attempt's own lastAssistant is still the right source
           // for the turn's final text even when currentAttemptAssistant is unset.
           const finalTextSourceAssistant = currentAttemptAssistant ?? sessionLastAssistant;
-          const finalAssistantVisibleText = resolveFinalAssistantVisibleText(finalTextSourceAssistant);
+          const finalAssistantVisibleText =
+            resolveFinalAssistantVisibleText(finalTextSourceAssistant);
           const finalAssistantRawText = resolveFinalAssistantRawText(finalTextSourceAssistant);
 
           const payloads = buildEmbeddedRunPayloads({
@@ -4114,6 +4143,7 @@ async function runEmbeddedAgentInternal(
           const afterSettledToolContinuation = settledToolContinuationAttempts > 0;
           const emptyAssistantReplyIsSilent = shouldTreatEmptyAssistantReplyAsSilent({
             allowEmptyAssistantReplyAsSilent: params.allowEmptyAssistantReplyAsSilent,
+            terminalReplyExpectation: params.terminalReplyExpectation,
             payloadCount,
             aborted,
             timedOut,

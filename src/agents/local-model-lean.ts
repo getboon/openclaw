@@ -3,16 +3,19 @@
  * Removes high-latency or channel-dependent tools for local models while
  * preserving explicitly required delivery tools.
  */
+import { messageToolOwnsVisibleReply } from "../auto-reply/source-reply-delivery-mode.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { normalizeAgentId, parseAgentSessionKey } from "../routing/session-key.js";
-import { resolveAgentConfig, resolveDefaultAgentId } from "./agent-scope-config.js";
+import { resolveAgentConfig } from "./agent-scope-config.js";
+import { resolveSessionAgentIds } from "./agent-scope.js";
 import type { AnyAgentTool } from "./agent-tools.types.js";
 import { compileGlobPatterns, matchesAnyGlobPattern } from "./glob-pattern.js";
-import { expandToolGroups, normalizeToolName } from "./tool-policy.js";
+import { expandToolGroups, normalizeToolPolicyName } from "./tool-policy.js";
+import { AUTOMATIONS_TOOL_NAME } from "./tools/automations-tool-name.js";
 
 const LOCAL_MODEL_LEAN_DENY_TOOL_NAMES = new Set([
   "browser",
-  "cron",
+  AUTOMATIONS_TOOL_NAME,
   "image_generate",
   "message",
   "music_generate",
@@ -20,6 +23,8 @@ const LOCAL_MODEL_LEAN_DENY_TOOL_NAMES = new Set([
   "tts",
   "video_generate",
 ]);
+// Exec stays directly cataloged; routing it through tool search would add a
+// discovery round-trip to the most latency-sensitive local-model lean tool.
 const LOCAL_MODEL_LEAN_DIRECT_TOOL_NAMES = new Set(["exec"]);
 const LOCAL_MODEL_LEAN_TOOL_SEARCH_DEFAULTS = {
   enabled: true,
@@ -33,8 +38,8 @@ function resolvePreservedLocalModelLeanToolNames(names?: Iterable<string>) {
     return [];
   }
   return compileGlobPatterns({
-    raw: expandToolGroups([...names]).filter((name) => normalizeToolName(name) !== "*"),
-    normalize: normalizeToolName,
+    raw: expandToolGroups([...names]).filter((name) => normalizeToolPolicyName(name) !== "*"),
+    normalize: normalizeToolPolicyName,
   });
 }
 
@@ -45,7 +50,7 @@ export function resolveLocalModelLeanPreserveToolNames(params?: {
   sourceReplyDeliveryMode?: string;
 }): string[] {
   const names = [...(params?.toolNames ?? [])];
-  if (params?.forceMessageTool || params?.sourceReplyDeliveryMode === "message_tool_only") {
+  if (params && messageToolOwnsVisibleReply(params)) {
     names.push("message");
   }
   return [...new Set(names)];
@@ -62,14 +67,17 @@ function resolveLocalModelLeanAgentId(params: {
     typeof params.agentId === "string" && params.agentId.trim()
       ? normalizeAgentId(params.agentId)
       : undefined;
-  if (explicitAgentId) {
-    return explicitAgentId;
+  if (params.config) {
+    return resolveSessionAgentIds({
+      config: params.config,
+      agentId: explicitAgentId,
+      sessionKey: params.sessionKey,
+    }).sessionAgentId;
   }
   const parsedSessionAgentId = parseAgentSessionKey(params.sessionKey)?.agentId;
-  if (parsedSessionAgentId) {
-    return normalizeAgentId(parsedSessionAgentId);
-  }
-  return params.config ? resolveDefaultAgentId(params.config) : undefined;
+  return (
+    explicitAgentId ?? (parsedSessionAgentId ? normalizeAgentId(parsedSessionAgentId) : undefined)
+  );
 }
 
 /** Returns true when local-model lean mode is enabled for the selected agent. */
@@ -100,7 +108,7 @@ export function filterLocalModelLeanTools(params: {
   }
   const preservedToolNames = resolvePreservedLocalModelLeanToolNames(params.preserveToolNames);
   return params.tools.filter((tool) => {
-    const normalizedName = normalizeToolName(tool.name);
+    const normalizedName = normalizeToolPolicyName(tool.name);
     return (
       matchesAnyGlobPattern(normalizedName, preservedToolNames) ||
       !LOCAL_MODEL_LEAN_DENY_TOOL_NAMES.has(normalizedName)
@@ -108,10 +116,9 @@ export function filterLocalModelLeanTools(params: {
   });
 }
 
-// Lean mode targets coding-tuned local models; keep their familiar shell
-// primitive visible instead of requiring a catalog search to rediscover it.
+/** Returns false for tools that must stay directly cataloged, skipping tool search. */
 export function shouldCatalogToolForLocalModelLean(tool: AnyAgentTool): boolean {
-  return !LOCAL_MODEL_LEAN_DIRECT_TOOL_NAMES.has(normalizeToolName(tool.name));
+  return !LOCAL_MODEL_LEAN_DIRECT_TOOL_NAMES.has(normalizeToolPolicyName(tool.name));
 }
 
 export function applyLocalModelLeanToolSearchDefaults(params: {

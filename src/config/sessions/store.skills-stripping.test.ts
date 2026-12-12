@@ -14,18 +14,36 @@ vi.mock("../config.js", async () => ({
 }));
 
 import {
+  saveLegacySessionStore,
+  updateLegacySessionStore,
+} from "../../infra/state-migrations.legacy-session-store.js";
+import {
   getSessionSkillPromptRefCacheStatsForTest,
   getValidSessionSkillPromptBlobCacheStatsForTest,
   isSessionSkillPromptBlobReadable,
 } from "./skill-prompt-blobs.js";
-import {
-  clearSessionStoreCacheForTest,
-  loadSessionStore,
-  saveSessionStore,
-  updateSessionStore,
-} from "./store.js";
+import { clearSessionStoreCaches } from "./store-cache.js";
+import { loadSessionStoreFromDisk } from "./store-load.js";
+import { clearSessionStoreCacheForTest as clearSessionStoreWriterStateForTest } from "./store-writer-state.js";
 
 const suiteRootTracker = createSuiteTempRootTracker({ prefix: "openclaw-skills-strip-" });
+
+// store-writer-state's "for test" clear only drains writer queues and the
+// skill-prompt-ref cache; the object/serialized/snapshot caches these tests
+// exercise live in store-cache.ts and need their own reset, or state leaks
+// across tests (e.g. the TTL/clone assertions below reading a stale cache).
+function clearSessionStoreCacheForTest(): void {
+  clearSessionStoreCaches();
+  clearSessionStoreWriterStateForTest();
+}
+
+// These tests exercise the real persistence write path (skill-prompt-blob
+// content-addressing, dedup, and cleanup-race handling all happen inside the
+// writer), so fixture writes route through the doctor-only legacy writer
+// rather than a plain fs write, unlike the pure cache-identity tests in
+// sessions.cache.test.ts.
+const saveSessionStore = saveLegacySessionStore;
+const updateSessionStore = updateLegacySessionStore;
 
 function makeFixtureSkill(name: string, bodySize = 3000): Skill {
   // 3KB body simulates a realistic SKILL.md.
@@ -120,7 +138,7 @@ describe("session store strips resolvedSkills from persistence", () => {
     };
 
     await saveSessionStore(storePath, store, { skipMaintenance: true });
-    const loaded = loadSessionStore(storePath, { skipCache: true });
+    const loaded = loadSessionStoreFromDisk(storePath, { skipCache: true });
 
     const persistedSnapshot = loaded["agent:main:test:1"]?.skillsSnapshot;
     expect(persistedSnapshot?.prompt).toBe(snapshot.prompt);
@@ -142,7 +160,7 @@ describe("session store strips resolvedSkills from persistence", () => {
     expect(rawLegacy).toContain("commandSkills");
     await fs.writeFile(storePath, rawLegacy, "utf-8");
 
-    const loaded = loadSessionStore(storePath, { skipCache: true });
+    const loaded = loadSessionStoreFromDisk(storePath, { skipCache: true });
     expect(loaded["agent:main:test:1"]?.skillsSnapshot?.resolvedSkills).toBeUndefined();
     expect(loaded["agent:main:test:1"]?.skillsSnapshot?.commandSkills).toBeUndefined();
     expect(loaded["agent:main:test:1"]?.skillsSnapshot?.prompt).toBe(
@@ -170,7 +188,7 @@ describe("session store strips resolvedSkills from persistence", () => {
     const raw = await fs.readFile(storePath, "utf-8");
     expect(raw).not.toContain("resolvedSkills");
     expect(raw).not.toContain("commandSkills");
-    const reloaded = loadSessionStore(storePath, { skipCache: true });
+    const reloaded = loadSessionStoreFromDisk(storePath, { skipCache: true });
     expect(reloaded["agent:main:test:1"]?.skillsSnapshot?.resolvedSkills).toBeUndefined();
     expect(reloaded["agent:main:test:1"]?.skillsSnapshot?.commandSkills).toBeUndefined();
     expect(reloaded["agent:main:test:1"]?.skillsSnapshot?.skills).toHaveLength(6);
@@ -271,7 +289,7 @@ describe("session store strips resolvedSkills from persistence", () => {
       { skipMaintenance: true },
     );
 
-    const loaded = loadSessionStore(storePath, { skipCache: true });
+    const loaded = loadSessionStoreFromDisk(storePath, { skipCache: true });
 
     expect(loaded["agent:main:test:1"]?.skillsSnapshot?.prompt).toBe(prompt);
     expect(loaded["agent:main:test:1"]?.skillsSnapshot?.promptRef).toBeUndefined();
@@ -409,7 +427,8 @@ describe("session store strips resolvedSkills from persistence", () => {
     );
     expect(await fs.readFile(blobPath, "utf-8")).toBe(prompt);
     expect(
-      loadSessionStore(storePath, { skipCache: true })["agent:main:test:1"]?.skillsSnapshot?.prompt,
+      loadSessionStoreFromDisk(storePath, { skipCache: true })["agent:main:test:1"]?.skillsSnapshot
+        ?.prompt,
     ).toBe(prompt);
   });
 
@@ -425,7 +444,7 @@ describe("session store strips resolvedSkills from persistence", () => {
       { skipMaintenance: true },
     );
 
-    const loaded = loadSessionStore(storePath);
+    const loaded = loadSessionStoreFromDisk(storePath);
 
     expect(loaded["agent:main:test:1"]?.skillsSnapshot?.prompt).toBe(prompt);
     expect(loaded["agent:main:test:1"]?.skillsSnapshot?.promptRef).toBeUndefined();
@@ -441,7 +460,7 @@ describe("session store strips resolvedSkills from persistence", () => {
       { skipMaintenance: true },
     );
 
-    const loaded = loadSessionStore(storePath, {
+    const loaded = loadSessionStoreFromDisk(storePath, {
       hydrateSkillPromptRefs: false,
       skipCache: true,
     });
@@ -464,10 +483,10 @@ describe("session store strips resolvedSkills from persistence", () => {
     );
     clearSessionStoreCacheForTest();
 
-    const metadataOnly = loadSessionStore(storePath, {
+    const metadataOnly = loadSessionStoreFromDisk(storePath, {
       hydrateSkillPromptRefs: false,
     });
-    const fullRead = loadSessionStore(storePath);
+    const fullRead = loadSessionStoreFromDisk(storePath);
 
     expect(metadataOnly["agent:main:test:1"]?.skillsSnapshot?.prompt).toBeUndefined();
     expect(fullRead["agent:main:test:1"]?.skillsSnapshot?.prompt).toBe(prompt);
@@ -518,7 +537,7 @@ describe("session store strips resolvedSkills from persistence", () => {
       "utf-8",
     );
 
-    const loaded = loadSessionStore(storePath, { skipCache: true });
+    const loaded = loadSessionStoreFromDisk(storePath, { skipCache: true });
 
     expect(loaded["agent:main:test:1"]?.skillsSnapshot).toBeUndefined();
   });

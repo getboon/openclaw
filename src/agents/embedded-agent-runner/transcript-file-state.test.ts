@@ -8,7 +8,6 @@ import {
   persistTranscriptStateMutation,
   readTranscriptFileState,
 } from "./transcript-file-state.js";
-import { rewriteTranscriptEntriesInState } from "./transcript-rewrite.js";
 
 const roots: string[] = [];
 
@@ -944,7 +943,7 @@ describe("readTranscriptFileState", () => {
     expect(state.getBranch().map((entry) => entry.id)).toEqual(["active-entry", appended.id]);
   });
 
-  it("drops missing parents reached through rejected rows before rewrite replay", async () => {
+  it("drops missing parents reached through rejected rows", async () => {
     const root = await makeRoot("openclaw-transcript-state-rejected-missing-parent-");
     const sessionFile = path.join(root, "session.jsonl");
     await fs.writeFile(
@@ -981,20 +980,9 @@ describe("readTranscriptFileState", () => {
       [{ id: "user-1", parentId: null }],
     );
     expect(state.getBranch().map((entry) => entry.id)).toEqual(["user-1"]);
-    expect(() =>
-      rewriteTranscriptEntriesInState({
-        state,
-        replacements: [
-          {
-            entryId: "user-1",
-            message: { role: "user", content: "replacement prompt", timestamp: 1 },
-          },
-        ],
-      }),
-    ).not.toThrow();
   });
 
-  it("drops labels targeting rejected entries before transcript rewrite replay", async () => {
+  it("drops labels targeting rejected entries", async () => {
     const root = await makeRoot("openclaw-transcript-state-rejected-label-");
     const sessionFile = path.join(root, "session.jsonl");
     await fs.writeFile(
@@ -1057,17 +1045,6 @@ describe("readTranscriptFileState", () => {
       ],
     );
     expect(state.getLabel("bad-message")).toBeUndefined();
-    expect(() =>
-      rewriteTranscriptEntriesInState({
-        state,
-        replacements: [
-          {
-            entryId: "user-1",
-            message: { role: "user", content: "replacement prompt", timestamp: 1 },
-          },
-        ],
-      }),
-    ).not.toThrow();
   });
 
   it("applies leaf controls to active state and marker-linked descendants", async () => {
@@ -1132,7 +1109,7 @@ describe("readTranscriptFileState", () => {
     ]);
   });
 
-  it("keeps parentless canonical ancestry through rewrite replay", async () => {
+  it("keeps parentless canonical ancestry", async () => {
     const root = await makeRoot("openclaw-transcript-state-parentless-leaf-");
     const sessionFile = path.join(root, "session.jsonl");
     await fs.writeFile(
@@ -1172,21 +1149,6 @@ describe("readTranscriptFileState", () => {
 
     const state = await readTranscriptFileState(sessionFile);
     expect(state.getBranch().map((entry) => entry.id)).toEqual(["user-1", "assistant-1"]);
-
-    rewriteTranscriptEntriesInState({
-      state,
-      replacements: [
-        {
-          entryId: "user-1",
-          message: { role: "user", content: "rewritten question", timestamp: 3 },
-        },
-      ],
-    });
-
-    expect(state.buildSessionContext().messages).toMatchObject([
-      { role: "user", content: "rewritten question" },
-      { role: "assistant", content: [{ type: "text", text: "answer" }] },
-    ]);
   });
 
   it("preserves marked side ancestry without capturing the next active append", async () => {

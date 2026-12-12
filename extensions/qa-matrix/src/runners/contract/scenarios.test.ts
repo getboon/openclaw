@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { expectDefined } from "openclaw/plugin-sdk/expect-runtime";
 import { describe, expect, it, beforeEach, vi } from "vitest";
 const { createMatrixQaClient } = vi.hoisted(() => ({
   createMatrixQaClient: vi.fn(),
@@ -120,12 +121,14 @@ async function writeMatrixInboundDedupePluginStateEntry(params: {
         expires_at = excluded.expires_at
     `).run(
       "matrix",
-      "inbound-dedupe",
+      // The real namespace hashes the dedupe scope (extensions/matrix
+      // monitor/inbound-dedupe.ts); the probe matches any suffix under this
+      // prefix, so an arbitrary one here still proves the row is found.
+      "matrix.inbound-dedupe.test",
       matrixInboundDedupePluginStateKey(params),
       JSON.stringify({
-        roomId: params.roomId,
-        eventId: params.eventId,
-        ts: Date.now(),
+        key: `${params.accountId}\0${params.roomId}\0${params.eventId}`,
+        seenAt: Date.now(),
       }),
       Date.now(),
       null,
@@ -971,7 +974,7 @@ describe("matrix live qa scenarios", () => {
       scenarioTesting.buildMatrixQaTopologyForScenarios({
         defaultRoomName: "OpenClaw Matrix QA run",
         scenarios: [
-          MATRIX_QA_SCENARIOS[0],
+          expectDefined(MATRIX_QA_SCENARIOS[0], "first matrix QA scenario"),
           {
             id: "matrix-secondary-room-open-trigger",
             standardId: "canary",
@@ -3961,7 +3964,7 @@ describe("matrix live qa scenarios", () => {
     const waitForRoomEvent = vi.fn().mockImplementation(async () => {
       const callIndex = waitForRoomEvent.mock.calls.length - 1;
       const mediaCaseIndex = Math.floor(callIndex / 2);
-      const mediaCase = mediaCases[mediaCaseIndex];
+      const mediaCase = expectDefined(mediaCases[mediaCaseIndex], "matrix QA media case");
       const sendOpts = sendMediaMessage.mock.calls[mediaCaseIndex]?.[0];
       if (callIndex % 2 === 0) {
         return {
@@ -4140,9 +4143,9 @@ describe("matrix live qa scenarios", () => {
       audio: {
         enabled: true,
         echoTranscript: true,
-        models: [{ provider: "openai", model: "gpt-4o-transcribe" }],
         prompt: "MATRIX_QA_VOICE_PREFLIGHT_TRIGGER",
       },
+      mediaModels: [{ provider: "openai", model: "gpt-4o-transcribe", capabilities: ["audio"] }],
       groupMentionPatterns: [MATRIX_QA_VOICE_PREFLIGHT_MENTION],
       requiredPluginIds: ["openai"],
     });

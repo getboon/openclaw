@@ -1,18 +1,22 @@
 // Proxy capture server tests cover request recording and response handling.
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import {
   request as httpRequest,
   createServer as createHttpServer,
   type IncomingMessage,
 } from "node:http";
-import net, { type AddressInfo } from "node:net";
+import net, { Socket, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { closeOpenClawStateDatabaseForTest } from "../state/openclaw-state-db.js";
 import type { DebugProxySettings } from "./env.js";
-import { parseConnectTarget, startDebugProxyServer } from "./proxy-server.js";
+import { startDebugProxyServer } from "./proxy-server.js";
 import { closeDebugProxyCaptureStore, getDebugProxyCaptureStore } from "./store.sqlite.js";
+
+vi.mock("./ca.js", () => ({
+  ensureDebugProxyCa: async () => ({ certPath: "test", keyPath: "test" }),
+}));
 
 let testRoot: string | undefined;
 const originalStateDir = process.env.OPENCLAW_STATE_DIR;
@@ -36,9 +40,6 @@ async function cleanupTestRoot(): Promise<void> {
 async function makeSettings(): Promise<DebugProxySettings> {
   testRoot = await mkdtemp(join(tmpdir(), "openclaw-debug-proxy-server-"));
   const certDir = join(testRoot, "certs");
-  await mkdir(certDir, { recursive: true });
-  await writeFile(join(certDir, "root-ca.pem"), "test root cert\n", "utf8");
-  await writeFile(join(certDir, "root-ca-key.pem"), "test root key\n", "utf8");
   process.env.OPENCLAW_STATE_DIR = testRoot;
   return {
     enabled: true,
@@ -51,14 +52,13 @@ async function makeSettings(): Promise<DebugProxySettings> {
   };
 }
 
-async function startLargeBodyOrigin(): Promise<{
+async function startLargeBodyOrigin(responseBody: string): Promise<{
   receivedRequestBody: () => string;
   responseBody: string;
   stop: () => Promise<void>;
   url: string;
 }> {
   let receivedBody = "";
-  const responseBody = "r".repeat(12_000);
   const server = createHttpServer((req, res) => {
     req.setEncoding("utf8");
     req.on("data", (chunk) => {
@@ -413,38 +413,32 @@ async function rawSlowGetThroughProxy(params: {
   });
 }
 
+async function openConnectClient(proxyUrl: string, connectTarget: string): Promise<Socket> {
+  const proxy = new URL(proxyUrl);
+  const socket = new Socket();
+  socket.on("error", () => {});
+  await new Promise<void>((resolve, reject) => {
+    socket.once("error", reject);
+    socket.connect(Number(proxy.port), proxy.hostname, () => {
+      socket.off("error", reject);
+      resolve();
+    });
+  });
+  socket.write(`CONNECT ${connectTarget} HTTP/1.1\r\nHost: ${connectTarget}\r\n\r\n`);
+  return socket;
+}
+
 afterEach(async () => {
+  vi.restoreAllMocks();
   await cleanupTestRoot();
 });
 
-describe("parseConnectTarget", () => {
-  it("parses bracketed IPv6 CONNECT targets safely", () => {
-    expect(parseConnectTarget("[::1]:8443")).toEqual({
-      hostname: "::1",
-      port: 8443,
-    });
-  });
-
-  it("parses unbracketed host:port CONNECT targets", () => {
-    expect(parseConnectTarget("api.openai.com:443")).toEqual({
-      hostname: "api.openai.com",
-      port: 443,
-    });
-  });
-
-  it("rejects invalid CONNECT ports", () => {
-    expect(() => parseConnectTarget("[::1]:99999")).toThrow("Invalid CONNECT target port");
-    expect(() => parseConnectTarget("api.openai.com:1e3")).toThrow("Invalid CONNECT target port");
-    expect(() => parseConnectTarget("api.openai.com:0x50")).toThrow("Invalid CONNECT target port");
-  });
-});
-
 describe("startDebugProxyServer", () => {
-  it("caps captured body previews while forwarding full request and response bodies", async () => {
+  it("caps UTF-8 previews on character boundaries while forwarding full bodies", async () => {
     const settings = await makeSettings();
-    const origin = await startLargeBodyOrigin();
+    const origin = await startLargeBodyOrigin(`${"r".repeat(8191)}😀tail`);
     const proxy = await startDebugProxyServer({ settings });
-    const requestBody = "q".repeat(12_000);
+    const requestBody = `${"q".repeat(8191)}étail`;
 
     try {
       const responseBody = await postThroughProxy({
@@ -458,15 +452,15 @@ describe("startDebugProxyServer", () => {
       const events = getDebugProxyCaptureStore().getSessionEvents(settings.sessionId, 10);
       const capturedRequest = events.find((event) => event.kind === "request");
       const capturedResponse = events.find((event) => event.kind === "response");
-      expect(capturedRequest?.dataText).toBe("q".repeat(8192));
-      expect(capturedResponse?.dataText).toBe("r".repeat(8192));
+      expect(capturedRequest?.dataText).toBe("q".repeat(8191));
+      expect(capturedResponse?.dataText).toBe("r".repeat(8191));
       expect(JSON.parse(String(capturedRequest?.metaJson))).toMatchObject({
-        bodyBytes: 12_000,
+        bodyBytes: Buffer.byteLength(requestBody),
         capturePreviewBytes: 8192,
         captureTruncated: true,
       });
       expect(JSON.parse(String(capturedResponse?.metaJson))).toMatchObject({
-        bodyBytes: 12_000,
+        bodyBytes: Buffer.byteLength(origin.responseBody),
         capturePreviewBytes: 8192,
         captureTruncated: true,
       });
@@ -664,6 +658,93 @@ describe("startDebugProxyServer", () => {
     } finally {
       await proxy.stop();
       await origin.stop();
+    }
+  });
+
+  it("returns 504 when a CONNECT upstream opening attempt times out", async () => {
+    const settings = await makeSettings();
+    const stalledUpstream = new Socket();
+    const setOpeningTimeout = vi.spyOn(stalledUpstream, "setTimeout");
+    let resolveConnectCalled!: (target: { hostname: string; port: number }) => void;
+    const connectCalled = new Promise<{ hostname: string; port: number }>((resolve) => {
+      resolveConnectCalled = resolve;
+    });
+    vi.spyOn(net, "connect").mockImplementation(((port: number, hostname: string) => {
+      resolveConnectCalled({ hostname, port });
+      return stalledUpstream;
+    }) as typeof net.connect);
+    const proxy = await startDebugProxyServer({ settings });
+    let client: Socket | undefined;
+
+    try {
+      const connectedClient = await openConnectClient(proxy.proxyUrl, "unreachable.example:443");
+      client = connectedClient;
+      let response = "";
+      connectedClient.setEncoding("utf8");
+      connectedClient.on("data", (chunk) => {
+        response += chunk.toString();
+      });
+      const clientClosed = new Promise<void>((resolve) => {
+        connectedClient.once("close", resolve);
+      });
+
+      await expect(connectCalled).resolves.toMatchObject({
+        hostname: "unreachable.example",
+        port: 443,
+      });
+      expect(setOpeningTimeout).toHaveBeenCalledWith(30_000, expect.any(Function));
+      stalledUpstream.emit("timeout");
+      await clientClosed;
+
+      expect(response).toContain("504 Gateway Timeout");
+      expect(response).toContain("Gateway Timeout\n");
+      expect(stalledUpstream.destroyed).toBe(true);
+      expect(getDebugProxyCaptureStore().getSessionEvents(settings.sessionId, 10)).toContainEqual(
+        expect.objectContaining({
+          direction: "local",
+          errorText: "CONNECT upstream opening timed out after 30000ms of inactivity",
+          kind: "error",
+          protocol: "connect",
+        }),
+      );
+    } finally {
+      client?.destroy();
+      stalledUpstream.destroy();
+      await proxy.stop();
+    }
+  });
+
+  it("removes the CONNECT opening timeout after the upstream socket connects", async () => {
+    const settings = await makeSettings();
+    const upstream = new Socket();
+    const disableTimeout = vi.spyOn(upstream, "setTimeout");
+    let resolveConnectCalled!: () => void;
+    const connectCalled = new Promise<void>((resolve) => {
+      resolveConnectCalled = resolve;
+    });
+    vi.spyOn(net, "connect").mockImplementation(((
+      _port: number,
+      _hostname: string,
+      onConnect: () => void,
+    ) => {
+      resolveConnectCalled();
+      upstream.once("connect", onConnect);
+      return upstream;
+    }) as typeof net.connect);
+    const proxy = await startDebugProxyServer({ settings });
+    let client: Socket | undefined;
+
+    try {
+      client = await openConnectClient(proxy.proxyUrl, "example.com:443");
+      await connectCalled;
+      upstream.emit("connect");
+
+      expect(disableTimeout).toHaveBeenCalledWith(0);
+      expect(upstream.listenerCount("timeout")).toBe(0);
+    } finally {
+      client?.destroy();
+      upstream.destroy();
+      await proxy.stop();
     }
   });
 });

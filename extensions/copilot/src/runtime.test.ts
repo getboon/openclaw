@@ -1,6 +1,8 @@
 // Copilot tests cover runtime plugin behavior.
 import { normalize, resolve, sep } from "node:path";
 import type { CopilotClient, CopilotClientOptions } from "@github/copilot-sdk";
+import { toErrorObject as toLintErrorObject } from "openclaw/plugin-sdk/error-runtime";
+import { createDeferred } from "openclaw/plugin-sdk/extension-shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ClientCreateOptions, PoolKey } from "./runtime.js";
 import { createCopilotClientPool } from "./runtime.js";
@@ -20,24 +22,6 @@ interface FakeFactoryOptions {
     id: number,
   ) => CopilotClient | Promise<CopilotClient>;
   readonly stop?: (client: FakeClient) => Promise<Error[]> | Error[];
-}
-
-function createDeferred<T>() {
-  let resolveValue: ((value: T | PromiseLike<T>) => void) | undefined;
-  let rejectValue: ((reason?: unknown) => void) | undefined;
-  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-    resolveValue = resolvePromise;
-    rejectValue = rejectPromise;
-  });
-  return {
-    promise,
-    resolve(value: T) {
-      resolveValue?.(value);
-    },
-    reject(reason: unknown) {
-      rejectValue?.(reason);
-    },
-  };
 }
 
 function normalizeHomeForTest(copilotHome: string): string {
@@ -122,6 +106,20 @@ describe("createCopilotClientPool", () => {
     expect(first.client).toBe(second.client);
     expect(first.key).toEqual(second.key);
     expect(sdk.ctorCalls.length).toBe(1);
+  });
+
+  it("keeps hardened empty-mode clients separate from normal clients", async () => {
+    const sdk = makeFake();
+    const pool = createCopilotClientPool({ sdkFactory: sdk.fake });
+    const key = makeKey();
+
+    const normal = await pool.acquire(key, makeOptions());
+    const isolated = await pool.acquire(key, { ...makeOptions(), mode: "empty" });
+
+    expect(normal.client).not.toBe(isolated.client);
+    expect(normal.key.clientMode).toBeUndefined();
+    expect(isolated.key.clientMode).toBe("empty");
+    expect(sdk.ctorCalls.map((options) => options.mode)).toEqual([undefined, "empty"]);
   });
 
   it("different agentId same copilotHome creates distinct clients", async () => {
@@ -273,9 +271,9 @@ describe("createCopilotClientPool", () => {
     expect(sdkFactory.mock.calls.length).toBe(1);
   });
 
-  it("constructor failure is not cached", async () => {
+  it.each(["sync", "async"] as const)("%s constructor failure is not cached", async (mode) => {
     let attempt = 0;
-    const sdkFactory = async (clientOptions: CopilotClientOptions) => {
+    const createClient = (clientOptions: CopilotClientOptions) => {
       attempt += 1;
       if (attempt === 1) {
         throw new Error(`constructor failed for ${String(clientOptions.baseDirectory)}`);
@@ -289,9 +287,12 @@ describe("createCopilotClientPool", () => {
         disconnect: vi.fn(),
       } as unknown as CopilotClient;
     };
-    const pool = createCopilotClientPool({ sdkFactory });
+    const pool = createCopilotClientPool({
+      sdkFactory: mode === "sync" ? createClient : async (options) => createClient(options),
+    });
 
     await expect(pool.acquire(makeKey(), makeOptions())).rejects.toThrow("constructor failed for");
+    expect(pool.size()).toBe(0);
 
     const second = await pool.acquire(makeKey(), makeOptions());
 
@@ -486,17 +487,3 @@ describe("createCopilotClientPool", () => {
     expect(String(sdk.ctorCalls[0]?.baseDirectory)).toBe(normalizedHome);
   });
 });
-
-function toLintErrorObject(value: unknown, fallbackMessage: string): Error {
-  if (value instanceof Error) {
-    return value;
-  }
-  if (typeof value === "string") {
-    return new Error(value);
-  }
-  const error = new Error(fallbackMessage, { cause: value });
-  if ((typeof value === "object" && value !== null) || typeof value === "function") {
-    Object.assign(error, value);
-  }
-  return error;
-}

@@ -103,7 +103,7 @@ function fixPathEncoding(
         if (code <= 0xff) {
           bytes.push(code);
         } else {
-          const charBytes = Buffer.from(decoded[i], "utf8");
+          const charBytes = Buffer.from(decoded.charAt(i), "utf8");
           bytes.push(...charBytes);
         }
       }
@@ -141,7 +141,11 @@ function isInsideCodeBlock(text: string, position: number): boolean {
   let openFence: { pos: number; ticks: number } | null = null;
 
   while ((fenceMatch = fenceRegex.exec(text)) !== null) {
-    const ticks = fenceMatch[1].length;
+    const fenceTicks = fenceMatch[1];
+    if (!fenceTicks) {
+      continue;
+    }
+    const ticks = fenceTicks.length;
     if (!openFence) {
       openFence = { pos: fenceMatch.index, ticks };
     } else if (ticks >= openFence.ticks) {
@@ -205,8 +209,12 @@ export function findFirstClosedMediaTag(
       continue;
     }
 
+    const rawTagName = match[1];
+    if (!rawTagName) {
+      continue;
+    }
     const textBefore = text.slice(0, match.index);
-    const tagName = match[1].toLowerCase();
+    const tagName = rawTagName.toLowerCase();
     let mediaPath = match[2]?.trim() ?? "";
 
     mediaPath = normalizePath(mediaPath);
@@ -461,7 +469,11 @@ export function stripIncompleteMediaTag(text: string): [safeText: string, hasInc
       if (!nameMatch || isClosing) {
         continue;
       }
-      const cand = nameMatch[1].toLowerCase();
+      const candRaw = nameMatch[1];
+      if (!candRaw) {
+        continue;
+      }
+      const cand = candRaw.toLowerCase();
       if (!isMedia(cand)) {
         continue;
       }
@@ -505,6 +517,9 @@ export function stripIncompleteMediaTag(text: string): [safeText: string, hasInc
     }
 
     const tag = nameMatch[1];
+    if (!tag) {
+      continue;
+    }
     const restAfterName = nameStr.slice(tag.length);
     const hasGT = /[>＞]/.test(restAfterName);
 

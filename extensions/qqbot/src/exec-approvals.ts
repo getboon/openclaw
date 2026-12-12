@@ -12,6 +12,7 @@ import { resolveApprovalRequestChannelAccountId } from "openclaw/plugin-sdk/appr
 import type {
   ExecApprovalRequest,
   PluginApprovalRequest,
+  SystemAgentApprovalRequest,
 } from "openclaw/plugin-sdk/approval-runtime";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
 import { normalizeAccountId } from "openclaw/plugin-sdk/routing";
@@ -21,6 +22,11 @@ import {
 } from "openclaw/plugin-sdk/string-coerce-runtime";
 import { listQQBotAccountIds, resolveQQBotAccount } from "./bridge/config.js";
 import type { QQBotExecApprovalConfig } from "./types.js";
+
+type QQBotApprovalRequest =
+  | ExecApprovalRequest
+  | PluginApprovalRequest
+  | SystemAgentApprovalRequest;
 
 function normalizeApproverId(value: string | number): string | undefined {
   const trimmed = normalizeOptionalString(String(value));
@@ -56,7 +62,7 @@ function getQQBotExecApprovalApprovers(params: {
 
 function countQQBotExecApprovalEligibleAccounts(params: {
   cfg: OpenClawConfig;
-  request: ExecApprovalRequest | PluginApprovalRequest;
+  request: QQBotApprovalRequest;
 }): number {
   return listQQBotAccountIds(params.cfg).filter((accountId) => {
     const account = resolveQQBotAccount(params.cfg, accountId);
@@ -85,7 +91,7 @@ function countQQBotExecApprovalEligibleAccounts(params: {
 function matchesQQBotRequestAccount(params: {
   cfg: OpenClawConfig;
   accountId?: string | null;
-  request: ExecApprovalRequest | PluginApprovalRequest;
+  request: QQBotApprovalRequest;
 }): boolean {
   const turnSourceChannel = normalizeLowercaseStringOrEmpty(
     params.request.request.turnSourceChannel,
@@ -146,7 +152,7 @@ function countQQBotFallbackEligibleAccounts(cfg: OpenClawConfig): number {
 function matchesQQBotFallbackRequestAccount(params: {
   cfg: OpenClawConfig;
   accountId?: string | null;
-  request: ExecApprovalRequest | PluginApprovalRequest;
+  request: QQBotApprovalRequest;
 }): boolean {
   const boundAccountId = resolveApprovalRequestChannelAccountId({
     cfg: params.cfg,
@@ -167,11 +173,12 @@ function matchesQQBotFallbackRequestAccount(params: {
 /**
  * Minimal structural shape required to evaluate per-account ownership.
  *
- * The SDK types (`ExecApprovalRequest` / `PluginApprovalRequest`) and the
- * channel-local approval request types (see `engine/approval/index.ts`)
- * share the same logical fields but differ on bookkeeping metadata
- * (e.g. `createdAtMs`), so we accept any object exposing the relevant
- * routing fields. Consumers can pass either flavor safely.
+ * The SDK types (`ExecApprovalRequest` / `PluginApprovalRequest` /
+ * `SystemAgentApprovalRequest`) and the channel-local approval request
+ * types (see `engine/approval/index.ts`) share the same logical fields
+ * but differ on bookkeeping metadata (e.g. `createdAtMs`), so we accept
+ * any object exposing the relevant routing fields. Consumers can pass
+ * any flavor safely.
  */
 type QQBotApprovalAccountOwnershipRequest = {
   request: {
@@ -200,7 +207,7 @@ export function matchesQQBotApprovalAccount(params: {
   const normalized = {
     cfg: params.cfg,
     accountId: params.accountId,
-    request: params.request as unknown as ExecApprovalRequest | PluginApprovalRequest,
+    request: params.request as QQBotApprovalRequest,
   };
   if (resolveQQBotExecApprovalConfig(normalized) !== undefined) {
     return matchesQQBotRequestAccount(normalized);
