@@ -584,6 +584,8 @@ type SessionEntryCore = SessionRestartRecoveryState &
     compactionCount?: number;
     compactionCheckpoints?: SessionCompactionCheckpoint[];
     memoryFlush?: MemoryFlushState;
+    /** Counted failed user turns since the last turn with visible output; session-specific failures only (not transient provider errors, billing/auth, user stops, or restarts). */
+    consecutiveFailedTurns?: number;
     cliSessionIds?: Record<string, string>;
     cliSessionBindings?: Record<string, CliSessionBinding>;
     /** Initialization fence for seeding canonical ACP metadata; cleared after creation. */

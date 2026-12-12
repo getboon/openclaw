@@ -282,12 +282,12 @@ export function isReplyRunAbortableForCompaction(sessionId: string): boolean {
   return Boolean(operation && !isReplyOperationPreBackendPhase(operation.phase));
 }
 
-export function abortReplyRunBySessionId(sessionId: string): boolean {
+export function abortReplyRunBySessionId(sessionId: string, reason?: Error): boolean {
   const operation = resolveReplyRunForCurrentSessionId(sessionId);
   if (!operation) {
     return false;
   }
-  return operation.abortByUser();
+  return operation.abortByUser(reason);
 }
 
 export function resolveActiveReplyOperationForSessionId(

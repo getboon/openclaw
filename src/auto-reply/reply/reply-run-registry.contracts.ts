@@ -336,7 +336,7 @@ export type ReplyOperation = {
     timeout?: number | ReplyFollowupAdmissionBarrierTimeoutPolicy,
   ): void;
   fail(code: Exclude<ReplyOperationFailureCode, "aborted_by_user">, cause?: unknown): void;
-  abortByUser(): boolean;
+  abortByUser(reason?: Error): boolean;
   abortForRestart(): boolean;
   supersede(beforeSupersede?: () => void): boolean;
 };

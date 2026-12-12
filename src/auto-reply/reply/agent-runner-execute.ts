@@ -18,6 +18,7 @@ import {
 import { executeAgentTurn } from "./agent-runner-execution.js";
 import { markPostCompactionModelFailurePayload } from "./agent-runner-failure-reply.js";
 import { runMemoryFlushIfNeeded, runSessionCompactionIfNeeded } from "./agent-runner-memory.js";
+import type { resolveReplyTurnRunEvidence } from "./agent-runner-poison-session.js";
 import { accountAgentTurnCompaction } from "./agent-runner-result-accounting.js";
 import { finalizeReplyAgentRun } from "./agent-runner-result.js";
 import { buildThreadingToolContext } from "./agent-runner-utils.js";
@@ -83,8 +84,11 @@ type ExecutePreparedReplyAgentRunInput = Pick<
   replyRouteThreadId: ReturnType<typeof resolveRoutedDeliveryThreadId>;
   replyToChannel: OriginatingChannelType | undefined;
   replyToMode: ReturnType<typeof resolveReplyToMode>;
+  onTurnRunEvidence: (evidence: ReturnType<typeof resolveReplyTurnRunEvidence>) => void;
   resetSessionAfterRoleOrderingConflict: (reason: string) => Promise<boolean>;
-  returnWithQueuedFollowupDrain: <T>(value: T) => T;
+  returnWithQueuedFollowupDrain: <T extends ReplyPayload | ReplyPayload[] | undefined>(
+    value: T,
+  ) => T;
   runFollowupTurn: (queued: FollowupRun) => Promise<void>;
   sendDirectCompactionNotice: ((phase: CompactionNoticePhase) => Promise<void>) | undefined;
   setRunFollowupTurn: (runner: (queued: FollowupRun) => Promise<void>) => void;
@@ -139,6 +143,7 @@ export async function executePreparedReplyAgentRun(
     replyThreadingOverride,
     replyToChannel,
     replyToMode,
+    onTurnRunEvidence,
     resetSessionAfterRoleOrderingConflict,
     resolvedBlockStreamingBreak,
     resolvedQueue,
@@ -441,6 +446,7 @@ export async function executePreparedReplyAgentRun(
     replyThreadingOverride,
     replyToChannel,
     replyToMode,
+    onTurnRunEvidence,
     resolvedBlockStreamingBreak,
     resolvedQueue,
     resolvedVerboseLevel,

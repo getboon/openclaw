@@ -23,6 +23,8 @@ type ResetSessionOptions = {
   failureLabel: string;
   buildLogMessage: (nextSessionId: string) => string;
   cleanupTranscripts?: boolean;
+  replay?: boolean;
+  requirePersisted?: boolean;
 };
 
 const deps = {
@@ -107,16 +109,23 @@ export async function resetReplyRunSession(params: {
     compactionCount: 0,
     transcriptByteCompactionLatch: undefined,
     memoryFlush: undefined,
+    consecutiveFailedTurns: undefined,
   };
   clearAllCliSessions(nextEntry);
   nextEntry.agentHarnessId = undefined;
   transitionMainSessionRecovery(nextEntry, { kind: "clear" });
   const agentId = params.followupRun.run.agentId;
   const nextSessionFile = params.sessionKey;
+  const hadStoredEntry = Object.hasOwn(params.activeSessionStore, params.sessionKey);
+  const storedEntry = params.activeSessionStore[params.sessionKey];
   params.activeSessionStore[params.sessionKey] = nextEntry;
+  let persisted = true;
   try {
     await deps.persistSessionResetLifecycle({
       agentId,
+      cleanupPreviousTranscript: params.options.cleanupTranscripts,
+      replay: params.options.replay,
+      requirePersisted: params.options.requirePersisted,
       nextEntry,
       nextSessionFile,
       previousEntry: prevEntry,
@@ -124,17 +133,26 @@ export async function resetReplyRunSession(params: {
       storePath: params.storePath,
     });
   } catch (err) {
-    params.activeSessionStore[params.sessionKey] = prevEntry;
     deps.error(
       `Failed to persist session reset after ${params.options.failureLabel} (${params.sessionKey}): ${String(err)}`,
     );
-    throw err;
+    if (params.options.requirePersisted) {
+      if (hadStoredEntry) {
+        params.activeSessionStore[params.sessionKey] = storedEntry;
+      } else {
+        delete params.activeSessionStore[params.sessionKey];
+      }
+      return false;
+    }
+    // Best-effort persistence: keep the in-memory rotation and continue as if it had succeeded.
+    // The authoritative store never saw this generation, so settlement below cannot verify it.
+    persisted = false;
   }
   // A reset can return to the same write-capable turn, so its durable claim must settle before
   // callbacks expose the generation; otherwise pre-reset dirt appears as work from that turn.
   let settledEntry = nextEntry;
   try {
-    if (nextEntry.sessionDiffBaselineCapture) {
+    if (persisted && nextEntry.sessionDiffBaselineCapture) {
       settledEntry = await ensureSessionDiffBaseline({
         cwd:
           nextEntry.spawnedCwd ??

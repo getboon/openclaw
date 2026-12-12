@@ -31,6 +31,13 @@ import {
   buildKnownAgentRunFailureReplyPayload,
   buildTerminalAgentRunFailureReplyPayload,
 } from "./agent-runner-failure-reply.js";
+import {
+  classifyReplyTurnOutcome,
+  recordReplyTurnOutcome,
+  type PoisonSessionBackstopTarget,
+  type ReplyTurnOutcome,
+  type resolveReplyTurnRunEvidence,
+} from "./agent-runner-poison-session.js";
 import type { BlockReplyPipeline } from "./block-reply-pipeline.js";
 import { resolveEffectiveReplyRoute } from "./effective-reply-route.js";
 import type { InternalGetReplyOptions } from "./get-reply.types.js";
@@ -291,7 +298,9 @@ export async function handleReplyAgentRunError(
     isRestartRecoveryArmed: () => boolean;
     replyOperation: ReplyOperation;
     resolvedVerboseLevel: VerboseLevel;
-    returnWithQueuedFollowupDrain: <T>(value: T) => T;
+    returnWithQueuedFollowupDrain: <T extends ReplyPayload | ReplyPayload[] | undefined>(
+      value: T,
+    ) => T;
     sessionCtx: TemplateContext;
   },
 ): Promise<ReplyPayload | undefined> {
@@ -375,26 +384,50 @@ export async function handleReplyAgentRunError(
 export async function cleanupReplyAgentRun(context: {
   blockReplyPipeline: BlockReplyPipeline | null;
   clearRestartRecoveryDeliveryClaim: () => Promise<void>;
+  poisonSessionTarget: PoisonSessionBackstopTarget | undefined;
   providedReplyOperation: ReplyOperation | undefined;
   queueKey: string;
   replyOperation: ReplyOperation;
   runFollowupTurn: (queued: FollowupRun) => Promise<void>;
   sessionKey: string | undefined;
   shouldDrainQueuedFollowupsAfterClear: boolean;
+  turnReply: ReplyPayload | ReplyPayload[] | undefined;
+  turnRunEvidence: ReturnType<typeof resolveReplyTurnRunEvidence> | undefined;
   typing: TypingController;
+  upstreamAbortSignal: AbortSignal | undefined;
 }): Promise<void> {
   const {
     blockReplyPipeline,
     clearRestartRecoveryDeliveryClaim,
+    poisonSessionTarget,
     providedReplyOperation,
     queueKey,
     replyOperation,
     runFollowupTurn,
     sessionKey,
     shouldDrainQueuedFollowupsAfterClear,
+    turnReply,
+    turnRunEvidence,
     typing,
+    upstreamAbortSignal,
   } = context;
 
+  let turnOutcome: ReplyTurnOutcome | undefined;
+  if (poisonSessionTarget) {
+    try {
+      turnOutcome = classifyReplyTurnOutcome({
+        result: replyOperation.result,
+        operationAbortSignal: replyOperation.abortSignal,
+        upstreamAbortSignal,
+        reply: turnReply,
+        runEvidence: turnRunEvidence,
+      });
+    } catch (error) {
+      logVerbose(
+        `failed to classify turn outcome for ${poisonSessionTarget.sessionKey}: ${String(error)}`,
+      );
+    }
+  }
   try {
     await clearRestartRecoveryDeliveryClaim();
   } catch (error) {
@@ -403,6 +436,13 @@ export async function cleanupReplyAgentRun(context: {
         error,
       )}`,
     );
+  }
+  if (poisonSessionTarget && turnOutcome) {
+    await recordReplyTurnOutcome({
+      ...poisonSessionTarget,
+      sessionId: replyOperation.sessionId,
+      outcome: turnOutcome,
+    });
   }
   if (shouldDrainQueuedFollowupsAfterClear) {
     scheduleFollowupDrainAfterReplyOperationClear({

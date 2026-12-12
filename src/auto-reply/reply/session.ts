@@ -981,6 +981,7 @@ async function initSessionStateAttemptLocked(
     sessionEntry.model = undefined;
     sessionEntry.fallbackNotice = undefined;
     sessionEntry.systemPromptReport = undefined;
+    sessionEntry.consecutiveFailedTurns = undefined;
     sessionEntry.startedAt = undefined;
     sessionEntry.endedAt = undefined;
     sessionEntry.runtimeMs = undefined;

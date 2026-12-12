@@ -35,6 +35,7 @@ import {
 import { buildEmptyInteractiveReplyPayload } from "./agent-runner-failure-reply.js";
 import { signalTypingIfNeeded } from "./agent-runner-helpers.js";
 import { buildReplyPayloads, loadReplyPayloadsDedupeRuntime } from "./agent-runner-payloads.js";
+import { resolveReplyTurnRunEvidence } from "./agent-runner-poison-session.js";
 import {
   appendUnscheduledReminderNote,
   hasSessionRelatedCronJobs,
@@ -63,6 +64,7 @@ export async function prepareReplyAgentPayloads(state: {
     cfg,
     followupRun,
     isHeartbeat,
+    onTurnRunEvidence,
     opts,
     replyMediaContext,
     replyOperation,
@@ -132,6 +134,13 @@ export async function prepareReplyAgentPayloads(state: {
       blockReplyPipeline,
       directlySentBlockPayloads,
     }) || hasCompletedTerminalDeliveryEvidence(runResult);
+  onTurnRunEvidence(
+    resolveReplyTurnRunEvidence({
+      runResult,
+      followupRun,
+      delivered: successfulSideEffectDelivery || successfulTerminalDelivery,
+    }),
+  );
   // Compaction notices are progress, not a terminal reply. Dispatcher-backed
   // delivery settles after this run returns, so it cannot prove turn completion here.
   const shouldDeliverTerminalFailure = Boolean(

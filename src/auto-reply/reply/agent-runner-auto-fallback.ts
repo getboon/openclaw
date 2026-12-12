@@ -13,7 +13,204 @@ import { resolveSessionModelOverrideRouteResolution } from "../../config/session
 import { updateSessionEntry } from "../../config/sessions/session-accessor.js";
 import { mergeSessionSnapshotChanges } from "../../config/sessions/session-snapshot-merge.js";
 import { shouldPreserveUserFacingSessionStateForInputProvenance } from "../../sessions/input-provenance.js";
+import { resolveRunAuthProfile } from "./agent-runner-auth-profile.js";
 import type { FollowupRun } from "./queue.js";
+
+/** The session-entry fields a fallback candidate selection can claim or revert. */
+export type FallbackSelectionState = Pick<
+  SessionEntry,
+  | "providerOverride"
+  | "modelOverride"
+  | "modelOverrideSource"
+  | "modelOverrideFallbackOriginProvider"
+  | "modelOverrideFallbackOriginModel"
+  | "authProfileOverride"
+  | "authProfileOverrideSource"
+  | "authProfileOverrideCompactionCount"
+>;
+
+const FALLBACK_SELECTION_STATE_KEYS = [
+  "providerOverride",
+  "modelOverride",
+  "modelOverrideSource",
+  "modelOverrideFallbackOriginProvider",
+  "modelOverrideFallbackOriginModel",
+  "authProfileOverride",
+  "authProfileOverrideSource",
+  "authProfileOverrideCompactionCount",
+] as const satisfies ReadonlyArray<keyof FallbackSelectionState>;
+
+function setFallbackSelectionStateField(
+  entry: SessionEntry,
+  key: keyof FallbackSelectionState,
+  value: FallbackSelectionState[keyof FallbackSelectionState],
+): boolean {
+  if (entry[key] === value) {
+    return false;
+  }
+  // SAFETY: the FALLBACK_SELECTION_STATE_KEYS satisfies-clause keeps key/value paired.
+  (entry as Record<string, unknown>)[key] = value;
+  return true;
+}
+
+/** Snapshots the fallback-selection fields of a session entry for later rollback. */
+export function snapshotFallbackSelectionState(entry: SessionEntry): FallbackSelectionState {
+  return {
+    providerOverride: entry.providerOverride,
+    modelOverride: entry.modelOverride,
+    modelOverrideSource: entry.modelOverrideSource,
+    modelOverrideFallbackOriginProvider: entry.modelOverrideFallbackOriginProvider,
+    modelOverrideFallbackOriginModel: entry.modelOverrideFallbackOriginModel,
+    authProfileOverride: entry.authProfileOverride,
+    authProfileOverrideSource: entry.authProfileOverrideSource,
+    authProfileOverrideCompactionCount: entry.authProfileOverrideCompactionCount,
+  };
+}
+
+/** Builds the session-store patch for persisting a fallback-selection snapshot. */
+export function buildFallbackSelectionStatePatch(entry: SessionEntry): Partial<SessionEntry> {
+  return {
+    ...snapshotFallbackSelectionState(entry),
+    updatedAt: entry.updatedAt,
+  };
+}
+
+function buildFallbackSelectionState(params: {
+  provider: string;
+  model: string;
+  originProvider: string;
+  originModel: string;
+  authProfileId?: string;
+  authProfileIdSource?: "auto" | "user";
+}): FallbackSelectionState {
+  return {
+    providerOverride: params.provider,
+    modelOverride: params.model,
+    modelOverrideSource: "auto",
+    modelOverrideFallbackOriginProvider: params.originProvider,
+    modelOverrideFallbackOriginModel: params.originModel,
+    authProfileOverride: params.authProfileId,
+    authProfileOverrideSource: params.authProfileId ? params.authProfileIdSource : undefined,
+    authProfileOverrideCompactionCount: undefined,
+  };
+}
+
+function resolveFallbackSelectionOrigin(params: { entry: SessionEntry; run: FollowupRun["run"] }): {
+  provider: string;
+  model: string;
+} {
+  if (
+    params.entry.modelOverrideSource === "auto" ||
+    (params.entry.modelOverrideSource === undefined &&
+      hasSessionAutoModelFallbackProvenance(params.entry))
+  ) {
+    const persistedOriginProvider = normalizeOptionalString(
+      params.entry.modelOverrideFallbackOriginProvider,
+    );
+    const persistedOriginModel = normalizeOptionalString(
+      params.entry.modelOverrideFallbackOriginModel,
+    );
+    if (persistedOriginProvider && persistedOriginModel) {
+      return { provider: persistedOriginProvider, model: persistedOriginModel };
+    }
+  }
+  return { provider: params.run.provider, model: params.run.model };
+}
+
+/** Applies a fallback candidate's selection onto an in-memory session entry. */
+export function applyFallbackCandidateSelectionToEntry(params: {
+  entry: SessionEntry;
+  run: FollowupRun["run"];
+  provider: string;
+  model: string;
+  origin?: { provider: string; model: string };
+  force?: boolean;
+  now?: number;
+}): { updated: boolean; nextState?: FallbackSelectionState } {
+  if (
+    !params.force &&
+    params.provider === params.run.provider &&
+    params.model === params.run.model
+  ) {
+    return { updated: false };
+  }
+  const scopedAuthProfile = resolveRunAuthProfile(params.run, params.provider);
+  const origin =
+    params.origin ?? resolveFallbackSelectionOrigin({ entry: params.entry, run: params.run });
+  const nextState = buildFallbackSelectionState({
+    provider: params.provider,
+    model: params.model,
+    originProvider: origin.provider,
+    originModel: origin.model,
+    authProfileId: scopedAuthProfile.authProfileId,
+    authProfileIdSource: scopedAuthProfile.authProfileIdSource,
+  });
+  return {
+    updated: applyFallbackSelectionState(params.entry, nextState, params.now),
+    nextState,
+  };
+}
+
+/** Writes a fallback-selection snapshot onto a session entry, tracking whether it changed anything. */
+export function applyFallbackSelectionState(
+  entry: SessionEntry,
+  nextState: FallbackSelectionState,
+  now = Date.now(),
+): boolean {
+  let updated = false;
+  for (const key of FALLBACK_SELECTION_STATE_KEYS) {
+    const nextValue = nextState[key];
+    if (nextValue === undefined) {
+      if (Object.hasOwn(entry, key)) {
+        delete entry[key];
+        updated = true;
+      }
+      continue;
+    }
+    if (entry[key] !== nextValue) {
+      updated = setFallbackSelectionStateField(entry, key, nextValue) || updated;
+    }
+  }
+  if (updated) {
+    entry.updatedAt = now;
+  }
+  return updated;
+}
+
+/**
+ * Reverts a session entry's fallback-selection fields to `previousState`, but
+ * only where they still match `expectedState` — a newer write (e.g. a later
+ * fallback candidate, or the user explicitly changing models) must not be
+ * clobbered by a rollback for an earlier, now-irrelevant candidate.
+ */
+export function rollbackFallbackSelectionStateIfUnchanged(
+  entry: SessionEntry,
+  expectedState: FallbackSelectionState,
+  previousState: FallbackSelectionState,
+  now = Date.now(),
+): boolean {
+  let updated = false;
+  for (const key of FALLBACK_SELECTION_STATE_KEYS) {
+    if (entry[key] !== expectedState[key]) {
+      continue;
+    }
+    const previousValue = previousState[key];
+    if (previousValue === undefined) {
+      if (Object.hasOwn(entry, key)) {
+        delete entry[key];
+        updated = true;
+      }
+      continue;
+    }
+    if (entry[key] !== previousValue) {
+      updated = setFallbackSelectionStateField(entry, key, previousValue) || updated;
+    }
+  }
+  if (updated) {
+    entry.updatedAt = now;
+  }
+  return updated;
+}
 
 function sessionEntryMatchesSnapshot(entry: SessionEntry, snapshot: SessionEntry): boolean {
   return isDeepStrictEqual(entry, snapshot);

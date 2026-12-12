@@ -2,7 +2,11 @@ import { MAX_TIMER_TIMEOUT_MS } from "@openclaw/normalization-core/number-coerci
 // Tests active reply run registry add, lookup, and cleanup behavior.
 import { afterEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { createDeferred } from "../../../test/helpers/promise.js";
-import { createAgentRunRestartAbortError } from "../../agents/run-termination.js";
+import {
+  createAgentRunRestartAbortError,
+  createAgentRunStuckRecoveryAbortError,
+  isAgentRunStuckRecoveryAbortReason,
+} from "../../agents/run-termination.js";
 import { attachToolAllowlistIntersection } from "../../agents/tool-policy.js";
 import { setDiagnosticsEnabledForProcess } from "../../infra/diagnostic-events.js";
 import {
@@ -23,6 +27,7 @@ import { beginReplyOperationFinalizationWork } from "./reply-run-finalization-le
 import type { ReplyToolAuthorityOverlay } from "./reply-run-registry.contracts.js";
 import {
   abortActiveReplyRuns,
+  abortReplyRunBySessionId,
   beginReplyMessageInjectionTarget,
   createReplyOperation,
   expireStaleReplyOperation,
@@ -1292,6 +1297,37 @@ describe("reply run registry", () => {
     expect(operation.phase).toBe("aborted");
     expect(operation.abortSignal.aborted).toBe(true);
     expect(replyRunRegistry.isActive("agent:main:already-cancelled")).toBe(false);
+  });
+
+  it("keeps a stuck-recovery abort reason distinguishable from a user stop", () => {
+    const cancel = vi.fn();
+    const stuck = createReplyOperation({
+      sessionKey: "agent:main:stuck-recovery",
+      sessionId: "session-stuck-recovery",
+      resetTriggered: false,
+    });
+    stuck.attachBackend({ kind: "embedded", cancel, isStreaming: () => true });
+    stuck.setPhase("running");
+    const user = createReplyOperation({
+      sessionKey: "agent:main:user-stop",
+      sessionId: "session-user-stop",
+      resetTriggered: false,
+    });
+    user.setPhase("running");
+
+    expect(
+      abortReplyRunBySessionId("session-stuck-recovery", createAgentRunStuckRecoveryAbortError()),
+    ).toBe(true);
+    expect(abortReplyRunBySessionId("session-user-stop")).toBe(true);
+
+    expect(stuck.result).toEqual({ kind: "aborted", code: "aborted_by_user" });
+    expect(user.result).toEqual({ kind: "aborted", code: "aborted_by_user" });
+    expect(cancel).toHaveBeenCalledWith("user_abort");
+    expect(stuck.abortSignal.reason).toMatchObject({ name: "AbortError" });
+    expect(isAgentRunStuckRecoveryAbortReason(stuck.abortSignal.reason)).toBe(true);
+    expect(isAgentRunStuckRecoveryAbortReason(user.abortSignal.reason)).toBe(false);
+    stuck.complete();
+    user.complete();
   });
 
   it("does not cancel the backend twice when upstream abort follows a user abort", () => {

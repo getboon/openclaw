@@ -546,6 +546,7 @@ export async function executePreparedCompactionSession(runtime: PreparedCompacti
                   onCancel: () => {
                     activeSession.abortCompaction();
                   },
+                  progressSession: { sessionId: params.sessionId, sessionKey: params.sessionKey },
                 },
               );
             } finally {

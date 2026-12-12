@@ -73,6 +73,9 @@ const loadSessionArchiveRuntime = createLazyRuntimeModule(
 export async function persistSessionResetLifecycle(params: {
   agentId?: string;
   cleanupPreviousTranscript?: boolean;
+  /** Keep recent user/assistant messages visible across the reset boundary (default). Pass `false` to drop them. */
+  replay?: boolean;
+  requirePersisted?: boolean;
   nextEntry: SessionEntry;
   nextSessionFile: string;
   previousEntry: SessionEntry;
@@ -88,7 +91,10 @@ export async function persistSessionResetLifecycle(params: {
       {
         sessionKey: params.sessionKey,
         entry: params.nextEntry,
-        resetBoundary: { context: "preserve-tail", reason: "reset" },
+        resetBoundary:
+          params.replay === false
+            ? { context: "clear", reason: "reset" }
+            : { context: "preserve-tail", reason: "reset" },
       },
     ],
     skipMaintenance: true,
