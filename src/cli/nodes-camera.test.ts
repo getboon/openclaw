@@ -482,7 +482,13 @@ describe("nodes camera helpers", () => {
       let shortWriteObserved = false;
       fsMocks.open.mockImplementation(async (...args) => {
         const handle = await originalOpen(...args);
-        if (typeof args[0] !== "string" || path.dirname(args[0]) !== dir || args[1] !== "wx") {
+        // The owned-temp-file open lands in a generated scratch subdirectory
+        // under dir, not dir itself.
+        if (
+          typeof args[0] !== "string" ||
+          !args[0].startsWith(`${dir}${path.sep}`) ||
+          args[1] !== "wx"
+        ) {
           return handle;
         }
 
