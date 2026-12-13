@@ -40,16 +40,16 @@ const FALLBACK_SELECTION_STATE_KEYS = [
   "authProfileOverrideCompactionCount",
 ] as const satisfies ReadonlyArray<keyof FallbackSelectionState>;
 
-function setFallbackSelectionStateField(
+function setFallbackSelectionStateField<K extends keyof FallbackSelectionState>(
   entry: SessionEntry,
-  key: keyof FallbackSelectionState,
-  value: FallbackSelectionState[keyof FallbackSelectionState],
+  key: K,
+  value: FallbackSelectionState[K],
 ): boolean {
   if (entry[key] === value) {
     return false;
   }
-  // SAFETY: the FALLBACK_SELECTION_STATE_KEYS satisfies-clause keeps key/value paired.
-  (entry as Record<string, unknown>)[key] = value;
+  // SAFETY: FallbackSelectionState is Pick<SessionEntry, ...>, so FallbackSelectionState[K] is SessionEntry[K] for every K here; tsgo can't see that through the generic Pick indirection.
+  entry[key] = value as SessionEntry[K];
   return true;
 }
 

@@ -116,7 +116,6 @@ export async function resetReplyRunSession(params: {
   transitionMainSessionRecovery(nextEntry, { kind: "clear" });
   const agentId = params.followupRun.run.agentId;
   const nextSessionFile = params.sessionKey;
-  const hadStoredEntry = Object.hasOwn(params.activeSessionStore, params.sessionKey);
   const storedEntry = params.activeSessionStore[params.sessionKey];
   params.activeSessionStore[params.sessionKey] = nextEntry;
   let persisted = true;
@@ -137,7 +136,7 @@ export async function resetReplyRunSession(params: {
       `Failed to persist session reset after ${params.options.failureLabel} (${params.sessionKey}): ${String(err)}`,
     );
     if (params.options.requirePersisted) {
-      if (hadStoredEntry) {
+      if (storedEntry) {
         params.activeSessionStore[params.sessionKey] = storedEntry;
       } else {
         delete params.activeSessionStore[params.sessionKey];

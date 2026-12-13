@@ -19,7 +19,6 @@ import { createUserTurnTranscriptRecorder } from "../../sessions/user-turn-trans
 import { createTestUserTurnTranscriptTarget } from "../../sessions/user-turn-transcript.test-support.js";
 import { createDeferredCore } from "../../shared/deferred.js";
 import { MAX_TIMER_TIMEOUT_MS } from "../../shared/number-coercion.js";
-import { isAgentRunStuckRecoveryAbortReason } from "../run-termination.js";
 import { prepareEmbeddedRunPermissionChange } from "./run-permissions.js";
 import { createEmbeddedRunPermissionChanges } from "./run/permission-change.js";
 import {
@@ -974,7 +973,7 @@ describe("embedded-agent runner run registry", () => {
     }
   });
 
-  it("tags stuck-recovery aborts of reply operations without an embedded handle", async () => {
+  it("resolves stuck recovery via stale expiry, not user-abort, for reply operations without an embedded handle", async () => {
     const stuck = createReplyOperation({
       sessionKey: "agent:main:stuck-reply",
       sessionId: "session-stuck-reply",
@@ -1001,10 +1000,11 @@ describe("embedded-agent runner run registry", () => {
       reason: "stale_steering_recovery",
     });
 
-    expect(stuck.result).toEqual({ kind: "aborted", code: "aborted_by_user" });
-    expect(isAgentRunStuckRecoveryAbortReason(stuck.abortSignal.reason)).toBe(true);
+    // stuck_recovery stamps run_stalled via the stale-expiry path before any
+    // abort runs, so the operation never reaches abortByUser; any other
+    // recovery reason falls straight through to the ordinary user-abort path.
+    expect(stuck.result).toEqual({ kind: "failed", code: "run_stalled" });
     expect(stale.result).toEqual({ kind: "aborted", code: "aborted_by_user" });
-    expect(isAgentRunStuckRecoveryAbortReason(stale.abortSignal.reason)).toBe(false);
     stuck.complete();
     stale.complete();
   });
@@ -1021,7 +1021,7 @@ describe("embedded-agent runner run registry", () => {
     const abort = vi.fn();
     setActiveEmbeddedRun(
       "session-stuck-embedded",
-      createRunHandle({ abort }),
+      createEmbeddedRunHandle({ abort }),
       "agent:main:stuck-embedded",
     );
 
@@ -1034,9 +1034,10 @@ describe("embedded-agent runner run registry", () => {
 
     expect(result.aborted).toBe(true);
     expect(abort).toHaveBeenCalledOnce();
-    expect(cancel).not.toHaveBeenCalled();
-    expect(operation.result).toBeNull();
-    expect(operation.abortSignal.aborted).toBe(false);
+    expect(cancel).toHaveBeenCalledOnce();
+    // Stale expiry (not abortByUser) records the result, so a stuck recovery
+    // never reads back as an "aborted_by_user" outcome.
+    expect(operation.result).toEqual({ kind: "failed", code: "run_stalled" });
     operation.complete();
   });
 

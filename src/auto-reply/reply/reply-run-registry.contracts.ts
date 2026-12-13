@@ -211,7 +211,7 @@ type ReplyOperationAbortCode =
   | "aborted_for_restart"
   | "aborted_for_supersession";
 
-type ReplyOperationResult =
+export type ReplyOperationResult =
   | { kind: "completed" }
   | { kind: "failed"; code: ReplyOperationFailureCode; cause?: unknown }
   | { kind: "aborted"; code: ReplyOperationAbortCode };
