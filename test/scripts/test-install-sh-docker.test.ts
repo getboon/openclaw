@@ -660,7 +660,11 @@ function runInstallSmokePackHelpers(packJson: unknown, budgetBytes?: number) {
   const root = tempDirs.make("openclaw-install-pack-helper-");
   const packJsonPath = join(root, "pack.json");
   writeFileSync(packJsonPath, JSON.stringify(packJson), "utf8");
-  const env: NodeJS.ProcessEnv = { ...process.env, PACK_JSON_PATH: packJsonPath };
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PACK_JSON_PATH: packJsonPath,
+    HARNESS_ROOT: root,
+  };
   delete env.OPENCLAW_INSTALL_SMOKE_PACK_UNPACKED_BUDGET_BYTES;
   if (budgetBytes !== undefined) {
     env.OPENCLAW_INSTALL_SMOKE_PACK_UNPACKED_BUDGET_BYTES = String(budgetBytes);
