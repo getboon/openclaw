@@ -265,6 +265,7 @@ const historyProfiles: {
   target: string;
   depth: number;
   consumer: string;
+  mergeBase?: { ancestor: boolean; revision: string };
 }[] = [
   {
     job: "preflight",
@@ -278,9 +279,12 @@ const historyProfiles: {
     job: "security-fast",
     step: "Fetch pull request scan history",
     env: {},
+    // The initial capped-depth fetch already reaches BASE_SHA here, so the
+    // progressive --deepen loop never runs and only one fetch is observed.
     target: merge,
-    depth: 7,
+    depth: 1,
     consumer: "",
+    mergeBase: { ancestor: true, revision: base },
   },
   {
     job: "checks-fast-core",
@@ -328,12 +332,13 @@ linuxIt.each(
   ]),
 )(
   "$job/$step joins supplemental history before consumption ($label, $target)",
-  async ({ job, step, env, target, depth, consumer, fetchResults, code }) => {
+  async ({ job, step, env, target, depth, consumer, fetchResults, code, mergeBase }) => {
     const report = await runCiGitStep({
       job,
       step,
       env,
       fetchResults,
+      mergeBase,
       prepare: true,
       poisonPython: true,
     });
