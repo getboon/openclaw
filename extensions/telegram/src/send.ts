@@ -40,6 +40,7 @@ import {
   isSafeToRetrySendError,
   isTelegramRateLimitError,
   isTelegramServerError,
+  rethrowTelegramSendError,
 } from "./network-errors.js";
 import { recordOutboundMessageForPromptContext } from "./outbound-message-context.js";
 import { makeProxyFetch } from "./proxy.js";
@@ -687,7 +688,18 @@ function createRequestWithChatNotFound(params: {
 }) {
   return async <T>(fn: () => Promise<T>, label: string) =>
     params.requestWithDiag(fn, label).catch((err: unknown) => {
-      throw wrapTelegramChatNotFoundError(err, {
+      // Send funnel parity (see extensions/telegram/CLAUDE.md): this durable
+      // funnel must classify a supergroup migration identically to the
+      // streaming funnel (send-context.ts), via the same shared predicate,
+      // before the generic chat-not-found wrap can mask it with less
+      // actionable text.
+      let classified = err;
+      try {
+        rethrowTelegramSendError(err);
+      } catch (rethrown) {
+        classified = rethrown;
+      }
+      throw wrapTelegramChatNotFoundError(classified, {
         chatId: params.chatId,
         input: params.input,
       });
