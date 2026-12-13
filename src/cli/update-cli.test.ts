@@ -8397,17 +8397,22 @@ describe("update-cli", () => {
 
     await updateCommand({ yes: true, timeout: "123" });
 
-    const firstWait = restartHealthTestControl.calls[0] as
+    // A short fixed-budget probe (attempts/delayMs set, no timeoutMs) checks
+    // whether refresh already left the gateway healthy; the full
+    // migration-aware wait (no attempts/delayMs override, bounded by
+    // --timeout) still runs afterward to verify and log the restart.
+    expect(restartHealthTestControl.calls).toHaveLength(2);
+    const fullWait = restartHealthTestControl.calls.at(-1) as
       | { attempts?: number; delayMs?: number; expectedVersion?: string; timeoutMs?: number }
       | undefined;
-    expect(firstWait).toEqual(
+    expect(fullWait).toEqual(
       expect.objectContaining({
         expectedVersion: "2026.4.24",
       }),
     );
-    expect(firstWait?.attempts).toBeUndefined();
-    expect(firstWait?.delayMs).toBeUndefined();
-    expect(firstWait?.timeoutMs).toBe(123_000);
+    expect(fullWait?.attempts).toBeUndefined();
+    expect(fullWait?.delayMs).toBeUndefined();
+    expect(fullWait?.timeoutMs).toBe(123_000);
   });
 
   it("accepts same-version refresh failure recovery when the managed service restarts", async () => {

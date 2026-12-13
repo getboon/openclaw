@@ -231,6 +231,7 @@ export async function maybeRestartService(params: {
           service,
           env: activation.serviceEnv,
         }),
+        timeoutMs: activation.timeoutMs,
       });
     let health = await waitForHealthy();
     if (!health.healthy && health.staleGatewayPids.length > 0) {
