@@ -50,7 +50,10 @@ describe("agent concurrency defaults", () => {
 
   it("accepts the sub-agent restart resume switch and rejects unknown siblings", () => {
     const parsed = OpenClawSchema.parse({
-      agents: { defaults: { subagents: { restartResume: false } } },
+      agents: {
+        defaults: { subagents: { restartResume: false } },
+        entries: { main: { default: true } },
+      },
     });
     expect(parsed.agents?.defaults?.subagents?.restartResume).toBe(false);
 

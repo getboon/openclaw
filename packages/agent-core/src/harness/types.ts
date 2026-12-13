@@ -17,21 +17,6 @@ export type { Result } from "@openclaw/normalization-core/result";
 export type { PromptTemplate } from "./prompt-template-arguments.js";
 export type { Skill } from "./skills.js";
 
-/** Normalize unknown thrown values into Error instances before using them as typed error causes. */
-export function toError(error: unknown): Error {
-  if (error instanceof Error) {
-    return error;
-  }
-  if (typeof error === "string") {
-    return new Error(error);
-  }
-  try {
-    return new Error(JSON.stringify(error));
-  } catch {
-    return new Error(String(error));
-  }
-}
-
 /** Resources made available to explicit invocation methods and system-prompt callbacks. */
 export interface AgentHarnessResources<
   TSkill extends Skill = Skill,

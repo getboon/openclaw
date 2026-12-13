@@ -1,3 +1,5 @@
+import { toErrorObject } from "@openclaw/normalization-core/error-coercion";
+import { asFiniteNumber } from "@openclaw/normalization-core/number-coercion";
 // Memory Host SDK helper module supports retry utils behavior.
 import { resolveSafeTimeoutDelayMs } from "../../../gateway-client/src/timeouts.js";
 
@@ -37,13 +39,6 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
-}
-
-function asFiniteNumber(value: unknown): number | undefined {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    return undefined;
-  }
-  return value;
 }
 
 function clampNumber(value: unknown, fallback: number, min?: number, max?: number): number {
@@ -112,7 +107,7 @@ export async function retryAsync<T>(
         await sleep(resolveSafeTimeoutDelayMs(initialDelayMs * 2 ** i, { minMs: 0 }));
       }
     }
-    throw toLintErrorObject(lastErr ?? new Error("Retry failed"), "Non-Error thrown");
+    throw toErrorObject(lastErr ?? new Error("Retry failed"), "Non-Error thrown");
   }
 
   const options = attemptsOrOptions;
@@ -157,19 +152,5 @@ export async function retryAsync<T>(
     }
   }
 
-  throw toLintErrorObject(lastErr ?? new Error("Retry failed"), "Non-Error thrown");
-}
-
-export function toLintErrorObject(value: unknown, fallbackMessage: string): Error {
-  if (value instanceof Error) {
-    return value;
-  }
-  if (typeof value === "string") {
-    return new Error(value);
-  }
-  const error = new Error(fallbackMessage, { cause: value });
-  if ((typeof value === "object" && value !== null) || typeof value === "function") {
-    Object.assign(error, value);
-  }
-  return error;
+  throw toErrorObject(lastErr ?? new Error("Retry failed"), "Non-Error thrown");
 }

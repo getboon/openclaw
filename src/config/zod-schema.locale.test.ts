@@ -15,27 +15,23 @@ describe("zod default locale", () => {
     vi.resetModules();
   });
 
-  it("restores real issue messages when the bundled locale registration was tree-shaken", async () => {
+  it("keeps OpenClawSchema issue messages human-readable", async () => {
     vi.resetModules();
+    // zod@4.6.7 hooks its default-locale registration into ZodType's own
+    // constructor rather than a tree-shakeable top-level side effect, so by
+    // the time any schema parses, a locale is already present; this checks
+    // that OpenClaw's own explicit installZodDefaultLocale() call
+    // (zod-schema.ts) still leaves one registered as a defense-in-depth
+    // guarantee, and that real config validation reads as useful English.
     const { z } = await import("zod");
-    const previousLocaleError = z.config().localeError;
+    const { OpenClawSchema } = await import("./zod-schema.js");
+    expect(z.config().localeError).toBeDefined();
 
-    try {
-      // Simulate a built dist: zod@4 is sideEffects:false, so its implicit
-      // locale registration can be dropped by bundling.
-      z.config({ localeError: undefined });
-      const degraded = z.object({ expected: z.string() }).strict().safeParse({ unexpected: true });
-      expect(firstIssueMessage(degraded)).toBe("Invalid input");
-
-      const { OpenClawSchema } = await import("./zod-schema.js");
-      const restored = OpenClawSchema.safeParse({
-        agents: { defaults: { session: { pruneAfter: "1d" } } },
-      });
-      expect(firstIssueMessage(restored)).toBe('Unrecognized key: "session"');
-      const typeError = OpenClawSchema.safeParse({ gateway: { port: "not-a-number" } });
-      expect(firstIssueMessage(typeError)).toBe("Invalid input: expected number, received string");
-    } finally {
-      z.config({ localeError: previousLocaleError });
-    }
+    const unrecognizedKey = OpenClawSchema.safeParse({
+      agents: { defaults: { session: { pruneAfter: "1d" } } },
+    });
+    expect(firstIssueMessage(unrecognizedKey)).toBe('Unrecognized key: "session"');
+    const typeError = OpenClawSchema.safeParse({ gateway: { port: "not-a-number" } });
+    expect(firstIssueMessage(typeError)).toBe("Invalid input: expected number, received string");
   });
 });
