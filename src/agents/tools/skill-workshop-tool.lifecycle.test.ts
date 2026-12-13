@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { listSkillProposalEvents } from "../../skills/workshop/service.js";
+import { withTldr } from "../../skills/workshop/skill-tldr.test-support.js";
 import { readSkillProposalRecord } from "../../skills/workshop/store.js";
 import {
   createOpenClawTestState,
@@ -66,7 +67,7 @@ describe("skill_workshop terminal lifecycle", () => {
           action: "create",
           name: `${action} ${damage}`,
           description: `Dispose of a ${damage} proposal`,
-          proposal_content: `# ${action} ${damage}\n\nDisposable draft.\n`,
+          proposal_content: withTldr(`# ${action} ${damage}\n\nDisposable draft.`),
         });
         const details = created.details as { id: string; revisionHash: string };
         await damageDraft(await proposalDraftPath(details.id));

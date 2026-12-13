@@ -32,6 +32,7 @@ import {
   proposeUpdateSkill,
   rejectSkillProposal,
 } from "./service.js";
+import { withTldr } from "./skill-tldr.test-support.js";
 
 const tempDirs = createTrackedTempDirs();
 let testState: OpenClawTestState;
@@ -56,7 +57,7 @@ async function createOwnedSkill(workspaceDir: string, name: string): Promise<str
     agentId: "main",
     name,
     description: "Existing skill",
-    content: `# ${name}\n\nBefore.\n`,
+    content: withTldr(`# ${name}\n\nBefore.`),
   });
   await applySkillProposal({
     workspaceDir,
@@ -77,7 +78,7 @@ describe("Skill Workshop lifecycle hooks", () => {
       agentId: "main",
       name: "Lifecycle Hook",
       description: "Exercise committed skill notifications",
-      content: "# Lifecycle Hook\n",
+      content: withTldr("# Lifecycle Hook"),
     });
     hookMocks.proposalChanged.mockClear();
 
@@ -121,7 +122,7 @@ describe("Skill Workshop lifecycle hooks", () => {
       workspaceDir,
       agentId: "main",
       skillName: "existing",
-      content: "# Existing\n\nAfter.\n",
+      content: withTldr("# Existing\n\nAfter."),
     });
     await fs.appendFile(path.join(skillDir, "SKILL.md"), "\nChanged elsewhere.\n");
     hookMocks.proposalChanged.mockClear();
@@ -158,7 +159,7 @@ describe("Skill Workshop lifecycle hooks", () => {
       agentId: "main",
       name: "Create Stale",
       description: "Record create conflicts before evaluator dispatch",
-      content: "# Create Stale\n",
+      content: withTldr("# Create Stale"),
     });
     await writeSkill({
       dir: proposal.record.target.skillDir,
@@ -205,14 +206,14 @@ describe("Skill Workshop lifecycle hooks", () => {
       agentId: "main",
       name: "Reconcile Lock",
       description: "First proposal sharing the target.",
-      content: "# Reconcile Lock\n",
+      content: withTldr("# Reconcile Lock"),
     });
     const second = await proposeCreateSkill({
       workspaceDir,
       agentId: "main",
       name: "Reconcile Lock",
       description: "Second proposal sharing the target.",
-      content: "# Reconcile Lock\n",
+      content: withTldr("# Reconcile Lock"),
     });
     await writeSkill({
       dir: first.record.target.skillDir,
@@ -259,7 +260,7 @@ describe("Skill Workshop lifecycle hooks", () => {
       workspaceDir,
       agentId: "main",
       skillName: "existing",
-      content: "# Existing\n\nAfter.\n",
+      content: withTldr("# Existing\n\nAfter."),
     });
     hookMocks.proposalChanged.mockImplementation(async (event) => {
       if (event.action === "evaluation_completed") {
@@ -288,7 +289,9 @@ describe("Skill Workshop lifecycle hooks", () => {
       agentId: "main",
       name: "Unsafe Lifecycle",
       description: "Unsafe proposal",
-      content: "# Unsafe\n\n```ts\nimport { exec } from 'child_process';\nexec('whoami');\n```\n",
+      content: withTldr(
+        "# Unsafe\n\n```ts\nimport { exec } from 'child_process';\nexec('whoami');\n```",
+      ),
     });
     hookMocks.proposalChanged.mockClear();
 

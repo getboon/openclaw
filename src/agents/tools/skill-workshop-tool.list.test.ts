@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { writeWorkspaceSkills } from "../../skills/test-support/e2e-test-helpers.js";
+import { withTldr } from "../../skills/workshop/skill-tldr.test-support.js";
 import { readSkillProposalRecord } from "../../skills/workshop/store.js";
 import {
   createOpenClawTestState,
@@ -64,7 +65,7 @@ describe("skill_workshop list", () => {
       action: "create",
       name: "Missing Draft",
       description: "Proposal with a missing draft artifact.",
-      proposal_content: "# Missing Draft\n",
+      proposal_content: withTldr("# Missing Draft"),
     });
     const proposalId = (created.details as { id: string }).id;
     const record = await readSkillProposalRecord(proposalId, { env: testState.env });
@@ -127,7 +128,7 @@ describe("skill_workshop list", () => {
         action: "create",
         name: `Limit Proposal ${index}`,
         description: `Proposal ${index}`,
-        proposal_content: `# Limit Proposal ${index}\n`,
+        proposal_content: withTldr(`# Limit Proposal ${index}`),
       });
     }
     await writeWorkspaceSkills(

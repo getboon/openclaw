@@ -4,6 +4,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { withTldr } from "../../skills/workshop/skill-tldr.test-support.js";
 import { readSkillProposalEvents } from "../../skills/workshop/store-evaluation.js";
 import { writeConfigMachineState } from "../../state/config-machine-state.js";
 import {
@@ -100,33 +101,6 @@ const { skillsHandlers } = await import("./skills.js");
 
 function callHandler(method: string, params: Record<string, unknown>) {
   return callGatewayHandler(skillsHandlers, method, params);
-}
-
-function withTldr(content: string): string {
-  const normalized = content.trim();
-  const firstLineEnd = normalized.indexOf("\n");
-  const title = normalized.slice(0, firstLineEnd === -1 ? undefined : firstLineEnd);
-  const instructions = normalized
-    .slice(firstLineEnd === -1 ? normalized.length : firstLineEnd)
-    .trim();
-  return `${title}
-
-## TLDR
-
-This skill follows a reusable workflow from request to verified result.
-
-When you run this, the agent will:
-
-- Confirm the request and required context.
-- Follow the documented workflow in order.
-- Check the result before returning it.
-
-**Output:** A completed and verified result for the requested workflow.
-
-## Instructions
-
-${instructions}
-`;
 }
 
 describe("skills proposal gateway handlers", () => {
@@ -266,7 +240,7 @@ describe("skills proposal gateway handlers", () => {
 
     const update = await callHandler("skills.proposals.update", {
       skillName: "weather-planner",
-      content: "# Weather Planner\n\nUse weather, alerts, and timing.\n",
+      content: withTldr("# Weather Planner\n\nUse weather, alerts, and timing."),
     });
     expect(update.error).toBeUndefined();
     expect(update.ok).toBe(true);
@@ -320,7 +294,7 @@ describe("skills proposal gateway handlers", () => {
     const create = await callHandler("skills.proposals.create", {
       name: "Manual Gateway Skill",
       description: "Installed before its proposal was applied.",
-      content: "# Manual Gateway Skill\n",
+      content: withTldr("# Manual Gateway Skill"),
     });
     expect(create.ok).toBe(true);
     const created = create.response as {
@@ -636,7 +610,7 @@ describe("skills proposal gateway handlers", () => {
     const create = await callHandler("skills.proposals.create", {
       name: "Stale Revision Sampler",
       description: "Rejects stale revision requests",
-      content: "# Stale Revision Sampler\n",
+      content: withTldr("# Stale Revision Sampler"),
     });
     expect(create.ok).toBe(true);
     const created = create.response as { record: { id: string } };
@@ -686,7 +660,7 @@ describe("skills proposal gateway handlers", () => {
       const create = await callHandler("skills.proposals.create", {
         name: `Stale ${action} sampler`,
         description: `Rejects a stale ${action} decision`,
-        content: `# Stale ${action} sampler\n`,
+        content: withTldr(`# Stale ${action} sampler`),
       });
       const proposalId = (create.response as { record: { id: string } }).record.id;
       const inspected = await callHandler("skills.proposals.inspect", { proposalId });

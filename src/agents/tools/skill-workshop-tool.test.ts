@@ -11,6 +11,7 @@ import {
   proposeCreateSkill,
 } from "../../skills/workshop/service.js";
 import { SKILL_AUTHORING_STANDARDS_PROMPT } from "../../skills/workshop/skill-authoring-standards.js";
+import { withTldr } from "../../skills/workshop/skill-tldr.test-support.js";
 import { readSkillProposalRecord } from "../../skills/workshop/store.js";
 import { withSkillCollectionLock } from "../../skills/workshop/target-lock.js";
 import type { SkillWorkshopProposalMutationBudget } from "../../skills/workshop/types.js";
@@ -59,33 +60,6 @@ afterEach(async () => {
   await tempDirs.cleanup();
 });
 
-function withTldr(content: string): string {
-  const normalized = content.trim();
-  const firstLineEnd = normalized.indexOf("\n");
-  const title = normalized.slice(0, firstLineEnd === -1 ? undefined : firstLineEnd);
-  const instructions = normalized
-    .slice(firstLineEnd === -1 ? normalized.length : firstLineEnd)
-    .trim();
-  return `${title}
-
-## TLDR
-
-This skill follows a reusable workflow from request to verified result.
-
-When you run this, the agent will:
-
-- Confirm the request and required context.
-- Follow the documented workflow in order.
-- Check the result before returning it.
-
-**Output:** A completed and verified result for the requested workflow.
-
-## Instructions
-
-${instructions}
-`;
-}
-
 describe("skill_workshop tool", () => {
   it("gives an isolated collection review only read and reconcile", async () => {
     const workspaceDir = await fs.realpath(await tempDirs.make("openclaw-skill-collection-tool-"));
@@ -95,7 +69,7 @@ describe("skill_workshop tool", () => {
       env: testState.env,
       name: "duplicate",
       description: "Duplicate procedure",
-      content: "# duplicate\n",
+      content: withTldr("# duplicate"),
     });
     await applySkillProposal({
       workspaceDir,
@@ -248,7 +222,7 @@ describe("skill_workshop tool", () => {
       action: "create",
       name: "Evaluated Skill",
       description: "Exercise the explicit evaluation primitive",
-      proposal_content: "# Evaluated Skill\n",
+      proposal_content: withTldr("# Evaluated Skill"),
     });
     const details = created.details as { id: string; revisionHash: string };
 
@@ -370,7 +344,7 @@ describe("skill_workshop tool", () => {
       action: "create",
       name: "Isolated Learning",
       description: "Keep review proposals in the requested state directory",
-      proposal_content: "# Isolated Learning\n\nReuse the isolated workflow.\n",
+      proposal_content: withTldr("# Isolated Learning\n\nReuse the isolated workflow."),
     });
     const proposalId = (created.details as { id: string }).id;
 
@@ -446,7 +420,7 @@ describe("skill_workshop tool", () => {
       action: "create",
       name: "Checkpointed Learning",
       description: "Reuse a checkpointed workflow",
-      proposal_content: "# Checkpointed Learning\n\nFollow the workflow.\n",
+      proposal_content: withTldr("# Checkpointed Learning\n\nFollow the workflow."),
     });
     await progressStarted;
     const complete = tool.execute("call-complete", { action: "complete" });
@@ -474,7 +448,7 @@ describe("skill_workshop tool", () => {
       action: "create",
       name: "Support Revision",
       description: "Exercise support-file-only revisions",
-      proposal_content: "# Support Revision\n",
+      proposal_content: withTldr("# Support Revision"),
       support_files: [{ path: "references/input.txt", content: "before\n" }],
     });
     const details = created.details as { id: string; revisionHash: string };
@@ -518,7 +492,7 @@ describe("skill_workshop tool", () => {
         action: "create",
         name: `Review Learning ${index}`,
         description: `Reusable workflow ${index}`,
-        proposal_content: `# Review Learning ${index}\n\nFollow workflow ${index}.\n`,
+        proposal_content: withTldr(`# Review Learning ${index}\n\nFollow workflow ${index}.`),
       });
     }
     expect(proposalMutationBudget.completed).toBe(3);
@@ -527,7 +501,7 @@ describe("skill_workshop tool", () => {
         action: "create",
         name: "Review Learning 4",
         description: "Must stay bounded",
-        proposal_content: "# Review Learning 4\n",
+        proposal_content: withTldr("# Review Learning 4"),
       }),
     ).rejects.toThrow("reached its proposal mutation limit");
   });
@@ -544,14 +518,14 @@ describe("skill_workshop tool", () => {
       action: "create",
       name: "One Review Learning",
       description: "One reusable workflow",
-      proposal_content: "# One Review Learning\n\nFirst draft.\n",
+      proposal_content: withTldr("# One Review Learning\n\nFirst draft."),
     });
     const proposalId = (created.details as { id: string }).id;
     for (const version of [2, 3]) {
       await tool.execute(`call-revise-${version}`, {
         action: "revise",
         proposal_id: proposalId,
-        proposal_content: `# One Review Learning\n\nDraft ${version}.\n`,
+        proposal_content: withTldr(`# One Review Learning\n\nDraft ${version}.`),
       });
     }
 
@@ -877,8 +851,9 @@ describe("skill_workshop tool", () => {
     const revisedUpdate = await tool.execute("call-revise-update", {
       action: "revise",
       proposal_id: (update.details as { id: string }).id,
-      proposal_content:
-        "# Weather Planner\n\n## Steps\n\nCheck weather before outdoor recommendations.\nCheck alerts, timing, and location.\n\n## Tips\n\nPack layers.\n",
+      proposal_content: withTldr(
+        "# Weather Planner\n\n## Steps\n\nCheck weather before outdoor recommendations.\nCheck alerts, timing, and location.\n\n## Tips\n\nPack layers.",
+      ),
     });
     expect(revisedUpdate.details).toMatchObject({ kind: "update", proposedVersion: "v2" });
     await tool.execute("call-apply-update", {
@@ -963,7 +938,9 @@ describe("skill_workshop tool", () => {
         action: "create",
         name: skillName,
         description: "Plan around current weather",
-        proposal_content: "# Weather Planner\n\nCheck weather before outdoor recommendations.\n",
+        proposal_content: withTldr(
+          "# Weather Planner\n\nCheck weather before outdoor recommendations.",
+        ),
       });
       await tool.execute("repair-create-apply", {
         action: "apply",
@@ -1039,7 +1016,7 @@ describe("skill_workshop tool", () => {
       action: "create",
       name: skillName,
       description: "Exercise canonical receipt identity",
-      proposal_content: "# Aliased Skill\n\nUse OLD_TOKEN.\n",
+      proposal_content: withTldr("# Aliased Skill\n\nUse OLD_TOKEN."),
     });
     await tool.execute("alias-create-apply", {
       action: "apply",

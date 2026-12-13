@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { withTldr } from "../../skills/workshop/skill-tldr.test-support.js";
 import {
   createOpenClawTestState,
   type OpenClawTestState,
@@ -34,7 +35,7 @@ describe("skill_workshop operator revision constraint", () => {
       action: "create",
       name: "Bound Revision",
       description: "Exercise operator revision binding",
-      proposal_content: "# Bound Revision\n\nFirst draft.\n",
+      proposal_content: withTldr("# Bound Revision\n\nFirst draft."),
     });
     const reviewed = created.details as { id: string; revisionHash: string };
     const revisionTool = createConfiguredSkillWorkshopTool({
@@ -80,14 +81,14 @@ describe("skill_workshop operator revision constraint", () => {
       action: "revise",
       proposal_id: reviewed.id,
       expected_revision_hash: reviewed.revisionHash,
-      proposal_content: "# Bound Revision\n\nSecond draft.\n",
+      proposal_content: withTldr("# Bound Revision\n\nSecond draft."),
     });
     const h2Details = h2.details as { revisionHash: string };
     const h3 = await foregroundTool.execute("concurrent-h3", {
       action: "revise",
       proposal_id: reviewed.id,
       expected_revision_hash: h2Details.revisionHash,
-      proposal_content: "# Bound Revision\n\nThird draft.\n",
+      proposal_content: withTldr("# Bound Revision\n\nThird draft."),
     });
     const current = h3.details as { revisionHash: string };
     await expect(

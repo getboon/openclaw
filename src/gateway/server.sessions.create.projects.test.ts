@@ -25,6 +25,7 @@ import { registerProjectRegistry } from "../projects/project-registry.js";
 import { SESSION_WORK_ADMISSION_DRAIN_TIMEOUT_MS } from "../sessions/session-lifecycle-admission.js";
 import { createDeferredCore } from "../shared/deferred.js";
 import { inspectSkillProposal } from "../skills/workshop/service.js";
+import { withTldr } from "../skills/workshop/skill-tldr.test-support.js";
 import { closeOpenClawStateDatabaseForTest } from "../state/openclaw-state-db.js";
 import type { ChatAbortControllerEntry } from "./chat-abort.js";
 import { createChatRunState } from "./server-chat-state.js";
@@ -888,7 +889,9 @@ test("sessions.create provisions a managed worktree from a registered project at
         action: "create",
         name: "legacy-project-learning",
         description: "Preserve learning from a resumed project worktree.",
-        proposal_content: "# Legacy Project Learning\n\nPersist this in the project workspace.\n",
+        proposal_content: withTldr(
+          "# Legacy Project Learning\n\nPersist this in the project workspace.",
+        ),
       });
     });
     const proposalDetails = proposal.details as { id: string };

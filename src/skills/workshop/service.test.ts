@@ -30,6 +30,7 @@ import {
   resolvePendingSkillProposal,
   reviseSkillProposal,
 } from "./service.js";
+import { withTldr } from "./skill-tldr.test-support.js";
 import { writeSkillProposalRollback } from "./store-sqlite-rollback.js";
 import {
   hashSkillProposalContent,
@@ -84,36 +85,6 @@ async function makeWorkspace(): Promise<string> {
   return await tempDirs.make("openclaw-skill-workshop-");
 }
 
-function withTldr(content: string): string {
-  const normalized = content.trim();
-  const firstLineEnd = normalized.indexOf("\n");
-  const hasTitle = normalized.startsWith("# ");
-  const title = hasTitle
-    ? normalized.slice(0, firstLineEnd === -1 ? undefined : firstLineEnd)
-    : "# Test Skill";
-  const instructions = hasTitle
-    ? normalized.slice(firstLineEnd === -1 ? normalized.length : firstLineEnd).trim()
-    : normalized;
-  return `${title}
-
-## TLDR
-
-This skill follows a reusable workflow from request to verified result.
-
-When you run this, the agent will:
-
-- Confirm the request and required context.
-- Follow the documented workflow in order.
-- Check the result before returning it.
-
-**Output:** A completed and verified result for the requested workflow.
-
-## Instructions
-
-${instructions}
-`;
-}
-
 const VALID_SKILL_CONTENT = withTldr(
   "# Weather Helper\n\nUse the weather provider before answering.",
 );
@@ -129,7 +100,7 @@ async function createOwnedSkill(params: {
     env: testEnv,
     name: params.name,
     description: params.description,
-    content: params.body,
+    content: withTldr(params.body),
   });
   await applySkillProposal({
     workspaceDir: params.workspaceDir,
@@ -296,7 +267,14 @@ Run the workflow.
     });
     const legacyContent = proposal.content.replace(/## TLDR[\s\S]*?(?=## Instructions)/, "");
     await fs.writeFile(
-      path.join(stateDir, "skill-workshop", "proposals", proposal.record.id, "PROPOSAL.md"),
+      path.join(
+        stateDir,
+        "skill-workshop",
+        "proposals",
+        proposal.record.id,
+        path.dirname(proposal.record.draftFile),
+        "PROPOSAL.md",
+      ),
       legacyContent,
       "utf8",
     );
@@ -421,7 +399,7 @@ Run the workflow.
       workspaceDir,
       name: "Reviewed Skill",
       description: "Proposal approved after review",
-      content: "# Reviewed Skill\n\nUse the reviewed workflow.\n",
+      content: withTldr("# Reviewed Skill\n\nUse the reviewed workflow."),
     });
 
     const applied = await applySkillProposal({
@@ -451,7 +429,7 @@ Run the workflow.
     const proposal = await proposeUpdateSkill({
       workspaceDir,
       skillName: "handwritten",
-      content: "# Handwritten\n\nNew body.\n",
+      content: withTldr("# Handwritten\n\nNew body."),
     });
 
     await expect(
@@ -486,7 +464,7 @@ Run the workflow.
     const snapshot = await proposeUpdateSkill({
       workspaceDir,
       skillName: "handwritten",
-      content: "# Handwritten\n\nNew body.\n",
+      content: withTldr("# Handwritten\n\nNew body."),
     });
     await applySkillProposal({
       workspaceDir,
@@ -731,13 +709,13 @@ ${withTldr("# Frontmatter Skill")}`,
       workspaceDir,
       name: "Listed Manual Skill",
       description: "Becomes stale before proposal listing.",
-      content: "# Listed Manual Skill\n",
+      content: withTldr("# Listed Manual Skill"),
     });
     const inspected = await proposeCreateSkill({
       workspaceDir,
       name: "Inspected Manual Skill",
       description: "Becomes stale before proposal inspection.",
-      content: "# Inspected Manual Skill\n",
+      content: withTldr("# Inspected Manual Skill"),
     });
     await fs.mkdir(listed.record.target.skillDir, { recursive: true });
     await fs.writeFile(
@@ -783,7 +761,7 @@ ${withTldr("# Frontmatter Skill")}`,
       workspaceDir,
       name: "Draftable Skill",
       description: "Original proposal",
-      content: "# Draftable\n\nOriginal body.\n",
+      content: withTldr("# Draftable\n\nOriginal body."),
       origin: { runId: "original-run" },
       supportFiles: [
         {
@@ -807,7 +785,7 @@ ${withTldr("# Frontmatter Skill")}`,
       workspaceDir,
       proposalId: proposal.record.id,
       description: "Revised proposal",
-      content: "# Draftable\n\nRevised body.\n",
+      content: withTldr("# Draftable\n\nRevised body."),
       origin: { runId: "revision-run" },
       evidence: "",
     });
@@ -829,7 +807,7 @@ ${withTldr("# Frontmatter Skill")}`,
     const removedSupport = await reviseSkillProposal({
       workspaceDir,
       proposalId: proposal.record.id,
-      content: "# Draftable\n\nFinal body.\n",
+      content: withTldr("# Draftable\n\nFinal body."),
       origin: { runId: "revision-run" },
       supportFiles: [],
     });
@@ -842,7 +820,7 @@ ${withTldr("# Frontmatter Skill")}`,
     const laterRevision = await reviseSkillProposal({
       workspaceDir,
       proposalId: proposal.record.id,
-      content: "# Draftable\n\nLater body.\n",
+      content: withTldr("# Draftable\n\nLater body."),
       origin: { runId: "later-run" },
       supportFiles: [],
     });
@@ -874,7 +852,7 @@ ${withTldr("# Frontmatter Skill")}`,
     await expect(
       fs.readFile(path.join(workspaceDir, "skills", "draftable-skill", "SKILL.md"), "utf8"),
     ).resolves.toBe(
-      '---\nname: "draftable-skill"\ndescription: "Revised proposal"\n---\n\n# Draftable\n\nLater body.\n',
+      `---\nname: "draftable-skill"\ndescription: "Revised proposal"\n---\n\n${withTldr("# Draftable\n\nLater body.")}`,
     );
   });
 
@@ -884,7 +862,7 @@ ${withTldr("# Frontmatter Skill")}`,
       workspaceDir,
       name: "Recovered Proposal",
       description: "Recover a durable proposal after manifest interruption",
-      content: "# Recovered Proposal\n",
+      content: withTldr("# Recovered Proposal"),
       origin: { runId: "interrupted-run" },
     });
     await expect(
@@ -941,28 +919,28 @@ ${withTldr("# Frontmatter Skill")}`,
       workspaceDir: firstWorkspaceDir,
       name: "First Workspace Skill",
       description: "Created before the workspace changed",
-      content: "# First\n",
+      content: withTldr("# First"),
     });
     const quarantined = await proposeCreateSkill({
       agentId: "main",
       workspaceDir: firstWorkspaceDir,
       name: "First Workspace Review",
       description: "Also created before the workspace changed",
-      content: "# First Review\n",
+      content: withTldr("# First Review"),
     });
     const second = await proposeCreateSkill({
       agentId: "main",
       workspaceDir: secondWorkspaceDir,
       name: "Second Workspace Skill",
       description: "Created after the workspace changed",
-      content: "# Second\n",
+      content: withTldr("# Second"),
     });
     await proposeCreateSkill({
       agentId: "other",
       workspaceDir: secondWorkspaceDir,
       name: "Other Agent Skill",
       description: "Owned by a different agent",
-      content: "# Other\n",
+      content: withTldr("# Other"),
     });
 
     const listed = await listSkillProposals({ agentId: "main", workspaceDir: secondWorkspaceDir });
@@ -1010,13 +988,13 @@ ${withTldr("# Frontmatter Skill")}`,
       workspaceDir: firstWorkspaceDir,
       name: "First Unowned Skill",
       description: "Bound to the first workspace",
-      content: "# First\n",
+      content: withTldr("# First"),
     });
     const second = await proposeCreateSkill({
       workspaceDir: secondWorkspaceDir,
       name: "Second Unowned Skill",
       description: "Bound to the second workspace",
-      content: "# Second\n",
+      content: withTldr("# Second"),
     });
 
     await expect(
@@ -1258,14 +1236,14 @@ ${withTldr("# Frontmatter Skill")}`,
       workspaceDir,
       name: "Interrupted Apply",
       description: "Recover an interrupted create apply",
-      content: "# Interrupted Apply\n\nInstalled before the status commit.\n",
+      content: withTldr("# Interrupted Apply\n\nInstalled before the status commit."),
       supportFiles: [{ path: "references/proof.md", content: "Applied support.\n" }],
     });
     const sibling = await proposeCreateSkill({
       workspaceDir,
       name: "Interrupted Apply",
       description: "Recover an interrupted create apply",
-      content: "# Interrupted Apply\n\nInstalled before the status commit.\n",
+      content: withTldr("# Interrupted Apply\n\nInstalled before the status commit."),
       supportFiles: [{ path: "references/proof.md", content: "Different support.\n" }],
     });
     await writeSkillProposalRollback({
@@ -1319,7 +1297,7 @@ ${withTldr("# Frontmatter Skill")}`,
       workspaceDir,
       name: "Partial Create",
       description: "Recover a partially written create",
-      content: "# Partial Create\n\nRetry after recovery.\n",
+      content: withTldr("# Partial Create\n\nRetry after recovery."),
       supportFiles: [{ path: "references/proof.md", content: "Partial support.\n" }],
     });
     const supportFile = path.join(proposal.record.target.skillDir, "references", "proof.md");
@@ -1390,7 +1368,7 @@ ${withTldr("# Frontmatter Skill")}`,
         config,
         name: "Partial Symlink",
         description: "Recover an allowed symlink target",
-        content: "# Partial Symlink\n\nRetry after recovery.\n",
+        content: withTldr("# Partial Symlink\n\nRetry after recovery."),
         supportFiles: [{ path: "references/proof.md", content: "Symlink support.\n" }],
       });
       const targetSupportFile = path.join(
@@ -1441,7 +1419,7 @@ ${withTldr("# Frontmatter Skill")}`,
         config,
         name: "Quarantine Symlink",
         description: "Recover before quarantining an allowed symlink target",
-        content: "# Quarantine Symlink\n\nRecover before terminal disposal.\n",
+        content: withTldr("# Quarantine Symlink\n\nRecover before terminal disposal."),
         supportFiles: [{ path: "references/proof.md", content: "Partial support.\n" }],
       });
       const targetSupportFile = path.join(
@@ -1493,7 +1471,7 @@ ${withTldr("# Frontmatter Skill")}`,
         env,
         name: "Profile Symlink",
         description: "Recover through the proposal profile",
-        content: "# Profile Symlink\n\nRetry after recovery.\n",
+        content: withTldr("# Profile Symlink\n\nRetry after recovery."),
         supportFiles: [{ path: "references/proof.md", content: "Profile support.\n" }],
       });
       const targetSupportFile = path.join(
@@ -1534,7 +1512,7 @@ ${withTldr("# Frontmatter Skill")}`,
       workspaceDir,
       name: "Tampered Reconcile",
       description: "Reject altered proposal metadata during recovery",
-      content: "# Tampered Reconcile\n\nCanonical body.\n",
+      content: withTldr("# Tampered Reconcile\n\nCanonical body."),
     });
     await writeSkillProposalRollback({
       proposalId: proposal.record.id,
@@ -1574,7 +1552,7 @@ ${withTldr("# Frontmatter Skill")}`,
       workspaceDir,
       name: "Tampered Target",
       description: "Fail closed when live state is neither previous nor proposed",
-      content: "# Tampered Target\n\nCanonical body.\n",
+      content: withTldr("# Tampered Target\n\nCanonical body."),
     });
     await writeSkillProposalRollback({
       proposalId: proposal.record.id,
@@ -1620,7 +1598,7 @@ ${withTldr("# Frontmatter Skill")}`,
     const proposal = await proposeUpdateSkill({
       workspaceDir,
       skillName: "interrupted-update",
-      content: "# Interrupted Update\n\nNew body.\n",
+      content: withTldr("# Interrupted Update\n\nNew body."),
       supportFiles: [{ path: "references/proof.md", content: "New support.\n" }],
     });
     await writeSkillProposalRollback({
@@ -1661,7 +1639,7 @@ ${withTldr("# Frontmatter Skill")}`,
     const proposal = await proposeUpdateSkill({
       workspaceDir,
       skillName: "partial-update",
-      content: "# Partial Update\n\nNew body.\n",
+      content: withTldr("# Partial Update\n\nNew body."),
       supportFiles: [{ path: "references/proof.md", content: "New support.\n" }],
     });
     await writeSkillProposalRollback({
@@ -1707,7 +1685,7 @@ ${withTldr("# Frontmatter Skill")}`,
       workspaceDir,
       name: "Authorized Reconcile",
       description: "Require proposal ownership before recovery",
-      content: "# Authorized Reconcile\n\nOwner-only recovery.\n",
+      content: withTldr("# Authorized Reconcile\n\nOwner-only recovery."),
     });
     await writeSkillProposalRollback({
       proposalId: proposal.record.id,
@@ -1740,7 +1718,7 @@ ${withTldr("# Frontmatter Skill")}`,
       workspaceDir,
       name: "Unreadable Reconcile",
       description: "Keep lifecycle actions available after target failures",
-      content: "# Unreadable Reconcile\n",
+      content: withTldr("# Unreadable Reconcile"),
     });
     await writeSkillProposalRollback({
       proposalId: proposal.record.id,
@@ -1929,7 +1907,8 @@ ${withTldr("# Frontmatter Skill")}`,
         workspaceDir,
         name: surface === "skill name" ? sample : "Credential Safety",
         description: surface === "description" ? sample : "Keep credentials out of skill proposals",
-        content: surface === "content" ? `# Unsafe\n\n${sample}\n` : "# Safe content\n",
+        content:
+          surface === "content" ? withTldr(`# Unsafe\n\n${sample}`) : withTldr("# Safe content"),
         ...(surface === "support file"
           ? { supportFiles: [{ path: "references/example.md", content: sample }] }
           : {}),
@@ -1962,7 +1941,7 @@ ${withTldr("# Frontmatter Skill")}`,
         workspaceDir,
         skillName: "safe-skill",
         description: sample,
-        content: "# Safe Update\n\nNo credentials.\n",
+        content: withTldr("# Safe Update\n\nNo credentials."),
       }),
     ).rejects.toThrow("contains a recognized literal credential");
     expect((await listSkillProposals()).proposals).toHaveLength(1);
@@ -1971,14 +1950,14 @@ ${withTldr("# Frontmatter Skill")}`,
       workspaceDir,
       name: "Safe Revision",
       description: "A safe pending proposal",
-      content: "# Safe Revision\n\nOriginal proposal.\n",
+      content: withTldr("# Safe Revision\n\nOriginal proposal."),
     });
     await expect(
       reviseSkillProposal({
         workspaceDir,
         proposalId: proposal.record.id,
         description: sample,
-        content: "# Safe Revision\n\nNo credentials.\n",
+        content: withTldr("# Safe Revision\n\nNo credentials."),
       }),
     ).rejects.toThrow("contains a recognized literal credential");
     const unchanged = await inspectSkillProposal(proposal.record.id, { workspaceDir });

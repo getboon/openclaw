@@ -12,6 +12,7 @@ import {
 import { createTrackedTempDirs } from "../../test-utils/tracked-temp-dirs.js";
 import { resolveSkillWorkshopToolApproval } from "./policy.js";
 import { proposeCreateSkill } from "./service.js";
+import { withTldr } from "./skill-tldr.test-support.js";
 
 const tempDirs = createTrackedTempDirs();
 let testState: OpenClawTestState;
@@ -96,7 +97,7 @@ describe("resolveSkillWorkshopToolApproval", () => {
   it("bounds approval metadata without splitting UTF-16 surrogates", async () => {
     const workspaceDir = await tempDirs.make("openclaw-skill-workshop-policy-long-name-");
     const description = "d".repeat(160);
-    const content = "# Long name\n";
+    const content = withTldr("# Long name");
     const proposalIdLength = 60 + 1 + 8 + 1 + 10;
     const fixedLines = [
       `Proposal ID: ${"p".repeat(proposalIdLength)}`,

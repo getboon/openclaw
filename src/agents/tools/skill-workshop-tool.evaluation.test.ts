@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { withTldr } from "../../skills/workshop/skill-tldr.test-support.js";
 import { createOpenClawTestState } from "../../test-utils/openclaw-test-state.js";
 import { createTrackedTempDirs } from "../../test-utils/tracked-temp-dirs.js";
 import { createSkillWorkshopTool } from "./skill-workshop-tool.js";
@@ -28,7 +29,7 @@ async function createEvaluationFixture(name: string) {
     action: "create",
     name,
     description: "Exercise model-visible evaluation results",
-    proposal_content: `# ${name}\n`,
+    proposal_content: withTldr(`# ${name}`),
   });
   return { tool, proposal: created.details as { id: string; revisionHash: string } };
 }

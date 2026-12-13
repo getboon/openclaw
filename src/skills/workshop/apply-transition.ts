@@ -35,6 +35,7 @@ import {
   type PendingSkillProposalTransitionCommit,
 } from "./store-sqlite-transition.js";
 import { withSkillProposalCommitLock, withSkillProposalTargetLock } from "./target-lock.js";
+import { assertValidSkillTldr } from "./tldr.js";
 import {
   SKILL_WORKSHOP_ROLLBACK_SCHEMA,
   type SkillProposalActionInput,
@@ -211,6 +212,7 @@ export async function applySkillProposalTransition(
       if (!readProposalFrontmatter(content)) {
         throw new Error("Proposal draft must include proposal frontmatter.");
       }
+      assertValidSkillTldr(content);
       const scan = scanProposalBundle(content, supportFiles);
       if (scan.state !== "clean") {
         await quarantineSkillProposalAfterScan({ input, record, scan });

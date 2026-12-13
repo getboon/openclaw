@@ -11,6 +11,7 @@ import {
 } from "../../test-utils/openclaw-test-state.js";
 import { createSkillProposalEvent } from "./plugin-hooks.js";
 import { listSkillProposalEvents, listSkillProposals, proposeCreateSkill } from "./service.js";
+import { withTldr } from "./skill-tldr.test-support.js";
 import { parseSkillProposalEvaluation } from "./store-record.js";
 import {
   commitPendingSkillProposalTransition,
@@ -37,7 +38,7 @@ describe("Skill Workshop SQLite store", () => {
       workspaceDir: testState.stateDir,
       name: "Transition Compare And Swap",
       description: "Bind state transitions to authoritative proposal facts",
-      content: "# Transition Compare And Swap\n",
+      content: withTldr("# Transition Compare And Swap"),
     });
     const applied = {
       ...proposal.record,
@@ -150,7 +151,7 @@ describe("Skill Workshop SQLite store", () => {
       agentId: "main",
       name: "Event Envelope",
       description: "Exercise event payload encoding",
-      content: "# Event Envelope\n",
+      content: withTldr("# Event Envelope"),
     });
     const evaluation = {
       id: "evaluation-envelope",
@@ -203,7 +204,7 @@ describe("Skill Workshop SQLite store", () => {
       agentId: "main",
       name: "Event Page Budget",
       description: "Bound replay response size",
-      content: "# Event Page Budget\n",
+      content: withTldr("# Event Page Budget"),
     });
     const findings = Array.from({ length: 80 }, (_, index) => ({
       ruleId: `large-${index}`,
@@ -262,7 +263,7 @@ describe("Skill Workshop SQLite store", () => {
       agentId: "main",
       name: "Oversized Stored Event",
       description: "Reject silent audit data loss",
-      content: "# Oversized Stored Event\n",
+      content: withTldr("# Oversized Stored Event"),
     });
     openOpenClawStateDatabase()
       .db.prepare(

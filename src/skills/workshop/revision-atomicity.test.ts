@@ -133,6 +133,7 @@ import {
   proposeCreateSkill,
   reviseSkillProposal,
 } from "./service.js";
+import { withTldr } from "./skill-tldr.test-support.js";
 import type { SkillProposalReadResult } from "./types.js";
 
 const tempDirs = createTrackedTempDirs();
@@ -163,7 +164,7 @@ describe("Skill Workshop revision generation atomicity", () => {
       env: testState.env,
       name: "Atomic Revision",
       description: "Keep proposal revisions whole across crashes",
-      content: "# Atomic Revision\n\nVersion 1.\n",
+      content: withTldr("# Atomic Revision\n\nVersion 1."),
       supportFiles: [{ path: "references/version.txt", content: "version 1\n" }],
     });
     return { proposal, workspaceDir };
@@ -179,7 +180,7 @@ describe("Skill Workshop revision generation atomicity", () => {
       env: testState.env,
       proposalId: proposal.record.id,
       expectedRevisionHash: proposal.revisionHash,
-      content: `# Atomic Revision\n\nVersion ${version}.\n`,
+      content: withTldr(`# Atomic Revision\n\nVersion ${version}.`),
       supportFiles: [{ path: "references/version.txt", content: `version ${version}\n` }],
     });
   }
