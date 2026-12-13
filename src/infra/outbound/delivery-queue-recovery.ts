@@ -861,7 +861,12 @@ async function drainQueuedEntry(opts: {
         return "failed";
       }
       const settled = await settleQueuedFailure({ ...opts, error: errMsg });
-      if (settled === "moved-to-failed") {
+      // Only the owner that canonically settles a crash-ambiguous send may
+      // publish its terminal fact (see src/infra/outbound/CLAUDE.md). No
+      // reconciliation evidence means recovery is the sole owner and must
+      // notify; an adapter that reconciled instead owns the outcome via its
+      // own afterUnknownSendTerminal hook.
+      if (settled === "moved-to-failed" && reconciliation == null) {
         await notifyDeliveryRecoveryExhausted({ entry, cfg: opts.cfg, errMsg, log: opts.log });
       }
       return settled;

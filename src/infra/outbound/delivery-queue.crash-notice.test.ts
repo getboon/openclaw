@@ -148,10 +148,13 @@ describe("startup recovery crash notice (real send runtime)", () => {
       runs.push(await simulateRestart());
     }
 
+    // A dead-lettered, non-retained entry is deleted rather than tombstoned
+    // (see delivery-queue-sqlite.types.ts's retention-is-opt-in model), so
+    // `failed` stays 0 even though the exhausted-recovery notice fired once.
     expect(runs).toEqual([
-      { pending: 0, failed: 1, sendAttempts: 1, exhaustedHooks: 1 },
-      { pending: 0, failed: 1, sendAttempts: 0, exhaustedHooks: 0 },
-      { pending: 0, failed: 1, sendAttempts: 0, exhaustedHooks: 0 },
+      { pending: 0, failed: 0, sendAttempts: 1, exhaustedHooks: 1 },
+      { pending: 0, failed: 0, sendAttempts: 0, exhaustedHooks: 0 },
+      { pending: 0, failed: 0, sendAttempts: 0, exhaustedHooks: 0 },
     ]);
   });
 
@@ -166,10 +169,10 @@ describe("startup recovery crash notice (real send runtime)", () => {
     expect(seeded[0]?.recoveryState).toBe("send_attempt_started");
 
     const first = await simulateRestart();
-    expect(first).toMatchObject({ pending: 0, failed: 1, sendAttempts: 1 });
+    expect(first).toMatchObject({ pending: 0, failed: 0, sendAttempts: 1 });
     expect(sendText.mock.calls.at(-1)?.[0].text).toContain("may not have gone through");
 
     const second = await simulateRestart();
-    expect(second).toMatchObject({ pending: 0, failed: 1, sendAttempts: 0 });
+    expect(second).toMatchObject({ pending: 0, failed: 0, sendAttempts: 0 });
   });
 });
