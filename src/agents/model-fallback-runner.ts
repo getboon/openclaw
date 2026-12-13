@@ -8,6 +8,7 @@ import { createLazyImportLoader } from "../shared/lazy-promise.js";
 import { externalCliDiscoveryScoped } from "./auth-profiles/external-cli-discovery.js";
 import { resolveSubscriptionAuthModeForProfiles } from "./auth-profiles/profile-list.js";
 import { hasAnyAuthProfileStoreSource } from "./auth-profiles/source-check.js";
+import { withStreamCutoffRetryBudget } from "./embedded-agent-runner/run/stream-cutoff-retry-budget.js";
 import {
   FailoverError,
   buildProviderReauthCommand,
@@ -148,7 +149,10 @@ export async function runWithModelFallback<T>(
 ): Promise<ModelFallbackRunResult<T>> {
   const deferredSuspension: DeferredSessionSuspensionState = {};
   try {
-    const result = await runWithModelFallbackInternal(params, deferredSuspension);
+    // All candidates of this execution share one stream cut-off retry budget.
+    const result = await withStreamCutoffRetryBudget(() =>
+      runWithModelFallbackInternal(params, deferredSuspension),
+    );
     if (result.outcome === "exhausted") {
       flushDeferredSessionSuspension(deferredSuspension);
     }
@@ -687,6 +691,21 @@ async function runWithModelFallbackInternal<T>(
         ...candidateRef,
         ...runAttribution,
       }) ?? err;
+
+    // A CDN/WAF edge block is deterministic: every remaining candidate behind
+    // the same gateway hits the identical block, so abort the ladder
+    // immediately instead of walking (and paying latency for) a guaranteed
+    // repeat. nextCandidate is left undefined to record this as
+    // chain-exhaustion, not a normal hop.
+    if (describeFailoverError(err).reason === "edge_blocked") {
+      await observeFailedCandidate({
+        attempts,
+        ...candObs,
+        error: normalized,
+        nextCandidate: undefined,
+      });
+      throw err;
+    }
 
     // LiveSessionModelSwitchError during fallback may point at a later
     // candidate that is already the active live-session selection.  Jump

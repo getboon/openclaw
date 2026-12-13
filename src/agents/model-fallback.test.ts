@@ -688,7 +688,7 @@ describe("runWithModelFallback", () => {
       diagnostics.stop();
     }
 
-    const expectedEvents = reasons.flatMap((reason, index) => {
+    const expectedEvents: Array<Record<string, unknown>> = reasons.flatMap((reason, index) => {
       const from = candidates[index]!;
       const to = candidates[index + 1];
       return to
@@ -702,12 +702,51 @@ describe("runWithModelFallback", () => {
               toProvider: to.provider,
               toModel: to.model,
               reason,
-              cascadeDepth: index,
+              cascadeDepth: index + 1,
+              outcome: "next_fallback",
               suspended: false,
             },
           ]
         : [];
     });
+    if (reasons.length > 0) {
+      const lastFailed = candidates[reasons.length - 1]!;
+      const lastReason = reasons[reasons.length - 1]!;
+      if (!expectError) {
+        // A recovered run also emits a "succeeded" diagnostic from the last
+        // failed candidate to the one that served the turn, so dashboards can
+        // show recovery rate rather than only failure rate.
+        const recovered = candidates[reasons.length]!;
+        expectedEvents.push({
+          sessionId: "session:failover-diagnostics",
+          sessionKey: "agent:test:failover-diagnostics",
+          lane: "main",
+          fromProvider: lastFailed.provider,
+          fromModel: lastFailed.model,
+          toProvider: recovered.provider,
+          toModel: recovered.model,
+          reason: lastReason,
+          cascadeDepth: reasons.length + 1,
+          outcome: "succeeded",
+        });
+      } else {
+        // A failed candidate with no remaining candidate is itself the
+        // chain-exhaustion event, so the operator "exhausted" alert fires.
+        expectedEvents.push({
+          sessionId: "session:failover-diagnostics",
+          sessionKey: "agent:test:failover-diagnostics",
+          lane: "main",
+          fromProvider: lastFailed.provider,
+          fromModel: lastFailed.model,
+          toProvider: undefined,
+          toModel: undefined,
+          reason: lastReason,
+          cascadeDepth: reasons.length,
+          outcome: "chain_exhausted",
+          suspended: false,
+        });
+      }
+    }
     expect(result).toBe(expectError ? undefined : "ok");
     expect(isFallbackSummaryError(thrown)).toBe(expectError);
     expect(diagnostics.events).toMatchObject(expectedEvents);
@@ -814,7 +853,7 @@ describe("runWithModelFallback", () => {
       ["openai", "gpt-5.5", { isFinalFallbackAttempt: false }],
       ["anthropic", "claude-opus-4-6", { isFinalFallbackAttempt: true }],
     ]);
-    expect(diagnostics.events).toHaveLength(1);
+    expect(diagnostics.events).toHaveLength(2);
     expect(diagnostics.events).toMatchObject([
       {
         fromProvider: "openai",
@@ -822,6 +861,17 @@ describe("runWithModelFallback", () => {
         toProvider: "anthropic",
         toModel: "claude-opus-4-6",
         reason: "tls_certificate",
+      },
+      // The remaining configured fallback (openai/gpt-5.5-mini) is excluded
+      // because its provider already failed TLS, so no candidate remains:
+      // anthropic's failure is itself the chain-exhaustion event.
+      {
+        fromProvider: "anthropic",
+        fromModel: "claude-opus-4-6",
+        toProvider: undefined,
+        toModel: undefined,
+        reason: "overloaded",
+        outcome: "chain_exhausted",
       },
     ]);
   });
