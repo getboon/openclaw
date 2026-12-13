@@ -2848,6 +2848,10 @@ async function runEmbeddedAgentInternal(
                   params.abortSignal,
                 );
               } catch (compactErr) {
+                // Only a live owner's backend failure is recoverable. Caller
+                // cancellation, replacement, and claim loss must never become
+                // a truncation/retry request.
+                throwIfAborted();
                 log.warn(
                   `[timeout-compaction] contextEngine.compact() threw during timeout recovery for ${provider}/${modelId}: ${String(compactErr)}`,
                 );
@@ -2865,6 +2869,9 @@ async function runEmbeddedAgentInternal(
                 timeoutCompactResult,
                 previousSessionId,
               );
+              // A caller abort delivered through the after-compaction hook must
+              // still fail this run, even though the backend already committed.
+              throwIfAborted();
               if (timeoutCompactResult.compacted) {
                 autoCompactionCount += 1;
                 if (
@@ -3083,6 +3090,10 @@ async function runEmbeddedAgentInternal(
                   });
                 }
               } catch (compactErr) {
+                // Only a live owner's backend failure is recoverable. Caller
+                // cancellation, replacement, and claim loss must never become
+                // a truncation/retry request.
+                throwIfAborted();
                 log.warn(
                   `contextEngine.compact() threw during overflow recovery for ${provider}/${modelId}: ${String(compactErr)}`,
                 );
@@ -3097,6 +3108,9 @@ async function runEmbeddedAgentInternal(
                 compactResult,
                 previousSessionId,
               );
+              // A caller abort delivered through the after-compaction hook must
+              // still fail this run, even though the backend already committed.
+              throwIfAborted();
               if (preflightRecovery && isNoRealConversationCompactionNoop(compactResult)) {
                 lastCompactionTokensAfter = undefined;
                 lastContextBudgetStatus = undefined;
