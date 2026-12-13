@@ -392,7 +392,16 @@ type FallbackRunnerParams = {
   abortSignal?: AbortSignal;
   run: (provider: string, model: string) => Promise<unknown>;
   classifyResult?: (params: {
-    result: { payloads?: Array<{ text?: string; isError?: boolean; isReasoning?: boolean }> };
+    // run-entry.ts instantiates `runWithModelFallback<RunEntryCandidate<T>>`, so the
+    // real `classifyResult`/outer-result contract nests the candidate payload one
+    // level under `result` alongside the sibling `turnAttempt` context-engine facts
+    // (see `RunEntryCandidate<T>` in src/agents/embedded-agent-runner/run-entry.ts).
+    // Flattening this to the bare payload shape breaks the real `candidate.result`
+    // access path even though it still type-checks against a too-loose local alias.
+    result: {
+      result: { payloads?: Array<{ text?: string; isError?: boolean; isReasoning?: boolean }> };
+      turnAttempt?: unknown;
+    };
     provider: string;
     model: string;
     attempt: number;
@@ -4007,8 +4016,12 @@ describe("runAgentTurnWithFallback", () => {
       },
     });
     state.runWithModelFallbackMock.mockImplementationOnce(async (params: FallbackRunnerParams) => {
+      // `params.run` is the real run-entry.ts candidate closure (see
+      // `FallbackRunnerParams.classifyResult` above), so it resolves the
+      // nested `RunEntryCandidate<T>` shape, not a bare payload.
       const first = (await params.run("openai", "gpt-5.4")) as {
-        payloads?: Array<{ text?: string; isError?: boolean; isReasoning?: boolean }>;
+        result: { payloads?: Array<{ text?: string; isError?: boolean; isReasoning?: boolean }> };
+        turnAttempt?: unknown;
       };
       const classification = await params.classifyResult?.({
         result: first,
@@ -4090,8 +4103,11 @@ describe("runAgentTurnWithFallback", () => {
       return { payloads: [], meta: {} };
     });
     state.runWithModelFallbackMock.mockImplementationOnce(async (params: FallbackRunnerParams) => {
+      // See the nested `RunEntryCandidate<T>` comment above: `params.run`
+      // resolves `{ result, turnAttempt }`, not a bare payload.
       const result = (await params.run("openai", "gpt-5.4")) as {
-        payloads?: Array<{ text?: string; isError?: boolean; isReasoning?: boolean }>;
+        result: { payloads?: Array<{ text?: string; isError?: boolean; isReasoning?: boolean }> };
+        turnAttempt?: unknown;
       };
       expect(
         await params.classifyResult?.({
@@ -4210,7 +4226,8 @@ describe("runAgentTurnWithFallback", () => {
       expect(sessionEntry.providerOverride).toBe("openai");
       expect(sessionEntry.modelOverride).toBe("gpt-5.4");
       const classification = await params.classifyResult?.({
-        result: failedResult as { payloads?: [] },
+        // See the nested `RunEntryCandidate<T>` comment above `FallbackRunnerParams`.
+        result: failedResult as { result: { payloads?: [] }; turnAttempt?: unknown },
         provider: "openai",
         model: "gpt-5.4",
         attempt: 1,
