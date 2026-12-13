@@ -380,7 +380,11 @@ describe("runMessageAction plugin dispatch", () => {
     });
 
     it.each([
-      ["a caller-owned deadline", true, 9 * 60_000],
+      // A caller signal already bounds the joined reconciliation call (see
+      // reconciliationSignal below); the per-request timer is left off
+      // (`null`) rather than stacked on top, using the gateway client's
+      // null/handshake-only timeout contract (src/gateway/call.ts).
+      ["a caller-owned deadline", true, null],
       ["one bounded wait without a caller signal", false, 60_000],
     ] as const)(
       "reattaches a timed-out gateway send with %s and the original idempotency key",
