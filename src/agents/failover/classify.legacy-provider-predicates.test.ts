@@ -132,9 +132,14 @@ describe("Cloudflare / CDN HTML error page classification (#67517)", () => {
   const html402 =
     "<!doctype html><html><head><title>402 Payment Required</title></head>" +
     "<body><h1>Payment Required</h1><p>Your quota is exhausted.</p></body></html>";
+  // A real CDN/WAF block page, not a generic provider rate-limit page: 429
+  // only downgrades from rate_limit to timeout when the body carries a
+  // recognized block-page signature (see "still classifies a plain JSON
+  // provider 429 as rate_limit" and the dedicated edge/WAF 429 suite in
+  // embedded-agent-helpers.isbillingerrormessage.test.ts).
   const html429 =
-    "<!doctype html><html><head><title>429 Too Many Requests</title></head>" +
-    "<body><h1>Too Many Requests</h1><p>Rate limit exceeded.</p></body></html>";
+    "<!doctype html><html><head><title>Blocked</title></head>" +
+    "<body><h1>Blocked</h1></body></html>";
   const prefixedHtml401 = `Error: 401 ${html401}`;
   const prefixedHtml407 = `Error: 407 ${html407}`;
 
