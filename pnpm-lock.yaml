@@ -2509,6 +2509,9 @@ importers:
 
   packages/speech-core:
     dependencies:
+      '@openclaw/normalization-core':
+        specifier: workspace:*
+        version: link:../normalization-core
       openclaw:
         specifier: workspace:*
         version: link:../..
