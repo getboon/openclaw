@@ -47,9 +47,25 @@ type SplitMediaFromOutputOptions = {
 
 const FILE_URL_PREFIX_RE = /^file:(?:\/\/)?/i;
 
-// Classify spelling only; preserve file URLs in output so native loaders own decoding and access.
+// Converts a file:// URL candidate into a plain local path for validation and
+// storage. Native-loader-owned preservation of the original file:// form
+// (scheme, host, percent-encoding) is a separate, larger follow-up; today this
+// still normalizes to a decoded local path rather than passing the URL through.
 function normalizeMediaSource(src: string): string {
-  return src.replace(FILE_URL_PREFIX_RE, "");
+  const stripped = src.replace(FILE_URL_PREFIX_RE, "");
+  if (stripped === src) {
+    return src;
+  }
+  // A percent-encoded file:// URL (non-ASCII or reserved characters in the
+  // filename) must be decoded, not just scheme-stripped, or the decoded and
+  // raw-path forms of the same file stop matching as duplicates downstream.
+  // Decode only, rather than routing through URL/fileURLToPath parsing, which
+  // would also resolve ".." segments before the traversal check below runs.
+  try {
+    return decodeURIComponent(stripped);
+  } catch {
+    return stripped;
+  }
 }
 
 const TRAILING_SERIALIZED_JSON_AFTER_EXT_RE = /^(.*\.\w{1,10})\\?"(?=[\]},:]|$).*/s;
