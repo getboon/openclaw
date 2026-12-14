@@ -14,6 +14,7 @@ import type { GetReplyOptions } from "../types.js";
 import {
   setupAgentRunnerExecutionTestState,
   GENERIC_RUN_FAILURE_TEXT,
+  TRANSIENT_CODED_FAILURE_TEXT,
   getExecuteAgentTurnForTest,
   createMockTypingSignaler,
   createFollowupRun,
@@ -550,7 +551,7 @@ describe("executeAgentTurn: terminal failures", () => {
 
     expect(result.kind).toBe("final");
     if (result.kind === "final") {
-      expect(result.payload.text).toBe(GENERIC_RUN_FAILURE_TEXT);
+      expect(result.payload.text).toBe(TRANSIENT_CODED_FAILURE_TEXT);
     }
     const terminalFailureEvent = emitAgentEvent.mock.calls
       .map((call) => call[0])

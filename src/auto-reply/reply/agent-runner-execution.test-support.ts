@@ -13,6 +13,7 @@ import {
   initialModelFallbackAttemptOptions,
   type TestModelFallbackRunnerParams,
 } from "../../agents/test-helpers/model-fallback-runner.test-support.js";
+import { messageOriginCodeCopy } from "../../channels/message/message-origin.js";
 import type { ModelDefinitionConfig } from "../../config/types.models.js";
 import {
   createUserTurnTranscriptRecorder,
@@ -79,6 +80,12 @@ const state = vi.hoisted(() => ({
 
 export const GENERIC_RUN_FAILURE_TEXT =
   "⚠️ Something went wrong while processing your request. Please try again, or use /new to start a fresh session.";
+// An unclassified terminal runner failure resolves through the deterministic
+// gateway-failure-code taxonomy rather than the plain generic text above; see
+// resolveGatewayFailureCode / buildExternalRunFailureReply.
+export const TRANSIENT_CODED_FAILURE_TEXT = messageOriginCodeCopy(
+  "agent_failed_transient_after_retries",
+);
 export function makeTestModel(id: string, contextTokens: number): ModelDefinitionConfig {
   return {
     id,
@@ -155,11 +162,15 @@ vi.mock("../../agents/model-fallback-runner.js", () => ({
   },
 }));
 
+// Mirrors the real model-fallback-attempt.ts predicate (FailoverError carrying
+// attempts + a defined soonestCooldownExpiry), since every fixture here
+// constructs a real `FailoverError` (whose `.name` is always "FailoverError",
+// never the type-only `FallbackSummaryError` alias) via createTestFallbackSummaryError.
 vi.mock("../../agents/model-fallback-attempt.js", () => ({
   isFallbackSummaryError: (err: unknown) =>
-    err instanceof Error &&
-    err.name === "FallbackSummaryError" &&
-    Array.isArray((err as { attempts?: unknown[] }).attempts),
+    err instanceof FailoverError &&
+    Array.isArray(err.attempts) &&
+    err.soonestCooldownExpiry !== undefined,
 }));
 
 vi.mock("../../agents/model-selection.js", async () => {

@@ -458,8 +458,12 @@ export async function handleAgentExecutionError(params: {
     return { kind: "retry" };
   }
   if (
+    // isOverloaded already covers both shapes: a fallback-chain summary where
+    // every hop was overloaded, or a single raw error classified "overloaded"
+    // from real message evidence (resolveFailoverReasonFromError). Requiring
+    // hasFallbackAttempts on top made the single-error branch dead: a lone
+    // overloaded error (no chain to summarize) could never retry.
     isOverloaded &&
-    hasFallbackAttempts &&
     !params.overloadRetryState.unsafeToReplay &&
     params.overloadRetryState.retryCount < MAX_OVERLOAD_RETRIES
   ) {
@@ -678,11 +682,11 @@ export async function handleAgentExecutionError(params: {
       ? TRANSIENT_BUSY_RETRY_MESSAGE
       : isRateLimit && !isOverloaded
         ? (extractCodexUsageLimitReplyText(err, message) ??
-          // No fallback-summary aggregate means there is no concrete per-hop
-          // evidence to back "rate-limited" (a single raw rate-limit error, not
-          // an exhausted multi-attempt chain) — show the honest "briefly busy"
-          // copy instead of a claim we cannot substantiate.
-          (!hasFallbackAttempts ? TRANSIENT_BUSY_RETRY_MESSAGE : undefined) ??
+          // renderRateLimitReplyCopy already falls back to a generic
+          // rate-limited message when there are no concrete per-hop attempts
+          // (a single raw rate-limit error, not an exhausted multi-attempt
+          // chain); it must own that fallback rather than this call site
+          // downgrading to the vaguer "briefly busy" copy before reaching it.
           renderRateLimitReplyCopy({
             message,
             reason: failoverReason,

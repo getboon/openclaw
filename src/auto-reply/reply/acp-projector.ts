@@ -230,8 +230,12 @@ export function createAcpReplyProjector(params: {
     }
     chunker.drain({
       force,
+      // The chunker already guarantees non-overlapping, strictly ordered
+      // slices of one turn's text; two slices can legitimately share content
+      // (e.g. repeated phrasing), so the pipeline's cross-payload content
+      // dedup must not treat a later identical chunk as an accidental repeat.
       emit: (chunk) => {
-        blockReplyPipeline.enqueue({ text: chunk });
+        blockReplyPipeline.enqueue({ text: chunk }, { skipDuplicateSuppression: true });
       },
     });
   };
