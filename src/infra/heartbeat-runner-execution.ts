@@ -73,6 +73,7 @@ import {
 } from "./heartbeat-runner-prompt.js";
 import {
   resolveHeartbeatSession,
+  resolveHeartbeatSessionKey,
   resolveIsolatedHeartbeatSessionKey,
   resolveStaleHeartbeatIsolatedSessionKey,
 } from "./heartbeat-runner-session.js";
@@ -513,18 +514,24 @@ export async function prepareHeartbeatRunStage(wake: ReadyHeartbeatWake) {
     useHeartbeatResponseTool: useHeartbeatResponseToolPrompt,
   });
 
+  // Staged source-reply delivery (below) only applies to a real per-chat run,
+  // not the heartbeat's own dedicated session or an isolated run's fresh session.
+  const configuredHeartbeatSessionKey = resolveHeartbeatSessionKey(
+    cfg,
+    agentId,
+    heartbeat,
+  ).sessionKey;
   let runSessionKey = sessionKey;
   let runSessionEntry = entry;
   let outboundPolicySessionKey: string | undefined;
   if (useIsolatedSession) {
-    const configuredSession = resolveHeartbeatSession(cfg, agentId, heartbeat);
     // Collapse only the repeated `:heartbeat` suffixes introduced by wake-triggered
     // re-entry for heartbeat-created isolated sessions. Real session keys that
     // happen to end with `:heartbeat` still get a distinct isolated sibling.
     const { isolatedSessionKey, isolatedBaseSessionKey } = resolveIsolatedHeartbeatSessionKey({
       agentId,
       sessionKey,
-      configuredSessionKey: configuredSession.sessionKey,
+      configuredSessionKey: configuredHeartbeatSessionKey,
       sessionEntry: entry,
     });
     const isolatedStorePath = resolveSessionStorePathCore(cfg.session?.store, { agentId });
@@ -631,6 +638,7 @@ export async function prepareHeartbeatRunStage(wake: ReadyHeartbeatWake) {
     replyPrefix,
     runSessionKey,
     outboundPolicySessionKey,
+    isChatSessionRun: !useIsolatedSession && runSessionKey !== configuredHeartbeatSessionKey,
     ...heartbeatRunPrompt,
     inspectedSystemEventsToConsume: selectSystemEventsConsumedByHeartbeat({
       preflight,

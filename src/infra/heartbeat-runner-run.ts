@@ -13,6 +13,7 @@ import {
 } from "./heartbeat-runner-config.js";
 import {
   classifyHeartbeatAgentOutcome,
+  deliverHeartbeatStagedSourceReplies,
   finalizeHeartbeatOutcome,
 } from "./heartbeat-runner-delivery.js";
 import {
@@ -153,9 +154,19 @@ export async function runHeartbeatOnce(opts: HeartbeatRunOptions): Promise<Heart
       emitHeartbeatEvent({ status: "skipped", reason, durationMs: Date.now() - startedAt });
       return { status: "skipped", reason };
     }
+    const sentStagedSourceReplies = await deliverHeartbeatStagedSourceReplies({
+      opts,
+      wake,
+      prepared,
+      agentRun,
+      outboundSession,
+      outboundIdentity,
+    });
+    // After staged replies went out, a token-only/duplicate main final is a
+    // plain ack, not the exec result, so it must not be relayed as literal text.
     const outcome = classifyHeartbeatAgentOutcome({
       agentRun,
-      hasRelayableExecCompletion,
+      hasRelayableExecCompletion: hasRelayableExecCompletion && !sentStagedSourceReplies,
       suppressUnmarkedSourceReplies:
         resolveSourceReplyDeliveryMode({
           cfg,

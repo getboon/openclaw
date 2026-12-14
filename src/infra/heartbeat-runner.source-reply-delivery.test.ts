@@ -1,5 +1,4 @@
 // Covers delivery of staged message-tool source replies from heartbeat turns.
-import fs from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   markReplyPayloadForSourceSuppressionDelivery,
@@ -18,9 +17,11 @@ import { getLastHeartbeatEvent, resetHeartbeatEventsForTest } from "./heartbeat-
 import { runHeartbeatOnce } from "./heartbeat-runner.js";
 import {
   type HeartbeatReplySpy,
+  readSessionStoreForTest,
   seedSessionStore,
   withTempHeartbeatSandbox,
 } from "./heartbeat-runner.test-utils.js";
+import { HEARTBEAT_SKIP_CHANNEL_NOT_READY } from "./heartbeat-wake.js";
 import { enqueueSystemEvent, peekSystemEvents, resetSystemEventsForTest } from "./system-events.js";
 
 vi.mock("../channels/message/runtime.js", async (importOriginal) => {
@@ -86,6 +87,10 @@ async function seedSession(storePath: string, sessionKey: string, extra: object 
     lastChannel: "msteams",
     lastProvider: "msteams",
     lastTo: DM_TO,
+    // An established chat already had a prior heartbeat; this keeps these
+    // staged-delivery cases from also tripping the unrelated first-ever-alert
+    // preamble (see FIRST_HEARTBEAT_ALERT_PREAMBLE in heartbeat-runner-delivery.ts).
+    lastHeartbeatSentAt: Date.now() - 60_000,
     ...extra,
   });
 }
@@ -169,18 +174,15 @@ describe("runHeartbeatOnce staged source reply delivery", () => {
       const now = Date.now();
       await seedSession(storePath, DM_KEY, {
         updatedAt: now,
-        pendingFinalDelivery: true,
-        pendingFinalDeliveryText: "HEARTBEAT_OK",
-        pendingFinalDeliveryCreatedAt: now,
+        pendingFinalDelivery: { kind: "replayable", text: "HEARTBEAT_OK", createdAt: now },
       });
       enqueueCompletion();
       replyWith(replySpy, (key) => [staged("live smoke done", key), { text: "HEARTBEAT_OK" }]);
 
       await runCompletion(cfg, replySpy, now);
 
-      const store = JSON.parse(await fs.readFile(storePath, "utf-8"));
-      expect(store[DM_KEY]?.pendingFinalDelivery).toBeUndefined();
-      expect(store[DM_KEY]?.pendingFinalDeliveryText).toBeUndefined();
+      const entry = readSessionStoreForTest(storePath)[DM_KEY];
+      expect(entry?.pendingFinalDelivery).toBeUndefined();
     });
   });
 
@@ -265,7 +267,7 @@ describe("runHeartbeatOnce staged source reply delivery", () => {
     await withTempHeartbeatSandbox(async ({ tmpDir, storePath, replySpy }) => {
       const sendText = installMsteams();
       const cfg = buildConfig(tmpDir, storePath, {
-        channels: { msteams: { heartbeat: { showAlerts: false } } },
+        channels: { msteams: { heartbeatVisibility: { showAlerts: false } } },
       });
       await seedSession(storePath, DM_KEY);
       enqueueCompletion();
@@ -350,7 +352,11 @@ describe("runHeartbeatOnce staged source reply delivery", () => {
 
       const result = await runCompletion(cfg, replySpy);
 
-      expect(result).toEqual({ status: "skipped", reason: "not-linked" });
+      expect(result).toEqual({
+        status: "skipped",
+        reason: HEARTBEAT_SKIP_CHANNEL_NOT_READY,
+        retryAtMs: expect.any(Number),
+      });
       expect(sendText).not.toHaveBeenCalled();
     });
   });

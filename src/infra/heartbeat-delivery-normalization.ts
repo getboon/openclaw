@@ -45,7 +45,7 @@ function isStreamErrorFallbackPlaceholderOnly(text: string): boolean {
 
 const TRAILING_HEARTBEAT_NOTIFY_FALSE_RE = /(?:^|[\r\n])[ \t]*notify=false[ \t]*(?:\r?\n[ \t]*)*$/i;
 
-function stripTrailingHeartbeatNotifyFalse(text: string): {
+export function stripTrailingHeartbeatNotifyFalse(text: string): {
   text: string;
   silent: boolean;
 } {

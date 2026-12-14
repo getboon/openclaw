@@ -424,6 +424,10 @@ describe("runHeartbeatOnce chat command completion delivery", () => {
         lastChannel: "msteams",
         lastProvider: "msteams",
         lastTo: "user:29:peer-1",
+        // An established chat already had a prior heartbeat; keeps this exec-relay
+        // case from also tripping the unrelated first-ever-alert preamble (see
+        // FIRST_HEARTBEAT_ALERT_PREAMBLE in heartbeat-runner-delivery.ts).
+        lastHeartbeatSentAt: Date.now() - 60_000,
       });
       enqueueSystemEvent(KILLED, {
         sessionKey: DM_KEY,
