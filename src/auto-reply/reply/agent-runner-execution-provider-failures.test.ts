@@ -387,11 +387,8 @@ describe("executeAgentTurn: provider failures", () => {
       if (result.kind === "final") {
         expect(result.payload.isError).toBe(true);
         expect(result.payload.text).not.toBe(SILENT_REPLY_TOKEN);
-        // A bare 429 with no fallback summary and no known cooldown is treated
-        // as an unexplained transient edge block, so the honest "briefly busy"
-        // copy is surfaced instead of a "rate-limited" claim we cannot back
-        // with concrete per-hop evidence (see agent-runner-execution.test.ts's
-        // "surfaces transient-busy fallback copy" for the Fork (#28) rationale).
+        // A bare 429 with no structured evidence gets the honest "briefly busy"
+        // copy, not a "rate-limited" claim we cannot back with per-hop detail.
         expect(result.payload.text).toContain("briefly busy");
       }
     },
@@ -476,7 +473,7 @@ describe("executeAgentTurn: provider failures", () => {
   });
 
   it.each(NON_DIRECT_FAILURE_SURFACE_CASES)(
-    "surfaces overloaded fallback copy in $label chats",
+    "surfaces overloaded copy without retrying a bare error in $label chats",
     async (testCase) => {
       const executeAgentTurn = await getExecuteAgentTurnForTest();
       state.runEmbeddedAgentMock.mockRejectedValueOnce(new Error("model is overloaded"));
@@ -487,9 +484,8 @@ describe("executeAgentTurn: provider failures", () => {
         }),
       );
 
-      // A single bare overloaded error (no FailoverError/fallback-chain evidence)
-      // does not qualify for the whole-turn overload-retry loop, which requires
-      // hasFallbackAttempts; it surfaces immediately instead of retrying.
+      // A bare untyped error carries no structured evidence (no FailoverError,
+      // no fallback attempts), so the overload-retry loop skips it.
       expect(state.runEmbeddedAgentMock).toHaveBeenCalledTimes(1);
       expect(result.kind).toBe("final");
       if (result.kind === "final") {
@@ -1022,10 +1018,8 @@ describe("executeAgentTurn: provider failures", () => {
 
     expect(result.kind).toBe("final");
     if (result.kind === "final") {
-      // Boon fork: every user runs against the org's Boon token allocation via
-      // boon-llm-gateway, so there is no per-provider API key or billing
-      // dashboard to point OAuth/subscription auth at — the generic Boon
-      // top-up copy replaces upstream's provider-specific OAuth wording.
+      // formatBillingErrorMessage ignores auth mode, so OAuth billing failures
+      // use the same generic Boon top-up copy as any other billing failure.
       expect(result.payload.text).toBe(formatBillingErrorMessage());
     }
   });

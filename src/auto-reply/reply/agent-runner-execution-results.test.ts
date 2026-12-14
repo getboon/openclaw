@@ -140,6 +140,7 @@ describe("executeAgentTurn: result and tool delivery", () => {
       resolvedVerboseLevel: "off",
     });
 
+    expect(state.runWithModelFallbackMock).toHaveBeenCalledTimes(1);
     expect(result).toEqual({
       kind: "final",
       payload: {
