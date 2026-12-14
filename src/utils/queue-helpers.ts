@@ -249,16 +249,19 @@ export async function drainNextQueueItem<T>(
   run: (item: T) => Promise<void>,
   options?: DrainQueueItemOptions<T>,
 ): Promise<boolean> {
-  const next = items.shift();
+  // Peek, don't shift: the item stays visible in `items` for the whole await
+  // window (matching the aborted/priority/collect drain paths) so depth
+  // counts and overflow victim selection can see it via `inFlight`, and so a
+  // retryable failure leaves it in place for the caller's retry scan instead
+  // of silently losing it (a prior version shifted eagerly and never
+  // restored it, orphaning deferred/restart-retry items — see queue.ts).
+  const next = items[0];
   if (!next) {
     return false;
   }
-  // Mark the item as in-flight so applyQueueDropPolicy skips it during the
-  // await window when the shared items array is still mutated by enqueuers.
   options?.inFlight?.add(next);
   try {
     await run(next);
-    // Keep the identity protected until its successful by-reference removal.
     removeQueuedItemsByRef(items, [next]);
   } catch (error) {
     if (!(options?.shouldRestoreOnError?.(next) ?? true)) {

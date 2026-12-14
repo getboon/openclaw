@@ -1666,7 +1666,11 @@ export function scheduleFollowupDrain(
             const aggregateOwner = resolveAggregateOwner(activeGroupItems);
             const cancellation = createAggregateCancellation(activeGroupItems);
             let admitted = false;
-            removeQueuedItemsByRef(queue.items, activeGroupItems);
+            // Group items stay in `queue.items` (marked `inFlight` below) for the
+            // whole drain await instead of being removed up front: overflow victim
+            // selection and `items`-based depth/membership checks must still see an
+            // active group. They are removed only at a real outcome — admission,
+            // full completion, or per-item cancellation below.
             const restoreGroupItems = (groupItemsToRestore: FollowupRun[]) => {
               const missingItems = groupItemsToRestore.filter(
                 (item) => !queue.items.includes(item),
@@ -1760,6 +1764,9 @@ export function scheduleFollowupDrain(
             if (!admitted) {
               const canceledSources = activeGroupItems.filter(isFollowupRunAborted);
               if (canceledSources.length > 0) {
+                // Canceled sources never reach consumeAdmittedGroup/completeGroup,
+                // so this is the only place that drops them from `queue.items`.
+                removeQueuedItemsByRef(queue.items, canceledSources);
                 for (const item of canceledSources) {
                   completeFollowupRunLifecycle(item);
                 }
@@ -1772,6 +1779,7 @@ export function scheduleFollowupDrain(
                     break;
                   }
                 } else {
+                  removeQueuedItemsByRef(queue.items, survivors);
                   for (const item of survivors) {
                     completeFollowupRunLifecycle(item);
                   }
