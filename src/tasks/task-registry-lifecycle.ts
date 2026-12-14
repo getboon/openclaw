@@ -1,4 +1,6 @@
 import { buildAgentRunTerminalOutcomeFromLifecycleEvent } from "../agents/agent-run-terminal-outcome.js";
+import { isExplicitAgentAbortStopReason } from "../agents/run-termination.js";
+import { shouldKeepSubagentRunUnendedOnGatewayClose } from "../agents/subagent-restart-resume.js";
 import { onAgentEvent } from "../infra/agent-events.js";
 import { hasAuthoritativeTaskBacking } from "./task-backing-authority.js";
 import { isTerminalTaskStatus } from "./task-executor-policy.js";
@@ -20,7 +22,24 @@ import {
   setTaskRegistryListenerStarter,
   setTaskRegistryListenerStop,
 } from "./task-registry-state.js";
-import type { TaskRecord } from "./task-registry.types.js";
+import type { TaskRecord, TaskStatus } from "./task-registry.types.js";
+
+// The sub-agent registry keeps these runs unended for resume after boot; a
+// cancelled patch here would announce "Background task cancelled" for a live run.
+function isSubagentTaskHeldForRestartResume(
+  task: TaskRecord,
+  status: TaskStatus,
+  data: Record<string, unknown> | undefined,
+): boolean {
+  if (task.runtime !== "subagent") {
+    return false;
+  }
+  return shouldKeepSubagentRunUnendedOnGatewayClose({
+    childSessionKey: task.childSessionKey,
+    outcomeStatus: status === "succeeded" ? "ok" : "error",
+    explicitKill: isExplicitAgentAbortStopReason(data?.stopReason),
+  });
+}
 
 // Keep durable liveness well inside the 30-minute stale-task audit without writing every delta.
 const ACTIVITY_LIVENESS_WRITE_MS = 60_000;
@@ -74,6 +93,9 @@ function ensureListener() {
             endedAt: endedAt ?? now,
           });
           patch.status = mapAgentRunTerminalOutcomeToTaskStatus(terminal);
+          if (isSubagentTaskHeldForRestartResume(current, patch.status, evt.data)) {
+            continue;
+          }
           patch.endedAt = terminal.endedAt ?? now;
           const error = resolveTaskLifecycleTerminalError({
             runtime: current.runtime,
@@ -92,6 +114,9 @@ function ensureListener() {
             endedAt: endedAt ?? now,
           });
           patch.status = mapAgentRunTerminalOutcomeToTaskStatus(terminal);
+          if (isSubagentTaskHeldForRestartResume(current, patch.status, evt.data)) {
+            continue;
+          }
           patch.endedAt = terminal.endedAt ?? now;
           patch.error =
             resolveTaskLifecycleTerminalError({
