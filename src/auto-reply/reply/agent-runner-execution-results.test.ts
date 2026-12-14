@@ -108,8 +108,7 @@ describe("executeAgentTurn: result and tool delivery", () => {
   );
 
   it("surfaces model capacity errors from pre-reply CLI failures", async () => {
-    vi.useFakeTimers();
-    state.runWithModelFallbackMock.mockRejectedValue(
+    state.runWithModelFallbackMock.mockRejectedValueOnce(
       new Error("Selected model is at capacity. Please try a different model."),
     );
 
@@ -118,7 +117,7 @@ describe("executeAgentTurn: result and tool delivery", () => {
     followupRun.run.provider = "openai";
     followupRun.run.model = "gpt-5.5";
 
-    const resultPromise = executeAgentTurn({
+    const result = await executeAgentTurn({
       commandBody: "hello",
       followupRun,
       sessionCtx: {
@@ -140,10 +139,7 @@ describe("executeAgentTurn: result and tool delivery", () => {
       getActiveSessionEntry: () => undefined,
       resolvedVerboseLevel: "off",
     });
-    await vi.advanceTimersByTimeAsync(217_500);
-    const result = await resultPromise;
 
-    expect(state.runWithModelFallbackMock).toHaveBeenCalledTimes(11);
     expect(result).toEqual({
       kind: "final",
       payload: {

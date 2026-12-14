@@ -458,12 +458,13 @@ export async function handleAgentExecutionError(params: {
     return { kind: "retry" };
   }
   if (
-    // isOverloaded already covers both shapes: a fallback-chain summary where
-    // every hop was overloaded, or a single raw error classified "overloaded"
-    // from real message evidence (resolveFailoverReasonFromError). Requiring
-    // hasFallbackAttempts on top made the single-error branch dead: a lone
-    // overloaded error (no chain to summarize) could never retry.
+    // A typed FailoverError (single or an aggregate FallbackSummaryError) is
+    // concrete evidence the provider itself reported overloaded, unlike a bare
+    // message-pattern-matched Error. hasFallbackAttempts alone would exclude a
+    // single typed FailoverError with no .attempts aggregate, leaving it with
+    // no way to retry even though it carries real structured evidence.
     isOverloaded &&
+    (hasFallbackAttempts || isFailoverError(err)) &&
     !params.overloadRetryState.unsafeToReplay &&
     params.overloadRetryState.retryCount < MAX_OVERLOAD_RETRIES
   ) {
@@ -682,11 +683,16 @@ export async function handleAgentExecutionError(params: {
       ? TRANSIENT_BUSY_RETRY_MESSAGE
       : isRateLimit && !isOverloaded
         ? (extractCodexUsageLimitReplyText(err, message) ??
-          // renderRateLimitReplyCopy already falls back to a generic
-          // rate-limited message when there are no concrete per-hop attempts
-          // (a single raw rate-limit error, not an exhausted multi-attempt
-          // chain); it must own that fallback rather than this call site
-          // downgrading to the vaguer "briefly busy" copy before reaching it.
+          // A bare Error classified only via message-pattern matching (not a
+          // typed FailoverError) carries no concrete per-hop evidence to back
+          // "rate-limited" — show the honest "briefly busy" copy instead of a
+          // claim we cannot substantiate. A typed FailoverError (single or an
+          // aggregate FallbackSummaryError) does carry real evidence and falls
+          // through to renderRateLimitReplyCopy, which owns extracting any
+          // periodic-limit/cooldown detail from it.
+          (!hasFallbackAttempts && !isFailoverError(err)
+            ? TRANSIENT_BUSY_RETRY_MESSAGE
+            : undefined) ??
           renderRateLimitReplyCopy({
             message,
             reason: failoverReason,

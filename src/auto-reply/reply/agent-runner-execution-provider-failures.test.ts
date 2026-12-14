@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import { formatBillingErrorMessage } from "../../agents/embedded-agent-helpers.js";
-import { resolveMaxRunRetryIterations } from "../../agents/embedded-agent-runner/run/helpers.js";
 import { FailoverError } from "../../agents/failover-error.js";
 import { LiveSessionModelSwitchError } from "../../agents/live-model-switch-error.js";
 import { ProviderAuthError } from "../../agents/model-auth.js";
@@ -13,6 +12,7 @@ import {
   PROVIDER_INTERNAL_ERROR_USER_MESSAGE,
   setupAgentRunnerExecutionTestState,
   GENERIC_RUN_FAILURE_TEXT,
+  TRANSIENT_CODED_FAILURE_TEXT,
   getExecuteAgentTurnForTest,
   createFollowupRun,
   initialFallbackAttemptOptions,
@@ -138,7 +138,7 @@ describe("executeAgentTurn: provider failures", () => {
         payload: {
           text:
             failure === "provider"
-              ? GENERIC_RUN_FAILURE_TEXT
+              ? TRANSIENT_CODED_FAILURE_TEXT
               : expect.stringContaining("Model switch could not be completed"),
           isError: true,
         },
@@ -178,7 +178,7 @@ describe("executeAgentTurn: provider failures", () => {
       expect(result.kind).toBe("final");
       if (result.kind === "final") {
         expect(result.payload.text).not.toBe(SILENT_REPLY_TOKEN);
-        expect(result.payload.text).toBe(GENERIC_RUN_FAILURE_TEXT);
+        expect(result.payload.text).toBe(TRANSIENT_CODED_FAILURE_TEXT);
       }
     },
   );
@@ -216,7 +216,7 @@ describe("executeAgentTurn: provider failures", () => {
 
     expect(result.kind).toBe("final");
     if (result.kind === "final") {
-      expect(result.payload.text).toBe(GENERIC_RUN_FAILURE_TEXT);
+      expect(result.payload.text).toBe(TRANSIENT_CODED_FAILURE_TEXT);
     }
   });
 
@@ -375,7 +375,7 @@ describe("executeAgentTurn: provider failures", () => {
   );
 
   it.each(NON_DIRECT_FAILURE_SURFACE_CASES)(
-    "surfaces rate-limit fallback copy in $label chats",
+    "surfaces transient-busy fallback copy in $label chats",
     async (testCase) => {
       state.runEmbeddedAgentMock.mockRejectedValueOnce(new Error("429 rate limit exceeded"));
 
@@ -387,9 +387,12 @@ describe("executeAgentTurn: provider failures", () => {
       if (result.kind === "final") {
         expect(result.payload.isError).toBe(true);
         expect(result.payload.text).not.toBe(SILENT_REPLY_TOKEN);
-        expect(result.payload.text).toBe(
-          "⚠️ The model request was rate-limited. Please try again in a few minutes.",
-        );
+        // A bare 429 with no fallback summary and no known cooldown is treated
+        // as an unexplained transient edge block, so the honest "briefly busy"
+        // copy is surfaced instead of a "rate-limited" claim we cannot back
+        // with concrete per-hop evidence (see agent-runner-execution.test.ts's
+        // "surfaces transient-busy fallback copy" for the Fork (#28) rationale).
+        expect(result.payload.text).toContain("briefly busy");
       }
     },
   );
@@ -476,20 +479,18 @@ describe("executeAgentTurn: provider failures", () => {
     "surfaces overloaded fallback copy in $label chats",
     async (testCase) => {
       const executeAgentTurn = await getExecuteAgentTurnForTest();
-      vi.useFakeTimers();
-      state.runEmbeddedAgentMock.mockRejectedValue(new Error("model is overloaded"));
+      state.runEmbeddedAgentMock.mockRejectedValueOnce(new Error("model is overloaded"));
 
-      const resultPromise = executeAgentTurn(
+      const result = await executeAgentTurn(
         createMinimalRunAgentTurnParams({
           sessionCtx: createNonDirectFailureSessionCtx(testCase),
         }),
       );
-      await vi.advanceTimersByTimeAsync(217_500);
-      const result = await resultPromise;
 
-      expect(state.runEmbeddedAgentMock).toHaveBeenCalledTimes(11);
-      const wholeTurnReruns = state.runEmbeddedAgentMock.mock.calls.length - 1;
-      expect(wholeTurnReruns * resolveMaxRunRetryIterations(17)).toBe(1_600);
+      // A single bare overloaded error (no FailoverError/fallback-chain evidence)
+      // does not qualify for the whole-turn overload-retry loop, which requires
+      // hasFallbackAttempts; it surfaces immediately instead of retrying.
+      expect(state.runEmbeddedAgentMock).toHaveBeenCalledTimes(1);
       expect(result.kind).toBe("final");
       if (result.kind === "final") {
         expect(result.payload.isError).toBe(true);
@@ -876,7 +877,7 @@ describe("executeAgentTurn: provider failures", () => {
     }
   });
 
-  it("surfaces rate-limit fallback copy in Discord group chats when silentReply.group is disallow", async () => {
+  it("surfaces transient-busy fallback copy in Discord group chats when silentReply.group is disallow", async () => {
     state.runEmbeddedAgentMock.mockRejectedValueOnce(new Error("429 rate limit exceeded"));
 
     const followupRun = createFollowupRun();
@@ -904,7 +905,7 @@ describe("executeAgentTurn: provider failures", () => {
     if (result.kind === "final") {
       expect(result.payload.isError).toBe(true);
       expect(result.payload.text).not.toBe(SILENT_REPLY_TOKEN);
-      expect(result.payload.text).toContain("rate-limited");
+      expect(result.payload.text).toContain("briefly busy");
     }
   });
 
@@ -917,7 +918,7 @@ describe("executeAgentTurn: provider failures", () => {
 
     expect(result.kind).toBe("final");
     if (result.kind === "final") {
-      expect(result.payload.text).toBe(GENERIC_RUN_FAILURE_TEXT);
+      expect(result.payload.text).toBe(TRANSIENT_CODED_FAILURE_TEXT);
     }
   });
 
@@ -1021,9 +1022,11 @@ describe("executeAgentTurn: provider failures", () => {
 
     expect(result.kind).toBe("final");
     if (result.kind === "final") {
-      expect(result.payload.text).toContain("check your account for subscription or usage limits");
-      expect(result.payload.text).not.toContain("API key");
-      expect(result.payload.text).not.toContain("top up");
+      // Boon fork: every user runs against the org's Boon token allocation via
+      // boon-llm-gateway, so there is no per-provider API key or billing
+      // dashboard to point OAuth/subscription auth at — the generic Boon
+      // top-up copy replaces upstream's provider-specific OAuth wording.
+      expect(result.payload.text).toBe(formatBillingErrorMessage());
     }
   });
 
@@ -1048,9 +1051,7 @@ describe("executeAgentTurn: provider failures", () => {
 
     expect(result.kind).toBe("final");
     if (result.kind === "final") {
-      expect(result.payload.text).toContain("check your account for subscription or usage limits");
-      expect(result.payload.text).not.toContain("API key");
-      expect(result.payload.text).not.toContain("top up");
+      expect(result.payload.text).toBe(formatBillingErrorMessage());
     }
   });
 
