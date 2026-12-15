@@ -150,6 +150,9 @@ console.log(first ? "2026.7.1-2" : "2026.8.1");
           env: {
             ...process.env,
             PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}`,
+            // Boon's step caps baselines with --maximum-version "$CANDIDATE_VERSION";
+            // pick a version ahead of every baseline below so nothing gets capped away.
+            CANDIDATE_VERSION: "2026.9.1",
             FALLBACK_BASELINE: inputs.published_upgrade_survivor_baseline.default,
             REQUESTED_BASELINES: requested,
             GITHUB_OUTPUT: output,
