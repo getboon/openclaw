@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Checks or refreshes generated release artifacts before a release publish.
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { coerceErrorMessage as formatError } from "./lib/error-format.mts";
 import { runManagedCommand } from "./lib/managed-child-process.mts";
-import { parseReleaseVersion } from "./lib/release-version.mjs";
+import { parseForkReleaseVersion, parseReleaseVersion } from "./lib/release-version.mjs";
 
 const macosInfoPlistPath = "apps/macos/Sources/OpenClaw/Resources/Info.plist";
 type Command = { args: string[]; bin: string };
@@ -133,6 +133,20 @@ if (parsedArgs.macosVersionsOnly) {
   process.exit(0);
 }
 
+// Extended-stable evidence reuse validates npm-owned version stamps without
+// importing the newer native-app release graph into the 6.x release branch.
+if (parsedArgs.npmVersionsOnly) {
+  const errors = collectNpmVersionErrors();
+  if (errors.length !== 0) {
+    for (const error of errors) {
+      console.error(`[release-preflight] npm version metadata: ${error}`);
+    }
+    process.exit(1);
+  }
+  console.log("[release-preflight] npm version metadata OK");
+  process.exit(0);
+}
+
 if (fix) {
   console.log(
     `[release-preflight] refreshing generated release artifacts (${formatScopes(parsedArgs.scopes)}, jobs=${parsedArgs.jobs})`,
@@ -246,6 +260,54 @@ function readPlistString(infoPlist: string, key: string) {
   return { value: matches[0]![1]?.trim() ?? "" };
 }
 
+function collectNpmVersionErrors(rootDir = resolve(".")): string[] {
+  const packageJsonPath = resolve(rootDir, "package.json");
+  let rootVersion: string;
+  try {
+    const packageJson = JSON.parse(readFileSync(packageJsonPath, "utf8"));
+    rootVersion = typeof packageJson.version === "string" ? packageJson.version.trim() : "";
+  } catch (error) {
+    return [`unable to read package.json: ${formatError(error)}`];
+  }
+  if (!parseForkReleaseVersion(rootVersion)) {
+    return [`package.json has invalid release version ${JSON.stringify(rootVersion)}`];
+  }
+
+  const errors: string[] = [];
+  const extensionsDir = resolve(rootDir, "extensions");
+  let entries;
+  try {
+    entries = readdirSync(extensionsDir, { withFileTypes: true });
+  } catch (error) {
+    return [`unable to read extensions directory: ${formatError(error)}`];
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) {
+      continue;
+    }
+    const pluginPackagePath = resolve(extensionsDir, entry.name, "package.json");
+    if (!existsSync(pluginPackagePath)) {
+      continue;
+    }
+    let packageJson;
+    try {
+      packageJson = JSON.parse(readFileSync(pluginPackagePath, "utf8"));
+    } catch (error) {
+      errors.push(`unable to read extensions/${entry.name}/package.json: ${formatError(error)}`);
+      continue;
+    }
+    if (packageJson.openclaw?.release?.publishToNpm !== true) {
+      continue;
+    }
+    if (packageJson.version !== rootVersion) {
+      errors.push(
+        `extensions/${entry.name}/package.json version is ${JSON.stringify(packageJson.version)}; expected ${JSON.stringify(rootVersion)}`,
+      );
+    }
+  }
+  return errors;
+}
+
 async function runTaskGraph({
   commandKey,
   jobs,
@@ -357,6 +419,7 @@ function parseArgs(argv: string[]) {
   let check = false;
   let jobs = parseJobs(process.env.OPENCLAW_RELEASE_PREFLIGHT_JOBS ?? "4");
   let wantsFix = false;
+  let npmVersionsOnly = false;
   let macosVersionsOnly = false;
   const scopes = new Set<Scope>();
   for (let index = 0; index < argv.length; index += 1) {
@@ -371,6 +434,10 @@ function parseArgs(argv: string[]) {
     }
     if (arg === "--fix") {
       wantsFix = true;
+      continue;
+    }
+    if (arg === "--npm-versions-only") {
+      npmVersionsOnly = true;
       continue;
     }
     if (arg === "--macos-versions-only") {
@@ -401,6 +468,14 @@ function parseArgs(argv: string[]) {
     console.error("Use either --fix or --check, not both.");
     process.exit(1);
   }
+  if (npmVersionsOnly && (wantsFix || check)) {
+    console.error("Use --npm-versions-only without --fix or --check.");
+    process.exit(1);
+  }
+  if (npmVersionsOnly && scopes.size !== 0) {
+    console.error("Use --npm-versions-only without --scope.");
+    process.exit(1);
+  }
   if (macosVersionsOnly && (wantsFix || check)) {
     console.error("Use --macos-versions-only without --fix or --check.");
     process.exit(1);
@@ -412,13 +487,14 @@ function parseArgs(argv: string[]) {
   if (scopes.size === 0) {
     scopes.add("all");
   }
-  return { fix: wantsFix, jobs, macosVersionsOnly, scopes };
+  return { fix: wantsFix, jobs, npmVersionsOnly, macosVersionsOnly, scopes };
 }
 
 function printUsage(writeLine: (line: string) => void): void {
   writeLine(
     "Usage: node scripts/release-preflight.mjs [--check|--fix] [--scope name] [--jobs count]",
   );
+  writeLine("       node scripts/release-preflight.mjs --npm-versions-only");
   writeLine("       node scripts/release-preflight.mjs --macos-versions-only");
   writeLine("");
   writeLine("  --check       verify generated release artifacts without writing changes (default)");
@@ -427,6 +503,7 @@ function printUsage(writeLine: (line: string) => void): void {
     "  --scope name  all, version, dependencies, plugins, config, or plugin-sdk; repeatable",
   );
   writeLine("  --jobs count  maximum concurrent commands (default: 4)");
+  writeLine("  --npm-versions-only  verify root and publishable plugin versions, no commands");
   writeLine("  --macos-versions-only  verify macOS source version metadata only, no commands");
 }
 
