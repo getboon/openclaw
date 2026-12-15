@@ -1417,7 +1417,10 @@ describe("scripts/github/find-reusable-release-validation.sh", () => {
     expect(workflow).toContain('--arg workflowSha "$GITHUB_SHA"');
     expect(workflow).toContain("workflowSha: $workflowSha");
     expect(workflow).toContain("ref: ${{ github.sha }}");
-    expect(workflow.match(/\bversion: 3,/gu)).toHaveLength(2);
+    // The reuse and fresh-manifest jq pipelines were consolidated into one
+    // shared `$current` object (evidenceReuse now merges over it), so the
+    // schema literal appears once, bumped to v4 for the merged field shape.
+    expect(workflow.match(/\bversion: 4,/gu)).toHaveLength(1);
     expect(workflow).toContain(
       "full-release-validation-${{ github.run_id }}-${{ github.run_attempt }}",
     );
