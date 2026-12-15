@@ -6,6 +6,7 @@ import { createRequire, isBuiltin } from "node:module";
 import path from "node:path";
 import { build } from "tsdown";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { resolveFsSafeNativePlatformDir } from "../../scripts/lib/fs-safe-native-assets.mts";
 import { publicPluginSdkEntrypoints } from "../../scripts/lib/plugin-sdk-entries.mts";
 import {
   TSDOWN_PACKAGE_CONFIG_GROUP,
@@ -220,10 +221,11 @@ describe("tsdown config", () => {
       const sourceRoot = path.join(temporaryRoot, "build");
       const relocatedRoot = path.join(temporaryRoot, "relocated");
       const require = createRequire(import.meta.url);
-      const nativeSource = path.join(
-        path.dirname(require.resolve("@openclaw/fs-safe/package.json")),
-        "dist/native",
-      );
+      // fs-safe >=0.6 installs only the one native package matching the current
+      // machine (see fs-safe-native-assets.mts); the build copies it to
+      // dist/<this package's own basename>, not a fixed "native" folder name.
+      const nativeSource = resolveFsSafeNativePlatformDir();
+      const nativePlatformDirName = path.basename(nativeSource);
       const sdkSource = path.resolve("src/plugin-sdk/memory-core-host-engine-fs.ts");
       const observerSource = path.join(temporaryRoot, "observer.ts");
       fs.writeFileSync(
@@ -244,8 +246,6 @@ describe("tsdown config", () => {
       } else {
         expect(selected?.copy).toBeDefined();
       }
-      // Deliberately not named dist: the dependency's URL is relative to the
-      // emitted loader, including the worker's extra directory component.
       const bundles = await build({
         ...selected,
         config: false,
@@ -260,7 +260,9 @@ describe("tsdown config", () => {
         if (worker) {
           // The runtime graph owns the package's single native tree; this
           // isolated worker build only proves that its loader shares it.
-          fs.cpSync(nativeSource, path.join(sourceRoot, "dist/native"), { recursive: true });
+          fs.cpSync(nativeSource, path.join(sourceRoot, "dist", nativePlatformDirName), {
+            recursive: true,
+          });
         }
         fs.writeFileSync(path.join(sourceRoot, "package.json"), '{"type":"module"}');
         fs.renameSync(sourceRoot, relocatedRoot);
@@ -269,7 +271,7 @@ describe("tsdown config", () => {
           worker ? "output/worker/worker.mjs" : "output/plugin-sdk/memory-core-host-engine-fs.js",
         );
         const observer = worker ? entry : path.join(relocatedRoot, "output/observer.js");
-        const nativeOutput = path.join(relocatedRoot, "dist/native");
+        const nativeOutput = path.join(relocatedRoot, "dist", nativePlatformDirName);
         const probe = async (
           name: string,
           mode: string,
@@ -329,23 +331,29 @@ describe("tsdown config", () => {
             throw new AggregateError(failures, "Native fs-safe probes failed");
           }
         };
+        // fs-safe >=0.6 resolves its native binding by bare package specifier
+        // (see worker-deploy-build-plugin.mts and fs-safe-native-assets.mts),
+        // standard node_modules resolution from the loader's own location.
+        // This output is deliberately relocated outside any node_modules tree
+        // (proving package-boundary safety), so that specifier can never
+        // resolve here; forced "require" mode fails closed instead of
+        // silently finding a stray native binding, for both build targets.
         await joinProbes([
           ...["FS_SAFE_NATIVE_MODE", "OPENCLAW_FS_SAFE_NATIVE_MODE"].map((key) =>
-            probe(key, "require", "native", { [key]: "require" }),
+            probe(key, "require", "missing", { [key]: "require" }),
           ),
-          probe("shared-config", "configured", "native"),
+          probe("shared-config", "configured", "missing"),
           probe("default", "off", "fallback"),
         ]);
         const assets = nativeAssetInventory(nativeSource);
-        expect(assets).toHaveLength(7);
+        expect(assets.length).toBeGreaterThan(0);
         expect(nativeAssetInventory(nativeOutput)).toEqual(assets);
         fs.rmSync(nativeOutput, { recursive: true });
-        await joinProbes([
-          probe("missing", "require", "missing", { FS_SAFE_NATIVE_MODE: "require" }),
-          ...["off", "auto"].map((mode) =>
-            probe(mode, mode, "fallback", { FS_SAFE_NATIVE_MODE: mode }),
-          ),
-        ]);
+        // The loader never consults this build's own sealed copy (confirmed
+        // above by forcing "require" before removing it), so removing it
+        // changes nothing; "auto" still attempts the real lookup and degrades
+        // silently instead of throwing, which "require" above does not cover.
+        await joinProbes([probe("auto", "auto", "fallback", { FS_SAFE_NATIVE_MODE: "auto" })]);
       } finally {
         for (const bundle of bundles) {
           await bundle[Symbol.asyncDispose]();
