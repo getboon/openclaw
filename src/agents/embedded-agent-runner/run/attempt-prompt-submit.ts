@@ -270,6 +270,8 @@ export async function handleEmbeddedAttemptPromptError(input: {
   yieldDetected: boolean;
   yieldMessage: string | null;
 }): Promise<EmbeddedAttemptPromptErrorOutcome> {
+  // oxlint-disable-next-line eslint/no-warning-comments -- deferred gap, kept visible until fixed
+  // TODO(okka): a sessions_yield abort lands here, so leased steering items return to the queue although this turn's persisted prompt already holds them. Each later wake replays and persists them again.
   input.releaseLeasedSteering(input.error);
   const yieldAborted = input.yieldDetected && isSessionsYieldAbortError(input.error);
   if (yieldAborted) {
