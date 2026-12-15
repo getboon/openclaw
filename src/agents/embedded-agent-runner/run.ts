@@ -152,6 +152,7 @@ import { createAgentRunDirectAbortError } from "../run-termination.js";
 import { buildAgentRuntimeAuthPlan } from "../runtime-plan/auth.js";
 import { buildAgentRuntimePlan } from "../runtime-plan/build.js";
 import { ensureRuntimePluginsLoaded } from "../runtime-plugins.js";
+import { resolveSessionPermissionExecMode } from "../session-permission-exec-mode.js";
 import {
   resolveSessionSuspensionReason,
   resolveSessionSuspensionTarget,
@@ -260,6 +261,7 @@ import {
 } from "./run/incomplete-turn.js";
 import type { RunEmbeddedAgentParams } from "./run/params.js";
 import { buildEmbeddedRunPayloads } from "./run/payloads.js";
+import { createEmbeddedRunPermissionChanges } from "./run/permission-change.js";
 import { handleRetryLimitExhaustion } from "./run/retry-limit.js";
 import {
   buildBeforeModelResolveAttachments,
@@ -2063,6 +2065,10 @@ async function runEmbeddedAgentInternal(
       const resolveContextEnginePluginId = () => resolveContextEngineOwnerPluginId(contextEngine);
       startupStages.mark("context-engine");
       notifyExecutionPhase("context_engine", { provider, model: modelId });
+      // One owner per run: attempts narrow this shared policy, replacement
+      // attempts reuse it, and close() settles any request left pending when
+      // the run exits so a caller awaiting it is never left hanging.
+      const permissionChanges = createEmbeddedRunPermissionChanges(params);
       try {
         const resolveActiveHookContext = () => ({
           ...hookCtx,
@@ -2194,6 +2200,7 @@ async function runEmbeddedAgentInternal(
             startupStages.mark(EMBEDDED_RUN_ATTEMPT_DISPATCH_STAGE.workspace);
           }
 
+          const usedInternalContinuationPrompt = nextAttemptPromptOverride != null;
           const basePrompt =
             nextAttemptPromptOverride ??
             (provider === "anthropic" ? scrubAnthropicRefusalMagic(params.prompt) : params.prompt);
@@ -2317,8 +2324,16 @@ async function runEmbeddedAgentInternal(
             runLoopIterations,
             maxRunLoopIterations: MAX_RUN_LOOP_ITERATIONS,
           });
+          if (params.permissionMode) {
+            // Attempts narrow this shared run-owned policy before recovery can reuse it.
+            params.execOverrides ??= {};
+            params.execOverrides.mode = resolveSessionPermissionExecMode({
+              mode: params.permissionMode,
+            });
+          }
           const rawAttempt = await runEmbeddedAttemptWithBackend({
             admittedRunContext,
+            permissionChange: permissionChanges.forAttempt(),
             sessionId: activeSessionId,
             sessionKey: resolvedSessionKey,
             modelRequestHeaders: params.modelRequestHeaders,
@@ -2367,6 +2382,10 @@ async function runEmbeddedAgentInternal(
             sessionTarget: { ...params.sessionTarget, sessionId: activeSessionId },
             workspaceDir: resolvedWorkspace,
             cwd: params.cwd,
+            // Node-execution-authority and compaction recovery both read these off
+            // the attempt; omitting them silently pinned every attempt below "full".
+            permissionMode: params.permissionMode,
+            sessionRoot: params.sessionRoot,
             runProjectContext,
             agentDir,
             explicitSkillName: params.explicitSkillName,
@@ -2512,6 +2531,9 @@ async function runEmbeddedAgentInternal(
             bootstrapPromptWarningSignature:
               bootstrapPromptWarningSignaturesSeen[bootstrapPromptWarningSignaturesSeen.length - 1],
             suppressNextUserMessagePersistence,
+            // Internal continuation prompts have no new user message to prepare;
+            // without this, attempt-session-prepare resolves a stale one anyway.
+            skipPreparedUserTurnMessage: usedInternalContinuationPrompt,
             beforeAgentFinalizeRevisionAttempts,
             maxBeforeAgentFinalizeRevisions: MAX_BEFORE_AGENT_FINALIZE_REVISIONS,
             suppressTranscriptOnlyAssistantPersistence:
@@ -4294,6 +4316,14 @@ async function runEmbeddedAgentInternal(
             );
             continue;
           }
+          if (permissionChanges.prepareRestart()) {
+            continueFromCurrentTranscript();
+            log.warn(
+              `permission change accepted mid-turn: runId=${params.runId} sessionId=${params.sessionId} ` +
+                `provider=${activeErrorContext.provider}/${activeErrorContext.model} — continuing with updated policy`,
+            );
+            continue;
+          }
           if (
             !nextReasoningOnlyRetryInstruction &&
             nextEmptyResponseRetryInstruction &&
@@ -4691,6 +4721,7 @@ async function runEmbeddedAgentInternal(
         }
         forgetPromptBuildDrainCacheForRun(params.runId);
         stopRuntimeAuthRefreshTimer();
+        permissionChanges.close();
         await runAgentCleanupStep({
           runId: params.runId,
           sessionId: params.sessionId,
