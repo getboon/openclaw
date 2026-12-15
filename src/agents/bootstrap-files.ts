@@ -169,6 +169,33 @@ function applyContextModeFilter(params: {
   return [];
 }
 
+// Unlike MEMORY.md (omitted at the loader itself), the root USER.md record stays
+// visible from loadWorkspaceBootstrapFiles/getOrLoadBootstrapFiles so identity
+// partitioning can see it; drop it here, only when absent and unpartitioned, so a
+// brand-new workspace's prompt stays free of an empty USER.md placeholder.
+function filterMissingRootUserBootstrapFile(
+  files: WorkspaceBootstrapFile[],
+  workspaceDir: string,
+): WorkspaceBootstrapFile[] {
+  const workspaceRoot = resolveUserPath(workspaceDir);
+  const rootUserPath = path.join(workspaceRoot, DEFAULT_USER_FILENAME);
+  return files.filter((file) => {
+    if (file.name !== DEFAULT_USER_FILENAME || !file.missing) {
+      return true;
+    }
+    const pathValue = normalizeOptionalString(file.path);
+    if (!pathValue) {
+      return true;
+    }
+    const resolvedPath = path.isAbsolute(pathValue)
+      ? path.resolve(pathValue)
+      : pathValue.startsWith("~")
+        ? resolveUserPath(pathValue)
+        : path.resolve(workspaceRoot, pathValue);
+    return resolvedPath !== rootUserPath;
+  });
+}
+
 function filterCompletedWorkspaceBootstrapFile(
   files: WorkspaceBootstrapFile[],
   setupCompleted: boolean,
@@ -349,13 +376,16 @@ export async function resolveBootstrapFilesForRun(params: {
     params.workspaceDir,
     params.readOnlyState,
   );
-  const rawFiles = params.sessionKey
-    ? await getOrLoadBootstrapFiles({
-        workspaceDir: params.workspaceDir,
-        sessionKey: params.sessionKey,
-        senderId: params.senderId,
-      })
-    : await loadWorkspaceBootstrapFiles(params.workspaceDir, { senderId: params.senderId });
+  const rawFiles = filterMissingRootUserBootstrapFile(
+    params.sessionKey
+      ? await getOrLoadBootstrapFiles({
+          workspaceDir: params.workspaceDir,
+          sessionKey: params.sessionKey,
+          senderId: params.senderId,
+        })
+      : await loadWorkspaceBootstrapFiles(params.workspaceDir, { senderId: params.senderId }),
+    params.workspaceDir,
+  );
   const ineligibleAutomaticMemoryFiles = await resolveIneligibleAutomaticMemoryFiles({
     files: rawFiles,
     workspaceDir: params.workspaceDir,
