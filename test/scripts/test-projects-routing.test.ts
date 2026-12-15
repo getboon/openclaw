@@ -345,6 +345,7 @@ describe("test-projects args", () => {
           "src/agents/openai-transport-stream.incomplete-sse.test.ts",
           "src/agents/openai-transport-stream.reasoning-and-cache.test.ts",
           "src/agents/openai-transport-stream.replay-and-tools.test.ts",
+          "src/agents/openai-transport-stream.test.ts",
           "src/agents/openai-transport-stream.usage-and-calls.test.ts",
         ],
         watchMode: false,
