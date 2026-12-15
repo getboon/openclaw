@@ -1,13 +1,13 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { convertPathToPattern } from "tinyglobby";
 import { describe, expect, vi } from "vitest";
+import { resolveFsSafeNativePlatformDir } from "../../scripts/lib/fs-safe-native-assets.mts";
 import { isVitestWorkerMetadataRequest } from "../../scripts/lib/vitest-cli-mode.mts";
 import { stripVitestAnsi } from "../../scripts/lib/vitest-unhandled-errors.mts";
 import {
@@ -33,28 +33,29 @@ const it = createWorkerArtifactTest();
 const compilerModule = "scripts/lib/vitest-worker-run.mts";
 const compilerEntry = "scripts/lib/vitest-worker-compiler.mts";
 const artifactsModule = "scripts/lib/vitest-worker-artifacts.mts";
+// fs-safe >=0.6 installs only the one native package matching the current
+// machine (see fs-safe-native-assets.mts); the compiler copies it to
+// dist/<this package's own basename>, not a fixed "native" folder name.
+const nativePlatformDirName = path.basename(resolveFsSafeNativePlatformDir());
 
 describe.concurrent("fresh compiled subprocess invocation", () => {
   it("carries native fs-safe writes and verifies every copied target", ({ workerArtifacts }) =>
     workerArtifacts.fixtureLifetime.run(async () => {
       const { node, prepareWorkers } = workerArtifacts.createFixtureCommands();
-      const source = path.join(
-        path.dirname(createRequire(import.meta.url).resolve("@openclaw/fs-safe/package.json")),
-        "dist/native",
-      );
+      const source = resolveFsSafeNativePlatformDir();
       const assets = fs
         .readdirSync(source, { recursive: true, encoding: "utf8" })
         .filter((name) => name.endsWith(".node"))
         .toSorted()
         .map((name) => ({ name, bytes: fs.readFileSync(path.join(source, name)) }));
-      expect(assets).toHaveLength(7);
+      expect(assets.length).toBeGreaterThan(0);
       const owner = createVitestWorkerRun();
       const directory = owner.descriptor.directory;
-      const native = path.join(directory, "dist/native");
+      const native = path.join(directory, "dist", nativePlatformDirName);
       try {
         const manifest = await prepareWorkers(owner);
         for (const { name, bytes } of assets) {
-          expect(manifest.outputs[path.join("native", name)]).toBe(
+          expect(manifest.outputs[path.join(nativePlatformDirName, name)]).toBe(
             createHash("sha256").update(bytes).digest("hex"),
           );
           expect(fs.readFileSync(path.join(native, name)).equals(bytes), name).toBe(true);
@@ -72,7 +73,7 @@ describe.concurrent("fresh compiled subprocess invocation", () => {
             import path from 'node:path';
             import {createRequire} from 'node:module';
             import {pathToFileURL} from 'node:url';
-            const [entry,rootDir,outcome,native] = process.argv.slice(1);
+            const [entry,rootDir,outcome] = process.argv.slice(1);
             const {root} = await import(pathToFileURL(entry));
             const scoped = await root(rootDir);
             if (outcome === 'missing') {
@@ -90,13 +91,18 @@ describe.concurrent("fresh compiled subprocess invocation", () => {
             }
             const loaded = Object.keys(createRequire(import.meta.url).cache).filter(file=>file.endsWith('fs-safe-native.node'));
             assert.equal(loaded.length,outcome === 'native' ? 1 : 0);
-            if (loaded.length) assert(loaded[0].startsWith(native+path.sep));
+            // fs-safe's loader resolves via plain require("@openclaw/fs-safe-<target>"),
+            // standard node_modules package resolution from the compiled worker's own
+            // location -- never a path relative to this build's own native-asset copy
+            // (dist/<platform>/), which exists to seal a detached/standalone artifact
+            // and is never consulted by fs-safe's own loader. Loading successfully at
+            // all (checked above) is the real invariant; its resolved path is not ours
+            // to assert on.
             console.log(JSON.stringify({node:process.version,platform:process.platform,arch:process.arch,outcome,loaded}));
             `,
               path.join(directory, "dist/plugin-sdk/file-access-runtime.js"),
               rootDir,
               outcome,
-              native,
             ],
             directory,
             {
@@ -146,12 +152,18 @@ describe.concurrent("fresh compiled subprocess invocation", () => {
         }
         const savedNative = path.join(directory, "saved-native");
         fs.renameSync(native, savedNative);
+        // fs-safe's loader resolves the real installed @openclaw/fs-safe-<target>
+        // package via plain require(), never this build's own copy (see above),
+        // so simulating "native unavailable" must also hide the real source.
+        const savedSource = `${source}-disabled-for-missing-probe`;
+        fs.renameSync(source, savedSource);
         try {
           await joinProbes([
             probe("missing-require", "require", "missing"),
             ...["off", "auto"].map((mode) => probe(`missing-${mode}`, mode, "fallback")),
           ]);
         } finally {
+          fs.renameSync(savedSource, source);
           fs.renameSync(savedNative, native);
         }
       } finally {
@@ -178,7 +190,7 @@ describe.concurrent("fresh compiled subprocess invocation", () => {
         const copy = fsp.cp;
         fsp.cp = async (from,to,options) => {
           await copy(from,to,options);
-          if (path.basename(to) !== 'native') return;
+          if (path.basename(to) !== ${JSON.stringify(nativePlatformDirName)}) return;
           const filename = ${JSON.stringify(target)} === 'native'
             ? path.join(to,fs.readdirSync(to,{recursive:true}).find(file=>file.endsWith('.node')))
             : path.join(path.dirname(to),'infra/runtime-process-entrypoints.js');
@@ -240,7 +252,7 @@ describe.concurrent("fresh compiled subprocess invocation", () => {
       });
       fsp.cp=async (...args)=>{
         await copy(...args);
-        if(path.basename(args[1])!=='native') return;
+        if(path.basename(args[1])!==${JSON.stringify(nativePlatformDirName)}) return;
         if(mode==='cancel while compiling') {
           record('compiling',String(process.pid));
           await gate();
