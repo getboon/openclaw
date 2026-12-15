@@ -518,7 +518,7 @@ describe("executeAgentTurn: terminal failures", () => {
     expect(failMock).not.toHaveBeenCalled();
   });
 
-  it("uses compact generic copy for raw external chat errors when verbose is off", async () => {
+  it("uses the coded transient-failure taxonomy copy for raw external chat errors when verbose is off", async () => {
     const agentEvents = await import("../../infra/agent-events.js");
     const emitAgentEvent = vi.mocked(agentEvents.emitAgentEvent);
     state.runEmbeddedAgentMock.mockRejectedValueOnce(

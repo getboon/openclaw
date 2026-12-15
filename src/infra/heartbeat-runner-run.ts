@@ -1,4 +1,8 @@
-import { DEFAULT_HEARTBEAT_ACK_MAX_CHARS } from "../auto-reply/heartbeat.js";
+import { hasOutboundReplyContent } from "openclaw/plugin-sdk/reply-payload";
+import {
+  DEFAULT_HEARTBEAT_ACK_MAX_CHARS,
+  isHeartbeatAcknowledgementText,
+} from "../auto-reply/heartbeat.js";
 import { resolveResponsePrefixTemplate } from "../auto-reply/reply/response-prefix-template.js";
 import { resolveSourceReplyDeliveryMode } from "../auto-reply/reply/source-reply-delivery-mode.js";
 import { HEARTBEAT_TOKEN } from "../auto-reply/tokens.js";
@@ -162,11 +166,22 @@ export async function runHeartbeatOnce(opts: HeartbeatRunOptions): Promise<Heart
       outboundSession,
       outboundIdentity,
     });
-    // After staged replies went out, a token-only/duplicate main final is a
-    // plain ack, not the exec result, so it must not be relayed as literal text.
+    // After staged replies went out, drop exec-completion relay only when the
+    // main final is itself just an ack (no content, or a bare HEARTBEAT_OK) --
+    // a distinct final can still carry new content the staged replies never sent.
+    const stagedFinalIsAckOnly =
+      sentStagedSourceReplies &&
+      !agentRun.agentRunFailed &&
+      !agentRun.heartbeatTerminalToolFailure &&
+      (!agentRun.replyPayload ||
+        !hasOutboundReplyContent(agentRun.replyPayload) ||
+        isHeartbeatAcknowledgementText(
+          agentRun.replyPayload.text,
+          DEFAULT_HEARTBEAT_ACK_MAX_CHARS,
+        ));
     const outcome = classifyHeartbeatAgentOutcome({
       agentRun,
-      hasRelayableExecCompletion: hasRelayableExecCompletion && !sentStagedSourceReplies,
+      hasRelayableExecCompletion: hasRelayableExecCompletion && !stagedFinalIsAckOnly,
       suppressUnmarkedSourceReplies:
         resolveSourceReplyDeliveryMode({
           cfg,
@@ -180,6 +195,7 @@ export async function runHeartbeatOnce(opts: HeartbeatRunOptions): Promise<Heart
       wake,
       prepared,
       outcome,
+      sentStagedSourceReplies,
       maybeSendHeartbeatOk,
       outboundSession,
       outboundIdentity,

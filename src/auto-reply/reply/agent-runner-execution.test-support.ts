@@ -7,7 +7,11 @@ import type { runEmbeddedAgentEntry } from "../../agents/embedded-agent-runner/r
 import type { DeferredEmbeddedRunLifecycleOwner } from "../../agents/embedded-agent-runner/run/deferred-lifecycle-owner.js";
 import type { RunEmbeddedAgentInternalParams } from "../../agents/embedded-agent-runner/run/internal-params.js";
 import type { EmbeddedAgentRunResult } from "../../agents/embedded-agent-runner/types.js";
-import { FailoverError, type FallbackAttemptRecord } from "../../agents/failover-error.js";
+import {
+  FailoverError,
+  isFailoverError,
+  type FallbackAttemptRecord,
+} from "../../agents/failover-error.js";
 import { AUTH_INVALID_TOKEN_USER_TEXT } from "../../agents/failover/user-copy.js";
 import {
   initialModelFallbackAttemptOptions,
@@ -162,15 +166,15 @@ vi.mock("../../agents/model-fallback-runner.js", () => ({
   },
 }));
 
-// Mirrors the real model-fallback-attempt.ts predicate (FailoverError carrying
-// attempts + a defined soonestCooldownExpiry), since every fixture here
-// constructs a real `FailoverError` (whose `.name` is always "FailoverError",
-// never the type-only `FallbackSummaryError` alias) via createTestFallbackSummaryError.
+// Mirrors the real model-fallback-attempt.ts predicate exactly (delegates to
+// the real structural isFailoverError, which also accepts a serialized
+// FailoverError-shaped object, not just `instanceof`), plus the same
+// attempts + soonestCooldownExpiry check for the FallbackSummaryError shape.
 vi.mock("../../agents/model-fallback-attempt.js", () => ({
   isFallbackSummaryError: (err: unknown) =>
-    err instanceof FailoverError &&
-    Array.isArray(err.attempts) &&
-    err.soonestCooldownExpiry !== undefined,
+    isFailoverError(err) &&
+    Array.isArray((err as FailoverError).attempts) &&
+    (err as FailoverError).soonestCooldownExpiry !== undefined,
 }));
 
 vi.mock("../../agents/model-selection.js", async () => {

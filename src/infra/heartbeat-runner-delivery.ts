@@ -329,11 +329,13 @@ export async function deliverHeartbeatStagedSourceReplies(params: {
   }
   const heartbeatPlugin = resolveHeartbeatChannelPlugin(delivery.channel);
   if (heartbeatPlugin?.heartbeat?.checkReady) {
-    const readiness = await heartbeatPlugin.heartbeat.checkReady({
-      cfg,
-      accountId: delivery.accountId,
-      deps: params.opts.deps,
-    });
+    const readiness = await heartbeatPlugin.heartbeat
+      .checkReady({
+        cfg,
+        accountId: delivery.accountId,
+        deps: params.opts.deps,
+      })
+      .catch((error: unknown) => ({ ok: false, reason: formatErrorMessage(error) }));
     if (!readiness.ok) {
       return false;
     }
@@ -346,11 +348,13 @@ export async function deliverHeartbeatStagedSourceReplies(params: {
     session: params.outboundSession,
     identity: params.outboundIdentity,
     threadId: delivery.threadId,
-    // Plain payloads, no copyReplyPayloadMetadata/mirror: the message tool
-    // already wrote this text to its own session's transcript.
+    // Spread keeps every structured field (attachments, presentation,
+    // location, audio/video flags, channelData); a plain spread never carries
+    // forward the WeakMap-keyed metadata (see getReplyPayloadMetadata), so
+    // sourceReplyTranscriptMirror/mirror markers still never propagate here.
     payloads: sourceReplyPayloads.map((payload) => {
       const { text, mediaUrls } = resolveSendableOutboundReplyParts(payload);
-      return { text, mediaUrls };
+      return { ...payload, text, mediaUrls };
     }),
     deps: params.opts.deps,
   });
@@ -359,7 +363,10 @@ export async function deliverHeartbeatStagedSourceReplies(params: {
   }
   const sent = send.status === "sent";
   if (sent) {
-    await clearSatisfiedPendingFinalDelivery(params.wake, params.prepared);
+    // pendingFinalDelivery clears once classifyHeartbeatAgentOutcome confirms
+    // the main final adds nothing beyond these staged replies (see the
+    // "ack" branch in finalizeHeartbeatOutcome) -- not here, before that
+    // separate final has even been classified, let alone attempted.
     log.info("heartbeat: delivered staged source replies", {
       count: sourceReplyPayloads.length,
       channel: delivery.channel,
@@ -373,6 +380,7 @@ export async function finalizeHeartbeatOutcome(params: {
   wake: ReadyHeartbeatWake;
   prepared: PreparedHeartbeatRun;
   outcome: ClassifiedHeartbeatOutcome;
+  sentStagedSourceReplies: boolean;
   maybeSendHeartbeatOk: () => Promise<boolean>;
   outboundSession: ReturnType<typeof buildOutboundSessionContext>;
   outboundIdentity: ReturnType<typeof resolveAgentOutboundIdentity>;
@@ -501,6 +509,12 @@ export async function finalizeHeartbeatOutcome(params: {
       recordOutcome(outcome.response);
     }
     await restoreHeartbeatUpdatedAt({ storePath, sessionKey, updatedAt: previousUpdatedAt });
+    if (params.sentStagedSourceReplies) {
+      // Classification has now confirmed the main final adds nothing beyond
+      // the staged replies already sent; only now is it safe to drop the
+      // run's recovery marker for them.
+      await clearSatisfiedPendingFinalDelivery(params.wake, params.prepared);
+    }
     const okSent =
       "silent" in outcome && outcome.silent ? false : await params.maybeSendHeartbeatOk();
     emitHeartbeatEvent({

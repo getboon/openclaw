@@ -140,7 +140,11 @@ export function createBlockReplyPipeline(params: {
     void coalescer?.flush({ force: true });
   };
 
-  const sendPayload = (payload: ReplyPayload, bypassSeenCheck = false) => {
+  const sendPayload = (
+    payload: ReplyPayload,
+    bypassSeenCheck = false,
+    skipDuplicateBackstop = false,
+  ) => {
     if (aborted) {
       return;
     }
@@ -151,10 +155,14 @@ export function createBlockReplyPipeline(params: {
         return;
       }
       seenKeys.add(payloadKey);
-      // Only a non-bypassed caller relies on this content-identity backstop:
-      // a trusted ordered-chunk caller (skipDuplicateSuppression) may legitimately
-      // repeat the exact text of an earlier, still in-flight or already-sent
-      // chunk, so gating on the shared key here would silently drop it.
+    }
+    if (!skipDuplicateBackstop) {
+      // Only a trusted ordered-chunk caller (skipDuplicateSuppression) bypasses
+      // this content-identity backstop: it may legitimately repeat the exact
+      // text of an earlier, still in-flight or already-sent chunk, so gating
+      // on the shared key here would silently drop it. Coalescer/buffered
+      // flushes bypass only the seenKeys check above and still need this
+      // backstop — they are not the trusted-chunker case.
       if (sentKeys.has(payloadKey) || pendingKeys.has(payloadKey)) {
         return;
       }
@@ -308,21 +316,21 @@ export function createBlockReplyPipeline(params: {
       { ...payload, text: undefined, mediaUrl: undefined, mediaUrls: undefined },
       { trimText: true },
     );
-    const bypassSeenCheck = opts?.skipDuplicateSuppression === true;
+    const skipDuplicateSuppression = opts?.skipDuplicateSuppression === true;
     if (reply.hasMedia && coalescer && !hasNonTextContent) {
       enqueueCoalescedPayload(payload);
       return;
     }
     if (reply.hasMedia || hasNonTextContent) {
       void coalescer?.flush({ force: true });
-      sendPayload(payload, bypassSeenCheck);
+      sendPayload(payload, skipDuplicateSuppression, skipDuplicateSuppression);
       return;
     }
     if (coalescer) {
       enqueueCoalescedPayload(payload);
       return;
     }
-    sendPayload(payload, bypassSeenCheck);
+    sendPayload(payload, skipDuplicateSuppression, skipDuplicateSuppression);
   };
 
   const flush = async (options?: { force?: boolean }) => {
