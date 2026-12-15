@@ -213,16 +213,6 @@ describe("collectClawHubPublishablePluginPackages", () => {
 describe("OpenClaw dual-published plugin metadata", () => {
   const dualPublishedPlugins = [
     {
-      extensionId: "cohere",
-      packageName: "@openclaw/cohere-provider",
-      install: {
-        clawhubSpec: "clawhub:@openclaw/cohere-provider",
-        defaultChoice: "npm",
-        minHostVersion: ">=2026.6.8",
-        npmSpec: "@openclaw/cohere-provider",
-      },
-    },
-    {
       extensionId: "diagnostics-prometheus",
       packageName: "@openclaw/diagnostics-prometheus",
       install: {
