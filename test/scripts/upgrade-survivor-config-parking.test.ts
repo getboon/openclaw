@@ -7,6 +7,9 @@ import { useAutoCleanupTempDirTracker } from "../helpers/temp-dir.js";
 const PUBLISHED_RUNNER_PATH = path.resolve("scripts/e2e/lib/upgrade-survivor/run.sh");
 const SCRIPT_PATH = path.resolve("scripts/e2e/lib/upgrade-survivor/config-parking.mjs");
 const SURVIVOR_SCRIPT_PATH = path.resolve("scripts/e2e/upgrade-survivor-docker.sh");
+const PREPUBLISH_PLUGIN_REGISTRY_LIB_PATH = path.resolve(
+  "scripts/e2e/lib/prepublish-plugin-registry.sh",
+);
 const E2E_INSTANCE_SCRIPT_PATH = path.resolve("scripts/lib/openclaw-e2e-instance.sh");
 const RESTART_AUTH_SCRIPT_PATH = path.resolve(
   "scripts/e2e/lib/upgrade-survivor/update-restart-auth.sh",
@@ -546,14 +549,23 @@ install_companion_plugins
   it("loads restart lifecycle helpers and mounts a supplied prepublish registry", () => {
     const runner = readFileSync(PUBLISHED_RUNNER_PATH, "utf8");
     const wrapper = readFileSync(SURVIVOR_SCRIPT_PATH, "utf8");
+    const registryLib = readFileSync(PREPUBLISH_PLUGIN_REGISTRY_LIB_PATH, "utf8");
     expect(runner).toContain("source scripts/e2e/lib/upgrade-survivor/update-restart-auth.sh");
+    // The -e/-v docker args are shared across every e2e script that mounts a
+    // prepublish registry (not just this one); upgrade-survivor-docker.sh only
+    // needs to source the shared helper and call it, not repeat the literals.
     expect(wrapper).toContain(
+      'source "$HARNESS_ROOT_DIR/scripts/e2e/lib/prepublish-plugin-registry.sh"',
+    );
+    expect(registryLib).toContain(
       "-e OPENCLAW_PREPUBLISH_PLUGIN_REGISTRY_DIR=/tmp/openclaw-prepublish-plugin-registry",
     );
-    expect(wrapper).toContain(
-      '-v "$OPENCLAW_PREPUBLISH_PLUGIN_REGISTRY_DIR:/tmp/openclaw-prepublish-plugin-registry:ro"',
+    expect(registryLib).toContain(
+      '-v "$resolved_registry_dir:/tmp/openclaw-prepublish-plugin-registry:ro"',
     );
-    expect(wrapper.match(/"\$\{PREPUBLISH_PLUGIN_REGISTRY_ARGS\[@\]\}"/gu)).toHaveLength(2);
+    expect(
+      wrapper.match(/"\$\{OPENCLAW_PREPUBLISH_PLUGIN_REGISTRY_DOCKER_ARGS\[@\]\}"/gu),
+    ).toHaveLength(2);
   });
 
   it("propagates an early baseline gateway readiness failure", () => {
@@ -599,13 +611,22 @@ exit "$status"`,
 ${source.slice(start + 1, end)}
 openclaw_e2e_maybe_timeout() { shift; printf '%s\\n' "$*" >"$ARGS_LOG"; printf '{"status":"ok"}'; }
 read_installed_version() { printf '2026.7.33\\n'; }
+node() {
+  if [[ "\${1:-}" == scripts/e2e/lib/upgrade-survivor/assertions.mjs ]]; then
+    [[ "\${2:-}" == assert-successful-update-json ]]
+    return
+  fi
+  command node "$@"
+}
 baseline_spec=openclaw@2026.6.35
+baseline_version=2026.6.35
 CANDIDATE_KIND=npm
 CANDIDATE_SPEC=openclaw@extended-stable
 candidate_version=2026.7.33
 UPDATE_RESTART_MODE=manual
 ROOT_MANAGED_VPS=0
 COMMAND_TIMEOUT=10s
+SCENARIO=base
 UPDATE_JSON=${JSON.stringify(path.join(root, "update.json"))}
 UPDATE_ERR=${JSON.stringify(path.join(root, "update.err"))}
 ARTIFACT_ROOT=${JSON.stringify(root)}
