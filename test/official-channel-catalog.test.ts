@@ -364,28 +364,24 @@ describe("buildOfficialChannelCatalog", () => {
     });
     expect(
       summarizeCatalogEntry(
-        findCatalogEntry(entries, (entry) => entry.name === "@tencent-connect/openclaw-qqbot"),
+        findCatalogEntry(entries, (entry) => entry.name === "@zalo-platforms/openclaw-zaloclawbot"),
       ),
     ).toMatchObject({
-      name: "@tencent-connect/openclaw-qqbot",
+      name: "@zalo-platforms/openclaw-zaloclawbot",
       source: "external",
       plugin: {
-        id: "openclaw-qqbot",
-        label: "QQ Bot",
-      },
-      contracts: {
-        tools: ["qqbot_platform_api", "qqbot_remind"],
+        id: "openclaw-zaloclawbot",
+        label: "Zalo ClawBot",
       },
       channel: {
-        id: "qqbot",
-        docsPath: "/channels/qqbot",
-        approvalFlags: ["native"],
+        id: "openclaw-zaloclawbot",
+        docsPath: "/channels/zaloclawbot",
       },
       install: {
-        npmSpec: "@tencent-connect/openclaw-qqbot@2.0.1",
+        npmSpec: "@zalo-platforms/openclaw-zaloclawbot@0.1.4",
         defaultChoice: "npm",
         expectedIntegrity:
-          "sha512-2010PaCummeQaxerLtaGfQ/5HChiXaW/KpTERid7V/1zyTs46S2ACi0hgZQ1SB7tH0t1InWr8tzVBJV/pLss3Q==",
+          "sha512-5IxZriHJYACLLGqkCPPsTP9tas62kXEOFqTFAFMdunAM3SPhIJwVFRp0WvoP/m7L2PX85weD0g8LOtxM93VDYg==",
       },
     });
     expect(entries.some((entry) => entry.openclaw?.channel?.id === "local-only")).toBe(false);
@@ -526,7 +522,7 @@ describe("buildOfficialChannelCatalog", () => {
     });
     expect(entries.find((entry) => entry.id === "wecom")?.docsPath).toBe("/channels/wecom");
     expect(entries.find((entry) => entry.id === "yuanbao")?.docsPath).toBe("/channels/yuanbao");
-    expect(entries.find((entry) => entry.id === "qqbot")?.source).toBe("official");
+    expect(entries.find((entry) => entry.id === "openclaw-zaloclawbot")?.source).toBe("external");
   });
 
   it("uses the canonical channel docs route when a manifest omits docsPath", () => {

@@ -22,6 +22,10 @@
           - "docs/nodes/camera.md"
           - "docs/nodes/location-command.md"
           - "docs/platforms/linux.md"
+"plugin: phone-control":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "extensions/phone-control/**"
 "plugin: cua-computer":
   - changed-files:
       - any-glob-to-any-file:
@@ -100,6 +104,10 @@
           - "extensions/beam/**"
           - "docs/plugins/beam.md"
           - "docs/plugins/reference/beam.md"
+"plugin: open-prose":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "extensions/open-prose/**"
 "plugin: migrate-hermes":
   - changed-files:
       - any-glob-to-any-file:
@@ -177,6 +185,7 @@
 "channel: qqbot":
   - changed-files:
       - any-glob-to-any-file:
+          - "extensions/qqbot/**"
           - "docs/channels/qqbot.md"
 "channel: raft":
   - changed-files:
@@ -197,6 +206,10 @@
           - "docs/concepts/qa-e2e-automation.md"
           - "docs/concepts/personal-agent-benchmark-pack.md"
           - "docs/channels/qa-channel.md"
+"plugin: qa-matrix":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "extensions/qa-matrix/**"
 "channel: signal":
   - changed-files:
       - any-glob-to-any-file:
@@ -207,6 +220,10 @@
       - any-glob-to-any-file:
           - "extensions/slack/**"
           - "docs/channels/slack.md"
+"plugin: thread-ownership":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "extensions/thread-ownership/**"
 "channel: sms":
   - changed-files:
       - any-glob-to-any-file:
@@ -569,6 +586,14 @@
   - changed-files:
       - any-glob-to-any-file:
           - "extensions/image-generation-core/**"
+"extensions: video-generation-core":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "extensions/video-generation-core/**"
+"extensions: media-understanding-core":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "extensions/media-understanding-core/**"
 "extensions: fish-audio":
   - changed-files:
       - any-glob-to-any-file:
@@ -596,6 +621,7 @@
   - changed-files:
       - any-glob-to-any-file:
           - "extensions/codex/**"
+          - "extensions/codex-supervisor/**"
           - "docs/plugins/codex-harness.md"
           - "docs/plugins/codex-harness-reference.md"
           - "docs/plugins/codex-harness-runtime.md"
@@ -758,6 +784,11 @@
       - any-glob-to-any-file:
           - "extensions/canvas/**"
           - "docs/plugins/reference/canvas.md"
+"plugin: browser-handoff":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "extensions/browser-handoff/**"
+          - "docs/plugins/reference/browser-handoff.md"
 "extensions: chutes":
   - changed-files:
       - any-glob-to-any-file:
