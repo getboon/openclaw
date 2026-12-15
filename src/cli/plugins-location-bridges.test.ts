@@ -166,11 +166,11 @@ describe("listPersistedBundledPluginLocationBridges", () => {
   it("targets the renamed official plugin id when externalizing a bundled plugin", async () => {
     readPersistedInstalledPluginIndexMock.mockResolvedValue(
       makeIndex({
-        pluginId: "qqbot",
-        manifestPath: "/app/dist/extensions/qqbot/openclaw.plugin.json",
+        pluginId: "wecom",
+        manifestPath: "/app/dist/extensions/wecom/openclaw.plugin.json",
         manifestHash: "hash",
-        source: "/app/dist/extensions/qqbot/index.js",
-        rootDir: "/app/dist/extensions/qqbot",
+        source: "/app/dist/extensions/wecom/index.js",
+        rootDir: "/app/dist/extensions/wecom",
         origin: "bundled",
         enabled: true,
         startup: startupInfo,
@@ -178,17 +178,17 @@ describe("listPersistedBundledPluginLocationBridges", () => {
         packageInstall: { warnings: [] },
       }),
     );
-    loadPluginManifestRegistryForInstalledIndexMock.mockReturnValue(makeRegistry("qqbot"));
+    loadPluginManifestRegistryForInstalledIndexMock.mockReturnValue(makeRegistry("wecom"));
 
     await expect(listPersistedBundledPluginLocationBridges({})).resolves.toEqual([
       {
-        bundledPluginId: "qqbot",
-        pluginId: "openclaw-qqbot",
+        bundledPluginId: "wecom",
+        pluginId: "wecom-openclaw-plugin",
         preferredSource: "npm",
-        npmSpec: "@tencent-connect/openclaw-qqbot@2.0.1",
+        npmSpec: "@wecom/wecom-openclaw-plugin@2026.7.2",
         expectedIntegrity:
-          "sha512-2010PaCummeQaxerLtaGfQ/5HChiXaW/KpTERid7V/1zyTs46S2ACi0hgZQ1SB7tH0t1InWr8tzVBJV/pLss3Q==",
-        channelIds: ["qqbot"],
+          "sha512-7kqdBIOF3SgDDoBoFtO6jxnxofbYSgbKdxZDNabD0y0jg2xKcVqlXZOOJ9+XQho/QOtIFrnRH2IRnPukFEYwJg==",
+        channelIds: ["wecom"],
       },
     ]);
   });

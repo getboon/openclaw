@@ -78,6 +78,9 @@
         "openDmRequiresAllowFromWildcard": false
       }
     },
+    "channelHostConfig": {
+      "compatibilityMigration": "qqbot.tencent-2.0-compatibility"
+    },
     "install": {
       "npmSpec": "@openclaw/qqbot",
       "localPath": "extensions/qqbot",
