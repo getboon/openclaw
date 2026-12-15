@@ -2351,6 +2351,7 @@ async function runEmbeddedAgentInternal(
             groupChannel: params.groupChannel,
             groupSpace: params.groupSpace,
             memberRoleIds: params.memberRoleIds,
+            messageActionTurnCapability: params.messageActionTurnCapability,
             spawnedBy: params.spawnedBy,
             isCanonicalWorkspace,
             senderId: params.senderId,
