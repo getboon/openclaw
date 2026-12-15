@@ -75,6 +75,7 @@
       "pluginApi": ">=2026.8.35"
     },
     "build": {
+      "bundledDist": false,
       "openclawVersion": "2026.8.35",
       "runtimeFormat": "cjs"
     },
