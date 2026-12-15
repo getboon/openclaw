@@ -52,6 +52,7 @@ jobs:
       # The caller workflow SHA can differ during workflow_call. The job context identifies
       # this reusable workflow, so trusted harness checkouts cannot drift to candidate code.
       - name: Assert trusted workflow identity
+        id: identity
         env:
           EXPECTED_WORKFLOW_REPOSITORY: ${{ github.repository }}
           JOB_CONTEXT: ${{ toJSON(job) }}
@@ -59,6 +60,8 @@ jobs:
         run: |
           set -euo pipefail
           node --input-type=module <<'NODE'
+          import { appendFileSync } from "node:fs";
+
           const job = JSON.parse(process.env.JOB_CONTEXT ?? "{}");
           const repository = process.env.EXPECTED_WORKFLOW_REPOSITORY ?? "";
           if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(repository)) {
@@ -70,6 +73,11 @@ jobs:
           if (typeof job.workflow_sha !== "string" || !/^[0-9a-f]{40}$/u.test(job.workflow_sha)) {
             throw new Error("job.workflow_sha must be a full lowercase commit SHA");
           }
+          const outputPath = process.env.GITHUB_OUTPUT;
+          if (!outputPath) {
+            throw new Error("GITHUB_OUTPUT is required");
+          }
+          appendFileSync(outputPath, `sha=${job.workflow_sha}\n`);
           NODE
 
       - name: Checkout
@@ -85,8 +93,6 @@ jobs:
         id: manifest
         env:
           OPENCLAW_CI_WORKFLOW_BUN_GLOBAL_INSTALL_SMOKE: ${{ inputs.run_bun_global_install_smoke || 'false' }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          WORKFLOW_SHA: ${{ github.workflow_sha }}
         run: |
           set -euo pipefail
           workflow_bun_global_install_smoke="${OPENCLAW_CI_WORKFLOW_BUN_GLOBAL_INSTALL_SMOKE:-false}"
@@ -103,7 +109,8 @@ jobs:
           # workflow-pinned-SHA run may populate them — otherwise an untrusted
           # candidate could poison the shared cache for every later trusted run.
           cache_write_allowed=false
-          if [[ "$GITHUB_REF" == "refs/heads/${DEFAULT_BRANCH}" && "$target_sha" == "$WORKFLOW_SHA" ]]; then
+          if [[ "$GITHUB_REF" == "refs/heads/${{ github.event.repository.default_branch }}" \
+             && "$target_sha" == "${{ steps.identity.outputs.sha }}" ]]; then
             cache_write_allowed=true
           fi
           {
