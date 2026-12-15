@@ -64,6 +64,11 @@ function runChangedPathsWorkflow(repo: string, base: string, env: NodeJS.Process
   const values = new Map([
     ["github.event.pull_request.base.sha", base],
     ["github.event.pull_request.base.ref", "main"],
+    // ensure-base-commit's env also resolves github.repository/github.token (used to
+    // build an authenticated fetch for private/fork bases); the local file-remote
+    // clone under test never calls into that auth path, so empty values are enough.
+    ["github.repository", "openclaw/openclaw"],
+    ["github.token", ""],
   ]);
   const output = path.join(repo, "step-output.txt");
   const interpolate = (value: string) =>
@@ -474,7 +479,14 @@ describe("OpenGrep GitHub SARIF uploads", () => {
         ...report,
         runs: [{ ...report.runs[0], results: retained }, ...report.runs.slice(1)],
       });
-      expect(upload.if).toBe("always() && steps.github-sarif.outcome == 'success'");
+      // opengrep-precise.yml keeps a temporary pull_request skip (see the workflow's
+      // own "6.11 integration merge" comment); opengrep-precise-full.yml is
+      // workflow_dispatch-only and never carries that guard.
+      expect(upload.if).toBe(
+        workflowName === "opengrep-precise.yml"
+          ? "always() && github.event_name != 'pull_request' && steps.github-sarif.outcome == 'success'"
+          : "always() && steps.github-sarif.outcome == 'success'",
+      );
       expect(artifact.with?.path).toBe(reportPath);
       expect(artifact.with?.["if-no-files-found"]).toBe("error");
       expect(fs.readFileSync(path.join(repo, reportPath), "utf8")).toBe(raw);
