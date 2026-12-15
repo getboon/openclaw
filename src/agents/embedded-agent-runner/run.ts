@@ -2361,6 +2361,10 @@ async function runEmbeddedAgentInternal(
             replyToMode: params.replyToMode,
             hasRepliedRef: params.hasRepliedRef,
             sessionFile: activeSessionFile,
+            // Durable persistence needs the resolved target, not just the id/file
+            // strings: without it the attempt falls back to an in-memory session
+            // manager and the turn's own messages never reach the transcript store.
+            sessionTarget: { ...params.sessionTarget, sessionId: activeSessionId },
             workspaceDir: resolvedWorkspace,
             cwd: params.cwd,
             runProjectContext,
@@ -2495,6 +2499,8 @@ async function runEmbeddedAgentInternal(
             bootstrapContextRunKind: params.bootstrapContextRunKind,
             jobId: params.jobId,
             toolsAllow: params.toolsAllow,
+            // Authorized prompt enrichment needs the exact prepared turn policy identity.
+            toolAuthorityFingerprint: params.toolAuthorityFingerprint,
             cleanupBundleMcpOnRunEnd: params.cleanupBundleMcpOnRunEnd,
             disableMessageTool: params.disableMessageTool,
             forceMessageTool: params.forceMessageTool,
