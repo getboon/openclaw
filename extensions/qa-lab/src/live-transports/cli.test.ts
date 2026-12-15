@@ -53,6 +53,26 @@ describe("live transport QA contributions", () => {
     },
   );
 
+  it("lets a plugin-declared qaRunner supersede the built-in lane of the same command name", () => {
+    const pluginRegister = vi.fn();
+    listQaRunnerCliContributions.mockReturnValue([
+      {
+        pluginId: "qa-matrix",
+        commandName: "matrix",
+        status: "available",
+        registration: { commandName: "matrix", register: pluginRegister },
+      },
+    ]);
+
+    const registrations = listLiveTransportQaCliRegistrations();
+    const matrixEntries = registrations.filter((candidate) => candidate.commandName === "matrix");
+
+    expect(matrixEntries).toHaveLength(1);
+    const qa = new Command();
+    matrixEntries[0]?.register(qa);
+    expect(pluginRegister).toHaveBeenCalledWith(qa);
+  });
+
   it("keeps the specialized Telegram command runner", async () => {
     const registration = listLiveTransportQaCliRegistrations().find(
       (candidate) => candidate.commandName === "telegram",

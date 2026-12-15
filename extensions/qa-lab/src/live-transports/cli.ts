@@ -48,14 +48,20 @@ const LIVE_TRANSPORT_QA_CLI_REGISTRATIONS: readonly LiveTransportQaCliRegistrati
 ];
 
 export function listLiveTransportQaCliRegistrations(): readonly LiveTransportQaCliRegistration[] {
-  const liveRegistrations = [...LIVE_TRANSPORT_QA_CLI_REGISTRATIONS];
-  const discoveredRunners = listQaRunnerCliContributions();
-
-  for (const runner of discoveredRunners) {
-    liveRegistrations.push(createQaRunnerCliRegistration(runner));
+  const byCommandName = new Map<string, LiveTransportQaCliRegistration>();
+  for (const registration of LIVE_TRANSPORT_QA_CLI_REGISTRATIONS) {
+    byCommandName.set(registration.commandName, registration);
   }
 
-  return liveRegistrations;
+  // A plugin that declares a qaRunners command name owns that lane; it
+  // supersedes this module's generic built-in of the same name instead of
+  // colliding with it (e.g. qa-matrix's Docker-backed substrate vs. the
+  // generic Matrix scaffold shipped here).
+  for (const runner of listQaRunnerCliContributions()) {
+    byCommandName.set(runner.commandName, createQaRunnerCliRegistration(runner));
+  }
+
+  return [...byCommandName.values()];
 }
 
 export function listLiveTransportQaAdapterFactories() {
