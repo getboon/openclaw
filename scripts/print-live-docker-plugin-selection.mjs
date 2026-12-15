@@ -7,6 +7,7 @@ import { createReleaseWorkflowMatrixPlan } from "./plan-release-workflow-matrix.
 const plan = createReleaseWorkflowMatrixPlan({ releaseProfile: "full", includeLiveSuites: true });
 const providers = [
   "deepseek", // Gateway fixture provider outside the direct-model roster.
+  "zai", // live-gateway-advisory-docker-xai-zai pairs zai with xai outside the direct-model roster.
   ...plan.liveModels.matrix.include.map((entry) => entry.providers),
   process.env.OPENCLAW_LIVE_PROVIDERS ?? "",
   process.env.OPENCLAW_LIVE_GATEWAY_PROVIDERS ?? "",
