@@ -2662,7 +2662,7 @@ describe("release CI summary child correlation", () => {
       { runAttempt: 2, runId: "29090000001" },
     );
     expect(() => validateEvidenceReuseChain(changedPaths, root, root)).toThrow(
-      "requires an exact target with no changed paths",
+      "exact-target release evidence reuse requires no changed paths",
     );
 
     const changedTarget = validateParentManifest(
@@ -2680,7 +2680,7 @@ describe("release CI summary child correlation", () => {
       { runAttempt: 2, runId: "29090000001" },
     );
     expect(() => validateEvidenceReuseChain(changedTarget, root, root)).toThrow(
-      "full release evidence reuse target SHA mismatch",
+      "exact-target release evidence reuse requires no changed paths",
     );
   });
 

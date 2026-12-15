@@ -688,8 +688,6 @@ describe("resolveBuildAllSteps", () => {
       "runtime-postbuild-stamp",
       "write-plugin-sdk-entry-dts",
       "check-plugin-sdk-exports",
-      "copy-hook-metadata",
-      "copy-export-html-templates",
       "ui:build",
       "write-build-info",
       "write-cli-startup-metadata",

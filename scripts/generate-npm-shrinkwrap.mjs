@@ -10,6 +10,7 @@ import { isMainThread, parentPort, Worker, workerData } from "node:worker_thread
 import { parse as parseYaml } from "yaml";
 import { listChangedPathsFromGit, listStagedChangedPaths } from "./changed-lanes.mts";
 import { assertDeclaredShrinkwrapDependencies } from "./lib/npm-shrinkwrap-dependencies.mjs";
+import { pnpmLockfileDocuments } from "./lib/pnpm-lockfile-documents.mjs";
 import { resolveNpmRunner } from "./npm-runner.mts";
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -108,8 +109,18 @@ function parsePnpmPackageKey(packageKey) {
   return { name, version };
 }
 
+// pnpm's own package-manager self-management (pinned via the root
+// `packageManager` field) prepends an environment document to
+// pnpm-lock.yaml ahead of the real workspace lockfile; only the
+// `dependencies` document carries the actual dependency graph.
+function readPnpmLockDocument() {
+  return parseYaml(
+    pnpmLockfileDocuments(readFileSync(path.join(ROOT_DIR, "pnpm-lock.yaml"), "utf8")).dependencies,
+  );
+}
+
 function readPnpmLockPackages() {
-  const lockfile = parseYaml(readFileSync(path.join(ROOT_DIR, "pnpm-lock.yaml"), "utf8"));
+  const lockfile = readPnpmLockDocument();
   const packages = lockfile?.packages;
   if (!packages || typeof packages !== "object" || Array.isArray(packages)) {
     throw new Error("pnpm-lock.yaml is missing package resolution data.");
@@ -191,7 +202,7 @@ function pnpmLockOverrideVersionForVersions(versions) {
 }
 
 function readPnpmLockVersionOverrides() {
-  const lockfile = parseYaml(readFileSync(path.join(ROOT_DIR, "pnpm-lock.yaml"), "utf8"));
+  const lockfile = readPnpmLockDocument();
   const versionsByName = collectPnpmLockPackageVersions(lockfile);
   if (versionsByName.size === 0) {
     throw new Error("pnpm-lock.yaml is missing package resolution data.");
@@ -278,9 +289,7 @@ function expandScopedOverrideChildren(overrides) {
 }
 
 function readPnpmLockScopedVersionOverrides() {
-  return collectPnpmLockScopedVersionOverrides(
-    parseYaml(readFileSync(path.join(ROOT_DIR, "pnpm-lock.yaml"), "utf8")),
-  );
+  return collectPnpmLockScopedVersionOverrides(readPnpmLockDocument());
 }
 
 function collectPnpmLockScopedVersionOverrides(lockfile) {

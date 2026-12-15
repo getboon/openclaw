@@ -1186,6 +1186,13 @@ describe("authorized beta focused evidence", () => {
     expect(producer.on.workflow_dispatch).toBeNull();
     expect(producer.permissions).toMatchObject({
       actions: "read",
+      contents: "read",
+    });
+    const attestJob = producer.jobs?.attest;
+    if (!attestJob) {
+      throw new Error("authorized-beta-focused-validation.yml is missing its attest job");
+    }
+    expect(attestJob.permissions).toMatchObject({
       attestations: "write",
       contents: "read",
       "id-token": "write",
