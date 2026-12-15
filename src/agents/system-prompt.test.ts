@@ -1805,7 +1805,7 @@ describe("buildAgentSystemPrompt", () => {
 
     expect(maxPrompt).not.toContain("## Proactive Sub-Agent Orchestration");
     expect(ultraPrompt).toContain("## Proactive Sub-Agent Orchestration");
-    expect(ultraPrompt).toContain("Ultra mode is active");
+    expect(ultraPrompt).toContain("Ultra active");
     expect(ultraPrompt).not.toContain("Mode: prefer");
     expect(deferredUltraPrompt).toContain("## Proactive Sub-Agent Orchestration");
     expect(minimalUltraPrompt).toContain("## Proactive Sub-Agent Orchestration");

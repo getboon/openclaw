@@ -46,7 +46,7 @@ import {
   adjustedParamsByToolCallId,
   buildAdjustedParamsKey,
   clearTrackedToolExecution,
-  preExecutionBlockedToolCallIds,
+  recordPreExecutionBlockedToolCall,
   recordStructuredReplaySafeToolCall,
   recordToolExecutionStarted,
   recordToolExecutionTracked,
@@ -734,26 +734,4 @@ export function rewrapToolWithBeforeToolCallHook(
   copyBeforeToolCallWrapperMetadata(tool, rewrapSource);
   copyAgentToolSourceExecutionGuard(tool, rewrapSource);
   return wrapToolWithBeforeToolCallHook(rewrapSource, ctx ?? preservedContext, wrapperOptions);
-}
-
-function recordPreExecutionBlockedToolCall(
-  toolCallId?: string,
-  runId?: string,
-  detail?: string,
-): void {
-  if (!toolCallId) {
-    return;
-  }
-  // detail is present for ANY thrown pre-execution failure (before_tool_call
-  // handler or surrounding trusted-policy/approval/skill-workshop pipeline
-  // work) and absent for a plain policy veto, matching the Map's field
-  // contract on preExecutionBlockedToolCallIds.
-  preExecutionBlockedToolCallIds.set(buildAdjustedParamsKey({ runId, toolCallId }), detail);
-  while (preExecutionBlockedToolCallIds.size > MAX_TRACKED_ADJUSTED_PARAMS) {
-    const oldest = preExecutionBlockedToolCallIds.keys().next().value;
-    if (!oldest) {
-      break;
-    }
-    preExecutionBlockedToolCallIds.delete(oldest);
-  }
 }

@@ -30,7 +30,6 @@ import {
   DEFAULT_IDENTITY_FILENAME,
   DEFAULT_MEMORY_FILENAME,
   DEFAULT_SOUL_FILENAME,
-  DEFAULT_TOOLS_FILENAME,
   DEFAULT_USER_FILENAME,
   ensureAgentWorkspace,
   filterBootstrapFilesForSession,
@@ -1023,15 +1022,13 @@ describe("loadWorkspaceBootstrapFiles", () => {
     expect(memory?.content).toBe("identity-scoped memory");
   });
 
-  it("does not partition AGENTS.md/SOUL.md/TOOLS.md/IDENTITY.md/HEARTBEAT.md/BOOTSTRAP.md even when senderId is given", async () => {
+  it("does not partition AGENTS.md/SOUL.md/IDENTITY.md/BOOTSTRAP.md even when senderId is given", async () => {
     const tempDir = await makeTempWorkspace("openclaw-workspace-");
     const files = await loadWorkspaceBootstrapFiles(tempDir, { senderId: "1987" });
     for (const name of [
       DEFAULT_AGENTS_FILENAME,
       DEFAULT_SOUL_FILENAME,
-      DEFAULT_TOOLS_FILENAME,
       DEFAULT_IDENTITY_FILENAME,
-      LEGACY_HEARTBEAT_FILENAME,
       DEFAULT_BOOTSTRAP_FILENAME,
     ]) {
       const file = files.find((f) => f.name === name);

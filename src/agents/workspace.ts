@@ -1260,9 +1260,10 @@ export async function loadWorkspaceBootstrapFiles(
   for (const entry of entries) {
     // Root MEMORY.md is omitted entirely when absent to keep the no-memory prompt unchanged.
     // A per-sender MEMORY.md is always reported (missing when new) so the agent sees the
-    // identity-scoped path it can write to.
+    // identity-scoped path it can write to. USER.md has no such back-compat prompt
+    // constraint, so the root file is always reported, missing or not.
     if (
-      (entry.name === DEFAULT_MEMORY_FILENAME || entry.name === DEFAULT_USER_FILENAME) &&
+      entry.name === DEFAULT_MEMORY_FILENAME &&
       !isPartitioned &&
       !(await exactWorkspaceEntryExists(resolvedDir, entry.name))
     ) {
@@ -1282,7 +1283,14 @@ export async function loadWorkspaceBootstrapFiles(
       };
       setWorkspaceFileSourceIdentity(file, loaded.sourceIdentity);
       result.push(file);
-    } else if (isRootFileMissingFailure(loaded)) {
+    } else if (
+      isRootFileMissingFailure(loaded) ||
+      // The cross-identity symlink-alias rejection above reports a bare `validation`
+      // failure with no underlying error, unlike openRootFileFollowingParents's own
+      // validation failures (hardlinks, boundary escapes), which always carry one and
+      // must still surface as an unreadable warning, not a quiet "missing" file.
+      (loaded.reason === "validation" && loaded.error === undefined)
+    ) {
       result.push({ name: entry.name, path: entry.filePath, missing: true });
     } else {
       const fallbackReason = `workspace file could not be read (${loaded.reason})`;

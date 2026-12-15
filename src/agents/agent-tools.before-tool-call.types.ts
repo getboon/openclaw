@@ -112,6 +112,8 @@ export type HookOutcome =
   | (HookBlockedOutcome & {
       kind: "failure";
       disposition: BeforeToolCallFailureDisposition;
+      /** Real pre-execution failure error text; set only for a thrown-failure block, never a veto. */
+      detail?: string;
     })
   | {
       blocked: false;
