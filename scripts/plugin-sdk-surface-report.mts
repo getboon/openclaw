@@ -140,7 +140,10 @@ const defaultPublicDeprecatedExportsByEntrypointBudget = Object.freeze({
   // +1: deprecated agent media projection re-export during the media migration window.
   "media-runtime": 3,
   // +3: deprecated media projection type, builder, and local-roots compatibility re-export.
-  "agent-media-payload": 3,
+  // +1: v2026.8.35 upstream sync — this count exceeds both parents', so neither
+  // side's value alone is correct; set to the exact `pnpm plugin-sdk:surface`
+  // output measured on the merged tree.
+  "agent-media-payload": 4,
   // +2: deprecated media projection type and builder.
   "reply-payload": 2,
   "agent-runtime": 4,
@@ -159,7 +162,10 @@ const defaultPublicDeprecatedExportsByEntrypointBudget = Object.freeze({
   // +1: shared ingress error factory projected through the deprecated message barrel.
   // +1: shared ingress retention defaults projected through the deprecated message barrel.
   // +1: WhatsApp ack-policy bridge counted via channel-message's wildcard re-export.
-  "channel-message": 132,
+  // +4: v2026.8.35 upstream sync — this count exceeds both parents', so neither
+  // side's value alone is correct; set to the exact `pnpm plugin-sdk:surface`
+  // output measured on the merged tree.
+  "channel-message": 136,
   // +2: Slack progress-draft render bridge (function + mode type).
   "channel-outbound": 2,
   // +2: WhatsApp ack-policy bridge (function + mode type).
@@ -199,7 +205,10 @@ export function readPluginSdkSurfaceBudgets(env: NodeJS.ProcessEnv = process.env
       // +2: bounded provider streams and read-only SecretRef resolution.
       // +1: diagnostic flag checks without event, trace, or redaction initialization.
       // Restore the v2026.8.1 public conversation-binding inspection contract.
-      148,
+      // +3: v2026.8.35 upstream sync — this count exceeds both parents', so
+      // neither side's value alone is correct; set to the exact
+      // `pnpm plugin-sdk:surface` output measured on the merged tree.
+      151,
       env,
     ),
     publicExports: readPluginSdkSurfaceBudgetEnv(
@@ -332,7 +341,10 @@ export function readPluginSdkSurfaceBudgets(env: NodeJS.ProcessEnv = process.env
       // +1: canonical diagnostic flag checker through its focused subpath.
       // +3: system-agent approval pending, resolved, and expired view variants.
       // Restore the two v2026.8.1 conversation-binding inspection exports.
-      4358,
+      // +31: v2026.8.35 upstream sync — this count exceeds both parents', so
+      // neither side's value alone is correct; set to the exact
+      // `pnpm plugin-sdk:surface` output measured on the merged tree.
+      4389,
       env,
     ),
     publicFunctionExports: readPluginSdkSurfaceBudgetEnv(
@@ -439,7 +451,10 @@ export function readPluginSdkSurfaceBudgets(env: NodeJS.ProcessEnv = process.env
       // +1: manifest-owned plugin capability secret availability guard.
       // +1: canonical diagnostic flag checker through its focused subpath.
       // Restore the v2026.8.1 read-only inspection callable.
-      2592,
+      // +12: v2026.8.35 upstream sync — this count exceeds both parents', so
+      // neither side's value alone is correct; set to the exact
+      // `pnpm plugin-sdk:surface` output measured on the merged tree.
+      2604,
       env,
     ),
     publicDeprecatedExports: readPluginSdkSurfaceBudgetEnv(
@@ -458,7 +473,10 @@ export function readPluginSdkSurfaceBudgets(env: NodeJS.ProcessEnv = process.env
       //     (voice-call/matrix runtime-doctor repair names, WhatsApp ack policy,
       //     Slack progress-draft render) so installed plugins survive upgrade (#124041 class).
       // -18: retire the expired August compatibility exports and messaging-targets subpath.
-      1134,
+      // +5: v2026.8.35 upstream sync — this count exceeds both parents', so
+      // neither side's value alone is correct; set to the exact
+      // `pnpm plugin-sdk:surface` output measured on the merged tree.
+      1139,
       env,
     ),
     publicWildcardReexports: readPluginSdkSurfaceBudgetEnv(
