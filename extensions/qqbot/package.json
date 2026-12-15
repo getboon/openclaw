@@ -73,6 +73,9 @@
             "envVarMode": "all"
           }
         ]
+      },
+      "doctorCapabilities": {
+        "openDmRequiresAllowFromWildcard": false
       }
     },
     "install": {
