@@ -3,6 +3,10 @@
  * The adapter and wrapper both consult this map so later execution can use the
  * normalized payload selected by hook processing.
  */
+import { pruneMapToMaxSize } from "../infra/map-size.js";
+
+const MAX_TRACKED_PRE_EXECUTION_BLOCKED_CALLS = 1024;
+
 export const adjustedParamsByToolCallId = new Map<string, unknown>();
 // Value is the optional pre-execution failure detail: present for ANY thrown
 // pre-execution failure — the before_tool_call handler itself, OR surrounding
@@ -58,6 +62,24 @@ export function consumePreExecutionBlockedToolCall(
 /** Snapshot whether policy prevented execution without stealing cleanup from the tool owner. */
 export function peekPreExecutionBlockedToolCall(toolCallId: string, runId?: string): boolean {
   return preExecutionBlockedToolCallIds.has(buildAdjustedParamsKey({ runId, toolCallId }));
+}
+
+/**
+ * Record that a tool call was blocked before execution, plus any thrown
+ * pre-execution failure detail (undefined for a plain policy veto). Shared by
+ * both the hook-failure catch in `runBeforeToolCallHook` (which throws rather
+ * than building a tool result) and `buildBlockedToolResult` (which does).
+ */
+export function recordPreExecutionBlockedToolCall(
+  toolCallId?: string,
+  runId?: string,
+  detail?: string,
+): void {
+  if (!toolCallId) {
+    return;
+  }
+  preExecutionBlockedToolCallIds.set(buildAdjustedParamsKey({ runId, toolCallId }), detail);
+  pruneMapToMaxSize(preExecutionBlockedToolCallIds, MAX_TRACKED_PRE_EXECUTION_BLOCKED_CALLS);
 }
 
 /** Record active wrapper ownership so a racing timeout can inspect the boundary. */

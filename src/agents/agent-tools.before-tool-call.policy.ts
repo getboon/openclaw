@@ -28,7 +28,7 @@ import {
   isClientVoiceSessionConfirmable,
   resolveClientVoiceRunBinding,
 } from "../talk/client-voice-session.js";
-import { isPlainObject } from "../utils.js";
+import { isPlainObject, truncateUtf16Safe } from "../utils.js";
 import {
   mergeParamsWithApprovalOverrides,
   resolveBeforeToolCallApprovalOutcome,
@@ -41,7 +41,10 @@ import {
   resolveToolErrorDiagnostic,
   unwrapErrorCause,
 } from "./agent-tools.before-tool-call.diagnostics.js";
-import { consumeBatchAdmittedToolCall } from "./agent-tools.before-tool-call.state.js";
+import {
+  consumeBatchAdmittedToolCall,
+  recordPreExecutionBlockedToolCall,
+} from "./agent-tools.before-tool-call.state.js";
 import type {
   BeforeToolCallPolicyDiagnosticState,
   HookContext,
@@ -57,6 +60,7 @@ import { getGatewayToolCallerIdentity } from "./tools/gateway-caller-context.js"
 
 const BEFORE_TOOL_CALL_HOOK_FAILURE_REASON =
   "Tool call blocked because before_tool_call hook failed";
+const MAX_RECORDED_BLOCK_DETAIL_CHARS = 1024;
 
 /** Keep receipt routing private without widening observable hook outcomes. */
 function markPrivateDecision(
@@ -110,6 +114,14 @@ export async function runBeforeToolCallHook(args: {
   const toolName = normalizeToolPolicyName(args.toolName || "tool");
   const params = args.params;
   let releaseArgumentChurnPolicyWait: (() => void) | undefined;
+  const hookRunner = getGlobalHookRunner();
+  // Only a throw from runBeforeToolCall itself is a handler failure; a
+  // policy/approval/skill-workshop throw stays blocked but must not fire the
+  // before_tool_call_hook_failed signal (gated on this flag in the catch below).
+  // Declared here, before the try, because the catch block below reads both
+  // hookRunner and hookInvocationThrew; a `let`/`const` declared inside the
+  // try is not visible in the matching catch.
+  let hookInvocationThrew = false;
 
   try {
     if (args.ctx?.sessionKey) {
@@ -156,7 +168,6 @@ export async function runBeforeToolCallHook(args: {
       }
     }
 
-    const hookRunner = getGlobalHookRunner();
     const hasBeforeToolCallHooks = hookRunner?.hasHooks("before_tool_call") === true;
     const policyRegistry = getGlobalHookRunnerRegistry() ?? undefined;
     const shouldRunTrustedPolicies = hasTrustedToolPolicies(policyRegistry);
@@ -344,20 +355,29 @@ export async function runBeforeToolCallHook(args: {
             },
           }
         : undefined;
-    const hookResult = await hookRunner.runBeforeToolCall(
-      {
-        toolName,
-        params: hookEventParams,
-        ...policyAdjustedToolIdentity,
-        ...(args.ctx?.runId && { runId: args.ctx.runId }),
-        ...(args.toolCallId && { toolCallId: args.toolCallId }),
-        ...(policyAdjustedDerivedToolParams.derivedPaths
-          ? { derivedPaths: policyAdjustedDerivedToolParams.derivedPaths }
-          : {}),
-      },
-      policyAdjustedToolContext,
-      receipt,
-    );
+    let hookResult: Awaited<ReturnType<typeof hookRunner.runBeforeToolCall>>;
+    try {
+      hookResult = await hookRunner.runBeforeToolCall(
+        {
+          toolName,
+          params: hookEventParams,
+          ...policyAdjustedToolIdentity,
+          ...(args.ctx?.runId && { runId: args.ctx.runId }),
+          ...(args.toolCallId && { toolCallId: args.toolCallId }),
+          ...(policyAdjustedDerivedToolParams.derivedPaths
+            ? { derivedPaths: policyAdjustedDerivedToolParams.derivedPaths }
+            : {}),
+        },
+        policyAdjustedToolContext,
+        receipt,
+      );
+    } catch (hookErr) {
+      // The handler invocation itself threw: flag it so the outer catch fires
+      // the hook-failed signal, then rethrow so the block/record path (which
+      // stays shared with pipeline failures) is unchanged.
+      hookInvocationThrew = true;
+      throw hookErr;
+    }
 
     if (hookResult?.block) {
       return {
@@ -424,15 +444,65 @@ export async function runBeforeToolCallHook(args: {
     }
     return allowed;
   } catch (err) {
-    const toolCallId = args.toolCallId ? ` toolCallId=${args.toolCallId}` : "";
+    const toolCallIdLog = args.toolCallId ? ` toolCallId=${args.toolCallId}` : "";
     const cause = unwrapErrorCause(err);
-    log.error(`before_tool_call hook failed: tool=${toolName}${toolCallId} error=${String(cause)}`);
+    const causeText = String(cause);
+    // Name the fault class: a thrown before_tool_call HANDLER vs. a throw from
+    // the surrounding pipeline (trusted policy / approval / skill-workshop).
+    // Both still block the tool; only the former is a plugin-hook defect.
+    const faultClass = hookInvocationThrew ? "hook" : "pipeline";
+    log.error(
+      `before_tool_call ${faultClass} failed: tool=${toolName}${toolCallIdLog} error=${causeText}`,
+    );
+    // Record the detail so it reaches toolMetas -> audit trace whether the
+    // caller returns or throws this block. Recorded for BOTH fault classes —
+    // the detail is a generic "why blocked", useful regardless of source.
+    recordPreExecutionBlockedToolCall(
+      args.toolCallId,
+      args.ctx?.runId,
+      truncateUtf16Safe(causeText, MAX_RECORDED_BLOCK_DETAIL_CHARS),
+    );
+    // Fire the before_tool_call_hook_failed observability signal ONLY for a real
+    // handler failure — never for a policy/approval/skill-workshop throw, which
+    // would mis-attribute a different fault class into this Sentry bucket.
+    // Fire-and-forget so it never blocks the block outcome; the try/catch +
+    // .catch cover sync and async failures.
+    if (hookInvocationThrew) {
+      try {
+        void Promise.resolve(
+          hookRunner?.runBeforeToolCallHookFailed(
+            {
+              toolName,
+              ...(args.toolCallId && { toolCallId: args.toolCallId }),
+              ...(args.ctx?.runId && { runId: args.ctx.runId }),
+              ...(args.ctx?.sessionId && { sessionId: args.ctx.sessionId }),
+              ...(args.ctx?.sessionKey && { sessionKey: args.ctx.sessionKey }),
+              error: causeText,
+            },
+            {
+              toolName,
+              ...(args.ctx?.agentId && { agentId: args.ctx.agentId }),
+              ...(args.ctx?.sessionKey && { sessionKey: args.ctx.sessionKey }),
+              ...(args.ctx?.sessionId && { sessionId: args.ctx.sessionId }),
+              ...(args.ctx?.runId && { runId: args.ctx.runId }),
+              ...(args.toolCallId && { toolCallId: args.toolCallId }),
+              ...(args.ctx?.channelId && { channelId: args.ctx.channelId }),
+            },
+          ),
+        ).catch((emitErr: unknown) => {
+          log.warn(`before_tool_call_hook_failed emission failed: ${String(emitErr)}`);
+        });
+      } catch (emitErr) {
+        log.warn(`before_tool_call_hook_failed emission failed: ${String(emitErr)}`);
+      }
+    }
     return {
       blocked: true,
       kind: "failure",
       deniedReason: "plugin-before-tool-call",
       disposition: resolveToolErrorDiagnostic(cause, args.signal).terminalReason,
       reason: BEFORE_TOOL_CALL_HOOK_FAILURE_REASON,
+      detail: causeText,
       params,
     };
   } finally {
