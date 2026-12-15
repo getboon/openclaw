@@ -585,11 +585,19 @@ describe("JSON console style process output", () => {
   );
 
   it("preserves structured entry startup tracing across a normal respawn", async () => {
+    // Not "gateway status": shouldSkipRespawnForArgv deliberately exempts it
+    // from this respawn path (see src/cli/respawn-policy.ts) to avoid doubling
+    // transient CLI memory when status overlaps an already-running Gateway.
+    // The startup trace only activates when argv contains "gateway" at all
+    // (src/cli/startup-trace.ts), so it must stay a gateway subcommand; "probe"
+    // uses a command path the exemption does not match. No Gateway runs in
+    // this sandbox, so probe correctly reports unreachable and exits 1.
     const result = await runCliProcess({
-      args: ["gateway", "status"],
+      args: ["gateway", "probe", "--json"],
       allowRespawn: true,
       config: loggingConfig,
       env: { OPENCLAW_GATEWAY_STARTUP_TRACE: "1" },
+      expectedExitCode: 1,
     });
 
     const bootstrapRecords = parseJsonLines(result.stderr).filter(
