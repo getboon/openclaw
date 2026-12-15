@@ -33,16 +33,24 @@ const it = createWorkerArtifactTest();
 const compilerModule = "scripts/lib/vitest-worker-run.mts";
 const compilerEntry = "scripts/lib/vitest-worker-compiler.mts";
 const artifactsModule = "scripts/lib/vitest-worker-artifacts.mts";
+
 // fs-safe >=0.6 installs only the one native package matching the current
 // machine (see fs-safe-native-assets.mts); the compiler copies it to
-// dist/<this package's own basename>, not a fixed "native" folder name.
-const nativePlatformDirName = path.basename(resolveFsSafeNativePlatformDir());
+// dist/<this package's own basename>, not a fixed "native" name. Lazily
+// memoized, not resolved at module scope, so a missing/ambiguous install
+// fails only the test that needs it, not the whole file at import.
+let nativePlatformDirNameCache: string | undefined;
+function getNativePlatformDirName(): string {
+  nativePlatformDirNameCache ??= path.basename(resolveFsSafeNativePlatformDir());
+  return nativePlatformDirNameCache;
+}
 
 describe.concurrent("fresh compiled subprocess invocation", () => {
   it("carries native fs-safe writes and verifies every copied target", ({ workerArtifacts }) =>
     workerArtifacts.fixtureLifetime.run(async () => {
       const { node, prepareWorkers } = workerArtifacts.createFixtureCommands();
       const source = resolveFsSafeNativePlatformDir();
+      const nativePlatformDirName = getNativePlatformDirName();
       const assets = fs
         .readdirSync(source, { recursive: true, encoding: "utf8" })
         .filter((name) => name.endsWith(".node"))
@@ -190,7 +198,7 @@ describe.concurrent("fresh compiled subprocess invocation", () => {
         const copy = fsp.cp;
         fsp.cp = async (from,to,options) => {
           await copy(from,to,options);
-          if (path.basename(to) !== ${JSON.stringify(nativePlatformDirName)}) return;
+          if (path.basename(to) !== ${JSON.stringify(getNativePlatformDirName())}) return;
           const filename = ${JSON.stringify(target)} === 'native'
             ? path.join(to,fs.readdirSync(to,{recursive:true}).find(file=>file.endsWith('.node')))
             : path.join(path.dirname(to),'infra/runtime-process-entrypoints.js');
@@ -252,7 +260,7 @@ describe.concurrent("fresh compiled subprocess invocation", () => {
       });
       fsp.cp=async (...args)=>{
         await copy(...args);
-        if(path.basename(args[1])!==${JSON.stringify(nativePlatformDirName)}) return;
+        if(path.basename(args[1])!==${JSON.stringify(getNativePlatformDirName())}) return;
         if(mode==='cancel while compiling') {
           record('compiling',String(process.pid));
           await gate();
