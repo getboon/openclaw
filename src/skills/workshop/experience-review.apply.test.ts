@@ -26,6 +26,7 @@ import { writeWorkspaceSkills } from "../test-support/e2e-test-helpers.js";
 import { readSkillReviewOutcomes } from "./collection-review-state.js";
 import { runSkillExperienceReview, type ExperienceReviewCandidate } from "./experience-review.js";
 import { inspectSkillProposal, listSkillProposals, proposeCreateSkill } from "./service.js";
+import { withTldr } from "./skill-tldr.test-support.js";
 
 const runEmbeddedAgent = vi.hoisted(() => vi.fn());
 
@@ -301,8 +302,9 @@ describe("experience review auto apply", () => {
           action: "create",
           name: "deployment-preflight",
           description: "Check deployment prerequisites before retrying.",
-          proposal_content:
-            "# Deployment Preflight\n\nRead the manifest and verify prerequisites before deploy.\n",
+          proposal_content: withTldr(
+            "# Deployment Preflight\n\nRead the manifest and verify prerequisites before deploy.",
+          ),
         });
         return result;
       });
@@ -435,7 +437,7 @@ describe("experience review auto apply", () => {
       action: "create",
       name: "deployment-preflight",
       description: "Check deployment prerequisites before retrying.",
-      proposal_content: "# Deployment Preflight\n\nOperator-authored preflight steps.\n",
+      proposal_content: withTldr("# Deployment Preflight\n\nOperator-authored preflight steps."),
     });
     await seedTool.execute("seed-apply", {
       action: "apply",
@@ -465,7 +467,7 @@ describe("experience review auto apply", () => {
       await tool.execute("review-update", {
         action: "update",
         skill_name: "deployment-preflight",
-        proposal_content: "# Deployment Preflight\n\nReviewer-rewritten steps.\n",
+        proposal_content: withTldr("# Deployment Preflight\n\nReviewer-rewritten steps."),
       });
       return { meta: { durationMs: 1 } };
     });
@@ -544,7 +546,7 @@ describe("experience review auto apply", () => {
       await tool.execute("review-update", {
         action: "update",
         skill_name: "deployment-preflight",
-        proposal_content: "# Deployment Preflight\n\nReviewer steps.\n",
+        proposal_content: withTldr("# Deployment Preflight\n\nReviewer steps."),
       });
       return { meta: { durationMs: 1 } };
     });
@@ -586,7 +588,7 @@ describe("experience review auto apply", () => {
       action: "create",
       name: "deployment-preflight",
       description: "Check deployment prerequisites before retrying.",
-      proposal_content: "# Deployment Preflight\n\nOperator-authored preflight steps.\n",
+      proposal_content: withTldr("# Deployment Preflight\n\nOperator-authored preflight steps."),
     });
     await seedTool.execute("seed-apply", {
       action: "apply",
@@ -699,7 +701,7 @@ describe("experience review auto apply", () => {
         action: "create",
         name: "deployment-preflight",
         description: "Check deployment prerequisites before retrying.",
-        proposal_content: "# Deployment Preflight\n\nVerify prerequisites before deploy.\n",
+        proposal_content: withTldr("# Deployment Preflight\n\nVerify prerequisites before deploy."),
       });
       return { meta: { durationMs: 1 } };
     });
@@ -747,7 +749,7 @@ describe("experience review auto apply", () => {
         action: "create",
         name: "deployment-preflight",
         description: "Check deployment prerequisites before retrying.",
-        proposal_content: "# Deployment Preflight\n\nVerify prerequisites before deploy.\n",
+        proposal_content: withTldr("# Deployment Preflight\n\nVerify prerequisites before deploy."),
       });
       return { meta: { durationMs: 1 } };
     });
@@ -785,7 +787,7 @@ describe("experience review auto apply", () => {
       workspaceDir,
       name: "deployment-preflight",
       description: "Manual deployment proposal.",
-      content: "# Deployment Preflight\n\nReview this manually.\n",
+      content: withTldr("# Deployment Preflight\n\nReview this manually."),
       createdBy: "cli",
     });
     runEmbeddedAgent.mockImplementation(async (params) => {
@@ -801,7 +803,7 @@ describe("experience review auto apply", () => {
       await tool.execute("review-revise", {
         action: "revise",
         proposal_id: manual.record.id,
-        proposal_content: "# Deployment Preflight\n\nKeep this manual revision pending.\n",
+        proposal_content: withTldr("# Deployment Preflight\n\nKeep this manual revision pending."),
       });
       return { meta: { durationMs: 1 } };
     });

@@ -440,7 +440,14 @@ export async function runMessageAction(input: MessageActionInput): Promise<Messa
     agentId: resolvedAgentId,
   });
   params = route.params;
-  const { channel, channelPlugin, accountId, dryRun, defersExternalTargetResolution } = route;
+  const {
+    channel,
+    channelPlugin,
+    accountId,
+    dryRun,
+    defersExternalTargetResolution,
+    targetSource,
+  } = route;
 
   const extraActionMediaSourceParamKeys = resolveExtraActionMediaSourceParamKeys({
     cfg,
@@ -532,6 +539,7 @@ export async function runMessageAction(input: MessageActionInput): Promise<Messa
     agentId: resolvedAgentId,
     deferExternalTargetResolution: defersExternalTargetResolution,
     plugin: channelPlugin,
+    targetSource,
   });
 
   if (action === "send") {

@@ -973,6 +973,74 @@ describe("embedded-agent runner run registry", () => {
     }
   });
 
+  it("resolves stuck recovery via stale expiry, not user-abort, for reply operations without an embedded handle", async () => {
+    const stuck = createReplyOperation({
+      sessionKey: "agent:main:stuck-reply",
+      sessionId: "session-stuck-reply",
+      resetTriggered: false,
+    });
+    stuck.setPhase("running");
+    const stale = createReplyOperation({
+      sessionKey: "agent:main:stale-reply",
+      sessionId: "session-stale-reply",
+      resetTriggered: false,
+    });
+    stale.setPhase("running");
+
+    await abortAndDrainEmbeddedAgentRun({
+      sessionId: "session-stuck-reply",
+      sessionKey: "agent:main:stuck-reply",
+      settleMs: 0,
+      reason: "stuck_recovery",
+    });
+    await abortAndDrainEmbeddedAgentRun({
+      sessionId: "session-stale-reply",
+      sessionKey: "agent:main:stale-reply",
+      settleMs: 0,
+      reason: "stale_steering_recovery",
+    });
+
+    // stuck_recovery stamps run_stalled via the stale-expiry path before any
+    // abort runs, so the operation never reaches abortByUser; any other
+    // recovery reason falls straight through to the ordinary user-abort path.
+    expect(stuck.result).toEqual({ kind: "failed", code: "run_stalled" });
+    expect(stale.result).toEqual({ kind: "aborted", code: "aborted_by_user" });
+    stuck.complete();
+    stale.complete();
+  });
+
+  it("aborts a stuck embedded run through handle.abort without tagging the reply abort", async () => {
+    const operation = createReplyOperation({
+      sessionKey: "agent:main:stuck-embedded",
+      sessionId: "session-stuck-embedded",
+      resetTriggered: false,
+    });
+    const cancel = vi.fn();
+    operation.attachBackend({ kind: "embedded", cancel, isStreaming: () => true });
+    operation.setPhase("running");
+    const abort = vi.fn();
+    setActiveEmbeddedRun(
+      "session-stuck-embedded",
+      createEmbeddedRunHandle({ abort }),
+      "agent:main:stuck-embedded",
+    );
+
+    const result = await abortAndDrainEmbeddedAgentRun({
+      sessionId: "session-stuck-embedded",
+      sessionKey: "agent:main:stuck-embedded",
+      settleMs: 0,
+      reason: "stuck_recovery",
+    });
+
+    expect(result.aborted).toBe(true);
+    expect(abort).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledOnce();
+    // Stale expiry (not abortByUser) records the result, so a stuck recovery
+    // never reads back as an "aborted_by_user" outcome.
+    expect(operation.result).toEqual({ kind: "failed", code: "run_stalled" });
+    operation.complete();
+  });
+
   it("clamps oversized embedded run wait timers", async () => {
     vi.useFakeTimers();
     try {

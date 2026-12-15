@@ -27,6 +27,11 @@ import {
   createShouldEmitToolResult,
   isAudioPayload,
 } from "./agent-runner-helpers.js";
+import {
+  resetPoisonedSessionIfNeeded,
+  resolvePoisonSessionBackstopTarget,
+  type resolveReplyTurnRunEvidence,
+} from "./agent-runner-poison-session.js";
 import { resetReplyRunSession } from "./agent-runner-session-reset.js";
 import { runActiveReplySteer } from "./agent-runner-steer-adoption.js";
 import { resolveQueuedReplyExecutionConfig } from "./agent-runner-utils.js";
@@ -514,10 +519,23 @@ export async function runReplyAgent(
   bindReplyOperationTyping(replyOperation, typing);
   let runFollowupTurn = queuedRunFollowupTurn;
   let shouldDrainQueuedFollowupsAfterClear = false;
-  const returnWithQueuedFollowupDrain = <T>(value: T): T => {
+  let turnReply: ReplyPayload | ReplyPayload[] | undefined;
+  let turnRunEvidence: ReturnType<typeof resolveReplyTurnRunEvidence> | undefined;
+  const returnWithQueuedFollowupDrain = <T extends ReplyPayload | ReplyPayload[] | undefined>(
+    value: T,
+  ): T => {
     shouldDrainQueuedFollowupsAfterClear = true;
+    turnReply = value;
     return value;
   };
+  const poisonSessionTarget = resolvePoisonSessionBackstopTarget({
+    cfg,
+    sessionKey,
+    storePath,
+    isHeartbeat,
+    inputProvenance: followupRun.run.inputProvenance,
+    inboundEventKind: followupRun.currentInboundEventKind,
+  });
   const {
     admitUserTurn,
     beginBeforeAgentReply,
@@ -540,14 +558,15 @@ export async function runReplyAgent(
     },
     storePath,
   });
-  const resetSessionAfterRoleOrderingConflict = async (reason: string): Promise<boolean> =>
+  const resetSession = async (options: {
+    failureLabel: string;
+    buildLogMessage: (nextSessionId: string) => string;
+    cleanupTranscripts?: boolean;
+    replay?: boolean;
+    requirePersisted?: boolean;
+  }): Promise<boolean> =>
     await resetReplyRunSession({
-      options: {
-        failureLabel: "role ordering conflict",
-        buildLogMessage: (nextSessionId) =>
-          `Role ordering conflict (${reason}). Restarting session ${sessionKey} -> ${nextSessionId}.`,
-        cleanupTranscripts: true,
-      },
+      options,
       sessionKey,
       queueKey,
       activeSessionEntry,
@@ -561,6 +580,27 @@ export async function runReplyAgent(
         activeIsNewSession = true;
       },
     });
+  const resetSessionAfterRoleOrderingConflict = async (reason: string): Promise<boolean> =>
+    resetSession({
+      failureLabel: "role ordering conflict",
+      buildLogMessage: (nextSessionId) =>
+        `Role ordering conflict (${reason}). Restarting session ${sessionKey} -> ${nextSessionId}.`,
+      cleanupTranscripts: true,
+    });
+  const poisonedSessionNotice =
+    poisonSessionTarget &&
+    (await resetPoisonedSessionIfNeeded({
+      target: poisonSessionTarget,
+      sessionEntry: activeSessionEntry,
+      sessionId: replyOperation.sessionId,
+      resetSession,
+    }));
+  if (poisonedSessionNotice) {
+    if (activeSessionEntry?.sessionId) {
+      replyOperation.updateSessionId(activeSessionEntry.sessionId);
+    }
+    return returnWithQueuedFollowupDrain(poisonedSessionNotice);
+  }
   try {
     return await executePreparedReplyAgentRun({
       activeSessionStore,
@@ -589,6 +629,9 @@ export async function runReplyAgent(
       replyThreadingOverride,
       replyToChannel,
       replyToMode,
+      onTurnRunEvidence: (evidence) => {
+        turnRunEvidence = evidence;
+      },
       resetSessionAfterRoleOrderingConflict,
       resolvedBlockStreamingBreak,
       resolvedQueue,
@@ -641,13 +684,17 @@ export async function runReplyAgent(
     await cleanupReplyAgentRun({
       blockReplyPipeline,
       clearRestartRecoveryDeliveryClaim,
+      poisonSessionTarget,
       providedReplyOperation,
       queueKey,
       replyOperation,
       runFollowupTurn,
       sessionKey,
       shouldDrainQueuedFollowupsAfterClear,
+      turnReply,
+      turnRunEvidence,
       typing,
+      upstreamAbortSignal: opts?.abortSignal,
     });
   }
 }

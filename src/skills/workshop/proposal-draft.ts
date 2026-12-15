@@ -14,6 +14,7 @@ import {
   MAX_PROPOSAL_SUPPORT_FILES,
   prepareSkillProposalSupportFiles,
 } from "./store.js";
+import { assertValidSkillTldr } from "./tldr.js";
 import type {
   PreparedSkillProposalSupportFile,
   SkillProposalScan,
@@ -55,6 +56,7 @@ export function prepareSkillProposalDraft(input: {
   try {
     assertProposalDescriptionWithinLimit(input.description);
     assertProposalContentWithinLimit(input.content, input.maxSkillBytes);
+    assertValidSkillTldr(input.content);
     const supportFiles = prepareSkillProposalSupportFiles(input.supportFiles);
     const content = renderProposalMarkdown({
       name: input.name,

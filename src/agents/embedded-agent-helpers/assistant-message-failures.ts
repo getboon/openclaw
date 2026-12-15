@@ -15,7 +15,9 @@ export function buildAssistantFailoverSignal(
   opts?: { provider?: string },
 ): FailoverSignal {
   return {
-    status: extractLeadingHttpStatus(msg.errorMessage?.trim() ?? "")?.code,
+    // Prefer the transport-captured structured status (e.g. a gateway-relayed
+    // Bedrock 503) over a leading-text guess, which a JSON error body has none of.
+    status: msg.errorStatus ?? extractLeadingHttpStatus(msg.errorMessage?.trim() ?? "")?.code,
     code: msg.errorCode,
     errorType: msg.errorType,
     message: msg.errorMessage?.trim() || undefined,

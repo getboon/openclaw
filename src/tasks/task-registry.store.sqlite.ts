@@ -351,6 +351,8 @@ export function upsertTaskRunRowInDatabase(
           ended_at: (eb) => eb.ref("excluded.ended_at"),
           last_event_at: (eb) => eb.ref("excluded.last_event_at"),
           cleanup_after: (eb) => eb.ref("excluded.cleanup_after"),
+          tool_use_count: (eb) => eb.ref("excluded.tool_use_count"),
+          last_tool_name: (eb) => eb.ref("excluded.last_tool_name"),
           error: (eb) => eb.ref("excluded.error"),
           progress_summary: (eb) => eb.ref("excluded.progress_summary"),
           terminal_summary: (eb) => eb.ref("excluded.terminal_summary"),

@@ -16,6 +16,7 @@ import {
 } from "../../test-utils/openclaw-test-state.js";
 import { getSkillCuratorStatus, registerSkillUsageTracking } from "./curator.js";
 import { applySkillProposal, proposeCreateSkill } from "./service.js";
+import { withTldr } from "./skill-tldr.test-support.js";
 
 let testState: OpenClawTestState;
 
@@ -124,7 +125,7 @@ describe("skill curator usage tracking", () => {
       env: testState.env,
       name: "Daily Brief",
       description: "Prepare a daily briefing",
-      content: "# Daily Brief\nPrepare the daily briefing.\n",
+      content: withTldr("# Daily Brief\nPrepare the daily briefing."),
     });
     const applied = await applySkillProposal({
       workspaceDir: testState.workspaceDir,

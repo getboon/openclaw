@@ -7,12 +7,17 @@ import type { runEmbeddedAgentEntry } from "../../agents/embedded-agent-runner/r
 import type { DeferredEmbeddedRunLifecycleOwner } from "../../agents/embedded-agent-runner/run/deferred-lifecycle-owner.js";
 import type { RunEmbeddedAgentInternalParams } from "../../agents/embedded-agent-runner/run/internal-params.js";
 import type { EmbeddedAgentRunResult } from "../../agents/embedded-agent-runner/types.js";
-import { FailoverError, type FallbackAttemptRecord } from "../../agents/failover-error.js";
+import {
+  FailoverError,
+  isFailoverError,
+  type FallbackAttemptRecord,
+} from "../../agents/failover-error.js";
 import { AUTH_INVALID_TOKEN_USER_TEXT } from "../../agents/failover/user-copy.js";
 import {
   initialModelFallbackAttemptOptions,
   type TestModelFallbackRunnerParams,
 } from "../../agents/test-helpers/model-fallback-runner.test-support.js";
+import { messageOriginCodeCopy } from "../../channels/message/message-origin.js";
 import type { ModelDefinitionConfig } from "../../config/types.models.js";
 import {
   createUserTurnTranscriptRecorder,
@@ -79,6 +84,12 @@ const state = vi.hoisted(() => ({
 
 export const GENERIC_RUN_FAILURE_TEXT =
   "⚠️ Something went wrong while processing your request. Please try again, or use /new to start a fresh session.";
+// An unclassified terminal runner failure resolves through the deterministic
+// gateway-failure-code taxonomy rather than the plain generic text above; see
+// resolveGatewayFailureCode / buildExternalRunFailureReply.
+export const TRANSIENT_CODED_FAILURE_TEXT = messageOriginCodeCopy(
+  "agent_failed_transient_after_retries",
+);
 export function makeTestModel(id: string, contextTokens: number): ModelDefinitionConfig {
   return {
     id,
@@ -155,11 +166,15 @@ vi.mock("../../agents/model-fallback-runner.js", () => ({
   },
 }));
 
+// Mirrors the real model-fallback-attempt.ts predicate exactly (delegates to
+// the real structural isFailoverError, which also accepts a serialized
+// FailoverError-shaped object, not just `instanceof`), plus the same
+// attempts + soonestCooldownExpiry check for the FallbackSummaryError shape.
 vi.mock("../../agents/model-fallback-attempt.js", () => ({
   isFallbackSummaryError: (err: unknown) =>
-    err instanceof Error &&
-    err.name === "FallbackSummaryError" &&
-    Array.isArray((err as { attempts?: unknown[] }).attempts),
+    isFailoverError(err) &&
+    Array.isArray((err as FailoverError).attempts) &&
+    (err as FailoverError).soonestCooldownExpiry !== undefined,
 }));
 
 vi.mock("../../agents/model-selection.js", async () => {

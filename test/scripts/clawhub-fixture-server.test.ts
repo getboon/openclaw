@@ -201,7 +201,11 @@ describe("ClawHub fixture server", () => {
     mkdirSync(packageDir);
     writeFileSync(
       path.join(packageDir, "package.json"),
-      `${JSON.stringify({ name: "@openclaw/whatsapp", version })}\n`,
+      `${JSON.stringify({
+        name: "@openclaw/whatsapp",
+        version,
+        openclaw: { extensions: ["./index.js"] },
+      })}\n`,
     );
     writeFileSync(
       path.join(packageDir, "openclaw.plugin.json"),

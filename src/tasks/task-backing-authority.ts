@@ -1,4 +1,5 @@
 import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
+import { subagentRuns } from "../agents/subagents/registry/subagent-registry-memory.js";
 import { getTaskFlowById } from "./task-flow-runtime-internal.js";
 import {
   ensureTaskRegistryReady,
@@ -96,6 +97,23 @@ function resolveCurrentCanonicalBacking(params: {
       );
     });
   const current = candidates[0];
+  // A successor subagent run already admitted by the runtime revokes the
+  // predecessor's canonical backing even while the durable task projection
+  // still carries the old generation (e.g. after a backing-detail persist
+  // failure, or after a registry reload re-derives it from stale storage).
+  if (current?.instance.runtime === "subagent") {
+    const live = [...subagentRuns.values()]
+      .filter((run) => run.childSessionKey === params.childSessionKey)
+      .toSorted((left, right) => (right.generation ?? 0) - (left.generation ?? 0))[0];
+    if (
+      live &&
+      (live.generation !== current.instance.generation ||
+        live.requesterSessionKey !== params.ownerKey ||
+        (live.taskRunId ?? live.runId) !== params.runId)
+    ) {
+      return undefined;
+    }
+  }
   return current?.task.ownerKey === params.ownerKey && current.task.runId?.trim() === params.runId
     ? current
     : undefined;

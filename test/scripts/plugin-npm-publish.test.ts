@@ -91,7 +91,7 @@ describe("plugin npm publish wrapper", () => {
 
     expect(result.status).toBe(2);
     expect(result.stdout).toBe("");
-    expect(result.stderr.trim()).toBe("--repo-root requires a value");
+    expect(result.stderr.trim()).toBe("--repo-root requires a directory");
   });
 
   it("rejects a package dir that does not exist under --repo-root", () => {

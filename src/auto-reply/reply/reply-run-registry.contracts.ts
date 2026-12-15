@@ -211,7 +211,7 @@ type ReplyOperationAbortCode =
   | "aborted_for_restart"
   | "aborted_for_supersession";
 
-type ReplyOperationResult =
+export type ReplyOperationResult =
   | { kind: "completed" }
   | { kind: "failed"; code: ReplyOperationFailureCode; cause?: unknown }
   | { kind: "aborted"; code: ReplyOperationAbortCode };
@@ -336,7 +336,7 @@ export type ReplyOperation = {
     timeout?: number | ReplyFollowupAdmissionBarrierTimeoutPolicy,
   ): void;
   fail(code: Exclude<ReplyOperationFailureCode, "aborted_by_user">, cause?: unknown): void;
-  abortByUser(): boolean;
+  abortByUser(reason?: Error): boolean;
   abortForRestart(): boolean;
   supersede(beforeSupersede?: () => void): boolean;
 };

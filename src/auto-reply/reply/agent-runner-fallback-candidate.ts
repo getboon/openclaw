@@ -1,17 +1,35 @@
-import { normalizeLowercaseStringOrEmpty } from "@openclaw/normalization-core/string-coerce";
-import { markAutoFallbackPrimaryProbe } from "../../agents/agent-scope.js";
+import {
+  normalizeLowercaseStringOrEmpty,
+  normalizeOptionalString,
+} from "@openclaw/normalization-core/string-coerce";
+import {
+  hasSessionAutoModelFallbackProvenance,
+  markAutoFallbackPrimaryProbe,
+} from "../../agents/agent-scope.js";
 import { resolveCliBackendConfig } from "../../agents/cli-backends.js";
 import { runEmbeddedAgentEntry } from "../../agents/embedded-agent-runner/run-entry.js";
 import type { FastModeAutoProgressState } from "../../agents/fast-mode.js";
 import { resolveCliRuntimeExecutionProvider } from "../../agents/model-runtime-aliases.js";
 import { isCliProvider } from "../../agents/model-selection.js";
+import { resolveOpenAIRuntimeProvider } from "../../agents/openai-routing.js";
 import { resolveSessionRuntimeOverrideForProvider } from "../../agents/session-runtime-compat.js";
 import { resolveCandidateThinkingLevel } from "../../agents/thinking-runtime.js";
+import type { SessionEntry } from "../../config/sessions.js";
+import { updateSessionEntry } from "../../config/sessions/session-accessor.js";
 import { buildGenericCliContextEngineHostSupport } from "../../context-engine/host-compat.js";
 import { prepareGitHubPublicationAvailability } from "../../gateway/github-publication-availability.js";
+import { logVerbose } from "../../globals.js";
 import { CommandLane } from "../../process/lanes.js";
+import { shouldPreserveUserFacingSessionStateForInputProvenance } from "../../sessions/input-provenance.js";
 import type { AgentLifecycleTerminalBackstop } from "./agent-lifecycle-terminal.js";
 import { resolveFallbackCandidateRun, resolveRunAuthProfile } from "./agent-runner-auth-profile.js";
+import {
+  applyFallbackCandidateSelectionToEntry,
+  applyFallbackSelectionState,
+  buildFallbackSelectionStatePatch,
+  rollbackFallbackSelectionStateIfUnchanged,
+  snapshotFallbackSelectionState,
+} from "./agent-runner-auto-fallback.js";
 import { runCliFallbackCandidate } from "./agent-runner-cli-candidate.js";
 import {
   invalidateTurnCompactionContext,
@@ -29,6 +47,7 @@ import {
   resolveModelFallbackOptions,
   resolveRunFastModeForFallbackCandidate,
 } from "./agent-runner-utils.js";
+import type { FollowupRun } from "./queue.js";
 import {
   bindSourceReplyDeliveryRuntime,
   createSourceReplyDeliveryRuntime,
@@ -77,6 +96,144 @@ export async function runAgentFallbackCandidates(params: AgentFallbackCycleParam
     ? ("heartbeat" as const)
     : ("default" as const);
   let githubPublicationAvailability: Promise<boolean> | undefined;
+  const preserveUserFacingSessionState = shouldPreserveUserFacingSessionStateForInputProvenance(
+    params.effectiveRun.inputProvenance,
+  );
+  let pendingFallbackCandidateRollback:
+    | { provider: string; model: string; rollback: () => Promise<void> }
+    | undefined;
+  const rollbackClassifiedFallbackCandidateSelection = async (provider: string, model: string) => {
+    const pending = pendingFallbackCandidateRollback;
+    if (!pending || pending.provider !== provider || pending.model !== model) {
+      return;
+    }
+    pendingFallbackCandidateRollback = undefined;
+    try {
+      await pending.rollback();
+    } catch (rollbackError) {
+      logVerbose(
+        `failed to roll back classified fallback candidate selection (non-fatal): ${String(rollbackError)}`,
+      );
+    }
+  };
+  // Optimistically persists a fallback candidate's provider/model onto the
+  // session entry so a subsequent turn targets the same (working) model
+  // instead of re-attempting the known-failing primary. `classifyResult`
+  // (via `onCandidateRejected` below) rolls this back if the candidate is
+  // later rejected and the fallback chain continues to the next one.
+  const persistFallbackCandidateSelection = async (
+    provider: string,
+    model: string,
+    candidateRun: FollowupRun["run"],
+  ): Promise<(() => Promise<void>) | undefined> => {
+    if (
+      !turn.sessionKey ||
+      !turn.activeSessionStore ||
+      preserveUserFacingSessionState ||
+      (provider === params.effectiveRun.provider && model === params.effectiveRun.model)
+    ) {
+      return undefined;
+    }
+    const sessionKey = turn.sessionKey;
+    const activeSessionStore = turn.activeSessionStore;
+    const activeSessionEntry = activeSessionStore[sessionKey] ?? turn.getActiveSessionEntry();
+    if (!activeSessionEntry) {
+      return undefined;
+    }
+
+    // Don't overwrite a user-initiated model override (e.g. from /models or
+    // /model) with the fallback model. The user's explicit selection should
+    // survive transient primary-model failures so subsequent messages still
+    // target the model the user chose. Fallback persistence is only
+    // appropriate when the override was itself set by a previous fallback
+    // ("auto") or when there is no override yet.
+    //
+    // `modelOverrideSource` was added later, so older persisted sessions can
+    // carry a user-selected override without the source field. Treat any
+    // entry with a `modelOverride` but missing `modelOverrideSource` as legacy
+    // user state, matching the backward-compat treatment in
+    // session-reset-service.
+    const isUserModelOverride =
+      activeSessionEntry.modelOverrideSource === "user" ||
+      (activeSessionEntry.modelOverrideSource === undefined &&
+        Boolean(normalizeOptionalString(activeSessionEntry.modelOverride)) &&
+        !hasSessionAutoModelFallbackProvenance(activeSessionEntry));
+    if (isUserModelOverride) {
+      return undefined;
+    }
+
+    const previousState = snapshotFallbackSelectionState(activeSessionEntry);
+    const selectionRun =
+      candidateRun !== params.effectiveRun && params.effectiveRun.autoFallbackPrimaryProbe
+        ? { ...candidateRun, provider: candidateRun.provider, model: params.effectiveRun.model }
+        : candidateRun;
+    const persistedProvider = resolveOpenAIRuntimeProvider({
+      provider,
+      config: params.runtimeConfig,
+      workspaceDir: turn.followupRun.run.workspaceDir,
+    });
+    const applied = applyFallbackCandidateSelectionToEntry({
+      entry: activeSessionEntry,
+      run: selectionRun,
+      provider: persistedProvider,
+      model,
+      force:
+        candidateRun !== params.effectiveRun &&
+        Boolean(params.effectiveRun.autoFallbackPrimaryProbe),
+      ...(params.effectiveRun.autoFallbackPrimaryProbe
+        ? {
+            origin: {
+              provider: params.effectiveRun.autoFallbackPrimaryProbe.provider,
+              model: params.effectiveRun.autoFallbackPrimaryProbe.model,
+            },
+          }
+        : {}),
+    });
+    const nextState = applied.nextState;
+    if (!applied.updated || !nextState) {
+      return undefined;
+    }
+    activeSessionStore[sessionKey] = activeSessionEntry;
+
+    try {
+      if (turn.storePath) {
+        await updateSessionEntry(
+          { storePath: turn.storePath, sessionKey },
+          (persistedEntry: SessionEntry) => {
+            applyFallbackSelectionState(persistedEntry, nextState);
+            return buildFallbackSelectionStatePatch(persistedEntry);
+          },
+        );
+      }
+    } catch (error) {
+      rollbackFallbackSelectionStateIfUnchanged(activeSessionEntry, nextState, previousState);
+      activeSessionStore[sessionKey] = activeSessionEntry;
+      throw error;
+    }
+
+    return async () => {
+      const rolledBackInMemory = rollbackFallbackSelectionStateIfUnchanged(
+        activeSessionEntry,
+        nextState,
+        previousState,
+      );
+      if (rolledBackInMemory) {
+        activeSessionStore[sessionKey] = activeSessionEntry;
+      }
+      if (!turn.storePath) {
+        return;
+      }
+      await updateSessionEntry(
+        { storePath: turn.storePath, sessionKey },
+        (persistedEntry: SessionEntry) => {
+          if (rollbackFallbackSelectionStateIfUnchanged(persistedEntry, nextState, previousState)) {
+            return buildFallbackSelectionStatePatch(persistedEntry);
+          }
+          return null;
+        },
+      );
+    };
+  };
 
   params.timing.logMilestoneIfSlow({
     runId: params.runId,
@@ -186,6 +343,7 @@ export async function runAgentFallbackCandidates(params: AgentFallbackCycleParam
             turn.blockReplyPipeline?.hasBuffered() || turn.blockReplyPipeline?.didStream(),
           ),
         }),
+        onCandidateRejected: rollbackClassifiedFallbackCandidateSelection,
       },
       sessionOverride: {
         kind: "reconcile-completed",
@@ -237,6 +395,23 @@ export async function runAgentFallbackCandidates(params: AgentFallbackCycleParam
           markAutoFallbackPrimaryProbe({ probe: activeProbe, sessionKey: turn.sessionKey });
         }
         turn.opts?.onModelSelected?.({ provider, model, thinkLevel: candidateThinkLevel });
+        try {
+          const rollbackFallbackCandidateSelection = await params.timing.measure(
+            "fallback_persist_selection",
+            () => persistFallbackCandidateSelection(provider, model, candidateRun),
+          );
+          if (rollbackFallbackCandidateSelection) {
+            pendingFallbackCandidateRollback = {
+              provider,
+              model,
+              rollback: rollbackFallbackCandidateSelection,
+            };
+          }
+        } catch (error) {
+          logVerbose(
+            `failed to persist fallback candidate selection (non-fatal): ${String(error)}`,
+          );
+        }
         const signalExecutionPhaseForCandidate: AgentFallbackCandidateCommonParams["signalExecutionPhaseForTyping"] =
           (info) => {
             if (

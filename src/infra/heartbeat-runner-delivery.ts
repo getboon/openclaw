@@ -20,6 +20,7 @@ import { formatErrorMessage } from "./errors.js";
 import {
   normalizeHeartbeatReply,
   normalizeHeartbeatToolNotification,
+  stripTrailingHeartbeatNotifyFalse,
 } from "./heartbeat-delivery-normalization.js";
 import { HEARTBEAT_DELIVERY_CONTEXT_KEY_PREFIX } from "./heartbeat-events-filter.js";
 import { emitHeartbeatEvent, resolveIndicatorType } from "./heartbeat-events.js";
@@ -220,6 +221,25 @@ export function classifyHeartbeatAgentOutcome(params: {
               hasMedia: false,
               isInternalPlaceholderOnly: false,
             };
+  // The model should be responding with exec results, not ack tokens. When
+  // ack-stripping left normalized.text empty but this run must still relay an
+  // exec completion (staged source-reply delivery didn't cover it, see
+  // deliverHeartbeatStagedSourceReplies), fall back to the original reply text
+  // so the exec result is never silently dropped behind a bare ack token.
+  const execFallbackText =
+    !heartbeatToolResponse &&
+    params.hasRelayableExecCompletion &&
+    !normalized.text.trim() &&
+    !normalized.isInternalPlaceholderOnly &&
+    replyPayload?.text?.trim();
+  if (execFallbackText) {
+    const execNotifyFalse = stripTrailingHeartbeatNotifyFalse(execFallbackText);
+    normalized.text = execNotifyFalse.text;
+    normalized.shouldSkip = !normalized.hasMedia && !normalized.text.trim();
+    if (execNotifyFalse.silent) {
+      normalized.silent = true;
+    }
+  }
   if (agentRunFailed) {
     const replacement = replaceGenericExternalRunFailureText(normalized.text);
     if (replacement.replaced) {
@@ -281,11 +301,86 @@ export function classifyHeartbeatAgentOutcome(params: {
 
 type ClassifiedHeartbeatOutcome = ReturnType<typeof classifyHeartbeatAgentOutcome>;
 
+// Message-tool replies the agent staged for this chat's own session are
+// flushed here, right after the turn resolves and before any skip/ack branch,
+// so a background result sent via the message tool is never dropped by a
+// token-only or duplicate final (see clearSatisfiedPendingFinalDelivery below
+// for why a successful flush also owns clearing the pending-final record).
+export async function deliverHeartbeatStagedSourceReplies(params: {
+  opts: HeartbeatRunOptions;
+  wake: ReadyHeartbeatWake;
+  prepared: PreparedHeartbeatRun;
+  agentRun: CompletedHeartbeatAgentRun;
+  outboundSession: ReturnType<typeof buildOutboundSessionContext>;
+  outboundIdentity: ReturnType<typeof resolveAgentOutboundIdentity>;
+}): Promise<boolean> {
+  const { cfg } = params.wake;
+  const { delivery, visibility, isChatSessionRun } = params.prepared;
+  const { sourceReplyPayloads, heartbeatToolResponse } = params.agentRun;
+  if (
+    sourceReplyPayloads.length === 0 ||
+    heartbeatToolResponse ||
+    delivery.channel === "none" ||
+    !delivery.to ||
+    !visibility.showAlerts ||
+    !isChatSessionRun
+  ) {
+    return false;
+  }
+  const heartbeatPlugin = resolveHeartbeatChannelPlugin(delivery.channel);
+  if (heartbeatPlugin?.heartbeat?.checkReady) {
+    const readiness = await heartbeatPlugin.heartbeat
+      .checkReady({
+        cfg,
+        accountId: delivery.accountId,
+        deps: params.opts.deps,
+      })
+      .catch((error: unknown) => ({ ok: false, reason: formatErrorMessage(error) }));
+    if (!readiness.ok) {
+      return false;
+    }
+  }
+  const send = await sendDurableMessageBatchCore({
+    cfg,
+    channel: delivery.channel,
+    to: delivery.to,
+    accountId: delivery.accountId,
+    session: params.outboundSession,
+    identity: params.outboundIdentity,
+    threadId: delivery.threadId,
+    // Spread keeps every structured field (attachments, presentation,
+    // location, audio/video flags, channelData); a plain spread never carries
+    // forward the WeakMap-keyed metadata (see getReplyPayloadMetadata), so
+    // sourceReplyTranscriptMirror/mirror markers still never propagate here.
+    payloads: sourceReplyPayloads.map((payload) => {
+      const { text, mediaUrls } = resolveSendableOutboundReplyParts(payload);
+      return { ...payload, text, mediaUrls };
+    }),
+    deps: params.opts.deps,
+  });
+  if (send.status === "failed" || send.status === "partial_failed") {
+    throw send.error;
+  }
+  const sent = send.status === "sent";
+  if (sent) {
+    // pendingFinalDelivery clears once classifyHeartbeatAgentOutcome confirms
+    // the main final adds nothing beyond these staged replies (see the
+    // "ack" branch in finalizeHeartbeatOutcome) -- not here, before that
+    // separate final has even been classified, let alone attempted.
+    log.info("heartbeat: delivered staged source replies", {
+      count: sourceReplyPayloads.length,
+      channel: delivery.channel,
+    });
+  }
+  return sent;
+}
+
 export async function finalizeHeartbeatOutcome(params: {
   opts: HeartbeatRunOptions;
   wake: ReadyHeartbeatWake;
   prepared: PreparedHeartbeatRun;
   outcome: ClassifiedHeartbeatOutcome;
+  sentStagedSourceReplies: boolean;
   maybeSendHeartbeatOk: () => Promise<boolean>;
   outboundSession: ReturnType<typeof buildOutboundSessionContext>;
   outboundIdentity: ReturnType<typeof resolveAgentOutboundIdentity>;
@@ -414,6 +509,12 @@ export async function finalizeHeartbeatOutcome(params: {
       recordOutcome(outcome.response);
     }
     await restoreHeartbeatUpdatedAt({ storePath, sessionKey, updatedAt: previousUpdatedAt });
+    if (params.sentStagedSourceReplies) {
+      // Classification has now confirmed the main final adds nothing beyond
+      // the staged replies already sent; only now is it safe to drop the
+      // run's recovery marker for them.
+      await clearSatisfiedPendingFinalDelivery(params.wake, params.prepared);
+    }
     const okSent =
       "silent" in outcome && outcome.silent ? false : await params.maybeSendHeartbeatOk();
     emitHeartbeatEvent({
@@ -441,6 +542,10 @@ export async function finalizeHeartbeatOutcome(params: {
   const isDuplicateMain =
     !mediaUrls.length &&
     !hasStructuredReplyContent &&
+    // A reply mirrored into its own chat session via the message tool is a
+    // fresh staged delivery each run, not a repeat of the heartbeat's own
+    // last main text; dedupe must never drop a repeated staged result.
+    !(replyPayload && getReplyPayloadMetadata(replyPayload)?.sourceReplyTranscriptMirror) &&
     Boolean(prevHeartbeatText.trim()) &&
     normalized.text.trim() === prevHeartbeatText.trim() &&
     typeof prevHeartbeatAt === "number" &&

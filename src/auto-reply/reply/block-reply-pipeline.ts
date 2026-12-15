@@ -17,7 +17,12 @@ import type { BlockStreamingCoalescing } from "./block-streaming.js";
 
 /** Streaming block reply pipeline that tracks sent content and media. */
 export type BlockReplyPipeline = {
-  enqueue: (payload: ReplyPayload) => void;
+  // skipDuplicateSuppression: for a caller that already guarantees exact,
+  // non-overlapping ordered slices of one stream (e.g. a chunker draining a
+  // single turn's text) — content-identical chunks are legitimate repeats of
+  // the source text, not accidental re-enqueues of the same logical reply, so
+  // the content-dedup key below must not drop them.
+  enqueue: (payload: ReplyPayload, opts?: { skipDuplicateSuppression?: boolean }) => void;
   flush: (options?: { force?: boolean }) => Promise<void>;
   stop: () => void;
   hasBuffered: () => boolean;
@@ -135,7 +140,11 @@ export function createBlockReplyPipeline(params: {
     void coalescer?.flush({ force: true });
   };
 
-  const sendPayload = (payload: ReplyPayload, bypassSeenCheck = false) => {
+  const sendPayload = (
+    payload: ReplyPayload,
+    bypassSeenCheck = false,
+    skipDuplicateBackstop = false,
+  ) => {
     if (aborted) {
       return;
     }
@@ -147,10 +156,18 @@ export function createBlockReplyPipeline(params: {
       }
       seenKeys.add(payloadKey);
     }
-    if (sentKeys.has(payloadKey) || pendingKeys.has(payloadKey)) {
-      return;
+    if (!skipDuplicateBackstop) {
+      // Only a trusted ordered-chunk caller (skipDuplicateSuppression) bypasses
+      // this content-identity backstop: it may legitimately repeat the exact
+      // text of an earlier, still in-flight or already-sent chunk, so gating
+      // on the shared key here would silently drop it. Coalescer/buffered
+      // flushes bypass only the seenKeys check above and still need this
+      // backstop — they are not the trusted-chunker case.
+      if (sentKeys.has(payloadKey) || pendingKeys.has(payloadKey)) {
+        return;
+      }
+      pendingKeys.add(payloadKey);
     }
-    pendingKeys.add(payloadKey);
 
     // Preserve outbound order by chaining sends; abort after timeout to avoid stale blocks.
     const fallbackAbortController = new AbortController();
@@ -284,7 +301,7 @@ export function createBlockReplyPipeline(params: {
     coalescer.enqueue(payload);
   };
 
-  const enqueue = (payload: ReplyPayload) => {
+  const enqueue = (payload: ReplyPayload, opts?: { skipDuplicateSuppression?: boolean }) => {
     if (aborted) {
       return;
     }
@@ -299,20 +316,21 @@ export function createBlockReplyPipeline(params: {
       { ...payload, text: undefined, mediaUrl: undefined, mediaUrls: undefined },
       { trimText: true },
     );
+    const skipDuplicateSuppression = opts?.skipDuplicateSuppression === true;
     if (reply.hasMedia && coalescer && !hasNonTextContent) {
       enqueueCoalescedPayload(payload);
       return;
     }
     if (reply.hasMedia || hasNonTextContent) {
       void coalescer?.flush({ force: true });
-      sendPayload(payload, /* bypassSeenCheck */ false);
+      sendPayload(payload, skipDuplicateSuppression, skipDuplicateSuppression);
       return;
     }
     if (coalescer) {
       enqueueCoalescedPayload(payload);
       return;
     }
-    sendPayload(payload, /* bypassSeenCheck */ false);
+    sendPayload(payload, skipDuplicateSuppression, skipDuplicateSuppression);
   };
 
   const flush = async (options?: { force?: boolean }) => {

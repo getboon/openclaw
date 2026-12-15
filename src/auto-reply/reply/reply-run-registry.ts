@@ -11,6 +11,7 @@ export type {
   ReplyMessageInjectionAttempt,
   ReplyMessageInjectionTarget,
   ReplyOperation,
+  ReplyOperationResult,
   ReplyRunTerminalEvent,
   ReplyTurnKind,
 } from "./reply-run-registry.contracts.js";

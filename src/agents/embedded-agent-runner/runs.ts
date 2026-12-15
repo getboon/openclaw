@@ -53,6 +53,7 @@ import {
 } from "../../logging/diagnostic.js";
 import { hasPromptImageInput } from "../../media/prompt-image-input.js";
 import { resolveSessionAgentId } from "../agent-scope.js";
+import { createAgentRunStuckRecoveryAbortError } from "../run-termination.js";
 import { resolveSessionPlacementForcedTerminalSettlement } from "../session-placement-admission.js";
 import { getGatewayToolCallerIdentity } from "../tools/gateway-caller-context.js";
 import {
@@ -708,19 +709,22 @@ async function releaseStaleQueueOwner(
  * - With a sessionId, aborts that single run.
  * - With no sessionId, supports targeted abort modes (for example, compacting runs only).
  */
-export function abortEmbeddedAgentRun(sessionId: string): boolean;
+export function abortEmbeddedAgentRun(
+  sessionId: string,
+  opts?: { replyAbortReason?: Error },
+): boolean;
 export function abortEmbeddedAgentRun(
   sessionId: undefined,
   opts: { mode: "all" | "compacting"; reason?: "restart" },
 ): boolean;
 export function abortEmbeddedAgentRun(
   sessionId?: string,
-  opts?: { mode?: "all" | "compacting"; reason?: "restart" },
+  opts?: { mode?: "all" | "compacting"; reason?: "restart"; replyAbortReason?: Error },
 ): boolean {
   if (typeof sessionId === "string" && sessionId.length > 0) {
     const handle = ACTIVE_EMBEDDED_RUNS.get(sessionId);
     if (!handle) {
-      if (abortReplyRunBySessionId(sessionId)) {
+      if (abortReplyRunBySessionId(sessionId, opts?.replyAbortReason)) {
         return true;
       }
       diag.debug(`abort failed: sessionId=${sessionId} reason=no_active_run`);
@@ -1163,7 +1167,9 @@ export async function abortAndDrainEmbeddedAgentRun(params: {
         setImmediate(resolve);
       });
     }
-    let aborted = abortEmbeddedAgentRun(params.sessionId) || expiredReplyRun;
+    const replyAbortReason =
+      params.reason === "stuck_recovery" ? createAgentRunStuckRecoveryAbortError() : undefined;
+    let aborted = abortEmbeddedAgentRun(params.sessionId, { replyAbortReason }) || expiredReplyRun;
     const embeddedDrained =
       aborted || stampedStaleReplyRun
         ? await waitForEmbeddedAgentRunEnd(params.sessionId, settleMs)

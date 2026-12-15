@@ -1,8 +1,10 @@
 import type { OpenClawConfig } from "../../config/config.js";
 import type { SessionEntry } from "../../config/sessions.js";
 import type { OriginatingChannelType } from "../templating.js";
+import type { ReplyPayload } from "../types.js";
 import type { RunReplyAgentParams } from "./agent-runner-core.js";
 import type { SettledAgentTurn } from "./agent-runner-execution.types.js";
+import type { resolveReplyTurnRunEvidence } from "./agent-runner-poison-session.js";
 import type { BlockReplyPipeline } from "./block-reply-pipeline.js";
 import type { FollowupRun } from "./queue.js";
 import type { ReplyMediaContext } from "./reply-media-paths.js";
@@ -42,7 +44,10 @@ export type FinalizeReplyAgentRunInput = Pick<
   replyRouteThreadId: ReturnType<typeof resolveRoutedDeliveryThreadId>;
   replyToChannel: OriginatingChannelType | undefined;
   replyToMode: ReturnType<typeof resolveReplyToMode>;
-  returnWithQueuedFollowupDrain: <T>(value: T) => T;
+  onTurnRunEvidence: (evidence: ReturnType<typeof resolveReplyTurnRunEvidence>) => void;
+  returnWithQueuedFollowupDrain: <T extends ReplyPayload | ReplyPayload[] | undefined>(
+    value: T,
+  ) => T;
   runFollowupTurn: (queued: FollowupRun) => Promise<void>;
   execution: SettledAgentTurn;
   runId: string;

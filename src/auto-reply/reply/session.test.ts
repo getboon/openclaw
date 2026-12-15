@@ -2270,7 +2270,7 @@ describe("initSessionState RawBody", () => {
       // ACP sessions and restart-tombstone parent forks rotate the id.
       expect(result.sessionId).toBe(existingSessionId);
       expect(result.sessionEntry.usageAttribution).toEqual(usageAttribution);
-      const store = JSON.parse(await fs.readFile(storePath, "utf-8")) as Record<
+      const store = readSessionStoreFast(storePath) as Record<
         string,
         { usageAttribution?: unknown }
       >;

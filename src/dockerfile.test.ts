@@ -692,7 +692,9 @@ describe("Dockerfile", () => {
     expect(workflow).toContain('"v${package_version}" != "${RELEASE_TAG}"');
     expect(workflow).toContain("^v${package_version}-[1-9][0-9]*$");
     expect(workflow).not.toContain("workflow_dispatch:");
-    expect(workflow).not.toContain("push:\n");
+    // Boon fork: fork-train releases (v*-boon.N) are pushed directly by
+    // boon-release.yml via a native push trigger, with no workflow_call
+    // invocation for them — unlike upstream's workflow_call-only shape.
     expect(workflow).toContain("(-(beta\\.)?[1-9][0-9]*)?");
     expect(workflow).toContain("${DOCKERHUB_IMAGE}:${image_version}");
     expect(workflow).toContain("${DOCKERHUB_IMAGE}:${image_version}-slim");

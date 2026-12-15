@@ -2321,14 +2321,18 @@ describe("cron tool", () => {
   it('resolves sessionTarget: "current" to the live run session, not a sandbox agentSessionKey', async () => {
     callGatewayMock.mockResolvedValueOnce({ ok: true });
 
-    const { sessionTarget } = await executeAddAndReadSessionKey({
+    const { sessionKey, sessionTarget } = await executeAddAndReadSessionKey({
       callId: "call-current-target",
       agentSessionKey: "agent:main:msteams:default:direct:peer-123",
       runSessionKey: "agent:main:main",
       sessionTarget: "current",
       payload: { kind: "agentTurn", message: "check status" },
     });
-    expect(sessionTarget).toBe("session:agent:main:main");
+    // sessionTarget itself stays the declarative "current" marker (consumed by
+    // delivery/completion semantics elsewhere); the concrete binding to the
+    // live run session, not the sandbox agentSessionKey, lives in sessionKey.
+    expect(sessionTarget).toBe("current");
+    expect(sessionKey).toBe("agent:main:main");
   });
 
   it("does not stamp caller sessionKey when add targets isolated session", async () => {

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { consumeRunSkillUsage, recordRunSkillUsage } from "../../skills/runtime/run-usage.js";
 import { writeWorkspaceSkills } from "../../skills/test-support/e2e-test-helpers.js";
 import { inspectSkillProposal } from "../../skills/workshop/service.js";
+import { withTldr } from "../../skills/workshop/skill-tldr.test-support.js";
 import { readSkillProposalRecord } from "../../skills/workshop/store.js";
 import type { SkillWorkshopProposalMutationBudget } from "../../skills/workshop/types.js";
 import {
@@ -45,7 +46,7 @@ async function seedLiveSkill(
     action: "create",
     name,
     description,
-    proposal_content: content,
+    proposal_content: withTldr(content),
   });
   await fullTool.execute("seed-apply", {
     action: "apply",
@@ -64,7 +65,9 @@ describe("skill_workshop review mode", () => {
       {
         name: skillName,
         description: "Run an operator-owned procedure",
-        body: `# Operator Runbook\n\n${"Detailed operator step.\n".repeat(200)}Check the old prerequisite.\n`,
+        body: withTldr(
+          `# Operator Runbook\n\n${"Detailed operator step.\n".repeat(200)}Check the old prerequisite.`,
+        ),
       },
     ]);
     const tool = createSkillWorkshopTool({
@@ -149,7 +152,7 @@ describe("skill_workshop review mode", () => {
       action: "create",
       name: "Review Learning",
       description: "Reuse a recovered workflow",
-      proposal_content: "# Review Learning\n\nFollow the recovered workflow.\n",
+      proposal_content: withTldr("# Review Learning\n\nFollow the recovered workflow."),
     });
     expect(proposalMutationBudget.completed).toBe(1);
     const retryTool = createSkillWorkshopTool({
@@ -162,7 +165,7 @@ describe("skill_workshop review mode", () => {
         action: "create",
         name: "Second Learning",
         description: "Should stay blocked",
-        proposal_content: "# Second Learning\n",
+        proposal_content: withTldr("# Second Learning"),
       }),
     ).rejects.toThrow("reached its proposal mutation limit");
   });
@@ -194,8 +197,9 @@ describe("skill_workshop review mode", () => {
     const update = await reviewTool.execute("review-update", {
       action: "update",
       skill_name: "weather-planner",
-      proposal_content:
-        "# Weather Planner\n\nCheck weather before outdoor recommendations.\nCheck alerts and timing.\n",
+      proposal_content: withTldr(
+        "# Weather Planner\n\nCheck weather before outdoor recommendations.\nCheck alerts and timing.",
+      ),
     });
 
     expect(update.details).toMatchObject({
@@ -214,7 +218,7 @@ describe("skill_workshop review mode", () => {
       {
         name: skillName,
         description: "Run an operator-owned procedure",
-        body: "# Operator Runbook\n\nCheck the old prerequisite.\n",
+        body: withTldr("# Operator Runbook\n\nCheck the old prerequisite."),
       },
     ]);
     const reviewTool = createSkillWorkshopTool({
@@ -392,7 +396,7 @@ describe("skill_workshop review mode", () => {
       reviewTool.execute("stale-update-race", {
         action: "update",
         skill_name: "weather-planner",
-        proposal_content: "# Weather Planner\n\nCheck alerts and timing.\n",
+        proposal_content: withTldr("# Weather Planner\n\nCheck alerts and timing."),
       }),
     ).rejects.toThrow("Skill changed since the reviewer's read");
     expect(proposalMutationBudget.remaining).toBe(1);
@@ -404,8 +408,9 @@ describe("skill_workshop review mode", () => {
     const update = await reviewTool.execute("review-update-retry", {
       action: "update",
       skill_name: "weather-planner",
-      proposal_content:
-        "# Weather Planner\n\nOperator-edited steps during proposal creation.\nCheck alerts and timing.\n",
+      proposal_content: withTldr(
+        "# Weather Planner\n\nOperator-edited steps during proposal creation.\nCheck alerts and timing.",
+      ),
     });
     expect(update.details).toMatchObject({ status: "pending", kind: "update" });
     expect(proposalMutationBudget.remaining).toBe(0);
@@ -433,7 +438,7 @@ describe("skill_workshop review mode", () => {
         action: "create",
         name: "too-large",
         description: "An oversized new skill",
-        proposal_content: `# Too Large\n\n${"Unbounded detail.\n".repeat(800)}`,
+        proposal_content: withTldr(`# Too Large\n\n${"Unbounded detail.\n".repeat(800)}`),
       }),
     ).rejects.toThrow(/autonomous limit is 10,000.*Prune stale steps/);
     const read = await reviewTool.execute("review-read", {
@@ -448,14 +453,14 @@ describe("skill_workshop review mode", () => {
       reviewTool.execute("oversized-growth", {
         action: "update",
         skill_name: "big-skill",
-        proposal_content: `# Big Skill\n\n${"Longer procedure.\n".repeat(2100)}`,
+        proposal_content: withTldr(`# Big Skill\n\n${"Longer procedure.\n".repeat(2100)}`),
       }),
     ).rejects.toThrow(/autonomous limit is 10,000.*bundled file/);
 
     const update = await reviewTool.execute("oversized-update", {
       action: "update",
       skill_name: "big-skill",
-      proposal_content: `# Big Skill\n\n${"Shorter procedure.\n".repeat(700)}`,
+      proposal_content: withTldr(`# Big Skill\n\n${"Shorter procedure.\n".repeat(700)}`),
     });
     expect(update.details).toMatchObject({ kind: "update", status: "pending" });
   });

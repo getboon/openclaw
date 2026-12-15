@@ -6,7 +6,7 @@ import path from "node:path";
 // dependency (@openclaw/fs-safe-<target>/fs-safe-native.node) instead of a
 // bundled dist/native tree; npm installs only the one matching the current
 // machine, so that's the one native-asset directory to copy.
-function resolveFsSafeNativePlatformDir(): string {
+export function resolveFsSafeNativePlatformDir(): string {
   const scopeDir = path.dirname(
     path.dirname(createRequire(import.meta.url).resolve("@openclaw/fs-safe/package.json")),
   );

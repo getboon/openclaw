@@ -32,6 +32,7 @@ import {
   proposeUpdateSkill,
   reviseSkillProposal,
 } from "./service.js";
+import { withTldr } from "./skill-tldr.test-support.js";
 import { prepareSkillProposalSupportFiles } from "./store.js";
 
 const tempDirs = createTrackedTempDirs();
@@ -68,7 +69,7 @@ async function createOwnedSkill(
     agentId: "main",
     name,
     description,
-    content: `# ${name}\n`,
+    content: withTldr(`# ${name}`),
   });
   const hadEvaluators = hookMocks.hasEvaluators;
   hookMocks.hasEvaluators = false;
@@ -93,7 +94,7 @@ describe("Skill Workshop proposal evaluation", () => {
       agentId: "main",
       name: "Evaluation Demo",
       description: "Exercise third-party proposal evaluation",
-      content: "# Evaluation Demo\n",
+      content: withTldr("# Evaluation Demo"),
       supportFiles: [{ path: "references/input.txt", content: "candidate\n" }],
     });
     hookMocks.evaluate.mockResolvedValue([
@@ -194,7 +195,7 @@ describe("Skill Workshop proposal evaluation", () => {
       agentId: "main",
       proposalId: proposal.record.id,
       expectedRevisionHash: proposal.revisionHash,
-      content: "# Evaluation Demo\n\nImproved.\n",
+      content: withTldr("# Evaluation Demo\n\nImproved."),
     });
     expect(revised.record.evaluation).toBeUndefined();
     expect(
@@ -223,7 +224,7 @@ describe("Skill Workshop proposal evaluation", () => {
       workspaceDir,
       agentId: "main",
       skillName: "existing",
-      content: "# Existing\n\nUpdated.\n",
+      content: withTldr("# Existing\n\nUpdated."),
       supportFiles: [{ path: "references/replace.txt", content: "after\n" }],
     });
     let release: (() => void) | undefined;
@@ -258,7 +259,7 @@ describe("Skill Workshop proposal evaluation", () => {
       agentId: "main",
       proposalId: proposal.record.id,
       expectedRevisionHash: proposal.revisionHash,
-      content: "# Existing\n\nConcurrent revision.\n",
+      content: withTldr("# Existing\n\nConcurrent revision."),
     });
     release?.();
 
@@ -287,7 +288,7 @@ describe("Skill Workshop proposal evaluation", () => {
         workspaceDir,
         agentId: "main",
         skillName: "existing-marker-case",
-        content: "# Existing\n\nUpdated.\n",
+        content: withTldr("# Existing\n\nUpdated."),
       });
       const intermediateSkillFile = path.join(skillDir, "marker.tmp");
       await fs.rename(canonicalSkillFile, intermediateSkillFile);
@@ -322,7 +323,7 @@ describe("Skill Workshop proposal evaluation", () => {
       agentId: "main",
       name: "Create Collision",
       description: "Reject support files that resolve to an existing target",
-      content: "# Create Collision\n",
+      content: withTldr("# Create Collision"),
       supportFiles: [{ path: "references/input.txt", content: "candidate\n" }],
     });
     const existingFile = path.join(proposal.record.target.skillDir, "references", "INPUT.txt");
@@ -362,7 +363,7 @@ describe("Skill Workshop proposal evaluation", () => {
       agentId: "main",
       name: "Candidate File Limit",
       description: "Validate the final evaluator candidate",
-      content: "# Candidate File Limit\n",
+      content: withTldr("# Candidate File Limit"),
     });
 
     await expect(
@@ -393,7 +394,7 @@ describe("Skill Workshop proposal evaluation", () => {
       workspaceDir,
       agentId: "main",
       skillName: "candidate-count-limit",
-      content: "# Existing\n\nUpdated.\n",
+      content: withTldr("# Existing\n\nUpdated."),
     });
 
     await expect(
@@ -427,7 +428,7 @@ describe("Skill Workshop proposal evaluation", () => {
       workspaceDir,
       agentId: "main",
       skillName: "candidate-byte-limit",
-      content: "# Existing\n\nUpdated.\n",
+      content: withTldr("# Existing\n\nUpdated."),
     });
 
     await expect(
@@ -447,7 +448,7 @@ describe("Skill Workshop proposal evaluation", () => {
       agentId: "main",
       name: "Evaluation Drift",
       description: "Reject mixed proposal snapshots",
-      content: "# Evaluation Drift\n",
+      content: withTldr("# Evaluation Drift"),
     });
     await fs.writeFile(
       path.join(
@@ -488,7 +489,7 @@ describe("Skill Workshop proposal evaluation", () => {
       agentId: "main",
       name: "Concurrent Drift",
       description: "Reject evaluator results for replaced candidate bytes",
-      content: "# Concurrent Drift\n",
+      content: withTldr("# Concurrent Drift"),
     });
     let release: (() => void) | undefined;
     hookMocks.evaluate.mockImplementation(async () => {
@@ -535,7 +536,7 @@ describe("Skill Workshop proposal evaluation", () => {
       workspaceDir,
       agentId: "main",
       skillName: "baseline-drift",
-      content: "# Existing\n\nUpdated.\n",
+      content: withTldr("# Existing\n\nUpdated."),
     });
     let release: (() => void) | undefined;
     hookMocks.evaluate.mockImplementation(async () => {
@@ -571,7 +572,7 @@ describe("Skill Workshop proposal evaluation", () => {
       agentId: "main",
       name: "Create Drift",
       description: "Reject evaluator results after the target appears",
-      content: "# Create Drift\n",
+      content: withTldr("# Create Drift"),
     });
     let release: (() => void) | undefined;
     hookMocks.evaluate.mockImplementation(async () => {
@@ -608,7 +609,7 @@ describe("Skill Workshop proposal evaluation", () => {
       agentId: "main",
       name: "Support Revision",
       description: "Exercise whole-candidate revision guards",
-      content: "# Support Revision\n",
+      content: withTldr("# Support Revision"),
       supportFiles: [{ path: "references/input.txt", content: "before\n" }],
     });
     const revised = await reviseSkillProposal({
@@ -645,7 +646,7 @@ describe("Skill Workshop proposal evaluation", () => {
       agentId: "main",
       name: "Empty Revision",
       description: "Reject no-op revision requests",
-      content: "# Empty Revision\n",
+      content: withTldr("# Empty Revision"),
     });
 
     await expect(
@@ -670,7 +671,7 @@ describe("Skill Workshop proposal evaluation", () => {
       agentId: "main",
       name: "Evaluation Overflow",
       description: "Reject evaluator outcome truncation",
-      content: "# Evaluation Overflow\n",
+      content: withTldr("# Evaluation Overflow"),
     });
     hookMocks.evaluate.mockResolvedValue(
       Array.from({ length: 65 }, (_, index) => ({
@@ -701,7 +702,7 @@ describe("Skill Workshop proposal evaluation", () => {
       agentId: "main",
       name: "Blocked Evaluation",
       description: "Keep blocking evaluator decisions authoritative",
-      content: "# Blocked Evaluation\n",
+      content: withTldr("# Blocked Evaluation"),
     });
     hookMocks.evaluate.mockResolvedValue([
       {
@@ -750,7 +751,7 @@ describe("Skill Workshop proposal evaluation", () => {
       agentId: "main",
       name: "Empty Optionals",
       description: "Normalize optional evaluator metadata",
-      content: "# Empty Optionals\n",
+      content: withTldr("# Empty Optionals"),
     });
     hookMocks.evaluate.mockResolvedValue([
       {
@@ -804,7 +805,7 @@ describe("Skill Workshop proposal evaluation", () => {
       agentId: "main",
       name: "Surrogate Bounds",
       description: "Bound evaluator text without splitting surrogates",
-      content: "# Surrogate Bounds\n",
+      content: withTldr("# Surrogate Bounds"),
     });
     hookMocks.evaluate.mockResolvedValue([
       {
@@ -859,7 +860,7 @@ describe("Skill Workshop proposal evaluation", () => {
       agentId: "main",
       name: "Evaluation Size Budget",
       description: "Bound durable evaluator output",
-      content: "# Evaluation Size Budget\n",
+      content: withTldr("# Evaluation Size Budget"),
     });
     hookMocks.evaluate.mockResolvedValue([
       {
@@ -901,7 +902,7 @@ describe("Skill Workshop proposal evaluation", () => {
       agentId: "main",
       name: "Evaluation Correlation",
       description: "Bound persisted orchestration identifiers",
-      content: "# Evaluation Correlation\n",
+      content: withTldr("# Evaluation Correlation"),
     });
 
     await expect(
@@ -943,7 +944,7 @@ describe("Skill Workshop proposal evaluation", () => {
       workspaceDir,
       agentId: "main",
       skillName: "large-existing",
-      content: "# Existing\n\nUpdated without evaluators.\n",
+      content: withTldr("# Existing\n\nUpdated without evaluators."),
     });
     hookMocks.hasEvaluators = false;
 

@@ -71,7 +71,13 @@ export function createReplyToDeliveryPolicy(params: {
   ) => T;
 } {
   const reply = normalizeOutboundReplyFacts(params);
-  const singleUseReplyTo = reply?.source === "implicit" && isSingleUseReplyToMode(reply.mode);
+  // Key single-use consumption off the effective mode, not only an ambient
+  // implicit reply fact: a payload can carry its own implicit replyToId (see
+  // resolveCurrentReplyTo below) even when the policy has no ambient reply,
+  // and that payload-carried id must still be consumed in single-use modes.
+  const singleUseReplyTo = isSingleUseReplyToMode(
+    (reply?.source === "implicit" ? reply.mode : undefined) ?? params.replyToMode ?? "all",
+  );
   let replyToConsumed = false;
 
   const resolveCurrentReplyTo = (payload: ReplyPayload): ReplyToResolution => {

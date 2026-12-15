@@ -10,6 +10,7 @@ import {
   splitModelRef,
 } from "./subagents/spawn/subagent-spawn-plan.js";
 import { resolveSubagentThinkingOverride } from "./subagents/spawn/subagent-spawn-thinking.js";
+import { DEFAULT_AGENT_TIMEOUT_MS } from "./timeout.js";
 
 type SubagentModelPlan = ReturnType<typeof resolveSubagentModelAndThinkingPlan>;
 type OkSubagentModelPlan = Extract<SubagentModelPlan, { status: "ok" }>;
@@ -211,10 +212,13 @@ describe("subagent spawn model + thinking plan", () => {
       expected: 2,
     },
     {
-      name: "falls back to 0 when config omits the timeout",
+      // Falling back to 0 ("no timeout") when no subagent-specific bound is
+      // configured let a deployment's general agents.defaults.timeoutSeconds
+      // run subagents unbounded; it now inherits that general timeout instead.
+      name: "falls back to the general agent run timeout when config omits the subagent timeout",
       configured: undefined,
       explicit: undefined,
-      expected: 0,
+      expected: DEFAULT_AGENT_TIMEOUT_MS / 1000,
     },
   ])("$name", ({ configured, explicit, expected }) => {
     expect(

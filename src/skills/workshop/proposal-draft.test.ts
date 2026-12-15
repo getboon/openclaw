@@ -4,13 +4,14 @@ import {
   prepareSkillProposalDraft,
   resolveUpdateProposalDescription,
 } from "./proposal-draft.js";
+import { withTldr } from "./skill-tldr.test-support.js";
 
 describe("Skill Workshop proposal draft preparation", () => {
   it("normalizes one canonical draft result for create and revise callers", () => {
     const prepared = prepareSkillProposalDraft({
       name: "release-check",
       description: "Check a release",
-      content: "# Release Check\n",
+      content: withTldr("# Release Check"),
       date: "2026-07-29T00:00:00.000Z",
       maxSkillBytes: 1024,
       supportFiles: [{ path: "references/checklist.md", content: "Verify artifacts.\n" }],
@@ -59,7 +60,7 @@ describe("Skill Workshop proposal draft preparation", () => {
     const secret = prepareSkillProposalDraft({
       name: "release-check",
       description: "Check a release",
-      content: "# Release Check\n",
+      content: withTldr("# Release Check"),
       date: "2026-07-29T00:00:00.000Z",
       maxSkillBytes: 1024,
       secretScanMetadata: [

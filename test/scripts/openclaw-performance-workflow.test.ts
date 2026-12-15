@@ -1232,44 +1232,15 @@ printf '%s\\n' \
     expect(runKova.run).not.toContain("tail -n 1");
   });
 
-  it("installs local workspace packages beside the OCM root tarball", () => {
-    const configure = findStep("Configure OCM local workspace dependencies");
-
-    expect(configure.run).toContain(
-      'npm_wrapper="$PERFORMANCE_HELPER_DIR/scripts/ocm-npm-workspace-deps.mjs"',
-    );
-    expect(configure.run).toContain("OCM_INTERNAL_NPM_BIN=$npm_wrapper");
-    expect(configure.run).toContain(
-      'if [[ -f "${GITHUB_WORKSPACE}/packages/ai/package.json" ]]; then',
-    );
-    expect(configure.run).toContain(
-      "OPENCLAW_OCM_WORKSPACE_DEPENDENCY_DIRS=$workspace_dependency_dirs",
-    );
-  });
-
   it("installs Kova runtime dependencies before invoking its CLI", () => {
     const install = findStep("Install OCM and Kova");
 
+    // KOVA_REF is an immutable 40-char commit SHA for the trusted-live case
+    // (see "fails selected live Kova lanes..." below); a depth-1 fetch by
+    // exact SHA already gets git's own content-addressed integrity guarantee,
+    // so there is no separate tarball/sha256 archive path to verify here.
     expect(install.run).toContain(
-      "https://codeload.github.com/${KOVA_REPOSITORY}/tar.gz/${KOVA_REF}",
-    );
-    expect(install.run).toContain('if [[ "$KOVA_REF" == "$KOVA_TRUSTED_LIVE_REF" ]]');
-    expect(install.run).toContain(
-      "--retry 8 --retry-max-time 180 --retry-all-errors --retry-connrefused",
-    );
-    expect(readWorkflow().env?.KOVA_ARCHIVE_SHA256).toBe(
-      "3b0d49b28c3e73a9022ab704d9c884bab092b7fae1f27167e36bf787b774701d",
-    );
-    expect(install.run).toContain(
-      'echo "${KOVA_ARCHIVE_SHA256}  ${kova_archive}" | sha256sum -c -',
-    );
-    expect(install.run).toContain('tar -xzf "$kova_archive" --strip-components=1');
-    const installRun = install.run ?? "";
-    expect(
-      installRun.indexOf('echo "${KOVA_ARCHIVE_SHA256}  ${kova_archive}" | sha256sum -c -'),
-    ).toBeLessThan(installRun.indexOf('tar -xzf "$kova_archive" --strip-components=1'));
-    expect(install.run).toContain(
-      'git -C "$KOVA_SRC" fetch --filter=blob:none --depth 1 origin "$KOVA_REF"',
+      'python3 -I -S "$CI_GIT_OWNER" --git 0 -C "$KOVA_SRC" fetch --filter=blob:none --depth 1 origin "$KOVA_REF"',
     );
     expect(install.run).toContain(
       'npm --prefix "$KOVA_SRC" ci --ignore-scripts --no-audit --no-fund',
@@ -1283,12 +1254,17 @@ printf '%s\\n' \
   });
 
   it("fails selected live Kova lanes when live auth is missing", () => {
+    const resolve = findStep("Resolve OpenClaw target ref", "resolve_target");
     const decideLane = findStep("Decide lane");
     const configureAuth = findStep("Configure live OpenAI auth");
     const runKova = findStep("Run Kova");
 
-    expect(decideLane.run).toContain('"$KOVA_REF" != "$KOVA_TRUSTED_LIVE_REF"');
-    expect(decideLane.run).toContain("only executes the checksum-verified Kova default");
+    // The trust decision is grounded here, against the immutable pinned SHA;
+    // "Decide lane" below only consumes the resulting boolean output.
+    expect(resolve.run).toContain('if [[ "$kova_ref" == "$KOVA_TRUSTED_LIVE_REF" ]]');
+    expect(resolve.run).toContain('echo "kova_ref_trusted_for_live=true" >> "$GITHUB_OUTPUT"');
+    expect(decideLane.run).toContain('"$KOVA_REF_TRUSTED_FOR_LIVE" != "true"');
+    expect(decideLane.run).toContain("only executes a reviewed immutable Kova default");
     expect(configureAuth.if).toContain("matrix.live == 'true'");
     expect(configureAuth.if).toContain("needs.resolve_target.outputs.secret_eligible == 'true'");
     expect(configureAuth.env?.OPENAI_API_KEY).toBe("${{ secrets.OPENAI_API_KEY }}");

@@ -536,11 +536,11 @@ export function createReplyOperation(params: {
         scheduleTerminalSettle();
       }
     },
-    abortByUser() {
+    abortByUser(reason?: Error) {
       if (!isReplyOperationAbortable(operation)) {
         return false;
       }
-      abortOperation("user_abort", createUserAbortError(), "aborted_by_user");
+      abortOperation("user_abort", reason ?? createUserAbortError(), "aborted_by_user");
       return true;
     },
     abortForRestart() {

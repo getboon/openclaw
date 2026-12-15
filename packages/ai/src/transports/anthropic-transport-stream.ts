@@ -399,6 +399,7 @@ async function convertAnthropicMessages(
     if (isRuntimeContextCarrier && previous) {
       const carrierBlocks =
         typeof content === "string" ? [{ type: "text", text: content }] : content;
+      // SAFETY: previous was built by this same pushUserParam with content: string | object[].
       const previousContent = previous.content as string | object[];
       const previousBlocks =
         typeof previousContent === "string"

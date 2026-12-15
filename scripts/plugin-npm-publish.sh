@@ -60,6 +60,10 @@ if [[ "${mode}" == "--pack" && -z "${OPENCLAW_PLUGIN_NPM_PACK_OUTPUT_DIR:-}" ]];
   echo "--pack requires OPENCLAW_PLUGIN_NPM_PACK_OUTPUT_DIR" >&2
   exit 2
 fi
+if [[ ! -d "${package_dir}" ]]; then
+  echo "package dir not found under --repo-root: ${package_dir}" >&2
+  exit 2
+fi
 
 cd "${tooling_root}"
 package_name="$(node -e 'const pkg = require(require("node:path").resolve(process.argv[1], "package.json")); console.log(pkg.name)' "${package_dir}")"

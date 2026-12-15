@@ -34,6 +34,7 @@ import type { QueuedCompactionHostOptions } from "../embedded-agent-runner/compa
 import { buildEmbeddedCompactionRuntimeContext } from "../embedded-agent-runner/compaction-runtime-context.js";
 import {
   compactContextEngineWithSafetyTimeout,
+  compactWithSafetyTimeout,
   resolveCompactionTimeoutMs,
 } from "../embedded-agent-runner/compaction-safety-timeout.js";
 import {
@@ -464,74 +465,82 @@ async function compactNativeHarnessCliTranscript(params: {
     );
     try {
       const preparedModelRuntime = preparedRuntimeLease.snapshot;
-      result = await withPluginRuntimeGenerationScope(preparedModelRuntime, async () => {
-        await cliCompactionDeps.ensureSelectedAgentHarnessPlugin({
-          provider: params.provider,
-          modelId: params.model,
-          config: params.cfg,
-          sessionKey: params.sessionKey,
-          workspaceDir: params.workspaceDir,
-          ...(sessionAgentId ? { agentId: sessionAgentId } : {}),
-          ...(nativeHarnessId ? { agentHarnessRuntimeOverride: nativeHarnessId } : {}),
-          pluginRegistry: preparedModelRuntime.pluginRegistry,
-        });
-        params.assertActive();
-        return await cliCompactionDeps.maybeCompactAgentHarnessSession(
-          {
-            sessionId: params.sessionId,
-            sessionKey: params.sessionKey,
-            sessionFile: params.sessionFile,
-            workspaceDir: params.workspaceDir,
-            cwd: params.cwd,
-            agentDir: params.agentDir,
-            config: params.cfg,
-            skillsSnapshot: params.skillsSnapshot,
-            provider: params.provider,
-            model: params.model,
-            authProfileId,
-            contextTokenBudget: params.contextTokenBudget,
-            currentTokenCount: params.currentTokenCount,
-            trigger: "budget",
-            force: true,
-            messageChannel: params.messageChannel,
-            agentAccountId: params.agentAccountId,
-            senderIsOwner: params.senderIsOwner,
-            thinkLevel: params.thinkLevel,
-            extraSystemPrompt: params.extraSystemPrompt,
-            modelSelectionLocked,
-            allowGatewaySubagentBinding: true,
-            ...(params.contextEngine
-              ? {
-                  contextEngine: params.contextEngine,
-                  contextEngineRuntimeContext: buildCliCompactionRuntimeContext({
-                    sessionKey: params.sessionKey,
-                    messageChannel: params.messageChannel,
-                    agentAccountId: params.agentAccountId,
-                    authProfileId,
-                    workspaceDir: params.workspaceDir,
-                    cwd: params.cwd,
-                    agentDir: params.agentDir,
-                    cfg: params.cfg,
-                    skillsSnapshot: params.skillsSnapshot,
-                    senderIsOwner: params.senderIsOwner,
-                    provider: params.provider,
-                    model: params.model,
-                    harnessRuntime: nativeHarnessId,
-                    modelSelectionLocked,
-                    thinkLevel: params.thinkLevel,
-                    extraSystemPrompt: params.extraSystemPrompt,
-                    currentTokenCount: params.currentTokenCount,
-                    contextTokenBudget: params.contextTokenBudget,
-                    trigger: "cli_native_budget",
-                  }),
-                }
-              : {}),
-            ...(nativeHarnessId ? { agentHarnessId: nativeHarnessId } : {}),
-            abortSignal: params.abortSignal,
-          },
-          { preparedModelRuntime },
-        );
-      });
+      result = await compactWithSafetyTimeout(
+        (abortSignal) =>
+          withPluginRuntimeGenerationScope(preparedModelRuntime, async () => {
+            await cliCompactionDeps.ensureSelectedAgentHarnessPlugin({
+              provider: params.provider,
+              modelId: params.model,
+              config: params.cfg,
+              sessionKey: params.sessionKey,
+              workspaceDir: params.workspaceDir,
+              ...(sessionAgentId ? { agentId: sessionAgentId } : {}),
+              ...(nativeHarnessId ? { agentHarnessRuntimeOverride: nativeHarnessId } : {}),
+              pluginRegistry: preparedModelRuntime.pluginRegistry,
+            });
+            params.assertActive();
+            return await cliCompactionDeps.maybeCompactAgentHarnessSession(
+              {
+                sessionId: params.sessionId,
+                sessionKey: params.sessionKey,
+                sessionFile: params.sessionFile,
+                workspaceDir: params.workspaceDir,
+                cwd: params.cwd,
+                agentDir: params.agentDir,
+                config: params.cfg,
+                skillsSnapshot: params.skillsSnapshot,
+                provider: params.provider,
+                model: params.model,
+                authProfileId,
+                contextTokenBudget: params.contextTokenBudget,
+                currentTokenCount: params.currentTokenCount,
+                trigger: "budget",
+                force: true,
+                messageChannel: params.messageChannel,
+                agentAccountId: params.agentAccountId,
+                senderIsOwner: params.senderIsOwner,
+                thinkLevel: params.thinkLevel,
+                extraSystemPrompt: params.extraSystemPrompt,
+                modelSelectionLocked,
+                allowGatewaySubagentBinding: true,
+                ...(params.contextEngine
+                  ? {
+                      contextEngine: params.contextEngine,
+                      contextEngineRuntimeContext: buildCliCompactionRuntimeContext({
+                        sessionKey: params.sessionKey,
+                        messageChannel: params.messageChannel,
+                        agentAccountId: params.agentAccountId,
+                        authProfileId,
+                        workspaceDir: params.workspaceDir,
+                        cwd: params.cwd,
+                        agentDir: params.agentDir,
+                        cfg: params.cfg,
+                        skillsSnapshot: params.skillsSnapshot,
+                        senderIsOwner: params.senderIsOwner,
+                        provider: params.provider,
+                        model: params.model,
+                        harnessRuntime: nativeHarnessId,
+                        modelSelectionLocked,
+                        thinkLevel: params.thinkLevel,
+                        extraSystemPrompt: params.extraSystemPrompt,
+                        currentTokenCount: params.currentTokenCount,
+                        contextTokenBudget: params.contextTokenBudget,
+                        trigger: "cli_native_budget",
+                      }),
+                    }
+                  : {}),
+                ...(nativeHarnessId ? { agentHarnessId: nativeHarnessId } : {}),
+                ...(abortSignal ? { abortSignal } : {}),
+              },
+              { preparedModelRuntime },
+            );
+          }),
+        resolveCompactionTimeoutMs(params.cfg),
+        {
+          abortSignal: params.abortSignal,
+          progressSession: { sessionId: params.sessionId, sessionKey: params.sessionKey },
+        },
+      );
     } finally {
       preparedRuntimeLease.release();
     }

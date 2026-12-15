@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { GatewayProtocolRequestTimeoutError } from "../../packages/gateway-client/src/protocol-request.js";
 import { GatewayClientRequestError } from "../../packages/gateway-client/src/request-error.js";
 import { GatewayTransportError } from "../gateway/transport-error.js";
+import { withTldr } from "../skills/workshop/skill-tldr.test-support.js";
 import {
   createOpenClawTestState,
   type OpenClawTestState,
@@ -122,7 +123,7 @@ describe("skills workshop CLI gateway snapshot invalidation", () => {
       workspaceDir: mocks.workspaceDir,
       name: "Gateway Visible",
       description: "Visible in sessions without restarting the gateway",
-      content: "# Gateway Visible\n\nUse the newly applied workflow.\n",
+      content: withTldr("# Gateway Visible\n\nUse the newly applied workflow."),
     });
     const beforeApply = gatewaySnapshots.resolveReusableWorkspaceSkillSnapshot({
       workspaceDir: mocks.workspaceDir,
@@ -185,7 +186,7 @@ describe("skills workshop CLI gateway snapshot invalidation", () => {
       workspaceDir: mocks.workspaceDir,
       name: "Single Dispatch",
       description: "Apply only in the process that owns snapshot state",
-      content: "# Single Dispatch\n\nDo not replay this mutation.\n",
+      content: withTldr("# Single Dispatch\n\nDo not replay this mutation."),
     });
     mocks.gatewayApply = async (request) => {
       if (request.method === "skills.proposals.inspect") {
@@ -226,7 +227,7 @@ describe("skills workshop CLI gateway snapshot invalidation", () => {
       workspaceDir: mocks.workspaceDir,
       name: "Offline Upgrade",
       description: "Keep shipped configless Workshop apply behavior",
-      content: "# Offline Upgrade\n\nApply without a running gateway.\n",
+      content: withTldr("# Offline Upgrade\n\nApply without a running gateway."),
     });
     mocks.callGateway.mockRejectedValueOnce(error);
 
@@ -314,7 +315,7 @@ describe("skills workshop CLI gateway snapshot invalidation", () => {
       workspaceDir: mocks.workspaceDir,
       name: "Gateway Owned Upgrade",
       description: "Keep snapshot invalidation in the running gateway",
-      content: "# Gateway Owned Upgrade\n\nDo not apply in the CLI process.\n",
+      content: withTldr("# Gateway Owned Upgrade\n\nDo not apply in the CLI process."),
     });
     mocks.callGateway.mockRejectedValueOnce(error);
 
@@ -346,7 +347,7 @@ describe("skills workshop CLI gateway snapshot invalidation", () => {
       workspaceDir: mocks.workspaceDir,
       name: "Gateway Owned Upgrade",
       description: "Keep snapshot invalidation in the running gateway",
-      content: "# Gateway Owned Upgrade\n\nDo not apply in the CLI process.\n",
+      content: withTldr("# Gateway Owned Upgrade\n\nDo not apply in the CLI process."),
     });
     const authError = Object.assign(new Error("gateway proposal inspection requires credentials"), {
       name: "GatewayCredentialsRequiredError",
@@ -378,7 +379,7 @@ describe("skills workshop CLI gateway snapshot invalidation", () => {
         workspaceDir: mocks.workspaceDir,
         name: "Authoritative Gateway",
         description: "Never mutate the client after an explicitly selected Gateway fails",
-        content: "# Authoritative Gateway\n\nLeave this proposal pending.\n",
+        content: withTldr("# Authoritative Gateway\n\nLeave this proposal pending."),
       });
       if (target === "configured remote") {
         mocks.config.gateway = { mode: "remote" };

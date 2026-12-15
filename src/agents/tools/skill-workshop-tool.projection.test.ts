@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { writeWorkspaceSkills } from "../../skills/test-support/e2e-test-helpers.js";
+import { withTldr } from "../../skills/workshop/skill-tldr.test-support.js";
 import {
   createOpenClawTestState,
   type OpenClawTestState,
@@ -53,7 +54,9 @@ describe("skill_workshop model projection", () => {
         action: "create",
         name: "large-proposal",
         description: "Large proposal",
-        proposal_content: `# Large proposal\n\nMODEL_VISIBLE_PROPOSAL_BODY\n${"p".repeat(10_000)}`,
+        proposal_content: withTldr(
+          `# Large proposal\n\nMODEL_VISIBLE_PROPOSAL_BODY\n${"p".repeat(10_000)}`,
+        ),
         support_files: [
           {
             path: "references/large.txt",
@@ -158,7 +161,7 @@ describe("skill_workshop model projection", () => {
       action: "create",
       name: "many-artifacts",
       description: "Many support artifacts",
-      proposal_content: "# Many artifacts\n",
+      proposal_content: withTldr("# Many artifacts"),
       support_files: supportFiles,
     });
     const selected = supportFiles.at(-1);

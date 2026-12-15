@@ -24,6 +24,7 @@ import { resolveMessageChannelSelection } from "./channel-selection.js";
 import { validateExplicitMessageAccountSelection } from "./message-account-selection.js";
 import type { MessageActionInput } from "./message-action-contracts.js";
 import {
+  type MessageActionTargetSource,
   normalizeMessageActionInput,
   resolveImplicitMessageActionTarget,
 } from "./message-action-normalization.js";
@@ -167,8 +168,15 @@ async function resolveActionTarget(params: {
   args: Record<string, unknown>;
   accountId?: string | null;
   plugin?: ChannelPlugin;
+  targetSource?: MessageActionTargetSource;
 }): Promise<ResolvedMessagingTarget | undefined> {
   let resolvedTarget: ResolvedMessagingTarget | undefined;
+  // A target core injected from the live inbound tool context is the
+  // channel's own current-conversation id, not something the agent typed —
+  // declaring it "Unknown target" is a core bug, not a channel rejection.
+  // Fall back to the normalized value instead of throwing; an agent-supplied
+  // target still fails loudly with the plugin's hint.
+  const unknownTargetMode = params.targetSource === "tool-context" ? "normalized" : "error";
   const toRaw = normalizeOptionalString(params.args.to) ?? "";
   if (toRaw) {
     const resolved = await resolveResolvedTargetOrThrow({
@@ -177,6 +185,7 @@ async function resolveActionTarget(params: {
       input: toRaw,
       accountId: params.accountId ?? undefined,
       plugin: params.plugin,
+      unknownTargetMode,
     });
     params.args.to = resolved.to;
     resolvedTarget = resolved;
@@ -194,6 +203,7 @@ async function resolveActionTarget(params: {
         target.kind === "user"
           ? `Channel id "${channelIdRaw}" resolved to a user target.`
           : undefined,
+      unknownTargetMode,
     });
     params.args.channelId = sanitizeGroupTargetId(resolved.to);
   }
@@ -212,6 +222,7 @@ async function resolveResolvedTargetOrThrow(params: {
   plugin?: ChannelPlugin;
   preferredKind?: "group" | "user" | "channel";
   validateResolvedTarget?: (target: ResolvedMessagingTarget) => string | undefined;
+  unknownTargetMode?: "error" | "normalized";
 }): Promise<ResolvedMessagingTarget> {
   const resolved = await resolveChannelTarget({
     cfg: params.cfg,
@@ -220,6 +231,7 @@ async function resolveResolvedTargetOrThrow(params: {
     accountId: params.accountId,
     preferredKind: params.preferredKind,
     plugin: params.plugin,
+    unknownTargetMode: params.unknownTargetMode,
   });
   if (!resolved.ok) {
     throw resolved.error;
@@ -342,6 +354,7 @@ type PreparedMessageRoute = {
   accountId?: string | null;
   dryRun: boolean;
   defersExternalTargetResolution: boolean;
+  targetSource: MessageActionTargetSource;
 };
 
 export async function prepareMessageRoute(params: {
@@ -378,7 +391,7 @@ export async function prepareMessageRoute(params: {
   ) {
     throw new Error(`Message action ${action} not supported for channel ${channel}.`);
   }
-  actionParams = normalizeMessageActionInput({
+  const normalizedInput = normalizeMessageActionInput({
     action,
     args: actionParams,
     toolContext: input.toolContext,
@@ -386,7 +399,9 @@ export async function prepareMessageRoute(params: {
     // Trusted direct operators retain opaque resource-id workflows. Native conversation
     // aliases still normalize above and remain subject to the shared cross-context policy.
     allowResourceOnly: input.conversationReadOrigin === "direct-operator",
-  }).args;
+  });
+  actionParams = normalizedInput.args;
+  const targetSource = normalizedInput.targetSource;
   let accountId = explicitAccountId ?? input.defaultAccountId;
   if (!accountId && agentId) {
     accountId = resolveTargetBoundAccountId({
@@ -461,6 +476,7 @@ export async function prepareMessageRoute(params: {
     accountId,
     dryRun,
     defersExternalTargetResolution,
+    targetSource,
   };
 }
 
@@ -474,6 +490,7 @@ export async function resolveMessageTarget(params: {
   agentId?: string | null;
   deferExternalTargetResolution?: boolean;
   plugin?: ChannelPlugin;
+  targetSource?: MessageActionTargetSource;
 }): Promise<ResolvedMessagingTarget | undefined> {
   const resolvedTarget = params.deferExternalTargetResolution
     ? undefined
@@ -484,6 +501,7 @@ export async function resolveMessageTarget(params: {
         args: params.args,
         accountId: params.accountId,
         plugin: params.plugin,
+        targetSource: params.targetSource,
       });
 
   enforceCrossContextPolicy({

@@ -210,6 +210,7 @@ function findLastStableUserBlock(
     if (!block || typeof block !== "object" || cacheBreakpointOptOutBlocks.has(block)) {
       continue;
     }
+    // SAFETY: the typeof guard above already narrows block to a non-null object.
     const blockRecord = block as Record<string, unknown>;
     if (blockRecord.type === "text" || blockRecord.type === "image") {
       return blockRecord;
@@ -238,6 +239,7 @@ function applyAnthropicCacheControlToPreviousUserTurn(
     if (!message || typeof message !== "object" || cacheBreakpointOptOutMessageIndexes.has(i)) {
       continue;
     }
+    // SAFETY: the typeof guard above already narrows message to a non-null object.
     const record = message as Record<string, unknown>;
     if (record.role !== "user") {
       continue;
@@ -370,6 +372,7 @@ function countAnthropicMessageCacheControlMarkers(messages: unknown[]): number {
     if (!message || typeof message !== "object") {
       continue;
     }
+    // SAFETY: the typeof guard above already narrows message to a non-null object.
     const content = (message as Record<string, unknown>).content;
     if (!Array.isArray(content)) {
       continue;
@@ -379,6 +382,7 @@ function countAnthropicMessageCacheControlMarkers(messages: unknown[]): number {
       if (!block || typeof block !== "object") {
         continue;
       }
+      // SAFETY: the typeof guard above already narrows block to a non-null object.
       const blockRecord = block as Record<string, unknown>;
       if (blockRecord.type === "tool_result") {
         count += countAnthropicCacheControlMarkers(blockRecord.content);

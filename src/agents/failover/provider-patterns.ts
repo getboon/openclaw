@@ -47,6 +47,14 @@ const PROVIDER_SPECIFIC_PATTERNS: readonly ProviderErrorPattern[] = [
     reason: "billing",
     provider: "openrouter",
   },
+  // OpenRouter's own upstream-relay wrapper is too generic to classify from
+  // text alone for any other provider, but for OpenRouter it means the
+  // underlying model provider failed transiently — retry via failover.
+  {
+    test: /\bprovider returned error\b/i,
+    reason: "timeout",
+    provider: "openrouter",
+  },
 ];
 
 const PROVIDER_CONTEXT_OVERFLOW_SIGNAL_RE =

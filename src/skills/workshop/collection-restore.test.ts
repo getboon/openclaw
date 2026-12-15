@@ -28,6 +28,7 @@ import {
   listSkillProposals,
   proposeCreateSkill,
 } from "./service.js";
+import { withTldr } from "./skill-tldr.test-support.js";
 
 type CopyDirectoryHook = (
   source: unknown,
@@ -96,7 +97,7 @@ describe("skill collection backup and restore", () => {
           action: "write",
           name: "procedure",
           description: "First rewrite",
-          content: "# First rewrite\n",
+          content: withTldr("# First rewrite"),
         },
       ],
     });
@@ -122,7 +123,7 @@ describe("skill collection backup and restore", () => {
               action: "write",
               name: "procedure",
               description: "Second rewrite",
-              content: "# Second rewrite\n",
+              content: withTldr("# Second rewrite"),
             },
           ],
         }),
@@ -162,7 +163,7 @@ describe("skill collection backup and restore", () => {
             action: "write",
             name: "procedure",
             description: "Rewritten procedure",
-            content: "# Rewritten\n",
+            content: withTldr("# Rewritten"),
           },
         ],
       }),
@@ -187,7 +188,7 @@ describe("skill collection backup and restore", () => {
           action: "write",
           name: "procedure",
           description: "Clean procedure",
-          content: "# Clean\n",
+          content: withTldr("# Clean"),
         },
       ],
     });
@@ -217,7 +218,7 @@ describe("skill collection backup and restore", () => {
           action: "write",
           name: "owned",
           description: "Updated Workshop procedure",
-          content: "# Owned updated\n",
+          content: withTldr("# Owned updated"),
         },
       ],
     });
@@ -248,14 +249,14 @@ describe("skill collection backup and restore", () => {
           action: "write",
           name: "updated",
           description: "Updated procedure",
-          content: "# Updated result\n",
+          content: withTldr("# Updated result"),
         },
         { action: "drop", name: "dropped", reason: "Temporarily removed" },
         {
           action: "write",
           name: "created",
           description: "Created procedure",
-          content: "# Created result\n",
+          content: withTldr("# Created result"),
         },
       ],
     });
@@ -285,7 +286,7 @@ describe("skill collection backup and restore", () => {
             action: "write",
             name: "updated",
             description: "Restored procedure",
-            content: "# Restored and mutable\n",
+            content: withTldr("# Restored and mutable"),
           },
         ],
       }),
@@ -305,13 +306,13 @@ describe("skill collection backup and restore", () => {
           action: "write",
           name: "original",
           description: "Updated procedure",
-          content: "# Updated\n",
+          content: withTldr("# Updated"),
         },
         {
           action: "write",
           name: "created",
           description: "Created procedure",
-          content: "# Created\n",
+          content: withTldr("# Created"),
         },
       ],
     });
@@ -360,7 +361,7 @@ describe("skill collection backup and restore", () => {
           action: "write",
           name: "owned",
           description: "Updated Workshop procedure",
-          content: "# Owned updated\n",
+          content: withTldr("# Owned updated"),
         },
       ],
     });
@@ -411,7 +412,7 @@ describe("skill collection backup and restore", () => {
           action: "write",
           name: "procedure",
           description: "Clean procedure",
-          content: "# Clean\n",
+          content: withTldr("# Clean"),
         },
       ],
     });
@@ -440,7 +441,7 @@ describe("skill collection backup and restore", () => {
           action: "write",
           name: "procedure",
           description: "Clean procedure",
-          content: "# Clean\n",
+          content: withTldr("# Clean"),
         },
       ],
     });
@@ -490,7 +491,7 @@ describe("skill collection backup and restore", () => {
           action: "write",
           name: "procedure",
           description: "Clean procedure",
-          content: "# Clean\n",
+          content: withTldr("# Clean"),
         },
       ],
     });
@@ -546,7 +547,7 @@ describe("skill collection backup and restore", () => {
             action: "write",
             name: "procedure",
             description: "Rewritten recorded procedure",
-            content: "# Rewritten\n",
+            content: withTldr("# Rewritten"),
           },
         ],
       }),
@@ -565,7 +566,7 @@ describe("skill collection backup and restore", () => {
       env: testState.env,
       name: "Collection Candidate",
       description: "Remain pending if collection creation rolls back.",
-      content: "# Collection Candidate\n\nCreated by collection reconciliation.\n",
+      content: withTldr("# Collection Candidate\n\nCreated by collection reconciliation."),
     });
     const receipt = await readCollectionReceipt();
     const originalRename = fs.rename.bind(fs);
@@ -594,7 +595,7 @@ describe("skill collection backup and restore", () => {
           action: "write",
           name: proposal.record.target.skillKey,
           description: "Created during a collection mutation.",
-          content: "# Collection Candidate\n\nTransient collection content.\n",
+          content: withTldr("# Collection Candidate\n\nTransient collection content."),
         },
       ],
     });
@@ -713,7 +714,7 @@ describe("skill collection backup and restore", () => {
             action: "write",
             name: "procedure",
             description: "Rewritten procedure",
-            content: "# Rewritten\n",
+            content: withTldr("# Rewritten"),
           },
         ],
       }),
@@ -755,7 +756,7 @@ async function writeWorkshopOwnedSkills(
       env: testState.env,
       name: skill.name,
       description: skill.description,
-      content: skill.body ?? `# ${skill.name}\n`,
+      content: withTldr(skill.body ?? `# ${skill.name}`),
     });
     await applySkillProposal({
       workspaceDir,

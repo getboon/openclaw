@@ -215,6 +215,7 @@ describe("resolveSessionReference", () => {
       alias: "main",
       mainKey: "main",
       requesterInternalKey: "agent:main:subagent:child",
+      runSessionKey: "agent:main:subagent:child",
       restrictToSpawned: false,
     });
     expectResolvedSessionReference(result, {

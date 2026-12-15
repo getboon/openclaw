@@ -2832,7 +2832,9 @@ describe("capability cli", () => {
           typeof filePath === "string" &&
           Buffer.isBuffer(data) &&
           data.byteLength === buffer.byteLength &&
-          path.dirname(filePath) === tempDir
+          // The owned-temp-file write lands in a generated scratch
+          // subdirectory under tempDir, not tempDir itself.
+          filePath.startsWith(`${tempDir}${path.sep}`)
         ) {
           await writeFile(filePath, data.subarray(0, 17), options);
           throw new Error("injected buffered media write failure");
@@ -3705,7 +3707,9 @@ describe("capability cli", () => {
       const copyFile = fs.copyFile.bind(fs);
       const copyFileSpy = vi.spyOn(fs, "copyFile").mockImplementation(async (...args) => {
         const [source, destination] = args;
-        if (typeof destination === "string" && path.dirname(destination) === outputDir) {
+        // The owned-temp-file copy lands in a generated scratch subdirectory
+        // under outputDir, not outputDir itself.
+        if (typeof destination === "string" && destination.startsWith(`${outputDir}${path.sep}`)) {
           const bytes = await fs.readFile(source);
           await fs.writeFile(destination, bytes.subarray(0, 17));
           throw new Error("injected TTS copy failure");

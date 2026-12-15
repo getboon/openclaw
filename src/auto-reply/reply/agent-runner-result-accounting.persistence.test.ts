@@ -129,6 +129,7 @@ async function createFixture() {
     defaultModel: diagnostic.model,
     followupRun,
     isHeartbeat: false,
+    onTurnRunEvidence: () => {},
     pendingToolTasks: new Set(),
     preflightCompactionApplied: false,
     queueKey: sessionKey,

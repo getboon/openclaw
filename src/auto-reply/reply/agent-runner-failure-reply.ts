@@ -33,6 +33,7 @@ import {
 } from "../../agents/failover/user-copy.js";
 import { isProviderAuthError } from "../../agents/model-auth-runtime-shared.js";
 import { buildProviderAuthRecoveryHint } from "../../agents/provider-auth-recovery-hint.js";
+import { messageOriginCodeCopy } from "../../channels/message/message-origin.js";
 import { resolveSilentReplyPolicy } from "../../config/silent-reply.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import { formatErrorMessage } from "../../infra/errors.js";
@@ -48,6 +49,7 @@ import type { TemplateContext } from "../templating.js";
 import type { VerboseLevel } from "../thinking.js";
 import { isSilentReplyText, SILENT_REPLY_TOKEN } from "../tokens.js";
 import type { ReplyPayload } from "../types.js";
+import { resolveGatewayFailureCode } from "./gateway-failure-code.js";
 
 export function resolveReplyFailoverFacts(error: unknown, message: string) {
   const described = describeFailoverError(error);
@@ -298,9 +300,21 @@ export function buildExternalRunFailureReply(
     };
   }
   const authError = isProviderAuthError(error) ? error : undefined;
+  // A bare thrown "No API key found for provider ..." string (no typed
+  // ProviderAuthError instance attached, e.g. a CLI subprocess failure)
+  // carries the same provider guidance as text, not structured fields.
+  const missingApiKeyTextMatch = authError
+    ? undefined
+    : normalizedMessage.match(/No API key found for provider "([^"]+)"/u);
+  const missingApiKeyProvider =
+    authError?.provider ?? missingApiKeyTextMatch?.[1]?.trim().toLowerCase();
   const missingApiKeyFailure = renderMissingApiKeyReplyCopy(
-    authError
-      ? { provider: authError.provider, providerGuidance: authError.providerGuidance }
+    missingApiKeyProvider
+      ? {
+          provider: missingApiKeyProvider,
+          providerGuidance:
+            authError?.providerGuidance ?? normalizedMessage.includes("OpenAI Codex OAuth"),
+        }
       : undefined,
   );
   if (missingApiKeyFailure) {
@@ -317,12 +331,15 @@ export function buildExternalRunFailureReply(
   if (classifiedFailure) {
     return { text: classifiedFailure, isGenericRunnerFailure: false };
   }
-  // Only unclassified thrown text reaches this branch. Verbose mode is the
-  // explicit opt-in because sanitization does not make raw provider bodies safe.
+  // Below this point the failure is unclassified (no reason/provider/model/status
+  // facts at all) — the deterministic gateway-failure-code class
+  // (resolveGatewayFailureCode) owns that copy for a direct conversation; verbose
+  // mode is the explicit opt-in for forwarding raw provider text, because
+  // sanitization does not make raw provider bodies safe.
   return {
     text: options?.includeDetails
       ? formatForwardedExternalRunFailureText(normalizedMessage)
-      : GENERIC_EXTERNAL_RUN_FAILURE_TEXT,
+      : messageOriginCodeCopy(resolveGatewayFailureCode(error ?? normalizedMessage)),
     isGenericRunnerFailure: true,
   };
 }

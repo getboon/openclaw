@@ -26,6 +26,7 @@ describe("strict explicit session resolution", () => {
       alias: "main",
       mainKey: "main",
       requesterInternalKey: "agent:research:subagent:child",
+      runSessionKey: "agent:research:subagent:child",
       restrictToSpawned: false,
     });
 

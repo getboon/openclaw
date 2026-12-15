@@ -8,6 +8,7 @@ import {
   listSkillProposals,
   reviseSkillProposal,
 } from "../skills/workshop/service.js";
+import { withTldr } from "../skills/workshop/skill-tldr.test-support.js";
 import { hashSkillProposalContent, readSkillProposalRollback } from "../skills/workshop/store.js";
 import {
   SKILL_WORKSHOP_ROLLBACK_SCHEMA,
@@ -117,7 +118,7 @@ describe("doctor Skill Workshop SQLite migration", () => {
       workspaceDir,
       agentId: "main",
       proposalId,
-      content: "# Shipped Workshop\n\nRevised after upgrade.\n",
+      content: withTldr("# Shipped Workshop\n\nRevised after upgrade."),
     });
     expect(revised.record).toMatchObject({
       id: proposalId,
@@ -230,7 +231,7 @@ describe("doctor Skill Workshop SQLite migration", () => {
       workspaceDir,
       agentId: "main",
       proposalId,
-      content: "# Partial Workshop\n\nRevised after recovery.\n",
+      content: withTldr("# Partial Workshop\n\nRevised after recovery."),
     });
     await expect(
       applySkillProposal({ workspaceDir, agentId: "main", proposalId }),

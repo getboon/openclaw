@@ -64,6 +64,12 @@ type RunEntryBehavior =
   | {
       kind: "channel-delivery";
       readDeliveryEvidence: () => DeliveryEvidence;
+      /**
+       * Called when a candidate's result is classified as fallback-eligible
+       * (the chain continues to the next candidate), so the caller can roll
+       * back any speculative session state it persisted for this candidate.
+       */
+      onCandidateRejected?: (provider: string, model: string) => void | Promise<void>;
     }
   | { kind: "followup-delivery" }
   | {
@@ -447,7 +453,7 @@ export async function runEmbeddedAgentEntry<T extends EmbeddedAgentRunResult>(
       ...(params.behavior.kind === "maintenance"
         ? {}
         : {
-            classifyResult: ({
+            classifyResult: async ({
               result: candidate,
               provider,
               model,
@@ -470,9 +476,13 @@ export async function runEmbeddedAgentEntry<T extends EmbeddedAgentRunResult>(
                 params.behavior.kind === "followup-delivery"
                   ? preserveFollowupResultForDelivery(classification)
                   : classification;
-              return effectiveClassification && committedSideEffect?.()
-                ? undefined
-                : effectiveClassification;
+              if (effectiveClassification && committedSideEffect?.()) {
+                return undefined;
+              }
+              if (effectiveClassification && params.behavior.kind === "channel-delivery") {
+                await params.behavior.onCandidateRejected?.(provider, model);
+              }
+              return effectiveClassification;
             },
           }),
       ...(canFallbackAfterError ? { canFallbackAfterError } : {}),
