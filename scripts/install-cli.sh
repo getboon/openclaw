@@ -1112,9 +1112,10 @@ repo_pnpm_spec() {
 
 install_node() {
   # Packaging provisions each requested architecture in a fresh private prefix.
-  # It must execute that Node (Rosetta for x64 on ARM), never link the host runtime.
-  local os="$1"
-  local arch="$2"
+  # It must execute that Node (Rosetta for x64 on ARM), never link the host runtime,
+  # so os/arch are detected fresh here rather than trusted from caller-passed args.
+  local os
+  local arch
   local url
   local tmp
   local dir

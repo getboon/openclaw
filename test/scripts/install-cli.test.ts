@@ -938,7 +938,7 @@ describe("install-cli.sh", () => {
       const home = join(tmp, "home");
       const prefixInput = input === "literal tilde" ? "~/openclaw-local" : "openclaw-local";
       const prefix = join(input === "literal tilde" ? home : installRoot, "openclaw-local");
-      const nodeDir = join(prefix, "tools", "node-v24.19.0");
+      const nodeDir = join(prefix, "tools", "node-v24.22.1");
       const repoInput = input === "literal tilde" ? "~/openclaw-source" : "openclaw-source";
       const repo = join(input === "literal tilde" ? home : installRoot, "openclaw-source");
       mkdirSync(installRoot, { recursive: true });
@@ -948,7 +948,7 @@ describe("install-cli.sh", () => {
       mkdirSync(join(repo, "dist"), { recursive: true });
       mkdirSync(otherRoot, { recursive: true });
       symlinkSync(process.execPath, join(nodeDir, "bin", "node"));
-      symlinkSync("node-v24.19.0", join(prefix, "tools", "node"));
+      symlinkSync("node-v24.22.1", join(prefix, "tools", "node"));
       writeFileSync(
         join(nodeDir, "bin", "npm"),
         '#!/bin/bash\nif [[ "$1" == "--version" ]]; then printf "11.15.0\\n"; elif [[ "$1" == "config" ]]; then printf "null\\n"; fi\n',
@@ -1525,11 +1525,13 @@ HOOK
           `cd ${JSON.stringify(process.cwd())}`,
           `source ${JSON.stringify(SCRIPT_PATH)}`,
           `export PATH=${JSON.stringify(bin)}`,
+          "os_detect() { printf 'linux\\n'; }",
+          "arch_detect() { printf 'x64\\n'; }",
           "is_musl_linux() { return 0; }",
           "is_root() { return 1; }",
           `PREFIX=${JSON.stringify(prefix)}`,
           `APK_NODE_BIN_DIR=${JSON.stringify(bin)}`,
-          "install_node linux x64",
+          "install_node",
         ].join("\n"),
         {
           APK_LOG: apkLog,
@@ -1634,11 +1636,13 @@ HOOK
           `cd ${JSON.stringify(process.cwd())}`,
           `source ${JSON.stringify(SCRIPT_PATH)}`,
           `export PATH=${JSON.stringify(`${nodePrefixBin}:${oldBin}:${bin}`)}`,
+          "os_detect() { printf 'linux\\n'; }",
+          "arch_detect() { printf 'x64\\n'; }",
           "is_musl_linux() { return 0; }",
           "is_root() { return 1; }",
           `PREFIX=${JSON.stringify(prefix)}`,
           "NODE_VERSION=22.22.3",
-          "install_node linux x64",
+          "install_node",
         ].join("\n"),
         {
           APK_LOG: apkLog,
@@ -1713,12 +1717,13 @@ HOOK
           `cd ${JSON.stringify(process.cwd())}`,
           `source ${JSON.stringify(SCRIPT_PATH)}`,
           `export PATH=${JSON.stringify(bin)}`,
+          "os_detect() { printf 'linux\\n'; }",
+          "arch_detect() { printf 'x64\\n'; }",
           "is_musl_linux() { return 0; }",
           "is_root() { return 0; }",
           `PREFIX=${JSON.stringify(prefix)}`,
           `APK_NODE_BIN_DIR=${JSON.stringify(bin)}`,
-          "NODE_VERSION=22.22.3",
-          "install_node linux x64",
+          "install_node",
           'printf "node-command=%s\\n" "$(command -v node)"',
         ].join("\n"),
         {
@@ -1805,8 +1810,8 @@ HOOK
       );
 
       expect(result.status).toBe(0);
-      const nodeLink = join(prefix, "tools", "node-v24.19.0", "bin", "node");
-      const npmLink = join(prefix, "tools", "node-v24.19.0", "bin", "npm");
+      const nodeLink = join(prefix, "tools", "node-v24.22.1", "bin", "node");
+      const npmLink = join(prefix, "tools", "node-v24.22.1", "bin", "npm");
       expect(readFileSync(badNpmLog, "utf8")).toBe("--version\n");
       expect(readFileSync(goodNpmLog, "utf8")).toBe("--version\n");
       expect(readFileSync(goodNodeLog, "utf8")).toContain("npm --version");
@@ -2020,12 +2025,14 @@ HOOK
           `cd ${JSON.stringify(process.cwd())}`,
           `source ${JSON.stringify(SCRIPT_PATH)}`,
           `export PATH=${JSON.stringify(bin)}`,
+          "os_detect() { printf 'linux\\n'; }",
+          "arch_detect() { printf 'x64\\n'; }",
           "is_musl_linux() { return 0; }",
           "is_root() { return 0; }",
           `PREFIX=${JSON.stringify(prefix)}`,
           `APK_NODE_BIN_DIR=${JSON.stringify(bin)}`,
           "NODE_VERSION=22.22.3",
-          "install_node linux x64",
+          "install_node",
         ].join("\n"),
         {
           APK_LOG: apkLog,
@@ -2097,6 +2104,8 @@ HOOK
           "set -euo pipefail",
           `cd ${JSON.stringify(process.cwd())}`,
           `source ${JSON.stringify(SCRIPT_PATH)}`,
+          "os_detect() { printf 'linux\\n'; }",
+          "arch_detect() { printf 'x64\\n'; }",
           "is_musl_linux() { return 1; }",
           "detect_downloader() { :; }",
           "require_bin() { :; }",
@@ -2118,7 +2127,7 @@ HOOK
           "}",
           `PREFIX=${JSON.stringify(prefix)}`,
           "NODE_VERSION=22.22.3",
-          "install_node linux x64",
+          "install_node",
         ].join("\n"),
         {
           NEW_NODE: newNode,
@@ -2166,6 +2175,8 @@ HOOK
           "set -euo pipefail",
           `cd ${JSON.stringify(process.cwd())}`,
           `source ${JSON.stringify(SCRIPT_PATH)}`,
+          "os_detect() { printf 'linux\\n'; }",
+          "arch_detect() { printf 'x64\\n'; }",
           "is_musl_linux() { return 1; }",
           "detect_downloader() { :; }",
           "require_bin() { :; }",
@@ -2187,7 +2198,7 @@ HOOK
           "}",
           `PREFIX=${JSON.stringify(prefix)}`,
           "NODE_VERSION=22.22.3",
-          "install_node linux x64",
+          "install_node",
         ].join("\n"),
         {
           NEW_NODE: newNode,
@@ -2689,11 +2700,11 @@ HOOK
     const tmp = mkdtempSync(join(tmpdir(), "openclaw-install-cli-freshness-"));
     const prefix = join(tmp, "prefix");
     const home = join(tmp, "home");
-    const nodeBin = join(prefix, "tools/node-v24.19.0/bin");
+    const nodeBin = join(prefix, "tools/node-v24.22.1/bin");
     const argsLog = join(tmp, "npm-args.log");
     mkdirSync(nodeBin, { recursive: true });
     mkdirSync(home, { recursive: true });
-    writeInstalledOpenClawEntry(join(prefix, "tools", "node-v24.19.0"));
+    writeInstalledOpenClawEntry(join(prefix, "tools", "node-v24.22.1"));
     writeFileSync(join(home, ".npmrc"), "min-release-age=7\n");
     writeNpmFreshnessConflictFixture(join(nodeBin, "npm"), argsLog);
 
@@ -2726,12 +2737,12 @@ HOOK
     const prefix = join(tmp, "prefix");
     const home = join(tmp, "home");
     const project = join(tmp, "project");
-    const nodeBin = join(prefix, "tools/node-v24.19.0/bin");
+    const nodeBin = join(prefix, "tools/node-v24.22.1/bin");
     const argsLog = join(tmp, "npm-args.log");
     mkdirSync(nodeBin, { recursive: true });
     mkdirSync(home, { recursive: true });
     mkdirSync(project, { recursive: true });
-    writeInstalledOpenClawEntry(join(prefix, "tools", "node-v24.19.0"));
+    writeInstalledOpenClawEntry(join(prefix, "tools", "node-v24.22.1"));
     writeFileSync(join(home, ".npmrc"), "before=2026-01-01T00:00:00.000Z\n");
     writeFileSync(join(project, ".npmrc"), "min-release-age=7\n");
     writeNpmBeforePolicyFixture(join(nodeBin, "npm"), argsLog);
