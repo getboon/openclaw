@@ -133,6 +133,7 @@ describe("check-cli-bootstrap-imports", () => {
 
   it("accepts the self-contained worker deploy artifacts with builtin imports", () => {
     const root = makeTempRoot();
+    writeFixture(root, "src/worker/worker-deploy-entry.ts", "export {};\n");
     writeFixture(
       root,
       "dist/worker/worker.mjs",
@@ -149,6 +150,7 @@ describe("check-cli-bootstrap-imports", () => {
 
   it("rejects worker package imports and dependency manifests", () => {
     const root = makeTempRoot();
+    writeFixture(root, "src/worker/worker-deploy-entry.ts", "export {};\n");
     writeFixture(
       root,
       "dist/worker/worker.mjs",

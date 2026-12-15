@@ -77,6 +77,11 @@ export async function withDistArtifactOwnership<T>(rootDir: string, run: () => P
       timeoutMs: Number.POSITIVE_INFINITY,
       retry: { minTimeout: LOCK_POLL_MS, maxTimeout: LOCK_POLL_MS, factor: 1 },
       staleRecovery: "fail-closed",
+      // This is a fail-closed build lock: our own finally block, not fs-safe's
+      // generic process-exit handler, decides whether to release it. Without
+      // this, a naturally-exiting process would have its retained (unjoined
+      // child/compiler) ownership force-released by the library's safety net.
+      retainOnExit: true,
       shouldReclaim: ({ payload }) => {
         // Return stale rather than throwing: fs-safe rechecks the observed owner
         // before failing closed, so normal release/exit cannot reject its successor.
