@@ -449,7 +449,10 @@ describe("scripts/test-projects changed-target routing", () => {
       ],
       [
         "scripts/e2e/lib/codex-media-path/jsonl-request-tail.mts",
-        ["test/scripts/codex-media-path-client.test.ts"],
+        [
+          "test/scripts/codex-media-path-client.test.ts",
+          "test/e2e/qa-lab/runtime/codex-auth-product-proof.e2e.test.ts",
+        ],
       ],
       [
         "scripts/e2e/lib/codex-media-path/limits.mjs",
@@ -554,7 +557,10 @@ describe("scripts/test-projects changed-target routing", () => {
       ],
       [
         "scripts/e2e/lib/upgrade-survivor/run.sh",
-        ["test/scripts/upgrade-survivor-assertions.test.ts"],
+        [
+          "test/scripts/upgrade-survivor-assertions.test.ts",
+          "test/scripts/upgrade-survivor-recovery-cleanup.test.ts",
+        ],
       ],
       [
         "scripts/e2e/lib/upgrade-survivor/config-recipe/plugins-configured-installs.json",
@@ -590,6 +596,7 @@ describe("scripts/test-projects changed-target routing", () => {
         [
           "test/scripts/release-scenarios-assertions.test.ts",
           "test/scripts/npm-onboard-channel-agent-assertions.test.ts",
+          "test/scripts/auth-profile-store-assertions.test.ts",
         ],
       ],
       [
@@ -663,6 +670,7 @@ describe("scripts/test-projects changed-target routing", () => {
           "test/scripts/incremental-line-reader.test.ts",
           "test/scripts/config-reload-log-scanner.test.ts",
           "test/scripts/codex-media-path-client.test.ts",
+          "test/e2e/qa-lab/runtime/codex-auth-product-proof.e2e.test.ts",
         ],
       ],
       [
@@ -731,7 +739,7 @@ describe("scripts/test-projects changed-target routing", () => {
       ],
       [
         "scripts/e2e/lib/onboard/scenario.sh",
-        ["test/scripts/e2e-shell-tempfiles.test.ts", "test/scripts/openclaw-test-state.test.ts"],
+        ["test/scripts/docker-build-helper.test.ts", "test/scripts/e2e-shell-tempfiles.test.ts"],
       ],
       [
         "scripts/e2e/lib/onboard/assert-config.mjs",
@@ -741,7 +749,7 @@ describe("scripts/test-projects changed-target routing", () => {
         "scripts/e2e/lib/onboard/write-config.mjs",
         ["test/scripts/onboard-config-fixtures.test.ts"],
       ],
-      ["scripts/e2e/lib/package-compat.mjs", ["test/scripts/docker-build-helper.test.ts"]],
+      ["scripts/e2e/lib/package-compat.mjs", ["test/scripts/package-compat.test.ts"]],
       [
         "scripts/e2e/agents-delete-shared-workspace-docker.sh",
         [
@@ -827,6 +835,7 @@ describe("scripts/test-projects changed-target routing", () => {
           "test/scripts/package-acceptance-workflow.test.ts",
           "test/scripts/upgrade-survivor-probe-gateway.test.ts",
           "test/scripts/upgrade-survivor-assertions.test.ts",
+          "test/scripts/upgrade-survivor-recovery-cleanup.test.ts",
           "test/scripts/openclaw-test-state.test.ts",
         ],
       ],
@@ -936,7 +945,11 @@ describe("scripts/test-projects changed-target routing", () => {
       ],
       [
         "scripts/e2e/lib/update-channel-switch/assertions.mjs",
-        ["test/scripts/docker-build-helper.test.ts"],
+        [
+          "test/scripts/ci-changed-node-test-plan.test.ts",
+          "test/scripts/docker-build-helper.test.ts",
+          "test/scripts/update-channel-switch-fixture.test.ts",
+        ],
       ],
       [
         "scripts/e2e/live-plugin-tool-docker.sh",
@@ -969,6 +982,7 @@ describe("scripts/test-projects changed-target routing", () => {
           "test/scripts/docker-build-helper.test.ts",
           "test/scripts/docker-e2e-plan.test.ts",
           "test/scripts/package-acceptance-workflow.test.ts",
+          "test/scripts/plugin-binding-command-escape-docker.test.ts",
         ],
       ],
       ["scripts/e2e/qr-import-docker.sh", ["test/scripts/docker-build-helper.test.ts"]],

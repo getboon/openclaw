@@ -25,6 +25,10 @@ const incompleteTurnFiles = [
   `${embeddedRoot}/run.incomplete-turn.delivery-resolution.test.ts`,
   `${embeddedRoot}/run.incomplete-turn.error-recovery.test.ts`,
   `${embeddedRoot}/run.incomplete-turn.payload-resolution.test.ts`,
+  // Boon's fork retains run.incomplete-turn.test.ts itself (upstream fully
+  // migrated its content into the four split files above and deleted it);
+  // keep it on the same dedicated serial CI shard boundary as its siblings.
+  `${embeddedRoot}/run.incomplete-turn.test.ts`,
 ];
 const overflowCompactionFiles = [
   `${embeddedRoot}/run.overflow-compaction.test.ts`,
