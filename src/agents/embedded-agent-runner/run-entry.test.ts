@@ -535,7 +535,7 @@ describe("runEmbeddedAgentEntry", () => {
     state.runWithModelFallback.mockImplementationOnce(async (params: FallbackRunnerParams) => {
       const result = await params.run(params.provider, params.model, initialAttemptOptions(params));
       expect(
-        params.classifyResult?.({
+        await params.classifyResult?.({
           result,
           provider: params.provider,
           model: params.model,
@@ -662,14 +662,13 @@ describe("runEmbeddedAgentEntry", () => {
     const classificationError = new Error("classification failed");
     state.runWithModelFallback.mockImplementationOnce(async (params: FallbackRunnerParams) => {
       const result = await params.run(params.provider, params.model, initialAttemptOptions(params));
-      params.classifyResult?.({
+      await params.classifyResult?.({
         result,
         provider: params.provider,
         model: params.model,
         attempt: 1,
         total: 1,
       });
-      throw classificationError;
     });
     const { runEmbeddedAgentEntry } = await import("./run-entry.js");
     await expect(
@@ -818,7 +817,7 @@ describe("runEmbeddedAgentEntry", () => {
     state.runWithModelFallback.mockImplementationOnce(async (params: FallbackRunnerParams) => {
       const result = await params.run(params.provider, params.model, initialAttemptOptions(params));
       expect(
-        params.classifyResult?.({
+        await params.classifyResult?.({
           result,
           provider: params.provider,
           model: params.model,
