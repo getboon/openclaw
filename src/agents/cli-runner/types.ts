@@ -123,6 +123,8 @@ export type RunCliAgentParams = {
   outputTextPolicy?: AgentHarnessIsolatedCompletionParamsV2["outputTextPolicy"];
   /** Internal backend control command: reuse the native session without recording a conversation turn. */
   controlOperation?: "compact";
+  /** The reply pipeline already invoked (and it declined) before_agent_reply for this turn. */
+  beforeAgentReplyHookAttempted?: true;
   /** Persist the successful CLI assistant reply into the OpenClaw session transcript. */
   persistAssistantTranscript?: boolean;
   prepareAssistantTranscriptMessage?: PrepareAssistantTranscriptMessage;

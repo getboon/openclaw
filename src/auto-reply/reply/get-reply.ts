@@ -1299,10 +1299,14 @@ export async function getReplyFromConfig(
   }
 
   // Allow plugins to intercept and return a synthetic reply before the LLM runs.
+  // Declined attempts are recorded below so a later CLI-backed candidate does
+  // not invoke the same hook a second time for this admitted turn.
+  let beforeAgentReplyHookAttempted = false;
   if (!useFastTestBootstrap) {
     const { getGlobalHookRunner } = await loadHookRunnerGlobal();
     const hookRunner = getGlobalHookRunner();
     if (hookRunner?.hasHooks("before_agent_reply")) {
+      beforeAgentReplyHookAttempted = true;
       const hookMessageProvider = resolveOriginMessageProvider({
         originatingChannel: sessionCtx.OriginatingChannel,
         provider: sessionCtx.Provider,
@@ -1435,7 +1439,14 @@ export async function getReplyFromConfig(
       perMessageQueueMode,
       perMessageQueueOptions,
       typing,
-      opts: queueModeOverride ? { ...preparedReplyOpts, queueModeOverride } : preparedReplyOpts,
+      opts:
+        queueModeOverride || beforeAgentReplyHookAttempted
+          ? {
+              ...preparedReplyOpts,
+              ...(queueModeOverride ? { queueModeOverride } : {}),
+              ...(beforeAgentReplyHookAttempted ? { beforeAgentReplyHookAttempted } : {}),
+            }
+          : preparedReplyOpts,
       defaultModel,
       timeoutMs,
       isNewSession,

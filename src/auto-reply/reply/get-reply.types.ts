@@ -31,6 +31,12 @@ type InternalReplySessionOptions = {
   newlyCreatedSessionId?: string;
   onDeliberateSilentTerminalReply?: () => void;
   onPendingContinuation?: () => void;
+  /**
+   * The reply pipeline already invoked (and it declined) before_agent_reply
+   * for this turn. Prevents a CLI-backed candidate from invoking the hook a
+   * second time for the same admitted turn.
+   */
+  beforeAgentReplyHookAttempted?: true;
   onSessionPrepared?: (binding: ReplySessionBinding) => void;
   /** Prevent implicit rollover after a caller has durably admitted this exact session. */
   pinExpectedExistingSession?: boolean;

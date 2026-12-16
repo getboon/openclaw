@@ -165,8 +165,11 @@ async function runCliAgentInternal(
   const hookStartedAt = Date.now();
   // Prompt-only inference cannot enter agent hooks: they may replace the turn
   // or add side effects before the exact zero-tool process even starts.
+  // beforeAgentReplyHookAttempted means the reply pipeline already ran (and
+  // declined) this hook for the same admitted turn; running it again here
+  // would repeat hook side effects for every CLI fallback candidate.
   const hookResult =
-    params.isolatedCompletion || params.controlOperation
+    params.isolatedCompletion || params.controlOperation || params.beforeAgentReplyHookAttempted
       ? undefined
       : await runBeforeAgentReplyForTurn({
           runId: params.runId,

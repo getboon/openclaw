@@ -780,6 +780,21 @@ describe("runCliAgent before_agent_reply seam", () => {
     expect(executePreparedCliRunMock).toHaveBeenCalledTimes(2);
   });
 
+  it("skips before_agent_reply when the reply pipeline already attempted it for this turn", async () => {
+    hasHooksMock.mockImplementation((hookName) => hookName === "before_agent_reply");
+    executePreparedCliRunMock.mockResolvedValue({ text: "real reply" });
+
+    const result = await runCliAgent({
+      ...baseRunParams,
+      trigger: "user",
+      beforeAgentReplyHookAttempted: true,
+    });
+
+    expect(runBeforeAgentReplyMock).not.toHaveBeenCalled();
+    expect(executePreparedCliRunMock).toHaveBeenCalledTimes(1);
+    expect(result.payloads?.[0]?.text).toBe("real reply");
+  });
+
   it("falls through to the CLI subprocess when no before_agent_reply hook is registered", async () => {
     hasHooksMock.mockReturnValue(false);
     executePreparedCliRunMock.mockResolvedValue({ text: "real reply" });
