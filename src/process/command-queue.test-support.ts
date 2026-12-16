@@ -4,6 +4,7 @@ type CommandQueueStateShape = {
   lanes: Map<unknown, unknown>;
   nextTaskId: number;
   nextQueueSequence?: number;
+  gatewayClosing?: boolean;
 };
 
 /** Hard-reset the process-global command queue between isolated tests. */
@@ -20,4 +21,5 @@ export function resetCommandQueueStateForTest(): void {
   state.lanes.clear();
   state.nextTaskId = 1;
   state.nextQueueSequence = 1;
+  state.gatewayClosing = false;
 }
