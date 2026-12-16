@@ -252,6 +252,19 @@ describe("memory host SDK package internals", () => {
         return await realLstat(...args);
       },
     );
+    // The primary memory file (USER.md) is statted through @openclaw/fs-safe's
+    // statRegularFile, which calls the synchronous fsSync.lstatSync internally --
+    // not the async fs.lstat mocked above -- so it needs its own spy to inject
+    // the same operational failure on that path.
+    const realLstatSync = fsSync.lstatSync;
+    vi.spyOn(fsSync, "lstatSync").mockImplementation(
+      (...args: Parameters<typeof fsSync.lstatSync>): ReturnType<typeof fsSync.lstatSync> => {
+        if (path.resolve(String(args[0])) === failedPath) {
+          throw scanError;
+        }
+        return realLstatSync(...args);
+      },
+    );
 
     await expect(listMemoryFiles(workspaceDir, extraPaths(workspaceDir))).rejects.toBe(scanError);
   });
