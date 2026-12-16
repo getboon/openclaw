@@ -1,6 +1,6 @@
 import Foundation
 
-struct GatewayOperatorFleetResolvedConfig: Sendable {
+struct GatewayOperatorFleetResolvedConfig {
     let config: GatewayConnectConfig
     let name: String
 }

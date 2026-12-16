@@ -601,8 +601,7 @@ struct SettingsSkillsDestination: View {
                 self.notice = SkillsNotice(
                     title: String(localized: "Install result unknown"),
                     message: String(
-                        localized:
-                        """
+                        localized: """
                         Reconnect, refresh Skills, then retry. \
                         The Gateway safely joins a matching install still running.
                         """),

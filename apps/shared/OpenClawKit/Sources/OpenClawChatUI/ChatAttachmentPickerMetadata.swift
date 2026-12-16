@@ -1,7 +1,7 @@
 import Foundation
 import UniformTypeIdentifiers
 
-struct OpenClawChatPickerAttachmentMetadata: Equatable, Sendable {
+struct OpenClawChatPickerAttachmentMetadata: Equatable {
     static let allowedFileContentTypes: [UTType] = [
         .image,
         .movie,

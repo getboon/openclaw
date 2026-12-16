@@ -3,7 +3,7 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-enum JPEGTranscodeError: LocalizedError, Sendable {
+enum JPEGTranscodeError: LocalizedError {
     case decodeFailed
     case propertiesMissing
     case encodeFailed
@@ -23,7 +23,7 @@ enum JPEGTranscodeError: LocalizedError, Sendable {
     }
 }
 
-struct JPEGTranscoder: Sendable {
+struct JPEGTranscoder {
     static func clampQuality(_ quality: Double) -> Double {
         min(1.0, max(0.05, quality))
     }

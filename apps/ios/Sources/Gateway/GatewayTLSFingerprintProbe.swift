@@ -36,7 +36,7 @@ func defaultGatewayTLSFingerprintProbe(url: URL) async -> GatewayTLSFingerprintP
 }
 
 private final class GatewayTLSFingerprintProbe: NSObject, URLSessionDelegate, URLSessionTaskDelegate,
-    @unchecked Sendable
+                                                @unchecked Sendable
 {
     private struct ProbeState {
         var didFinish = false

@@ -1,7 +1,6 @@
 import SwiftUI
 
 extension OpenClawChatComposer {
-    @ViewBuilder
     var cleanAttachmentMenu: some View {
         #if os(macOS)
         self.attachmentPicker
@@ -100,7 +99,6 @@ extension OpenClawChatComposer {
     }
     #endif
 
-    @ViewBuilder
     var cleanTrailingControls: some View {
         #if os(iOS)
         ViewThatFits(in: .horizontal) {

@@ -3,8 +3,8 @@ import OpenClawChatUI
 import OpenClawKit
 import OpenClawProtocol
 
-struct IOSMediaArtifactLoader: Sendable {
-    struct Connection: Sendable {
+struct IOSMediaArtifactLoader {
+    struct Connection {
         let config: GatewayConnectConfig
         let gatewayID: String
         let customHeaders: [String: String]

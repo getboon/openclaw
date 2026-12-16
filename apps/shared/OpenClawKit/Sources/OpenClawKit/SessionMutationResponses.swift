@@ -12,7 +12,7 @@ public struct OpenClawSessionsCompactResponse: Decodable, Sendable {
     }
 }
 
-struct OpenClawSessionsCompactError: Error, LocalizedError, Sendable {
+struct OpenClawSessionsCompactError: Error, LocalizedError {
     let reason: String?
 
     var errorDescription: String? {

@@ -328,8 +328,7 @@ struct SettingsProTab: View {
                 // Keep the extraction key contiguous for the native localization inventory.
                 Text(
                     String(
-                        localized:
-                        "This removes saved credentials, device access, TLS trust, and cached chats for this gateway."))
+                        localized: "This removes saved credentials, device access, TLS trust, and cached chats for this gateway."))
                     .font(OpenClawType.subhead)
             }
     }

@@ -15,7 +15,7 @@ import UniformTypeIdentifiers
 #endif
 #endif
 
-enum OpenClawChatWidgetSurfaceRole: Sendable, Hashable {
+enum OpenClawChatWidgetSurfaceRole: Hashable {
     case node
     case operatorSurface
     case legacy

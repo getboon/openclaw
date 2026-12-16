@@ -7,15 +7,15 @@ enum VoicePermissionSupport {
     static func requestMicrophonePermission(timeoutErrorDomain: String) async -> Bool {
         switch AVAudioApplication.shared.recordPermission {
         case .granted:
-            return true
+            true
         case .denied:
-            return false
+            false
         case .undetermined:
-            return await self.requestPermissionWithTimeout(errorDomain: timeoutErrorDomain) { completion in
+            await self.requestPermissionWithTimeout(errorDomain: timeoutErrorDomain) { completion in
                 AVAudioApplication.requestRecordPermission(completionHandler: completion)
             }
         @unknown default:
-            return false
+            false
         }
     }
 
@@ -45,23 +45,23 @@ enum VoicePermissionSupport {
     {
         switch status {
         case .denied:
-            return String(
+            String(
                 format: String(localized: "%@ permission denied"),
                 kind)
         case .restricted:
-            return String(
+            String(
                 format: String(localized: "%@ permission restricted"),
                 kind)
         case .notDetermined:
-            return String(
+            String(
                 format: String(localized: "%@ permission not granted"),
                 kind)
         case .authorized:
-            return String(
+            String(
                 format: String(localized: "%@ permission denied"),
                 kind)
         @unknown default:
-            return String(
+            String(
                 format: String(localized: "%@ permission denied"),
                 kind)
         }

@@ -1,6 +1,6 @@
 import Foundation
 
-struct ExactOpaqueIdentifierKey: Hashable, Sendable {
+struct ExactOpaqueIdentifierKey: Hashable {
     let rawValue: String
     private let bytes: [UInt8]
 

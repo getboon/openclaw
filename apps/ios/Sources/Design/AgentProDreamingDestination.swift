@@ -637,7 +637,7 @@ struct AgentProDreamingDestination: View {
         let bodyLines = rawLines.enumerated().compactMap { offset, line -> String? in
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             if offset == dateLineIndex { return nil }
-            if trimmed.hasPrefix("<!--") && trimmed.hasSuffix("-->") { return nil }
+            if trimmed.hasPrefix("<!--"), trimmed.hasSuffix("-->") { return nil }
             if trimmed == "#" || trimmed == "# Dream Diary" { return nil }
             return line
         }

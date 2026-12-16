@@ -129,7 +129,6 @@ public struct OpenClawMascotView: View {
 
 extension View {
     /// Eye-tracking hover support where pointers exist; no-op elsewhere.
-    @ViewBuilder
     fileprivate func pointerTracking(
         size: CGSize,
         onMove: @escaping (CGSize?) -> Void) -> some View

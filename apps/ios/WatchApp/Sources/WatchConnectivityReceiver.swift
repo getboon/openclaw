@@ -61,7 +61,7 @@ struct WatchReplySendResult: Equatable {
     }
 }
 
-struct WatchExecApprovalSnapshotRequestToken: Hashable, Sendable {
+struct WatchExecApprovalSnapshotRequestToken: Hashable {
     let requestId: String
     let gatewayStableID: String
     private let requestKey: WatchOpaqueUTF8Key

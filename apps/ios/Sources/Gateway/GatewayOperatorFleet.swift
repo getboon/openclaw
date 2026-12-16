@@ -21,14 +21,14 @@ final class GatewayOperatorFleet {
         }
     }
 
-    enum ConnectionState: String, Sendable {
+    enum ConnectionState: String {
         case connecting
         case connected
         case offline
         case needsAttention
     }
 
-    struct Status: Identifiable, Sendable, Equatable {
+    struct Status: Identifiable, Equatable {
         let stableID: String
         var name: String
         var state: ConnectionState

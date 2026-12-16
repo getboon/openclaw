@@ -38,8 +38,7 @@ struct GatewayCustomHeadersSettingsView: View {
                     // swiftlint:disable line_length
                     Text(
                         String(
-                            localized:
-                            "Sent with foreground app connections to this gateway. Changes apply on the next reconnect; Share extension delivery is not yet supported."))
+                            localized: "Sent with foreground app connections to this gateway. Changes apply on the next reconnect; Share extension delivery is not yet supported."))
                         .font(OpenClawType.caption)
                     // swiftlint:enable line_length
                 }

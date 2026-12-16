@@ -1210,7 +1210,7 @@ extension GatewayChannelActor {
     }
 
     private nonisolated func decodeMessageData(_ msg: URLSessionWebSocketTask.Message) -> Data? {
-        return switch msg {
+        switch msg {
         case let .data(data): data
         case let .string(text): text.data(using: .utf8)
         @unknown default: nil

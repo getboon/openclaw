@@ -125,7 +125,7 @@ final class NodeAppModel {
         }
     }
 
-    struct ExecApprovalInboxKey: Hashable, Sendable {
+    struct ExecApprovalInboxKey: Hashable {
         let approvalID: ExecApprovalIdentifier.Key
         let gatewayID: GatewayStableIdentifier.Key
     }
@@ -280,7 +280,7 @@ final class NodeAppModel {
         let routeGeneration: UInt64
     }
 
-    private struct NodeGatewayLoopContext: Sendable {
+    private struct NodeGatewayLoopContext {
         let url: URL
         let stableID: String
         let routeGeneration: UInt64
@@ -291,19 +291,19 @@ final class NodeAppModel {
         let sessionBox: WebSocketSessionBox?
     }
 
-    private struct NodeGatewayLoopState: Sendable {
+    private struct NodeGatewayLoopState {
         var attempt = 0
         var options: GatewayConnectOptions
         var didFallbackClientID = false
     }
 
-    private enum NodeGatewayLoopStep: Sendable {
+    private enum NodeGatewayLoopStep {
         case retry(NodeGatewayLoopState)
         case stop
         case stopPreservingStatus
     }
 
-    private struct APNsRegistrationContext: Sendable {
+    private struct APNsRegistrationContext {
         let usesRelayTransport: Bool
         let nodeRoute: GatewayNodeSessionRoute
         let token: String
@@ -7206,10 +7206,10 @@ extension NodeAppModel {
         let prompt: ExecApprovalPrompt
         if let cachedPrompt = Self.execApprovalIDKey(approvalID)
             .flatMap({ watchExecApprovalPromptsByID[$0] }),
-            GatewayStableIdentifier.matches(
-                cachedPrompt.gatewayStableID,
-                currentGatewayStableID),
-            isWatchExecApprovalPromptCurrent(cachedPrompt)
+           GatewayStableIdentifier.matches(
+               cachedPrompt.gatewayStableID,
+               currentGatewayStableID),
+           isWatchExecApprovalPromptCurrent(cachedPrompt)
         {
             prompt = cachedPrompt
         } else {

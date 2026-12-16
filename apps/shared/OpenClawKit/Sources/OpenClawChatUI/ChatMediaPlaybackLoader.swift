@@ -1,6 +1,6 @@
 import Foundation
 
-struct ChatMediaPlaybackRetryPolicy: Sendable {
+struct ChatMediaPlaybackRetryPolicy {
     /// Eleven waits total 120 seconds. The initial request plus these retries
     /// gives transcoding time to finish without leaving a card pending forever.
     static let bounded = ChatMediaPlaybackRetryPolicy(delays: [

@@ -45,8 +45,7 @@ struct VoiceWakeWordsSettingsView: View {
                 // swiftlint:disable line_length
                 Text(
                     String(
-                        localized:
-                        "OpenClaw reacts when any trigger appears in a transcription. Keep them short to avoid false positives."))
+                        localized: "OpenClaw reacts when any trigger appears in a transcription. Keep them short to avoid false positives."))
                     .font(OpenClawType.caption)
                 // swiftlint:enable line_length
             }

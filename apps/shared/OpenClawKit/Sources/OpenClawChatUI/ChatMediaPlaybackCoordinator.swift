@@ -9,14 +9,14 @@ protocol ChatMediaPlaybackOwner: AnyObject {
     func stopForMediaPlaybackInterruption()
 }
 
-struct ChatMediaNowPlayingMetadata: Equatable, Sendable {
+struct ChatMediaNowPlayingMetadata: Equatable {
     let title: String
     let duration: TimeInterval
     let elapsed: TimeInterval
     let playbackRate: Double
 }
 
-enum ChatMediaRemoteCommand: Equatable, Sendable {
+enum ChatMediaRemoteCommand: Equatable {
     case play
     case pause
     case toggle

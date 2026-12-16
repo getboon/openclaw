@@ -1,7 +1,7 @@
 import Foundation
 import OpenClawKit
 
-enum ChatToolDiffLineKind: Equatable, Sendable {
+enum ChatToolDiffLineKind: Equatable {
     case add
     case del
     case ctx
@@ -9,7 +9,7 @@ enum ChatToolDiffLineKind: Equatable, Sendable {
     case skip
 }
 
-struct ChatToolDiffLine: Equatable, Sendable {
+struct ChatToolDiffLine: Equatable {
     let kind: ChatToolDiffLineKind
     let lineNo: Int?
     let text: String
@@ -21,7 +21,7 @@ struct ChatToolDiffLine: Equatable, Sendable {
     }
 }
 
-struct ChatToolDiffStat: Equatable, Hashable, Sendable {
+struct ChatToolDiffStat: Equatable, Hashable {
     let files: Int?
     let added: Int
     let removed: Int
@@ -290,8 +290,8 @@ enum ChatToolDiff {
             if current?.operation == .update,
                structural.hasPrefix("*** Move to: "),
                case let path = String(structural.dropFirst("*** Move to: ".count))
-                   .trimmingCharacters(in: .whitespacesAndNewlines),
-                   !path.isEmpty
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+               !path.isEmpty
             {
                 current?.path = path
                 continue

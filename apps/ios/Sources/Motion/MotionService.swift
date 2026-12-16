@@ -83,11 +83,11 @@ final class MotionService: MotionServicing {
         switch authorizationStatus {
         case .notDetermined, .authorized:
             // Core Motion only presents its first-use permission prompt when a query runs.
-            return true
+            true
         case .restricted, .denied:
-            return false
+            false
         @unknown default:
-            return false
+            false
         }
     }
 

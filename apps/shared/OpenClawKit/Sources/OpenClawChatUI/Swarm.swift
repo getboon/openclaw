@@ -100,7 +100,7 @@ struct OpenClawChatSwarmActivityState: Equatable {
     }
 }
 
-enum OpenClawChatSwarmDotStatus: Int, Comparable, Sendable {
+enum OpenClawChatSwarmDotStatus: Int, Comparable {
     case running
     case queued
     case failed
@@ -120,20 +120,20 @@ enum OpenClawChatSwarmDotStatus: Int, Comparable, Sendable {
     }
 }
 
-struct OpenClawChatSwarmDot: Identifiable, Sendable {
+struct OpenClawChatSwarmDot: Identifiable {
     let id: String
     let label: String
     let status: OpenClawChatSwarmDotStatus
 }
 
-struct OpenClawChatSwarmPhase: Identifiable, Sendable {
+struct OpenClawChatSwarmPhase: Identifiable {
     let id: String
     let title: String?
     let dots: [OpenClawChatSwarmDot]
     let hidden: Int
 }
 
-struct OpenClawChatSwarmGroup: Identifiable, Sendable {
+struct OpenClawChatSwarmGroup: Identifiable {
     let id: String
     let label: String
     let running: Int

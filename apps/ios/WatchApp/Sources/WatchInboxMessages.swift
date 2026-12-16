@@ -12,7 +12,7 @@ typealias WatchOpaqueUTF8Key = ExactOpaqueIdentifierKey
 typealias WatchApprovalID = ExecApprovalIdentifier
 typealias WatchGatewayID = GatewayStableIdentifier
 
-struct WatchExecApprovalIdentityKey: Hashable, Sendable {
+struct WatchExecApprovalIdentityKey: Hashable {
     var gatewayID: WatchGatewayID.Key
     var approvalID: WatchApprovalID.Key
 }

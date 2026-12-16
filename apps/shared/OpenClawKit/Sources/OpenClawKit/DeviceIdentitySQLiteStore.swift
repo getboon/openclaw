@@ -2,10 +2,10 @@ import CryptoKit
 import Darwin
 import Foundation
 import OpenClawNativeState
+import SQLite3
 #if canImport(Security)
 import Security
 #endif
-import SQLite3
 
 enum DeviceIdentitySQLiteStore {
     // Parallel test bursts serialize first-time identity creation behind the
@@ -562,7 +562,7 @@ enum DeviceIdentitySQLiteStore {
                                 String(cString: strerror(acquireError)))
                     }
 
-                    /// RENAME_EXCL restores only into a vacant path. EEXIST leaves the acquired file quarantined.
+                    // RENAME_EXCL restores only into a vacant path. EEXIST leaves the acquired file quarantined.
                     func restoreOrParkQuarantine() {
                         _ = quarantineURL.path.withCString { quarantinePath in
                             nativeClaimURL.path.withCString { claimPath in

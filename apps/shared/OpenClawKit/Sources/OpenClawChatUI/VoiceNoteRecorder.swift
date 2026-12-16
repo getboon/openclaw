@@ -1,10 +1,10 @@
 import AVFAudio
-#if os(macOS)
-import AVFoundation
-#endif
 import Foundation
 import Observation
 import OpenClawKit
+#if os(macOS)
+import AVFoundation
+#endif
 
 private let voiceNoteMaximumDurationSeconds: TimeInterval = 180
 
@@ -307,31 +307,31 @@ public final class OpenClawVoiceNoteAudioCapture: NSObject, VoiceNoteAudioCaptur
         #if os(iOS)
         switch AVAudioApplication.shared.recordPermission {
         case .granted:
-            return true
+            true
         case .denied:
-            return false
+            false
         case .undetermined:
-            return await withCheckedContinuation { continuation in
+            await withCheckedContinuation { continuation in
                 AVAudioApplication.requestRecordPermission { granted in
                     continuation.resume(returning: granted)
                 }
             }
         @unknown default:
-            return false
+            false
         }
         #elseif os(macOS)
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized:
-            return true
+            true
         case .denied, .restricted:
-            return false
+            false
         case .notDetermined:
-            return await AVCaptureDevice.requestAccess(for: .audio)
+            await AVCaptureDevice.requestAccess(for: .audio)
         @unknown default:
-            return false
+            false
         }
         #else
-        return false
+        false
         #endif
     }
 

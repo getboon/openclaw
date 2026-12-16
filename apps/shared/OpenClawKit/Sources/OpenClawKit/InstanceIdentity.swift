@@ -6,13 +6,13 @@ import UIKit
 import WatchKit
 #endif
 
-enum AppleMobileInterfaceIdiom: Sendable {
+enum AppleMobileInterfaceIdiom {
     case phone
     case pad
     case other
 }
 
-struct AppleMobileInstanceMetadata: Equatable, Sendable {
+struct AppleMobileInstanceMetadata: Equatable {
     let platformString: String
     let deviceFamily: String
     let modelIdentifier: String?
@@ -90,7 +90,7 @@ public enum InstanceIdentity {
         let defaults = Self.defaults
         if let existing = defaults.string(forKey: instanceIdKey)?
             .trimmingCharacters(in: .whitespacesAndNewlines),
-            !existing.isEmpty
+           !existing.isEmpty
         {
             return existing
         }
@@ -157,11 +157,11 @@ public enum InstanceIdentity {
 
     public static let deviceFamily: String = {
         #if os(iOS)
-        return Self.appleMobileMetadata.deviceFamily
+        Self.appleMobileMetadata.deviceFamily
         #elseif os(watchOS)
-        return "Apple Watch"
+        "Apple Watch"
         #else
-        return "Mac"
+        "Mac"
         #endif
     }()
 

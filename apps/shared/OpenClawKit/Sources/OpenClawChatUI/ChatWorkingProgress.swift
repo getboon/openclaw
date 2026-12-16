@@ -1,6 +1,6 @@
 import Foundation
 
-enum ChatWorkingClawStance: CaseIterable, Equatable, Sendable {
+enum ChatWorkingClawStance: CaseIterable, Equatable {
     case standard
     case southpaw
     case flurry
@@ -150,7 +150,7 @@ enum ChatWorkingIdentity {
     }
 }
 
-struct ChatTurnRecap: Equatable, Sendable {
+struct ChatTurnRecap: Equatable {
     let runtimeMs: Double
     let outputTokens: Int?
 }
@@ -177,7 +177,7 @@ enum ChatTurnRecapText {
     }
 }
 
-struct ChatTurnRecapSessionRow: Equatable, Sendable {
+struct ChatTurnRecapSessionRow: Equatable {
     let status: String?
     let endedAt: Double?
     let runtimeMs: Double?

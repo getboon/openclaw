@@ -1,6 +1,6 @@
 import Foundation
 
-struct ChatLiveRunState: Equatable, Sendable {
+struct ChatLiveRunState: Equatable {
     let sequence: Int
     let outputTokens: Int?
     let terminal: Bool

@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct ChatFullMessageReaderRequest: Identifiable, Sendable {
+struct ChatFullMessageReaderRequest: Identifiable {
     let sessionKey: String
     let messageID: String
 

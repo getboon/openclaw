@@ -630,11 +630,11 @@ enum WatchPromptNotificationBridge {
     private static func isAuthorizationStatusAllowed(_ status: UNAuthorizationStatus) -> Bool {
         switch status {
         case .authorized, .provisional, .ephemeral:
-            return true
+            true
         case .denied, .notDetermined:
-            return false
+            false
         @unknown default:
-            return false
+            false
         }
     }
 

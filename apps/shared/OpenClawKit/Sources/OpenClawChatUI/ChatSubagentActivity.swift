@@ -2,7 +2,7 @@ import Foundation
 import OpenClawKit
 import OpenClawProtocol
 
-enum ChatSubagentActivityStatus: String, Sendable {
+enum ChatSubagentActivityStatus: String {
     case queued
     case running
     case completed
@@ -15,12 +15,12 @@ enum ChatSubagentActivityStatus: String, Sendable {
     }
 }
 
-enum ChatSubagentActivitySource: Sendable {
+enum ChatSubagentActivitySource {
     case event
     case snapshot
 }
 
-struct ChatSubagentActivity: Identifiable, Equatable, Sendable {
+struct ChatSubagentActivity: Identifiable, Equatable {
     let id: String
     let status: ChatSubagentActivityStatus
     let snippet: String?
@@ -30,12 +30,12 @@ struct ChatSubagentActivity: Identifiable, Equatable, Sendable {
     let terminalSummary: String?
 }
 
-struct ChatSubagentActivityPresentation: Equatable, Sendable {
+struct ChatSubagentActivityPresentation: Equatable {
     let rows: [ChatSubagentActivity]
     let hiddenWorkingCount: Int
 }
 
-struct ChatSubagentActivityState: Equatable, Sendable {
+struct ChatSubagentActivityState: Equatable {
     private(set) var activitiesByID: [String: ChatSubagentActivity] = [:]
 
     mutating func upsert(

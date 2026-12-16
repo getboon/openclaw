@@ -68,7 +68,6 @@ enum OpenClawChatTheme {
         dynamicProvider: resolvedOnboardingAssistantBubbleColor(for:))
     #endif
 
-    @ViewBuilder
     static var background: some View {
         #if os(macOS)
         // Plain material so the chat reads as a native surface; the window

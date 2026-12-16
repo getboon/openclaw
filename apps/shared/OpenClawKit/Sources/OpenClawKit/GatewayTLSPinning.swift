@@ -749,8 +749,9 @@ struct GatewayTLSPinningState {
 }
 
 public final class GatewayTLSPinningSession: NSObject, WebSocketSessioning, URLSessionDelegate,
-    GatewayTLSFailureProviding, GatewayDeviceTokenRetryTrustProviding, GatewayTLSRouteMetadataProviding,
-    @unchecked Sendable
+                                             GatewayTLSFailureProviding, GatewayDeviceTokenRetryTrustProviding,
+                                             GatewayTLSRouteMetadataProviding,
+                                             @unchecked Sendable
 {
     private let params: GatewayTLSParams
     private let failureLock = NSLock()

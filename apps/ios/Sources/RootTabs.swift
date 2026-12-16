@@ -878,7 +878,7 @@ extension RootTabs {
         let layoutModeDidChange = layoutMode != previousLayoutMode
         self.didResolveSidebarLayout = true
         self.isSidebarDrawerLayout = layoutMode == .drawer
-        if layoutModeDidChange && didResolvePreviousLayout {
+        if layoutModeDidChange, didResolvePreviousLayout {
             self.sidebarVisibilityUserOverridden = false
         }
         guard force || !self.sidebarVisibilityUserOverridden else { return }

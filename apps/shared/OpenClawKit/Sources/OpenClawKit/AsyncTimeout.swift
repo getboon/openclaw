@@ -52,7 +52,7 @@ private actor AsyncTimeoutRace<T: Sendable> {
     private func value(from outcome: Outcome) throws -> T {
         switch outcome {
         case let .success(value):
-            return value
+            value
         case let .failure(error):
             throw error
         }

@@ -623,7 +623,7 @@ private struct ChatMessageBody: View {
     }
 
     private var omittedImageAttachmentCount: Int {
-        max(0, self.inlineAttachments.filter { $0.mediaKind == .image }.count - 4)
+        max(0, self.inlineAttachments.count(where: { $0.mediaKind == .image }) - 4)
     }
 
     private var inlineWidgets: [OpenClawChatCanvasPreview] {

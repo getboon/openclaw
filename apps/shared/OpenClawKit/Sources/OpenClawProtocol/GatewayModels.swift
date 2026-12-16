@@ -32,213 +32,213 @@ public enum ErrorCode: String, Codable, Sendable {
 }
 
 public enum AuthProbeStatus: String, Codable, Sendable {
-    case ok = "ok"
-    case auth = "auth"
+    case ok
+    case auth
     case rateLimit = "rate_limit"
-    case billing = "billing"
-    case timeout = "timeout"
-    case format = "format"
-    case unknown = "unknown"
+    case billing
+    case timeout
+    case format
+    case unknown
     case noModel = "no_model"
 }
 
 public enum ProgressCardStepStatus: String, Codable, Sendable {
-    case pending = "pending"
+    case pending
     case inProgress = "in_progress"
-    case completed = "completed"
+    case completed
 }
 
 public enum EnvironmentStatus: String, Codable, Sendable {
-    case available = "available"
-    case unavailable = "unavailable"
-    case starting = "starting"
-    case stopping = "stopping"
-    case error = "error"
+    case available
+    case unavailable
+    case starting
+    case stopping
+    case error
 }
 
 public enum WorkerEnvironmentState: String, Codable, Sendable {
-    case requested = "requested"
-    case provisioning = "provisioning"
-    case bootstrapping = "bootstrapping"
-    case ready = "ready"
-    case attached = "attached"
-    case idle = "idle"
-    case draining = "draining"
-    case destroying = "destroying"
-    case destroyed = "destroyed"
-    case failed = "failed"
-    case orphaned = "orphaned"
+    case requested
+    case provisioning
+    case bootstrapping
+    case ready
+    case attached
+    case idle
+    case draining
+    case destroying
+    case destroyed
+    case failed
+    case orphaned
 }
 
 public enum WorkerTunnelStatus: String, Codable, Sendable {
-    case stopped = "stopped"
-    case connecting = "connecting"
-    case connected = "connected"
-    case reconnecting = "reconnecting"
+    case stopped
+    case connecting
+    case connected
+    case reconnecting
 }
 
 public enum WorkerDesktopAppId: String, Codable, Sendable {
-    case browser = "browser"
-    case terminal = "terminal"
+    case browser
+    case terminal
 }
 
 public enum WorktreeRepositoryStatus: String, Codable, Sendable {
-    case git = "git"
+    case git
     case notGit = "not_git"
-    case unavailable = "unavailable"
+    case unavailable
 }
 
 public enum NodePresenceAliveReason: String, Codable, Sendable {
-    case background = "background"
+    case background
     case silentPush = "silent_push"
     case bgAppRefresh = "bg_app_refresh"
     case significantLocation = "significant_location"
-    case manual = "manual"
-    case connect = "connect"
+    case manual
+    case connect
 }
 
 public enum SessionPermissionMode: String, Codable, Sendable {
     case readOnly = "read-only"
-    case guarded = "guarded"
-    case workspace = "workspace"
-    case full = "full"
+    case guarded
+    case workspace
+    case full
 }
 
 public enum SessionObserverHealth: String, Codable, Sendable {
     case onTrack = "on-track"
-    case grinding = "grinding"
-    case stuck = "stuck"
+    case grinding
+    case stuck
     case waitingOnUser = "waiting-on-user"
     case wrappingUp = "wrapping-up"
-    case done = "done"
-    case failed = "failed"
+    case done
+    case failed
 }
 
 public enum SessionVisibility: String, Codable, Sendable {
-    case shared = "shared"
+    case shared
     case readOnly = "read-only"
-    case suggest = "suggest"
-    case draft = "draft"
+    case suggest
+    case draft
 }
 
 public enum SessionSharingRole: String, Codable, Sendable {
-    case admin = "admin"
-    case owner = "owner"
-    case member = "member"
-    case viewer = "viewer"
+    case admin
+    case owner
+    case member
+    case viewer
 }
 
 public enum SessionSharingAction: String, Codable, Sendable {
-    case visibility = "visibility"
+    case visibility
     case memberAdded = "member-added"
     case memberRemoved = "member-removed"
 }
 
 public enum SessionSuggestionState: String, Codable, Sendable {
-    case pending = "pending"
-    case accepted = "accepted"
-    case dismissed = "dismissed"
+    case pending
+    case accepted
+    case dismissed
 }
 
 public enum SessionSuggestionAction: String, Codable, Sendable {
-    case added = "added"
-    case resolved = "resolved"
+    case added
+    case resolved
 }
 
 public enum SessionSuggestionResolution: String, Codable, Sendable {
-    case send = "send"
-    case queue = "queue"
-    case edit = "edit"
-    case dismiss = "dismiss"
+    case send
+    case queue
+    case edit
+    case dismiss
 }
 
 public enum SessionPlacementState: String, Codable, Sendable {
-    case local = "local"
-    case requested = "requested"
-    case provisioning = "provisioning"
-    case syncing = "syncing"
-    case starting = "starting"
-    case active = "active"
-    case draining = "draining"
-    case reconciling = "reconciling"
-    case reclaimed = "reclaimed"
-    case failed = "failed"
+    case local
+    case requested
+    case provisioning
+    case syncing
+    case starting
+    case active
+    case draining
+    case reconciling
+    case reclaimed
+    case failed
 }
 
 public enum SessionMovePlacementState: String, Codable, Sendable {
-    case local = "local"
-    case active = "active"
+    case local
+    case active
 }
 
 public enum SessionDiscussionState: String, Codable, Sendable {
-    case none = "none"
-    case available = "available"
+    case none
+    case available
     case _open = "open"
 }
 
 public enum SessionFileKind: String, Codable, Sendable {
-    case modified = "modified"
-    case read = "read"
+    case modified
+    case read
 }
 
 public enum SessionFilePreviewKind: String, Codable, Sendable {
-    case text = "text"
-    case image = "image"
-    case unsupported = "unsupported"
+    case text
+    case image
+    case unsupported
 }
 
 public enum SessionFileRelevance: String, Codable, Sendable {
-    case modified = "modified"
-    case read = "read"
-    case mixed = "mixed"
+    case modified
+    case read
+    case mixed
 }
 
 public enum SessionDiffFileStatus: String, Codable, Sendable {
-    case added = "added"
-    case modified = "modified"
-    case deleted = "deleted"
-    case renamed = "renamed"
+    case added
+    case modified
+    case deleted
+    case renamed
 }
 
 public enum SessionDiffScope: String, Codable, Sendable {
-    case all = "all"
-    case uncommitted = "uncommitted"
-    case commit = "commit"
+    case all
+    case uncommitted
+    case commit
 }
 
 public enum WorktreePreservationReason: String, Codable, Sendable {
     case ownerMismatch = "owner-mismatch"
-    case busy = "busy"
+    case busy
     case foreignLock = "foreign-lock"
     case snapshotFailed = "snapshot-failed"
     case cleanupFailed = "cleanup-failed"
 }
 
 public enum TaskSuggestionResolution: String, Codable, Sendable {
-    case dismissed = "dismissed"
-    case accepted = "accepted"
-    case expired = "expired"
+    case dismissed
+    case accepted
+    case expired
 }
 
 public enum SystemChangeKind: String, Codable, Sendable {
-    case operation = "operation"
+    case operation
     case configWrite = "config-write"
     case externalEdit = "external-edit"
 }
 
 public enum SystemChangeSource: String, Codable, Sendable {
     case systemAgent = "system-agent"
-    case doctor = "doctor"
+    case doctor
     case configRpc = "config-rpc"
-    case cli = "cli"
+    case cli
     case pluginInstall = "plugin-install"
-    case external = "external"
-    case unknown = "unknown"
+    case external
+    case unknown
 }
 
 public enum AgentKind: String, Codable, Sendable {
-    case agent = "agent"
-    case system = "system"
+    case agent
+    case system
 }
 
 public enum GitHubIdentitySource: String, Codable, Sendable {
@@ -248,29 +248,29 @@ public enum GitHubIdentitySource: String, Codable, Sendable {
 }
 
 public enum GitHubIdentityScope: String, Codable, Sendable {
-    case system = "system"
-    case agent = "agent"
+    case system
+    case agent
 }
 
 public enum MemoryMigrationItemStatus: String, Codable, Sendable {
-    case planned = "planned"
-    case migrated = "migrated"
-    case skipped = "skipped"
-    case warning = "warning"
-    case conflict = "conflict"
-    case error = "error"
+    case planned
+    case migrated
+    case skipped
+    case warning
+    case conflict
+    case error
 }
 
 public enum ApprovalKind: String, Codable, Sendable {
-    case exec = "exec"
-    case plugin = "plugin"
+    case exec
+    case plugin
     case systemAgent = "system-agent"
 }
 
 public enum ApprovalDecision: String, Codable, Sendable {
     case allowOnce = "allow-once"
     case allowAlways = "allow-always"
-    case deny = "deny"
+    case deny
 }
 
 public enum ApprovalAllowDecision: String, Codable, Sendable {
@@ -279,18 +279,18 @@ public enum ApprovalAllowDecision: String, Codable, Sendable {
 }
 
 public enum ApprovalAllowedReason: String, Codable, Sendable {
-    case user = "user"
+    case user
 }
 
 public enum ApprovalDeniedReason: String, Codable, Sendable {
-    case user = "user"
+    case user
     case malformedVerdict = "malformed-verdict"
     case noRoute = "no-route"
     case storageCorrupt = "storage-corrupt"
 }
 
 public enum ApprovalExpiredReason: String, Codable, Sendable {
-    case timeout = "timeout"
+    case timeout
 }
 
 public enum ApprovalCancelledReason: String, Codable, Sendable {
@@ -299,14 +299,14 @@ public enum ApprovalCancelledReason: String, Codable, Sendable {
 }
 
 public enum PluginApprovalSeverity: String, Codable, Sendable {
-    case info = "info"
-    case warning = "warning"
-    case critical = "critical"
+    case info
+    case warning
+    case critical
 }
 
 public enum ApprovalTerminalReason: String, Codable, Sendable {
-    case user = "user"
-    case timeout = "timeout"
+    case user
+    case timeout
     case malformedVerdict = "malformed-verdict"
     case noRoute = "no-route"
     case runAborted = "run-aborted"
@@ -315,10 +315,10 @@ public enum ApprovalTerminalReason: String, Codable, Sendable {
 }
 
 public enum QuestionStatus: String, Codable, Sendable {
-    case pending = "pending"
-    case answered = "answered"
-    case cancelled = "cancelled"
-    case expired = "expired"
+    case pending
+    case answered
+    case cancelled
+    case expired
 }
 
 public enum ChatRunStartupPhase: String, Codable, Sendable {
@@ -8243,8 +8243,7 @@ public struct SessionMoveExpectedSource: Codable, Sendable {
 public struct SessionMoveGatewayTarget: Codable, Sendable {
     public let kind: String
 
-    public init()
-    {
+    public init() {
         self.kind = "gateway"
     }
 
@@ -8261,9 +8260,7 @@ public struct SessionMoveGatewayTarget: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for SessionMoveGatewayTarget: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for SessionMoveGatewayTarget: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedKind = try container.decode(String.self, forKey: .kind)
@@ -8271,8 +8268,7 @@ public struct SessionMoveGatewayTarget: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .kind,
                 in: container,
-                debugDescription: "Expected kind to equal gateway"
-            )
+                debugDescription: "Expected kind to equal gateway")
         }
         self.kind = "gateway"
     }
@@ -8290,8 +8286,7 @@ public struct SessionMoveProfileTarget: Codable, Sendable {
 
     public init(
         profileid: String,
-        machineclass: String? = nil
-    )
+        machineclass: String? = nil)
     {
         self.kind = "profile"
         self.profileid = profileid
@@ -8313,9 +8308,7 @@ public struct SessionMoveProfileTarget: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for SessionMoveProfileTarget: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for SessionMoveProfileTarget: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedKind = try container.decode(String.self, forKey: .kind)
@@ -8323,8 +8316,7 @@ public struct SessionMoveProfileTarget: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .kind,
                 in: container,
-                debugDescription: "Expected kind to equal profile"
-            )
+                debugDescription: "Expected kind to equal profile")
         }
         self.kind = "profile"
         self.profileid = try container.decode(String.self, forKey: .profileid)
@@ -8334,8 +8326,8 @@ public struct SessionMoveProfileTarget: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode("profile", forKey: .kind)
-        try container.encode(profileid, forKey: .profileid)
-        try container.encodeIfPresent(machineclass, forKey: .machineclass)
+        try container.encode(self.profileid, forKey: .profileid)
+        try container.encodeIfPresent(self.machineclass, forKey: .machineclass)
     }
 }
 
@@ -8344,8 +8336,7 @@ public struct SessionMoveDeviceTarget: Codable, Sendable {
     public let deviceid: String
 
     public init(
-        deviceid: String
-    )
+        deviceid: String)
     {
         self.kind = "device"
         self.deviceid = deviceid
@@ -8365,9 +8356,7 @@ public struct SessionMoveDeviceTarget: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for SessionMoveDeviceTarget: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for SessionMoveDeviceTarget: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedKind = try container.decode(String.self, forKey: .kind)
@@ -8375,8 +8364,7 @@ public struct SessionMoveDeviceTarget: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .kind,
                 in: container,
-                debugDescription: "Expected kind to equal device"
-            )
+                debugDescription: "Expected kind to equal device")
         }
         self.kind = "device"
         self.deviceid = try container.decode(String.self, forKey: .deviceid)
@@ -8385,7 +8373,7 @@ public struct SessionMoveDeviceTarget: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode("device", forKey: .kind)
-        try container.encode(deviceid, forKey: .deviceid)
+        try container.encode(self.deviceid, forKey: .deviceid)
     }
 }
 
@@ -14212,7 +14200,10 @@ public struct AgentsUpdateParams: Codable, Sendable {
     public let name: String?
     public let workspace: String?
     public let modelvalue: AnyCodable?
-    public var model: String? { modelvalue?.value as? String }
+    public var model: String? {
+        self.modelvalue?.value as? String
+    }
+
     public let emoji: String?
     public let avatar: String?
 
@@ -14272,12 +14263,12 @@ public struct AgentsUpdateParams: Codable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(agentid, forKey: .agentid)
-        try container.encodeIfPresent(name, forKey: .name)
-        try container.encodeIfPresent(workspace, forKey: .workspace)
-        try container.encodeIfPresent(modelvalue, forKey: .modelvalue)
-        try container.encodeIfPresent(emoji, forKey: .emoji)
-        try container.encodeIfPresent(avatar, forKey: .avatar)
+        try container.encode(self.agentid, forKey: .agentid)
+        try container.encodeIfPresent(self.name, forKey: .name)
+        try container.encodeIfPresent(self.workspace, forKey: .workspace)
+        try container.encodeIfPresent(self.modelvalue, forKey: .modelvalue)
+        try container.encodeIfPresent(self.emoji, forKey: .emoji)
+        try container.encodeIfPresent(self.avatar, forKey: .avatar)
     }
 }
 
@@ -20156,8 +20147,7 @@ public struct PluginsSessionActionFailureResult: Codable, Sendable {
     public init(
         error: String,
         code: String? = nil,
-        details: AnyCodable? = nil
-    )
+        details: AnyCodable? = nil)
     {
         self.ok = false
         self.error = error
@@ -20181,9 +20171,7 @@ public struct PluginsSessionActionFailureResult: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for PluginsSessionActionFailureResult: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for PluginsSessionActionFailureResult: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedOk = try container.decode(Bool.self, forKey: .ok)
@@ -20191,8 +20179,7 @@ public struct PluginsSessionActionFailureResult: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .ok,
                 in: container,
-                debugDescription: "Expected ok to equal false"
-            )
+                debugDescription: "Expected ok to equal false")
         }
         self.ok = false
         self.error = try container.decode(String.self, forKey: .error)
@@ -20203,9 +20190,9 @@ public struct PluginsSessionActionFailureResult: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(false, forKey: .ok)
-        try container.encode(error, forKey: .error)
-        try container.encodeIfPresent(code, forKey: .code)
-        try container.encodeIfPresent(details, forKey: .details)
+        try container.encode(self.error, forKey: .error)
+        try container.encodeIfPresent(self.code, forKey: .code)
+        try container.encodeIfPresent(self.details, forKey: .details)
     }
 }
 
@@ -20248,8 +20235,7 @@ public struct PluginsSessionActionSuccessResult: Codable, Sendable {
     public init(
         result: AnyCodable? = nil,
         continueagent: Bool? = nil,
-        reply: AnyCodable? = nil
-    )
+        reply: AnyCodable? = nil)
     {
         self.ok = true
         self.result = result
@@ -20273,9 +20259,7 @@ public struct PluginsSessionActionSuccessResult: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for PluginsSessionActionSuccessResult: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for PluginsSessionActionSuccessResult: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedOk = try container.decode(Bool.self, forKey: .ok)
@@ -20283,8 +20267,7 @@ public struct PluginsSessionActionSuccessResult: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .ok,
                 in: container,
-                debugDescription: "Expected ok to equal true"
-            )
+                debugDescription: "Expected ok to equal true")
         }
         self.ok = true
         self.result = try container.decodeIfPresent(AnyCodable.self, forKey: .result)
@@ -20295,9 +20278,9 @@ public struct PluginsSessionActionSuccessResult: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(true, forKey: .ok)
-        try container.encodeIfPresent(result, forKey: .result)
-        try container.encodeIfPresent(continueagent, forKey: .continueagent)
-        try container.encodeIfPresent(reply, forKey: .reply)
+        try container.encodeIfPresent(self.result, forKey: .result)
+        try container.encodeIfPresent(self.continueagent, forKey: .continueagent)
+        try container.encodeIfPresent(self.reply, forKey: .reply)
     }
 }
 
@@ -21139,7 +21122,10 @@ public struct ChatSendParams: Codable, Sendable {
     public let intent: [String: AnyCodable]?
     public let thinking: String?
     public let fastmodevalue: AnyCodable?
-    public var fastmode: Bool? { fastmodevalue?.value as? Bool }
+    public var fastmode: Bool? {
+        self.fastmodevalue?.value as? Bool
+    }
+
     public let fastautoonseconds: Int?
     public let queuemode: String?
     public let deliver: Bool?
@@ -21982,20 +21968,19 @@ public enum BoardOp: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown BoardOp discriminator value"
-            )
+                debugDescription: "Unknown BoardOp discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .tabCreate(let value): try value.encode(to: encoder)
-        case .tabUpdate(let value): try value.encode(to: encoder)
-        case .tabDelete(let value): try value.encode(to: encoder)
-        case .tabsReorder(let value): try value.encode(to: encoder)
-        case .widgetMove(let value): try value.encode(to: encoder)
-        case .widgetResize(let value): try value.encode(to: encoder)
-        case .widgetRemove(let value): try value.encode(to: encoder)
+        case let .tabCreate(value): try value.encode(to: encoder)
+        case let .tabUpdate(value): try value.encode(to: encoder)
+        case let .tabDelete(value): try value.encode(to: encoder)
+        case let .tabsReorder(value): try value.encode(to: encoder)
+        case let .widgetMove(value): try value.encode(to: encoder)
+        case let .widgetResize(value): try value.encode(to: encoder)
+        case let .widgetRemove(value): try value.encode(to: encoder)
         }
     }
 }
@@ -22022,17 +22007,16 @@ public enum BoardWidgetContent: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown BoardWidgetContent discriminator value"
-            )
+                debugDescription: "Unknown BoardWidgetContent discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .html(let value): try value.encode(to: encoder)
-        case .mcpApp(let value): try value.encode(to: encoder)
-        case .plugin(let value): try value.encode(to: encoder)
-        case .registered(let value): try value.encode(to: encoder)
+        case let .html(value): try value.encode(to: encoder)
+        case let .mcpApp(value): try value.encode(to: encoder)
+        case let .plugin(value): try value.encode(to: encoder)
+        case let .registered(value): try value.encode(to: encoder)
         }
     }
 }
@@ -22061,18 +22045,17 @@ public enum BoardWidgetPutContent: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown BoardWidgetPutContent discriminator value"
-            )
+                debugDescription: "Unknown BoardWidgetPutContent discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .html(let value): try value.encode(to: encoder)
-        case .mcpApp(let value): try value.encode(to: encoder)
-        case .plugin(let value): try value.encode(to: encoder)
-        case .registered(let value): try value.encode(to: encoder)
-        case .canvasDoc(let value): try value.encode(to: encoder)
+        case let .html(value): try value.encode(to: encoder)
+        case let .mcpApp(value): try value.encode(to: encoder)
+        case let .plugin(value): try value.encode(to: encoder)
+        case let .registered(value): try value.encode(to: encoder)
+        case let .canvasDoc(value): try value.encode(to: encoder)
         }
     }
 }
@@ -22095,15 +22078,14 @@ public enum BoardCommand: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown BoardCommand discriminator value"
-            )
+                debugDescription: "Unknown BoardCommand discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .focusTab(let value): try value.encode(to: encoder)
-        case .setChatDock(let value): try value.encode(to: encoder)
+        case let .focusTab(value): try value.encode(to: encoder)
+        case let .setChatDock(value): try value.encode(to: encoder)
         }
     }
 }
@@ -22125,33 +22107,31 @@ public enum GatewayErrorDetails: Codable, Sendable {
             MissingScopeErrorDetails(
                 code: code,
                 missingscope: missingscope,
-                requiredscopes: requiredscopes
-            )
-        )
+                requiredscopes: requiredscopes))
     }
 
     public var code: String {
         switch self {
-        case .cronJobNotFound(let value): value.code
-        case .missingScope(let value): value.code
-        case .mcpAppViewExpired(let value): value.code
-        case .outboundDeliveryQueued(let value): value.code
-        case .userPrefsLimitExceeded(let value): value.code
-        case .skillProposalRevisionChanged(let value): value.code
-        case .projectCloneFailed(let value): value.code
-        case .unknownAgentId(let value): value.code
-        case .wizardNotFound(let value): value.code
-        case .setupAdmissionBusy(let value): value.code
+        case let .cronJobNotFound(value): value.code
+        case let .missingScope(value): value.code
+        case let .mcpAppViewExpired(value): value.code
+        case let .outboundDeliveryQueued(value): value.code
+        case let .userPrefsLimitExceeded(value): value.code
+        case let .skillProposalRevisionChanged(value): value.code
+        case let .projectCloneFailed(value): value.code
+        case let .unknownAgentId(value): value.code
+        case let .wizardNotFound(value): value.code
+        case let .setupAdmissionBusy(value): value.code
         }
     }
 
     public var missingscope: String {
-        if case .missingScope(let value) = self { return value.missingscope }
+        if case let .missingScope(value) = self { return value.missingscope }
         return ""
     }
 
     public var requiredscopes: [String] {
-        if case .missingScope(let value) = self { return value.requiredscopes }
+        if case let .missingScope(value) = self { return value.requiredscopes }
         return []
     }
 
@@ -22166,9 +22146,12 @@ public enum GatewayErrorDetails: Codable, Sendable {
         case "CRON_JOB_NOT_FOUND": self = try .cronJobNotFound(CronJobNotFoundErrorDetails(from: decoder))
         case "MISSING_SCOPE": self = try .missingScope(MissingScopeErrorDetails(from: decoder))
         case "MCP_APP_VIEW_EXPIRED": self = try .mcpAppViewExpired(McpAppViewExpiredErrorDetails(from: decoder))
-        case "OUTBOUND_DELIVERY_QUEUED": self = try .outboundDeliveryQueued(OutboundDeliveryQueuedErrorDetails(from: decoder))
-        case "USER_PREFS_LIMIT_EXCEEDED": self = try .userPrefsLimitExceeded(UserPrefsLimitExceededErrorDetails(from: decoder))
-        case "SKILL_PROPOSAL_REVISION_CHANGED": self = try .skillProposalRevisionChanged(SkillProposalRevisionChangedErrorDetails(from: decoder))
+        case "OUTBOUND_DELIVERY_QUEUED": self =
+            try .outboundDeliveryQueued(OutboundDeliveryQueuedErrorDetails(from: decoder))
+        case "USER_PREFS_LIMIT_EXCEEDED": self =
+            try .userPrefsLimitExceeded(UserPrefsLimitExceededErrorDetails(from: decoder))
+        case "SKILL_PROPOSAL_REVISION_CHANGED": self =
+            try .skillProposalRevisionChanged(SkillProposalRevisionChangedErrorDetails(from: decoder))
         case "PROJECT_CLONE_FAILED": self = try .projectCloneFailed(ProjectCloneErrorDetails(from: decoder))
         case "UNKNOWN_AGENT_ID": self = try .unknownAgentId(UnknownAgentIdErrorDetails(from: decoder))
         case "WIZARD_NOT_FOUND": self = try .wizardNotFound(WizardNotFoundErrorDetails(from: decoder))
@@ -22177,23 +22160,22 @@ public enum GatewayErrorDetails: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown GatewayErrorDetails discriminator value"
-            )
+                debugDescription: "Unknown GatewayErrorDetails discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .cronJobNotFound(let value): try value.encode(to: encoder)
-        case .missingScope(let value): try value.encode(to: encoder)
-        case .mcpAppViewExpired(let value): try value.encode(to: encoder)
-        case .outboundDeliveryQueued(let value): try value.encode(to: encoder)
-        case .userPrefsLimitExceeded(let value): try value.encode(to: encoder)
-        case .skillProposalRevisionChanged(let value): try value.encode(to: encoder)
-        case .projectCloneFailed(let value): try value.encode(to: encoder)
-        case .unknownAgentId(let value): try value.encode(to: encoder)
-        case .wizardNotFound(let value): try value.encode(to: encoder)
-        case .setupAdmissionBusy(let value): try value.encode(to: encoder)
+        case let .cronJobNotFound(value): try value.encode(to: encoder)
+        case let .missingScope(value): try value.encode(to: encoder)
+        case let .mcpAppViewExpired(value): try value.encode(to: encoder)
+        case let .outboundDeliveryQueued(value): try value.encode(to: encoder)
+        case let .userPrefsLimitExceeded(value): try value.encode(to: encoder)
+        case let .skillProposalRevisionChanged(value): try value.encode(to: encoder)
+        case let .projectCloneFailed(value): try value.encode(to: encoder)
+        case let .unknownAgentId(value): try value.encode(to: encoder)
+        case let .wizardNotFound(value): try value.encode(to: encoder)
+        case let .setupAdmissionBusy(value): try value.encode(to: encoder)
         }
     }
 }
@@ -22218,16 +22200,15 @@ public enum GatewaySuspendPrepareResult: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown GatewaySuspendPrepareResult discriminator value"
-            )
+                debugDescription: "Unknown GatewaySuspendPrepareResult discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .busy(let value): try value.encode(to: encoder)
-        case .draining(let value): try value.encode(to: encoder)
-        case .ready(let value): try value.encode(to: encoder)
+        case let .busy(value): try value.encode(to: encoder)
+        case let .draining(value): try value.encode(to: encoder)
+        case let .ready(value): try value.encode(to: encoder)
         }
     }
 }
@@ -22252,16 +22233,15 @@ public enum GatewaySuspendStatusResult: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown GatewaySuspendStatusResult discriminator value"
-            )
+                debugDescription: "Unknown GatewaySuspendStatusResult discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .running(let value): try value.encode(to: encoder)
-        case .draining(let value): try value.encode(to: encoder)
-        case .ready(let value): try value.encode(to: encoder)
+        case let .running(value): try value.encode(to: encoder)
+        case let .draining(value): try value.encode(to: encoder)
+        case let .ready(value): try value.encode(to: encoder)
         }
     }
 }
@@ -22269,8 +22249,7 @@ public enum GatewaySuspendStatusResult: Codable, Sendable {
 public struct DesktopSourceHost: Codable, Sendable {
     public let kind: String
 
-    public init()
-    {
+    public init() {
         self.kind = "host"
     }
 
@@ -22287,9 +22266,7 @@ public struct DesktopSourceHost: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for DesktopSourceHost: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for DesktopSourceHost: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedKind = try container.decode(String.self, forKey: .kind)
@@ -22297,8 +22274,7 @@ public struct DesktopSourceHost: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .kind,
                 in: container,
-                debugDescription: "Expected kind to equal host"
-            )
+                debugDescription: "Expected kind to equal host")
         }
         self.kind = "host"
     }
@@ -22314,8 +22290,7 @@ public struct DesktopSourceEnvironment: Codable, Sendable {
     public let environmentid: String
 
     public init(
-        environmentid: String
-    )
+        environmentid: String)
     {
         self.kind = "environment"
         self.environmentid = environmentid
@@ -22335,9 +22310,7 @@ public struct DesktopSourceEnvironment: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for DesktopSourceEnvironment: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for DesktopSourceEnvironment: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedKind = try container.decode(String.self, forKey: .kind)
@@ -22345,8 +22318,7 @@ public struct DesktopSourceEnvironment: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .kind,
                 in: container,
-                debugDescription: "Expected kind to equal environment"
-            )
+                debugDescription: "Expected kind to equal environment")
         }
         self.kind = "environment"
         self.environmentid = try container.decode(String.self, forKey: .environmentid)
@@ -22355,7 +22327,7 @@ public struct DesktopSourceEnvironment: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode("environment", forKey: .kind)
-        try container.encode(environmentid, forKey: .environmentid)
+        try container.encode(self.environmentid, forKey: .environmentid)
     }
 }
 
@@ -22364,8 +22336,7 @@ public struct DesktopSourceNode: Codable, Sendable {
     public let nodeid: String
 
     public init(
-        nodeid: String
-    )
+        nodeid: String)
     {
         self.kind = "node"
         self.nodeid = nodeid
@@ -22385,9 +22356,7 @@ public struct DesktopSourceNode: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for DesktopSourceNode: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for DesktopSourceNode: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedKind = try container.decode(String.self, forKey: .kind)
@@ -22395,8 +22364,7 @@ public struct DesktopSourceNode: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .kind,
                 in: container,
-                debugDescription: "Expected kind to equal node"
-            )
+                debugDescription: "Expected kind to equal node")
         }
         self.kind = "node"
         self.nodeid = try container.decode(String.self, forKey: .nodeid)
@@ -22405,7 +22373,7 @@ public struct DesktopSourceNode: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode("node", forKey: .kind)
-        try container.encode(nodeid, forKey: .nodeid)
+        try container.encode(self.nodeid, forKey: .nodeid)
     }
 }
 
@@ -22429,16 +22397,15 @@ public enum DesktopSource: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown DesktopSource discriminator value"
-            )
+                debugDescription: "Unknown DesktopSource discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .host(let value): try value.encode(to: encoder)
-        case .environment(let value): try value.encode(to: encoder)
-        case .node(let value): try value.encode(to: encoder)
+        case let .host(value): try value.encode(to: encoder)
+        case let .environment(value): try value.encode(to: encoder)
+        case let .node(value): try value.encode(to: encoder)
         }
     }
 }
@@ -22461,15 +22428,14 @@ public enum ProjectRecent: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown ProjectRecent discriminator value"
-            )
+                debugDescription: "Unknown ProjectRecent discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .project(let value): try value.encode(to: encoder)
-        case .folder(let value): try value.encode(to: encoder)
+        case let .project(value): try value.encode(to: encoder)
+        case let .folder(value): try value.encode(to: encoder)
         }
     }
 }
@@ -22500,19 +22466,18 @@ public enum UiCommand: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown UiCommand discriminator value"
-            )
+                debugDescription: "Unknown UiCommand discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .split(let value): try value.encode(to: encoder)
-        case .closePane(let value): try value.encode(to: encoder)
-        case .focus(let value): try value.encode(to: encoder)
-        case .sidebar(let value): try value.encode(to: encoder)
-        case .panel(let value): try value.encode(to: encoder)
-        case .navigate(let value): try value.encode(to: encoder)
+        case let .split(value): try value.encode(to: encoder)
+        case let .closePane(value): try value.encode(to: encoder)
+        case let .focus(value): try value.encode(to: encoder)
+        case let .sidebar(value): try value.encode(to: encoder)
+        case let .panel(value): try value.encode(to: encoder)
+        case let .navigate(value): try value.encode(to: encoder)
         }
     }
 }
@@ -22535,15 +22500,14 @@ public enum SecretStoreEntry: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown SecretStoreEntry discriminator value"
-            )
+                debugDescription: "Unknown SecretStoreEntry discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .secret(let value): try value.encode(to: encoder)
-        case .env(let value): try value.encode(to: encoder)
+        case let .secret(value): try value.encode(to: encoder)
+        case let .env(value): try value.encode(to: encoder)
         }
     }
 }
@@ -22559,8 +22523,7 @@ public struct SessionsResolveResultSuccess: Codable, Sendable {
         key: String,
         agentid: String,
         displayname: String? = nil,
-        boardface: AnyCodable? = nil
-    )
+        boardface: AnyCodable? = nil)
     {
         self.ok = true
         self.key = key
@@ -22586,9 +22549,7 @@ public struct SessionsResolveResultSuccess: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for SessionsResolveResultSuccess: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for SessionsResolveResultSuccess: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedOk = try container.decode(Bool.self, forKey: .ok)
@@ -22596,8 +22557,7 @@ public struct SessionsResolveResultSuccess: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .ok,
                 in: container,
-                debugDescription: "Expected ok to equal true"
-            )
+                debugDescription: "Expected ok to equal true")
         }
         self.ok = true
         self.key = try container.decode(String.self, forKey: .key)
@@ -22609,10 +22569,10 @@ public struct SessionsResolveResultSuccess: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(true, forKey: .ok)
-        try container.encode(key, forKey: .key)
-        try container.encode(agentid, forKey: .agentid)
-        try container.encodeIfPresent(displayname, forKey: .displayname)
-        try container.encodeIfPresent(boardface, forKey: .boardface)
+        try container.encode(self.key, forKey: .key)
+        try container.encode(self.agentid, forKey: .agentid)
+        try container.encodeIfPresent(self.displayname, forKey: .displayname)
+        try container.encodeIfPresent(self.boardface, forKey: .boardface)
     }
 }
 
@@ -22621,8 +22581,7 @@ public struct SessionsResolveResultFailure: Codable, Sendable {
     public let candidates: [SessionsResolveCandidate]?
 
     public init(
-        candidates: [SessionsResolveCandidate]? = nil
-    )
+        candidates: [SessionsResolveCandidate]? = nil)
     {
         self.ok = false
         self.candidates = candidates
@@ -22642,9 +22601,7 @@ public struct SessionsResolveResultFailure: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for SessionsResolveResultFailure: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for SessionsResolveResultFailure: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedOk = try container.decode(Bool.self, forKey: .ok)
@@ -22652,8 +22609,7 @@ public struct SessionsResolveResultFailure: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .ok,
                 in: container,
-                debugDescription: "Expected ok to equal false"
-            )
+                debugDescription: "Expected ok to equal false")
         }
         self.ok = false
         self.candidates = try container.decodeIfPresent([SessionsResolveCandidate].self, forKey: .candidates)
@@ -22662,7 +22618,7 @@ public struct SessionsResolveResultFailure: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(false, forKey: .ok)
-        try container.encodeIfPresent(candidates, forKey: .candidates)
+        try container.encodeIfPresent(self.candidates, forKey: .candidates)
     }
 }
 
@@ -22685,8 +22641,8 @@ public enum SessionsResolveResult: Codable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .success(let value): try value.encode(to: encoder)
-        case .failure(let value): try value.encode(to: encoder)
+        case let .success(value): try value.encode(to: encoder)
+        case let .failure(value): try value.encode(to: encoder)
         }
     }
 }
@@ -22696,8 +22652,7 @@ public struct SessionParticipantIdentityProfile: Codable, Sendable {
     public let id: String
 
     public init(
-        id: String
-    )
+        id: String)
     {
         self.type = "profile"
         self.id = id
@@ -22717,9 +22672,7 @@ public struct SessionParticipantIdentityProfile: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for SessionParticipantIdentityProfile: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for SessionParticipantIdentityProfile: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedType = try container.decode(String.self, forKey: .type)
@@ -22727,8 +22680,7 @@ public struct SessionParticipantIdentityProfile: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .type,
                 in: container,
-                debugDescription: "Expected type to equal profile"
-            )
+                debugDescription: "Expected type to equal profile")
         }
         self.type = "profile"
         self.id = try container.decode(String.self, forKey: .id)
@@ -22737,7 +22689,7 @@ public struct SessionParticipantIdentityProfile: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode("profile", forKey: .type)
-        try container.encode(id, forKey: .id)
+        try container.encode(self.id, forKey: .id)
     }
 }
 
@@ -22746,8 +22698,7 @@ public struct SessionParticipantIdentityAgent: Codable, Sendable {
     public let id: String
 
     public init(
-        id: String
-    )
+        id: String)
     {
         self.type = "agent"
         self.id = id
@@ -22767,9 +22718,7 @@ public struct SessionParticipantIdentityAgent: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for SessionParticipantIdentityAgent: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for SessionParticipantIdentityAgent: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedType = try container.decode(String.self, forKey: .type)
@@ -22777,8 +22726,7 @@ public struct SessionParticipantIdentityAgent: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .type,
                 in: container,
-                debugDescription: "Expected type to equal agent"
-            )
+                debugDescription: "Expected type to equal agent")
         }
         self.type = "agent"
         self.id = try container.decode(String.self, forKey: .id)
@@ -22787,7 +22735,7 @@ public struct SessionParticipantIdentityAgent: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode("agent", forKey: .type)
-        try container.encode(id, forKey: .id)
+        try container.encode(self.id, forKey: .id)
     }
 }
 
@@ -22802,8 +22750,7 @@ public struct SessionParticipantIdentityRemote: Codable, Sendable {
         pluginid: String,
         domain: String,
         idkind: String,
-        id: String
-    )
+        id: String)
     {
         self.type = "remote"
         self.pluginid = pluginid
@@ -22829,9 +22776,7 @@ public struct SessionParticipantIdentityRemote: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for SessionParticipantIdentityRemote: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for SessionParticipantIdentityRemote: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedType = try container.decode(String.self, forKey: .type)
@@ -22839,8 +22784,7 @@ public struct SessionParticipantIdentityRemote: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .type,
                 in: container,
-                debugDescription: "Expected type to equal remote"
-            )
+                debugDescription: "Expected type to equal remote")
         }
         self.type = "remote"
         self.pluginid = try container.decode(String.self, forKey: .pluginid)
@@ -22852,10 +22796,10 @@ public struct SessionParticipantIdentityRemote: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode("remote", forKey: .type)
-        try container.encode(pluginid, forKey: .pluginid)
-        try container.encode(domain, forKey: .domain)
-        try container.encode(idkind, forKey: .idkind)
-        try container.encode(id, forKey: .id)
+        try container.encode(self.pluginid, forKey: .pluginid)
+        try container.encode(self.domain, forKey: .domain)
+        try container.encode(self.idkind, forKey: .idkind)
+        try container.encode(self.id, forKey: .id)
     }
 }
 
@@ -22870,8 +22814,7 @@ public struct SessionParticipantIdentityObservation: Codable, Sendable {
         pluginid: AnyCodable,
         accountid: AnyCodable,
         senderkind: AnyCodable,
-        id: String
-    )
+        id: String)
     {
         self.type = "observation"
         self.pluginid = pluginid
@@ -22897,9 +22840,7 @@ public struct SessionParticipantIdentityObservation: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for SessionParticipantIdentityObservation: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for SessionParticipantIdentityObservation: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedType = try container.decode(String.self, forKey: .type)
@@ -22907,8 +22848,7 @@ public struct SessionParticipantIdentityObservation: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .type,
                 in: container,
-                debugDescription: "Expected type to equal observation"
-            )
+                debugDescription: "Expected type to equal observation")
         }
         self.type = "observation"
         self.pluginid = try container.decode(AnyCodable.self, forKey: .pluginid)
@@ -22920,10 +22860,10 @@ public struct SessionParticipantIdentityObservation: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode("observation", forKey: .type)
-        try container.encode(pluginid, forKey: .pluginid)
-        try container.encode(accountid, forKey: .accountid)
-        try container.encode(senderkind, forKey: .senderkind)
-        try container.encode(id, forKey: .id)
+        try container.encode(self.pluginid, forKey: .pluginid)
+        try container.encode(self.accountid, forKey: .accountid)
+        try container.encode(self.senderkind, forKey: .senderkind)
+        try container.encode(self.id, forKey: .id)
     }
 }
 
@@ -22936,8 +22876,7 @@ public struct SessionParticipantIdentityLegacy: Codable, Sendable {
     public init(
         actortype: String,
         source: AnyCodable,
-        id: String
-    )
+        id: String)
     {
         self.type = "legacy"
         self.actortype = actortype
@@ -22961,9 +22900,7 @@ public struct SessionParticipantIdentityLegacy: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for SessionParticipantIdentityLegacy: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for SessionParticipantIdentityLegacy: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedType = try container.decode(String.self, forKey: .type)
@@ -22971,8 +22908,7 @@ public struct SessionParticipantIdentityLegacy: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .type,
                 in: container,
-                debugDescription: "Expected type to equal legacy"
-            )
+                debugDescription: "Expected type to equal legacy")
         }
         self.type = "legacy"
         self.actortype = try container.decode(String.self, forKey: .actortype)
@@ -22983,9 +22919,9 @@ public struct SessionParticipantIdentityLegacy: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode("legacy", forKey: .type)
-        try container.encode(actortype, forKey: .actortype)
-        try container.encode(source, forKey: .source)
-        try container.encode(id, forKey: .id)
+        try container.encode(self.actortype, forKey: .actortype)
+        try container.encode(self.source, forKey: .source)
+        try container.encode(self.id, forKey: .id)
     }
 }
 
@@ -23013,18 +22949,17 @@ public enum SessionParticipantIdentity: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown SessionParticipantIdentity discriminator value"
-            )
+                debugDescription: "Unknown SessionParticipantIdentity discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .profile(let value): try value.encode(to: encoder)
-        case .agent(let value): try value.encode(to: encoder)
-        case .remote(let value): try value.encode(to: encoder)
-        case .observation(let value): try value.encode(to: encoder)
-        case .legacy(let value): try value.encode(to: encoder)
+        case let .profile(value): try value.encode(to: encoder)
+        case let .agent(value): try value.encode(to: encoder)
+        case let .remote(value): try value.encode(to: encoder)
+        case let .observation(value): try value.encode(to: encoder)
+        case let .legacy(value): try value.encode(to: encoder)
         }
     }
 }
@@ -23051,17 +22986,16 @@ public enum SessionGitHubPublicationResult: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown SessionGitHubPublicationResult discriminator value"
-            )
+                debugDescription: "Unknown SessionGitHubPublicationResult discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .requested(let value): try value.encode(to: encoder)
-        case .publishing(let value): try value.encode(to: encoder)
-        case .published(let value): try value.encode(to: encoder)
-        case .failed(let value): try value.encode(to: encoder)
+        case let .requested(value): try value.encode(to: encoder)
+        case let .publishing(value): try value.encode(to: encoder)
+        case let .published(value): try value.encode(to: encoder)
+        case let .failed(value): try value.encode(to: encoder)
         }
     }
 }
@@ -23100,23 +23034,22 @@ public enum SessionPlacement: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown SessionPlacement discriminator value"
-            )
+                debugDescription: "Unknown SessionPlacement discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .local(let value): try value.encode(to: encoder)
-        case .requested(let value): try value.encode(to: encoder)
-        case .provisioning(let value): try value.encode(to: encoder)
-        case .syncing(let value): try value.encode(to: encoder)
-        case .starting(let value): try value.encode(to: encoder)
-        case .active(let value): try value.encode(to: encoder)
-        case .draining(let value): try value.encode(to: encoder)
-        case .reconciling(let value): try value.encode(to: encoder)
-        case .reclaimed(let value): try value.encode(to: encoder)
-        case .failed(let value): try value.encode(to: encoder)
+        case let .local(value): try value.encode(to: encoder)
+        case let .requested(value): try value.encode(to: encoder)
+        case let .provisioning(value): try value.encode(to: encoder)
+        case let .syncing(value): try value.encode(to: encoder)
+        case let .starting(value): try value.encode(to: encoder)
+        case let .active(value): try value.encode(to: encoder)
+        case let .draining(value): try value.encode(to: encoder)
+        case let .reconciling(value): try value.encode(to: encoder)
+        case let .reclaimed(value): try value.encode(to: encoder)
+        case let .failed(value): try value.encode(to: encoder)
         }
     }
 }
@@ -23139,15 +23072,14 @@ public enum SessionsReclaimResultPlacement: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown SessionsReclaimResultPlacement discriminator value"
-            )
+                debugDescription: "Unknown SessionsReclaimResultPlacement discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .local(let value): try value.encode(to: encoder)
-        case .reclaimed(let value): try value.encode(to: encoder)
+        case let .local(value): try value.encode(to: encoder)
+        case let .reclaimed(value): try value.encode(to: encoder)
         }
     }
 }
@@ -23172,16 +23104,15 @@ public enum SessionMoveTarget: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown SessionMoveTarget discriminator value"
-            )
+                debugDescription: "Unknown SessionMoveTarget discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .gateway(let value): try value.encode(to: encoder)
-        case .profile(let value): try value.encode(to: encoder)
-        case .device(let value): try value.encode(to: encoder)
+        case let .gateway(value): try value.encode(to: encoder)
+        case let .profile(value): try value.encode(to: encoder)
+        case let .device(value): try value.encode(to: encoder)
         }
     }
 }
@@ -23208,17 +23139,16 @@ public enum AuditActivityEventV1: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown AuditActivityEventV1 discriminator value"
-            )
+                debugDescription: "Unknown AuditActivityEventV1 discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .agentRun(let value): try value.encode(to: encoder)
-        case .toolAction(let value): try value.encode(to: encoder)
-        case .inboundMessage(let value): try value.encode(to: encoder)
-        case .outboundMessage(let value): try value.encode(to: encoder)
+        case let .agentRun(value): try value.encode(to: encoder)
+        case let .toolAction(value): try value.encode(to: encoder)
+        case let .inboundMessage(value): try value.encode(to: encoder)
+        case let .outboundMessage(value): try value.encode(to: encoder)
         }
     }
 }
@@ -23245,17 +23175,16 @@ public enum AuditRunIdentityV1: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown AuditRunIdentityV1 discriminator value"
-            )
+                debugDescription: "Unknown AuditRunIdentityV1 discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .present(let value): try value.encode(to: encoder)
-        case .unknown(let value): try value.encode(to: encoder)
-        case .unsupported(let value): try value.encode(to: encoder)
-        case .ambiguous(let value): try value.encode(to: encoder)
+        case let .present(value): try value.encode(to: encoder)
+        case let .unknown(value): try value.encode(to: encoder)
+        case let .unsupported(value): try value.encode(to: encoder)
+        case let .ambiguous(value): try value.encode(to: encoder)
         }
     }
 }
@@ -23265,8 +23194,7 @@ public struct TaskSuggestionEventCreated: Codable, Sendable {
     public let suggestion: TaskSuggestion
 
     public init(
-        suggestion: TaskSuggestion
-    )
+        suggestion: TaskSuggestion)
     {
         self.action = "created"
         self.suggestion = suggestion
@@ -23286,9 +23214,7 @@ public struct TaskSuggestionEventCreated: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for TaskSuggestionEventCreated: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for TaskSuggestionEventCreated: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedAction = try container.decode(String.self, forKey: .action)
@@ -23296,8 +23222,7 @@ public struct TaskSuggestionEventCreated: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .action,
                 in: container,
-                debugDescription: "Expected action to equal created"
-            )
+                debugDescription: "Expected action to equal created")
         }
         self.action = "created"
         self.suggestion = try container.decode(TaskSuggestion.self, forKey: .suggestion)
@@ -23306,7 +23231,7 @@ public struct TaskSuggestionEventCreated: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode("created", forKey: .action)
-        try container.encode(suggestion, forKey: .suggestion)
+        try container.encode(self.suggestion, forKey: .suggestion)
     }
 }
 
@@ -23317,8 +23242,7 @@ public struct TaskSuggestionEventResolved: Codable, Sendable {
 
     public init(
         taskid: String,
-        resolution: TaskSuggestionResolution
-    )
+        resolution: TaskSuggestionResolution)
     {
         self.action = "resolved"
         self.taskid = taskid
@@ -23340,9 +23264,7 @@ public struct TaskSuggestionEventResolved: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for TaskSuggestionEventResolved: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for TaskSuggestionEventResolved: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedAction = try container.decode(String.self, forKey: .action)
@@ -23350,8 +23272,7 @@ public struct TaskSuggestionEventResolved: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .action,
                 in: container,
-                debugDescription: "Expected action to equal resolved"
-            )
+                debugDescription: "Expected action to equal resolved")
         }
         self.action = "resolved"
         self.taskid = try container.decode(String.self, forKey: .taskid)
@@ -23361,8 +23282,8 @@ public struct TaskSuggestionEventResolved: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode("resolved", forKey: .action)
-        try container.encode(taskid, forKey: .taskid)
-        try container.encode(resolution, forKey: .resolution)
+        try container.encode(self.taskid, forKey: .taskid)
+        try container.encode(self.resolution, forKey: .resolution)
     }
 }
 
@@ -23384,15 +23305,14 @@ public enum TaskSuggestionEvent: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown TaskSuggestionEvent discriminator value"
-            )
+                debugDescription: "Unknown TaskSuggestionEvent discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .created(let value): try value.encode(to: encoder)
-        case .resolved(let value): try value.encode(to: encoder)
+        case let .created(value): try value.encode(to: encoder)
+        case let .resolved(value): try value.encode(to: encoder)
         }
     }
 }
@@ -23404,8 +23324,7 @@ public struct SystemAgentSetupVerifyResultSuccess: Codable, Sendable {
 
     public init(
         modelref: String,
-        latencyms: Double
-    )
+        latencyms: Double)
     {
         self.ok = true
         self.modelref = modelref
@@ -23427,9 +23346,7 @@ public struct SystemAgentSetupVerifyResultSuccess: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for SystemAgentSetupVerifyResultSuccess: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for SystemAgentSetupVerifyResultSuccess: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedOk = try container.decode(Bool.self, forKey: .ok)
@@ -23437,8 +23354,7 @@ public struct SystemAgentSetupVerifyResultSuccess: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .ok,
                 in: container,
-                debugDescription: "Expected ok to equal true"
-            )
+                debugDescription: "Expected ok to equal true")
         }
         self.ok = true
         self.modelref = try container.decode(String.self, forKey: .modelref)
@@ -23448,8 +23364,8 @@ public struct SystemAgentSetupVerifyResultSuccess: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(true, forKey: .ok)
-        try container.encode(modelref, forKey: .modelref)
-        try container.encode(latencyms, forKey: .latencyms)
+        try container.encode(self.modelref, forKey: .modelref)
+        try container.encode(self.latencyms, forKey: .latencyms)
     }
 }
 
@@ -23460,8 +23376,7 @@ public struct SystemAgentSetupVerifyResultFailure: Codable, Sendable {
 
     public init(
         status: AnyCodable,
-        error: String
-    )
+        error: String)
     {
         self.ok = false
         self.status = status
@@ -23483,9 +23398,7 @@ public struct SystemAgentSetupVerifyResultFailure: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for SystemAgentSetupVerifyResultFailure: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for SystemAgentSetupVerifyResultFailure: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedOk = try container.decode(Bool.self, forKey: .ok)
@@ -23493,8 +23406,7 @@ public struct SystemAgentSetupVerifyResultFailure: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .ok,
                 in: container,
-                debugDescription: "Expected ok to equal false"
-            )
+                debugDescription: "Expected ok to equal false")
         }
         self.ok = false
         self.status = try container.decode(AnyCodable.self, forKey: .status)
@@ -23504,8 +23416,8 @@ public struct SystemAgentSetupVerifyResultFailure: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(false, forKey: .ok)
-        try container.encode(status, forKey: .status)
-        try container.encode(error, forKey: .error)
+        try container.encode(self.status, forKey: .status)
+        try container.encode(self.error, forKey: .error)
     }
 }
 
@@ -23528,8 +23440,8 @@ public enum SystemAgentSetupVerifyResult: Codable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .success(let value): try value.encode(to: encoder)
-        case .failure(let value): try value.encode(to: encoder)
+        case let .success(value): try value.encode(to: encoder)
+        case let .failure(value): try value.encode(to: encoder)
         }
     }
 }
@@ -23555,8 +23467,7 @@ public struct TalkClientCreateResultWebrtc: Codable, Sendable {
         model: String? = nil,
         voice: String? = nil,
         expiresat: Double? = nil,
-        clientcontrol: [String: AnyCodable]? = nil
-    )
+        clientcontrol: [String: AnyCodable]? = nil)
     {
         self.provider = provider
         self.transport = "webrtc"
@@ -23587,14 +23498,23 @@ public struct TalkClientCreateResultWebrtc: Codable, Sendable {
         let rawContainer = try decoder.container(keyedBy: GatewayAnyCodingKey.self)
         let unexpectedKeys = rawContainer.allKeys
             .map(\.stringValue)
-            .filter { !Set(["provider", "transport", "voiceSessionId", "clientSecret", "offerUrl", "offerHeaders", "model", "voice", "expiresAt", "clientControl"]).contains($0) }
+            .filter { !Set([
+                "provider",
+                "transport",
+                "voiceSessionId",
+                "clientSecret",
+                "offerUrl",
+                "offerHeaders",
+                "model",
+                "voice",
+                "expiresAt",
+                "clientControl",
+            ]).contains($0) }
         if !unexpectedKeys.isEmpty {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for TalkClientCreateResultWebrtc: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for TalkClientCreateResultWebrtc: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.provider = try container.decode(String.self, forKey: .provider)
@@ -23603,8 +23523,7 @@ public struct TalkClientCreateResultWebrtc: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .transport,
                 in: container,
-                debugDescription: "Expected transport to equal webrtc"
-            )
+                debugDescription: "Expected transport to equal webrtc")
         }
         self.transport = "webrtc"
         self.voicesessionid = try container.decode(String.self, forKey: .voicesessionid)
@@ -23619,16 +23538,16 @@ public struct TalkClientCreateResultWebrtc: Codable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(provider, forKey: .provider)
+        try container.encode(self.provider, forKey: .provider)
         try container.encode("webrtc", forKey: .transport)
-        try container.encode(voicesessionid, forKey: .voicesessionid)
-        try container.encode(clientsecret, forKey: .clientsecret)
-        try container.encodeIfPresent(offerurl, forKey: .offerurl)
-        try container.encodeIfPresent(offerheaders, forKey: .offerheaders)
-        try container.encodeIfPresent(model, forKey: .model)
-        try container.encodeIfPresent(voice, forKey: .voice)
-        try container.encodeIfPresent(expiresat, forKey: .expiresat)
-        try container.encodeIfPresent(clientcontrol, forKey: .clientcontrol)
+        try container.encode(self.voicesessionid, forKey: .voicesessionid)
+        try container.encode(self.clientsecret, forKey: .clientsecret)
+        try container.encodeIfPresent(self.offerurl, forKey: .offerurl)
+        try container.encodeIfPresent(self.offerheaders, forKey: .offerheaders)
+        try container.encodeIfPresent(self.model, forKey: .model)
+        try container.encodeIfPresent(self.voice, forKey: .voice)
+        try container.encodeIfPresent(self.expiresat, forKey: .expiresat)
+        try container.encodeIfPresent(self.clientcontrol, forKey: .clientcontrol)
     }
 }
 
@@ -23655,8 +23574,7 @@ public struct TalkClientCreateResultProviderWebsocket: Codable, Sendable {
         initialmessage: AnyCodable? = nil,
         model: String? = nil,
         voice: String? = nil,
-        expiresat: Double? = nil
-    )
+        expiresat: Double? = nil)
     {
         self.provider = provider
         self.transport = "provider-websocket"
@@ -23689,14 +23607,24 @@ public struct TalkClientCreateResultProviderWebsocket: Codable, Sendable {
         let rawContainer = try decoder.container(keyedBy: GatewayAnyCodingKey.self)
         let unexpectedKeys = rawContainer.allKeys
             .map(\.stringValue)
-            .filter { !Set(["provider", "transport", "voiceSessionId", "protocol", "clientSecret", "websocketUrl", "audio", "initialMessage", "model", "voice", "expiresAt"]).contains($0) }
+            .filter { !Set([
+                "provider",
+                "transport",
+                "voiceSessionId",
+                "protocol",
+                "clientSecret",
+                "websocketUrl",
+                "audio",
+                "initialMessage",
+                "model",
+                "voice",
+                "expiresAt",
+            ]).contains($0) }
         if !unexpectedKeys.isEmpty {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for TalkClientCreateResultProviderWebsocket: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for TalkClientCreateResultProviderWebsocket: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.provider = try container.decode(String.self, forKey: .provider)
@@ -23705,8 +23633,7 @@ public struct TalkClientCreateResultProviderWebsocket: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .transport,
                 in: container,
-                debugDescription: "Expected transport to equal provider-websocket"
-            )
+                debugDescription: "Expected transport to equal provider-websocket")
         }
         self.transport = "provider-websocket"
         self.voicesessionid = try container.decode(String.self, forKey: .voicesessionid)
@@ -23722,17 +23649,17 @@ public struct TalkClientCreateResultProviderWebsocket: Codable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(provider, forKey: .provider)
+        try container.encode(self.provider, forKey: .provider)
         try container.encode("provider-websocket", forKey: .transport)
-        try container.encode(voicesessionid, forKey: .voicesessionid)
-        try container.encode(_protocol, forKey: ._protocol)
-        try container.encode(clientsecret, forKey: .clientsecret)
-        try container.encode(websocketurl, forKey: .websocketurl)
-        try container.encode(audio, forKey: .audio)
-        try container.encodeIfPresent(initialmessage, forKey: .initialmessage)
-        try container.encodeIfPresent(model, forKey: .model)
-        try container.encodeIfPresent(voice, forKey: .voice)
-        try container.encodeIfPresent(expiresat, forKey: .expiresat)
+        try container.encode(self.voicesessionid, forKey: .voicesessionid)
+        try container.encode(self._protocol, forKey: ._protocol)
+        try container.encode(self.clientsecret, forKey: .clientsecret)
+        try container.encode(self.websocketurl, forKey: .websocketurl)
+        try container.encode(self.audio, forKey: .audio)
+        try container.encodeIfPresent(self.initialmessage, forKey: .initialmessage)
+        try container.encodeIfPresent(self.model, forKey: .model)
+        try container.encodeIfPresent(self.voice, forKey: .voice)
+        try container.encodeIfPresent(self.expiresat, forKey: .expiresat)
     }
 }
 
@@ -23753,8 +23680,7 @@ public struct TalkClientCreateResultGatewayRelay: Codable, Sendable {
         audio: [String: AnyCodable],
         model: String? = nil,
         voice: String? = nil,
-        expiresat: Double? = nil
-    )
+        expiresat: Double? = nil)
     {
         self.provider = provider
         self.transport = "gateway-relay"
@@ -23781,14 +23707,21 @@ public struct TalkClientCreateResultGatewayRelay: Codable, Sendable {
         let rawContainer = try decoder.container(keyedBy: GatewayAnyCodingKey.self)
         let unexpectedKeys = rawContainer.allKeys
             .map(\.stringValue)
-            .filter { !Set(["provider", "transport", "voiceSessionId", "relaySessionId", "audio", "model", "voice", "expiresAt"]).contains($0) }
+            .filter { !Set([
+                "provider",
+                "transport",
+                "voiceSessionId",
+                "relaySessionId",
+                "audio",
+                "model",
+                "voice",
+                "expiresAt",
+            ]).contains($0) }
         if !unexpectedKeys.isEmpty {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for TalkClientCreateResultGatewayRelay: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for TalkClientCreateResultGatewayRelay: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.provider = try container.decode(String.self, forKey: .provider)
@@ -23797,8 +23730,7 @@ public struct TalkClientCreateResultGatewayRelay: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .transport,
                 in: container,
-                debugDescription: "Expected transport to equal gateway-relay"
-            )
+                debugDescription: "Expected transport to equal gateway-relay")
         }
         self.transport = "gateway-relay"
         self.voicesessionid = try container.decodeIfPresent(String.self, forKey: .voicesessionid)
@@ -23811,14 +23743,14 @@ public struct TalkClientCreateResultGatewayRelay: Codable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(provider, forKey: .provider)
+        try container.encode(self.provider, forKey: .provider)
         try container.encode("gateway-relay", forKey: .transport)
-        try container.encodeIfPresent(voicesessionid, forKey: .voicesessionid)
-        try container.encode(relaysessionid, forKey: .relaysessionid)
-        try container.encode(audio, forKey: .audio)
-        try container.encodeIfPresent(model, forKey: .model)
-        try container.encodeIfPresent(voice, forKey: .voice)
-        try container.encodeIfPresent(expiresat, forKey: .expiresat)
+        try container.encodeIfPresent(self.voicesessionid, forKey: .voicesessionid)
+        try container.encode(self.relaysessionid, forKey: .relaysessionid)
+        try container.encode(self.audio, forKey: .audio)
+        try container.encodeIfPresent(self.model, forKey: .model)
+        try container.encodeIfPresent(self.voice, forKey: .voice)
+        try container.encodeIfPresent(self.expiresat, forKey: .expiresat)
     }
 }
 
@@ -23839,8 +23771,7 @@ public struct TalkClientCreateResultManagedRoom: Codable, Sendable {
         token: String? = nil,
         model: String? = nil,
         voice: String? = nil,
-        expiresat: Double? = nil
-    )
+        expiresat: Double? = nil)
     {
         self.provider = provider
         self.transport = "managed-room"
@@ -23867,14 +23798,21 @@ public struct TalkClientCreateResultManagedRoom: Codable, Sendable {
         let rawContainer = try decoder.container(keyedBy: GatewayAnyCodingKey.self)
         let unexpectedKeys = rawContainer.allKeys
             .map(\.stringValue)
-            .filter { !Set(["provider", "transport", "voiceSessionId", "roomUrl", "token", "model", "voice", "expiresAt"]).contains($0) }
+            .filter { !Set([
+                "provider",
+                "transport",
+                "voiceSessionId",
+                "roomUrl",
+                "token",
+                "model",
+                "voice",
+                "expiresAt",
+            ]).contains($0) }
         if !unexpectedKeys.isEmpty {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for TalkClientCreateResultManagedRoom: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for TalkClientCreateResultManagedRoom: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.provider = try container.decode(String.self, forKey: .provider)
@@ -23883,8 +23821,7 @@ public struct TalkClientCreateResultManagedRoom: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .transport,
                 in: container,
-                debugDescription: "Expected transport to equal managed-room"
-            )
+                debugDescription: "Expected transport to equal managed-room")
         }
         self.transport = "managed-room"
         self.voicesessionid = try container.decodeIfPresent(String.self, forKey: .voicesessionid)
@@ -23897,14 +23834,14 @@ public struct TalkClientCreateResultManagedRoom: Codable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(provider, forKey: .provider)
+        try container.encode(self.provider, forKey: .provider)
         try container.encode("managed-room", forKey: .transport)
-        try container.encodeIfPresent(voicesessionid, forKey: .voicesessionid)
-        try container.encode(roomurl, forKey: .roomurl)
-        try container.encodeIfPresent(token, forKey: .token)
-        try container.encodeIfPresent(model, forKey: .model)
-        try container.encodeIfPresent(voice, forKey: .voice)
-        try container.encodeIfPresent(expiresat, forKey: .expiresat)
+        try container.encodeIfPresent(self.voicesessionid, forKey: .voicesessionid)
+        try container.encode(self.roomurl, forKey: .roomurl)
+        try container.encodeIfPresent(self.token, forKey: .token)
+        try container.encodeIfPresent(self.model, forKey: .model)
+        try container.encodeIfPresent(self.voice, forKey: .voice)
+        try container.encodeIfPresent(self.expiresat, forKey: .expiresat)
     }
 }
 
@@ -23930,17 +23867,16 @@ public enum TalkClientCreateResult: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown TalkClientCreateResult discriminator value"
-            )
+                debugDescription: "Unknown TalkClientCreateResult discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .webrtc(let value): try value.encode(to: encoder)
-        case .providerWebsocket(let value): try value.encode(to: encoder)
-        case .gatewayRelay(let value): try value.encode(to: encoder)
-        case .managedRoom(let value): try value.encode(to: encoder)
+        case let .webrtc(value): try value.encode(to: encoder)
+        case let .providerWebsocket(value): try value.encode(to: encoder)
+        case let .gatewayRelay(value): try value.encode(to: encoder)
+        case let .managedRoom(value): try value.encode(to: encoder)
         }
     }
 }
@@ -23963,15 +23899,14 @@ public enum ToolsGitHubConfigureParams: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown ToolsGitHubConfigureParams discriminator value"
-            )
+                debugDescription: "Unknown ToolsGitHubConfigureParams discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .managed(let value): try value.encode(to: encoder)
-        case .inherit(let value): try value.encode(to: encoder)
+        case let .managed(value): try value.encode(to: encoder)
+        case let .inherit(value): try value.encode(to: encoder)
         }
     }
 }
@@ -23998,7 +23933,8 @@ public enum ToolsGitHubAuthorizePollResult: Codable, Sendable {
         case "slow_down": self = try .slowDown(ToolsGitHubAuthorizeSlowDownResult(from: decoder))
         case "access_denied": self = try .accessDenied(ToolsGitHubAuthorizeAccessDeniedResult(from: decoder))
         case "expired": self = try .expired(ToolsGitHubAuthorizeExpiredResult(from: decoder))
-        case "incorrect_device_code": self = try .incorrectDeviceCode(ToolsGitHubAuthorizeIncorrectDeviceCodeResult(from: decoder))
+        case "incorrect_device_code": self =
+            try .incorrectDeviceCode(ToolsGitHubAuthorizeIncorrectDeviceCodeResult(from: decoder))
         case "network_error": self = try .networkError(ToolsGitHubAuthorizeNetworkErrorResult(from: decoder))
         case "failed": self = try .failed(ToolsGitHubAuthorizeFailedResult(from: decoder))
         case "success": self = try .success(ToolsGitHubAuthorizeSuccessResult(from: decoder))
@@ -24006,21 +23942,20 @@ public enum ToolsGitHubAuthorizePollResult: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown ToolsGitHubAuthorizePollResult discriminator value"
-            )
+                debugDescription: "Unknown ToolsGitHubAuthorizePollResult discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .pending(let value): try value.encode(to: encoder)
-        case .slowDown(let value): try value.encode(to: encoder)
-        case .accessDenied(let value): try value.encode(to: encoder)
-        case .expired(let value): try value.encode(to: encoder)
-        case .incorrectDeviceCode(let value): try value.encode(to: encoder)
-        case .networkError(let value): try value.encode(to: encoder)
-        case .failed(let value): try value.encode(to: encoder)
-        case .success(let value): try value.encode(to: encoder)
+        case let .pending(value): try value.encode(to: encoder)
+        case let .slowDown(value): try value.encode(to: encoder)
+        case let .accessDenied(value): try value.encode(to: encoder)
+        case let .expired(value): try value.encode(to: encoder)
+        case let .incorrectDeviceCode(value): try value.encode(to: encoder)
+        case let .networkError(value): try value.encode(to: encoder)
+        case let .failed(value): try value.encode(to: encoder)
+        case let .success(value): try value.encode(to: encoder)
         }
     }
 }
@@ -24034,8 +23969,7 @@ public struct CronScratchSetResultSuccess: Codable, Sendable {
     public init(
         scratch: AnyCodable,
         currentrevision: Int,
-        maxbytes: Int
-    )
+        maxbytes: Int)
     {
         self.ok = true
         self.scratch = scratch
@@ -24059,9 +23993,7 @@ public struct CronScratchSetResultSuccess: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for CronScratchSetResultSuccess: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for CronScratchSetResultSuccess: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedOk = try container.decode(Bool.self, forKey: .ok)
@@ -24069,8 +24001,7 @@ public struct CronScratchSetResultSuccess: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .ok,
                 in: container,
-                debugDescription: "Expected ok to equal true"
-            )
+                debugDescription: "Expected ok to equal true")
         }
         self.ok = true
         self.scratch = try container.decode(AnyCodable.self, forKey: .scratch)
@@ -24081,9 +24012,9 @@ public struct CronScratchSetResultSuccess: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(true, forKey: .ok)
-        try container.encode(scratch, forKey: .scratch)
-        try container.encode(currentrevision, forKey: .currentrevision)
-        try container.encode(maxbytes, forKey: .maxbytes)
+        try container.encode(self.scratch, forKey: .scratch)
+        try container.encode(self.currentrevision, forKey: .currentrevision)
+        try container.encode(self.maxbytes, forKey: .maxbytes)
     }
 }
 
@@ -24093,8 +24024,7 @@ public struct CronScratchSetResultFailure: Codable, Sendable {
     public let currentrevision: Int
 
     public init(
-        currentrevision: Int
-    )
+        currentrevision: Int)
     {
         self.ok = false
         self.reason = "revision-conflict"
@@ -24116,9 +24046,7 @@ public struct CronScratchSetResultFailure: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for CronScratchSetResultFailure: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for CronScratchSetResultFailure: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedOk = try container.decode(Bool.self, forKey: .ok)
@@ -24126,8 +24054,7 @@ public struct CronScratchSetResultFailure: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .ok,
                 in: container,
-                debugDescription: "Expected ok to equal false"
-            )
+                debugDescription: "Expected ok to equal false")
         }
         self.ok = false
         let decodedReason = try container.decode(String.self, forKey: .reason)
@@ -24135,8 +24062,7 @@ public struct CronScratchSetResultFailure: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .reason,
                 in: container,
-                debugDescription: "Expected reason to equal revision-conflict"
-            )
+                debugDescription: "Expected reason to equal revision-conflict")
         }
         self.reason = "revision-conflict"
         self.currentrevision = try container.decode(Int.self, forKey: .currentrevision)
@@ -24146,7 +24072,7 @@ public struct CronScratchSetResultFailure: Codable, Sendable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(false, forKey: .ok)
         try container.encode("revision-conflict", forKey: .reason)
-        try container.encode(currentrevision, forKey: .currentrevision)
+        try container.encode(self.currentrevision, forKey: .currentrevision)
     }
 }
 
@@ -24169,8 +24095,8 @@ public enum CronScratchSetResult: Codable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .success(let value): try value.encode(to: encoder)
-        case .failure(let value): try value.encode(to: encoder)
+        case let .success(value): try value.encode(to: encoder)
+        case let .failure(value): try value.encode(to: encoder)
         }
     }
 }
@@ -24197,17 +24123,16 @@ public enum ApprovalScope: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown ApprovalScope discriminator value"
-            )
+                debugDescription: "Unknown ApprovalScope discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .messageSend(let value): try value.encode(to: encoder)
-        case .payment(let value): try value.encode(to: encoder)
-        case .externalPost(let value): try value.encode(to: encoder)
-        case .standingGrant(let value): try value.encode(to: encoder)
+        case let .messageSend(value): try value.encode(to: encoder)
+        case let .payment(value): try value.encode(to: encoder)
+        case let .externalPost(value): try value.encode(to: encoder)
+        case let .standingGrant(value): try value.encode(to: encoder)
         }
     }
 }
@@ -24232,16 +24157,15 @@ public enum ApprovalPresentation: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown ApprovalPresentation discriminator value"
-            )
+                debugDescription: "Unknown ApprovalPresentation discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .exec(let value): try value.encode(to: encoder)
-        case .plugin(let value): try value.encode(to: encoder)
-        case .systemAgent(let value): try value.encode(to: encoder)
+        case let .exec(value): try value.encode(to: encoder)
+        case let .plugin(value): try value.encode(to: encoder)
+        case let .systemAgent(value): try value.encode(to: encoder)
         }
     }
 }
@@ -24270,18 +24194,17 @@ public enum ApprovalSnapshot: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown ApprovalSnapshot discriminator value"
-            )
+                debugDescription: "Unknown ApprovalSnapshot discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .pending(let value): try value.encode(to: encoder)
-        case .allowed(let value): try value.encode(to: encoder)
-        case .denied(let value): try value.encode(to: encoder)
-        case .expired(let value): try value.encode(to: encoder)
-        case .cancelled(let value): try value.encode(to: encoder)
+        case let .pending(value): try value.encode(to: encoder)
+        case let .allowed(value): try value.encode(to: encoder)
+        case let .denied(value): try value.encode(to: encoder)
+        case let .expired(value): try value.encode(to: encoder)
+        case let .cancelled(value): try value.encode(to: encoder)
         }
     }
 }
@@ -24308,17 +24231,16 @@ public enum TerminalApprovalSnapshot: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown TerminalApprovalSnapshot discriminator value"
-            )
+                debugDescription: "Unknown TerminalApprovalSnapshot discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .allowed(let value): try value.encode(to: encoder)
-        case .denied(let value): try value.encode(to: encoder)
-        case .expired(let value): try value.encode(to: encoder)
-        case .cancelled(let value): try value.encode(to: encoder)
+        case let .allowed(value): try value.encode(to: encoder)
+        case let .denied(value): try value.encode(to: encoder)
+        case let .expired(value): try value.encode(to: encoder)
+        case let .cancelled(value): try value.encode(to: encoder)
         }
     }
 }
@@ -24341,15 +24263,14 @@ public enum SessionApprovalEvent: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown SessionApprovalEvent discriminator value"
-            )
+                debugDescription: "Unknown SessionApprovalEvent discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .pending(let value): try value.encode(to: encoder)
-        case .terminal(let value): try value.encode(to: encoder)
+        case let .pending(value): try value.encode(to: encoder)
+        case let .terminal(value): try value.encode(to: encoder)
         }
     }
 }
@@ -24357,8 +24278,7 @@ public enum SessionApprovalEvent: Codable, Sendable {
 public struct QuestionWaitAnswerResultPending: Codable, Sendable {
     public let status: String
 
-    public init()
-    {
+    public init() {
         self.status = "pending"
     }
 
@@ -24375,9 +24295,7 @@ public struct QuestionWaitAnswerResultPending: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for QuestionWaitAnswerResultPending: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for QuestionWaitAnswerResultPending: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedStatus = try container.decode(String.self, forKey: .status)
@@ -24385,8 +24303,7 @@ public struct QuestionWaitAnswerResultPending: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .status,
                 in: container,
-                debugDescription: "Expected status to equal pending"
-            )
+                debugDescription: "Expected status to equal pending")
         }
         self.status = "pending"
     }
@@ -24402,8 +24319,7 @@ public struct QuestionWaitAnswerResultAnswered: Codable, Sendable {
     public let answers: QuestionAnswers
 
     public init(
-        answers: QuestionAnswers
-    )
+        answers: QuestionAnswers)
     {
         self.status = "answered"
         self.answers = answers
@@ -24423,9 +24339,7 @@ public struct QuestionWaitAnswerResultAnswered: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for QuestionWaitAnswerResultAnswered: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for QuestionWaitAnswerResultAnswered: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedStatus = try container.decode(String.self, forKey: .status)
@@ -24433,8 +24347,7 @@ public struct QuestionWaitAnswerResultAnswered: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .status,
                 in: container,
-                debugDescription: "Expected status to equal answered"
-            )
+                debugDescription: "Expected status to equal answered")
         }
         self.status = "answered"
         self.answers = try container.decode(QuestionAnswers.self, forKey: .answers)
@@ -24443,15 +24356,14 @@ public struct QuestionWaitAnswerResultAnswered: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode("answered", forKey: .status)
-        try container.encode(answers, forKey: .answers)
+        try container.encode(self.answers, forKey: .answers)
     }
 }
 
 public struct QuestionWaitAnswerResultCancelled: Codable, Sendable {
     public let status: String
 
-    public init()
-    {
+    public init() {
         self.status = "cancelled"
     }
 
@@ -24468,9 +24380,7 @@ public struct QuestionWaitAnswerResultCancelled: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for QuestionWaitAnswerResultCancelled: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for QuestionWaitAnswerResultCancelled: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedStatus = try container.decode(String.self, forKey: .status)
@@ -24478,8 +24388,7 @@ public struct QuestionWaitAnswerResultCancelled: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .status,
                 in: container,
-                debugDescription: "Expected status to equal cancelled"
-            )
+                debugDescription: "Expected status to equal cancelled")
         }
         self.status = "cancelled"
     }
@@ -24512,17 +24421,16 @@ public enum QuestionWaitAnswerResult: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown QuestionWaitAnswerResult discriminator value"
-            )
+                debugDescription: "Unknown QuestionWaitAnswerResult discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .pending(let value): try value.encode(to: encoder)
-        case .answered(let value): try value.encode(to: encoder)
-        case .cancelled(let value): try value.encode(to: encoder)
-        case .expired(let value): try value.encode(to: encoder)
+        case let .pending(value): try value.encode(to: encoder)
+        case let .answered(value): try value.encode(to: encoder)
+        case let .cancelled(value): try value.encode(to: encoder)
+        case let .expired(value): try value.encode(to: encoder)
         }
     }
 }
@@ -24532,8 +24440,7 @@ public struct QuestionResolveResultAnswered: Codable, Sendable {
     public let answers: QuestionAnswers
 
     public init(
-        answers: QuestionAnswers
-    )
+        answers: QuestionAnswers)
     {
         self.status = "answered"
         self.answers = answers
@@ -24553,9 +24460,7 @@ public struct QuestionResolveResultAnswered: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for QuestionResolveResultAnswered: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for QuestionResolveResultAnswered: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedStatus = try container.decode(String.self, forKey: .status)
@@ -24563,8 +24468,7 @@ public struct QuestionResolveResultAnswered: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .status,
                 in: container,
-                debugDescription: "Expected status to equal answered"
-            )
+                debugDescription: "Expected status to equal answered")
         }
         self.status = "answered"
         self.answers = try container.decode(QuestionAnswers.self, forKey: .answers)
@@ -24573,15 +24477,14 @@ public struct QuestionResolveResultAnswered: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode("answered", forKey: .status)
-        try container.encode(answers, forKey: .answers)
+        try container.encode(self.answers, forKey: .answers)
     }
 }
 
 public struct QuestionResolveResultCancelled: Codable, Sendable {
     public let status: String
 
-    public init()
-    {
+    public init() {
         self.status = "cancelled"
     }
 
@@ -24598,9 +24501,7 @@ public struct QuestionResolveResultCancelled: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for QuestionResolveResultCancelled: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for QuestionResolveResultCancelled: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedStatus = try container.decode(String.self, forKey: .status)
@@ -24608,8 +24509,7 @@ public struct QuestionResolveResultCancelled: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .status,
                 in: container,
-                debugDescription: "Expected status to equal cancelled"
-            )
+                debugDescription: "Expected status to equal cancelled")
         }
         self.status = "cancelled"
     }
@@ -24638,15 +24538,14 @@ public enum QuestionResolveResult: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown QuestionResolveResult discriminator value"
-            )
+                debugDescription: "Unknown QuestionResolveResult discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .answered(let value): try value.encode(to: encoder)
-        case .cancelled(let value): try value.encode(to: encoder)
+        case let .answered(value): try value.encode(to: encoder)
+        case let .cancelled(value): try value.encode(to: encoder)
         }
     }
 }
@@ -24658,8 +24557,7 @@ public struct QuestionResolvedEventAnswered: Codable, Sendable {
 
     public init(
         id: String,
-        answers: QuestionAnswers
-    )
+        answers: QuestionAnswers)
     {
         self.id = id
         self.status = "answered"
@@ -24681,9 +24579,7 @@ public struct QuestionResolvedEventAnswered: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for QuestionResolvedEventAnswered: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for QuestionResolvedEventAnswered: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.id = try container.decode(String.self, forKey: .id)
@@ -24692,8 +24588,7 @@ public struct QuestionResolvedEventAnswered: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .status,
                 in: container,
-                debugDescription: "Expected status to equal answered"
-            )
+                debugDescription: "Expected status to equal answered")
         }
         self.status = "answered"
         self.answers = try container.decode(QuestionAnswers.self, forKey: .answers)
@@ -24701,9 +24596,9 @@ public struct QuestionResolvedEventAnswered: Codable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(id, forKey: .id)
+        try container.encode(self.id, forKey: .id)
         try container.encode("answered", forKey: .status)
-        try container.encode(answers, forKey: .answers)
+        try container.encode(self.answers, forKey: .answers)
     }
 }
 
@@ -24712,8 +24607,7 @@ public struct QuestionResolvedEventCancelled: Codable, Sendable {
     public let status: String
 
     public init(
-        id: String
-    )
+        id: String)
     {
         self.id = id
         self.status = "cancelled"
@@ -24733,9 +24627,7 @@ public struct QuestionResolvedEventCancelled: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for QuestionResolvedEventCancelled: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for QuestionResolvedEventCancelled: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.id = try container.decode(String.self, forKey: .id)
@@ -24744,15 +24636,14 @@ public struct QuestionResolvedEventCancelled: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .status,
                 in: container,
-                debugDescription: "Expected status to equal cancelled"
-            )
+                debugDescription: "Expected status to equal cancelled")
         }
         self.status = "cancelled"
     }
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(id, forKey: .id)
+        try container.encode(self.id, forKey: .id)
         try container.encode("cancelled", forKey: .status)
     }
 }
@@ -24762,8 +24653,7 @@ public struct QuestionResolvedEventExpired: Codable, Sendable {
     public let status: String
 
     public init(
-        id: String
-    )
+        id: String)
     {
         self.id = id
         self.status = "expired"
@@ -24783,9 +24673,7 @@ public struct QuestionResolvedEventExpired: Codable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for QuestionResolvedEventExpired: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for QuestionResolvedEventExpired: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.id = try container.decode(String.self, forKey: .id)
@@ -24794,15 +24682,14 @@ public struct QuestionResolvedEventExpired: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .status,
                 in: container,
-                debugDescription: "Expected status to equal expired"
-            )
+                debugDescription: "Expected status to equal expired")
         }
         self.status = "expired"
     }
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(id, forKey: .id)
+        try container.encode(self.id, forKey: .id)
         try container.encode("expired", forKey: .status)
     }
 }
@@ -24827,16 +24714,15 @@ public enum QuestionResolvedEvent: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown QuestionResolvedEvent discriminator value"
-            )
+                debugDescription: "Unknown QuestionResolvedEvent discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .answered(let value): try value.encode(to: encoder)
-        case .cancelled(let value): try value.encode(to: encoder)
-        case .expired(let value): try value.encode(to: encoder)
+        case let .answered(value): try value.encode(to: encoder)
+        case let .cancelled(value): try value.encode(to: encoder)
+        case let .expired(value): try value.encode(to: encoder)
         }
     }
 }
@@ -24859,15 +24745,14 @@ public enum PluginCatalogInstallAction: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown PluginCatalogInstallAction discriminator value"
-            )
+                debugDescription: "Unknown PluginCatalogInstallAction discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .clawhub(let value): try value.encode(to: encoder)
-        case .official(let value): try value.encode(to: encoder)
+        case let .clawhub(value): try value.encode(to: encoder)
+        case let .official(value): try value.encode(to: encoder)
         }
     }
 }
@@ -24883,8 +24768,7 @@ public struct PluginsInstallParamsClawhub: Codable, Sendable {
         packagename: String,
         version: String? = nil,
         acknowledgeinstallpolicywarning: Bool? = nil,
-        acknowledgecapabilities: [String: AnyCodable]? = nil
-    )
+        acknowledgecapabilities: [String: AnyCodable]? = nil)
     {
         self.source = "clawhub"
         self.packagename = packagename
@@ -24905,14 +24789,18 @@ public struct PluginsInstallParamsClawhub: Codable, Sendable {
         let rawContainer = try decoder.container(keyedBy: GatewayAnyCodingKey.self)
         let unexpectedKeys = rawContainer.allKeys
             .map(\.stringValue)
-            .filter { !Set(["source", "packageName", "version", "acknowledgeInstallPolicyWarning", "acknowledgeCapabilities"]).contains($0) }
+            .filter { !Set([
+                "source",
+                "packageName",
+                "version",
+                "acknowledgeInstallPolicyWarning",
+                "acknowledgeCapabilities",
+            ]).contains($0) }
         if !unexpectedKeys.isEmpty {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for PluginsInstallParamsClawhub: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for PluginsInstallParamsClawhub: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedSource = try container.decode(String.self, forKey: .source)
@@ -24920,8 +24808,7 @@ public struct PluginsInstallParamsClawhub: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .source,
                 in: container,
-                debugDescription: "Expected source to equal clawhub"
-            )
+                debugDescription: "Expected source to equal clawhub")
         }
         self.source = "clawhub"
         self.packagename = try container.decode(String.self, forKey: .packagename)
@@ -24933,29 +24820,28 @@ public struct PluginsInstallParamsClawhub: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .acknowledgeinstallpolicywarning,
                 in: container,
-                debugDescription: "Expected acknowledgeInstallPolicyWarning to equal true"
-            )
+                debugDescription: "Expected acknowledgeInstallPolicyWarning to equal true")
         }
         self.acknowledgeinstallpolicywarning = decodedAcknowledgeinstallpolicywarning
-        self.acknowledgecapabilities = try container.decodeIfPresent([String: AnyCodable].self, forKey: .acknowledgecapabilities)
+        self.acknowledgecapabilities = try container.decodeIfPresent(
+            [String: AnyCodable].self,
+            forKey: .acknowledgecapabilities)
     }
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode("clawhub", forKey: .source)
-        try container.encode(packagename, forKey: .packagename)
-        try container.encodeIfPresent(version, forKey: .version)
+        try container.encode(self.packagename, forKey: .packagename)
+        try container.encodeIfPresent(self.version, forKey: .version)
         if let acknowledgeinstallpolicywarning, acknowledgeinstallpolicywarning != true {
             throw EncodingError.invalidValue(
                 acknowledgeinstallpolicywarning,
                 .init(
                     codingPath: container.codingPath + [CodingKeys.acknowledgeinstallpolicywarning],
-                    debugDescription: "Expected acknowledgeInstallPolicyWarning to equal true"
-                )
-            )
+                    debugDescription: "Expected acknowledgeInstallPolicyWarning to equal true"))
         }
         try container.encodeIfPresent(acknowledgeinstallpolicywarning, forKey: .acknowledgeinstallpolicywarning)
-        try container.encodeIfPresent(acknowledgecapabilities, forKey: .acknowledgecapabilities)
+        try container.encodeIfPresent(self.acknowledgecapabilities, forKey: .acknowledgecapabilities)
     }
 }
 
@@ -24968,8 +24854,7 @@ public struct PluginsInstallParamsOfficial: Codable, Sendable {
     public init(
         pluginid: String,
         acknowledgeinstallpolicywarning: Bool? = nil,
-        acknowledgecapabilities: [String: AnyCodable]? = nil
-    )
+        acknowledgecapabilities: [String: AnyCodable]? = nil)
     {
         self.source = "official"
         self.pluginid = pluginid
@@ -24988,14 +24873,14 @@ public struct PluginsInstallParamsOfficial: Codable, Sendable {
         let rawContainer = try decoder.container(keyedBy: GatewayAnyCodingKey.self)
         let unexpectedKeys = rawContainer.allKeys
             .map(\.stringValue)
-            .filter { !Set(["source", "pluginId", "acknowledgeInstallPolicyWarning", "acknowledgeCapabilities"]).contains($0) }
+            .filter {
+                !Set(["source", "pluginId", "acknowledgeInstallPolicyWarning", "acknowledgeCapabilities"]).contains($0)
+            }
         if !unexpectedKeys.isEmpty {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: rawContainer.codingPath,
-                    debugDescription: "Unexpected keys for PluginsInstallParamsOfficial: \(unexpectedKeys.sorted().joined(separator: ", "))"
-                )
-            )
+                    debugDescription: "Unexpected keys for PluginsInstallParamsOfficial: \(unexpectedKeys.sorted().joined(separator: ", "))"))
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedSource = try container.decode(String.self, forKey: .source)
@@ -25003,8 +24888,7 @@ public struct PluginsInstallParamsOfficial: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .source,
                 in: container,
-                debugDescription: "Expected source to equal official"
-            )
+                debugDescription: "Expected source to equal official")
         }
         self.source = "official"
         self.pluginid = try container.decode(String.self, forKey: .pluginid)
@@ -25015,28 +24899,27 @@ public struct PluginsInstallParamsOfficial: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .acknowledgeinstallpolicywarning,
                 in: container,
-                debugDescription: "Expected acknowledgeInstallPolicyWarning to equal true"
-            )
+                debugDescription: "Expected acknowledgeInstallPolicyWarning to equal true")
         }
         self.acknowledgeinstallpolicywarning = decodedAcknowledgeinstallpolicywarning
-        self.acknowledgecapabilities = try container.decodeIfPresent([String: AnyCodable].self, forKey: .acknowledgecapabilities)
+        self.acknowledgecapabilities = try container.decodeIfPresent(
+            [String: AnyCodable].self,
+            forKey: .acknowledgecapabilities)
     }
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode("official", forKey: .source)
-        try container.encode(pluginid, forKey: .pluginid)
+        try container.encode(self.pluginid, forKey: .pluginid)
         if let acknowledgeinstallpolicywarning, acknowledgeinstallpolicywarning != true {
             throw EncodingError.invalidValue(
                 acknowledgeinstallpolicywarning,
                 .init(
                     codingPath: container.codingPath + [CodingKeys.acknowledgeinstallpolicywarning],
-                    debugDescription: "Expected acknowledgeInstallPolicyWarning to equal true"
-                )
-            )
+                    debugDescription: "Expected acknowledgeInstallPolicyWarning to equal true"))
         }
         try container.encodeIfPresent(acknowledgeinstallpolicywarning, forKey: .acknowledgeinstallpolicywarning)
-        try container.encodeIfPresent(acknowledgecapabilities, forKey: .acknowledgecapabilities)
+        try container.encodeIfPresent(self.acknowledgecapabilities, forKey: .acknowledgecapabilities)
     }
 }
 
@@ -25058,15 +24941,14 @@ public enum PluginsInstallParams: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown PluginsInstallParams discriminator value"
-            )
+                debugDescription: "Unknown PluginsInstallParams discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .clawhub(let value): try value.encode(to: encoder)
-        case .official(let value): try value.encode(to: encoder)
+        case let .clawhub(value): try value.encode(to: encoder)
+        case let .official(value): try value.encode(to: encoder)
         }
     }
 }
@@ -25090,8 +24972,8 @@ public enum PluginsSessionActionResult: Codable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .success(let value): try value.encode(to: encoder)
-        case .failure(let value): try value.encode(to: encoder)
+        case let .success(value): try value.encode(to: encoder)
+        case let .failure(value): try value.encode(to: encoder)
         }
     }
 }
@@ -25116,16 +24998,15 @@ public enum ScopeUpgradeResult: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown ScopeUpgradeResult discriminator value"
-            )
+                debugDescription: "Unknown ScopeUpgradeResult discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .approved(let value): try value.encode(to: encoder)
-        case .rejected(let value): try value.encode(to: encoder)
-        case .expired(let value): try value.encode(to: encoder)
+        case let .approved(value): try value.encode(to: encoder)
+        case let .rejected(value): try value.encode(to: encoder)
+        case let .expired(value): try value.encode(to: encoder)
         }
     }
 }
@@ -25148,15 +25029,14 @@ public enum ChatHistoryCursorResult: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown ChatHistoryCursorResult discriminator value"
-            )
+                debugDescription: "Unknown ChatHistoryCursorResult discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .delta(let value): try value.encode(to: encoder)
-        case .reset(let value): try value.encode(to: encoder)
+        case let .delta(value): try value.encode(to: encoder)
+        case let .reset(value): try value.encode(to: encoder)
         }
     }
 }
@@ -25185,18 +25065,17 @@ public enum ChatEvent: Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .discriminator,
                 in: container,
-                debugDescription: "Unknown ChatEvent discriminator value"
-            )
+                debugDescription: "Unknown ChatEvent discriminator value")
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case .status(let value): try value.encode(to: encoder)
-        case .delta(let value): try value.encode(to: encoder)
-        case .final(let value): try value.encode(to: encoder)
-        case .aborted(let value): try value.encode(to: encoder)
-        case .error(let value): try value.encode(to: encoder)
+        case let .status(value): try value.encode(to: encoder)
+        case let .delta(value): try value.encode(to: encoder)
+        case let .final(value): try value.encode(to: encoder)
+        case let .aborted(value): try value.encode(to: encoder)
+        case let .error(value): try value.encode(to: encoder)
         }
     }
 }

@@ -2,7 +2,7 @@ import Foundation
 
 /// One session's in-memory composer recall state. Native history deliberately
 /// stays process-local; unlike the web UI, it is not persisted across launches.
-struct ChatInputHistory: Equatable, Sendable {
+struct ChatInputHistory: Equatable {
     static let limit = 100
 
     /// Newest entry first, matching the order traversed by Up.
@@ -161,7 +161,7 @@ struct ChatInputHistory: Equatable, Sendable {
         // Count occurrences from the oldest end: accepted sends prepend at the
         // newest end, so newest-relative occurrence numbers would silently
         // re-point the cursor at a different duplicate after a late accept.
-        let occurrence = self.entries[cursor...].filter { $0 == value }.count
+        let occurrence = self.entries[cursor...].count(where: { $0 == value })
         return RecallMarker(value: value, occurrence: occurrence)
     }
 

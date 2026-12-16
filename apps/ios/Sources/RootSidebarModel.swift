@@ -4,7 +4,7 @@ import OpenClawChatUI
 import OpenClawKit
 import OpenClawProtocol
 
-struct ChatSessionRosterSnapshot: Sendable {
+struct ChatSessionRosterSnapshot {
     private static let maximumPageCount = 50
     private static let maximumSessionCount = 10000
 

@@ -2,7 +2,7 @@ import CoreLocation
 import Foundation
 import OpenClawKit
 
-struct LocationAuthorizationSnapshot: Equatable, Sendable {
+struct LocationAuthorizationSnapshot: Equatable {
     var authorizationStatus: CLAuthorizationStatus
     var accuracyAuthorization: CLAccuracyAuthorization
 

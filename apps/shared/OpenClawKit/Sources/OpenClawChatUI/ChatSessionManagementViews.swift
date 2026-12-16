@@ -7,14 +7,14 @@ import AppKit
 import UIKit
 #endif
 
-enum ChatSessionBatchAction: Sendable, Equatable {
+enum ChatSessionBatchAction: Equatable {
     case pin
     case unpin
     case archive
     case delete
 }
 
-struct ChatSessionBatchResult: Sendable, Equatable {
+struct ChatSessionBatchResult: Equatable {
     let succeededKeys: [String]
     let errorsByKey: [String: String]
 }

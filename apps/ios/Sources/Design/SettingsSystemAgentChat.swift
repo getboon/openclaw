@@ -3,7 +3,7 @@ import Observation
 import OpenClawKit
 import SwiftUI
 
-struct IOSSystemAgentChatRouteLease: Sendable {
+struct IOSSystemAgentChatRouteLease {
     let route: GatewayNodeSessionRoute?
     let request: @Sendable (_ method: String, _ params: [String: AnyCodable], _ timeoutMs: Double) async throws -> Data
     let isCurrent: @Sendable () async -> Bool
