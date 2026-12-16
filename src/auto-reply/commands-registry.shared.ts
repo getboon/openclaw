@@ -227,16 +227,6 @@ export function buildBuiltinChatCommands(
         defineCommandArgument("provider", "Provider to pair", { choices: ["codex", "openai"] }),
       ],
     }),
-    defineBuiltinCommand(
-      "crestodian",
-      "Run the Crestodian setup and repair helper.",
-      "management",
-      "essential",
-      {
-        nativeName: false,
-        acceptsArgs: true,
-      },
-    ),
     defineBuiltinCommand("tasks", "List background tasks for this session.", "status", "standard"),
     defineBuiltinCommand("allowlist", "List/add/remove allowlist entries.", "management", "power", {
       nativeName: false,
