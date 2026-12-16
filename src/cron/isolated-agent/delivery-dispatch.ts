@@ -369,7 +369,11 @@ export async function dispatchCronDelivery(
           // A scheduled job set to post top-level suppresses threading
           // so the completion lands as a fresh channel-root message; channels
           // that thread (MS Teams) map this to a per-send top-level override.
+          // Skip the queue too, matching subagent-announce-completion-delivery's
+          // top-level completion post: a fresh channel-root message should land
+          // immediately, not wait behind other queued sends.
           threadSuppressed: resolveCronDeliveryThreadSuppressed(params.job),
+          skipQueue: resolveCronDeliveryThreadSuppressed(params.job),
           payloads: linkedPayloadsForDelivery,
           session: deliverySession,
           identity,
