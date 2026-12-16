@@ -108,6 +108,7 @@
   - changed-files:
       - any-glob-to-any-file:
           - "extensions/open-prose/**"
+          - "docs/prose.md"
 "plugin: migrate-hermes":
   - changed-files:
       - any-glob-to-any-file:

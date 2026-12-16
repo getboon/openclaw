@@ -109,7 +109,7 @@ jobs:
           # workflow-pinned-SHA run may populate them — otherwise an untrusted
           # candidate could poison the shared cache for every later trusted run.
           cache_write_allowed=false
-          if [[ "$GITHUB_REF" == "refs/heads/${{ github.event.repository.default_branch }}" \
+          if [[ "${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}" == "true" \
              && "$target_sha" == "${{ steps.identity.outputs.sha }}" ]]; then
             cache_write_allowed=true
           fi
