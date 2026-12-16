@@ -84,6 +84,9 @@ export const attachHandlers: GatewayRequestHandlers = {
       mcpConfig: createMcpAttachGrantServerConfig(runtime.port),
       env: {
         OPENCLAW_MCP_TOKEN: grant.token,
+        // Returned for the caller to read directly (see the sessionKey field above); deliberately
+        // not wired to an MCP config header -- resolveMcpRequestContext trusts only the grant's
+        // server-side bound sessionKey, never a caller-supplied x-session-key (see mcp-http.request.ts).
         OPENCLAW_MCP_SESSION_KEY: grant.sessionKey,
       },
     });

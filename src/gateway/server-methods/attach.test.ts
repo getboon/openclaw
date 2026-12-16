@@ -158,7 +158,13 @@ describe("attach gateway methods", () => {
     };
     const configText = JSON.stringify(body.mcpConfig);
     const placeholders = [...configText.matchAll(/\$\{([A-Z0-9_]+)\}/gu)].map((match) => match[1]);
-    expect(new Set(placeholders)).toEqual(new Set(Object.keys(body.env)));
+    // One-directional: every placeholder must resolve to a supplied env var. The reverse does not
+    // hold here -- OPENCLAW_MCP_SESSION_KEY is returned for the caller to read directly but is
+    // deliberately not wired to a header, since an attach grant binds its session server-side and
+    // must not trust a caller-supplied x-session-key (see mcp-http.request.ts, attach.ts).
+    for (const placeholder of placeholders) {
+      expect(Object.keys(body.env)).toContain(placeholder);
+    }
   });
 
   it("attach.revoke removes a grant; missing token is an INVALID_REQUEST", async () => {

@@ -383,10 +383,6 @@ const MCP_AUTH_HEADERS = {
   Authorization: "Bearer ${OPENCLAW_MCP_TOKEN}",
 } as const;
 
-const MCP_SESSION_KEY_HEADERS = {
-  "x-session-key": "${OPENCLAW_MCP_SESSION_KEY}",
-} as const;
-
 const MCP_CAPTURE_HEADERS = {
   "x-openclaw-cli-capture-key": "${OPENCLAW_MCP_CLI_CAPTURE_KEY}",
 } as const;
@@ -416,12 +412,11 @@ export function createMcpLoopbackServerConfig(port: number) {
 
 /**
  * Build the MCP server config for an external attach-grant harness (Claude Code, OpenCode, ...).
- * Auth + session-key headers only -- no capture-key header, since an attach grant has no
- * client-grant capture to resolve and must not be able to present one for a different runtime's
- * capture. The session-key header matches the OPENCLAW_MCP_SESSION_KEY env entry attach.grant
- * hands the harness (see attach.ts), the same pairing bundle-mcp-codex.ts and attach-cli.ts use
- * for their own MCP configs -- without it the harness is handed a credential with nowhere to put it.
+ * Auth header only -- no session-key or capture-key header. An attach grant binds its session
+ * server-side (mcp-grant-store, keyed by the bearer token) and resolveMcpRequestContext trusts
+ * only that bound sessionKey for a grant-authenticated request, ignoring any caller-supplied
+ * x-session-key -- a grant holder must not be able to scope-shop via a header.
  */
 export function createMcpAttachGrantServerConfig(port: number) {
-  return createMcpServerConfig(port, { ...MCP_AUTH_HEADERS, ...MCP_SESSION_KEY_HEADERS });
+  return createMcpServerConfig(port, { ...MCP_AUTH_HEADERS });
 }
