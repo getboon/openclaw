@@ -137,6 +137,26 @@ describe("executeFollowupTurn", () => {
     expect(onAgentRunStart).toHaveBeenCalledWith("run-1");
   });
 
+  it("does not inherit the triggering turn's before_agent_reply attempted marker", async () => {
+    const turn = createTurn();
+    const typing = createTypingController();
+
+    await executeFollowupTurn({
+      turn,
+      defaults: {
+        typing,
+        typingMode: "instant",
+        defaultModel: "claude",
+        opts: { beforeAgentReplyHookAttempted: true },
+      },
+      onToolResult: vi.fn(async () => {}),
+      onCompactionNoticePayload: vi.fn(async () => {}),
+    });
+
+    const call = state.execute.mock.calls[0]?.[0] as AgentTurnParams;
+    expect(call.opts?.beforeAgentReplyHookAttempted).toBeUndefined();
+  });
+
   it("ignores verbosity loaded from a replacement session generation", async () => {
     const currentEntry = {
       sessionId: "session",

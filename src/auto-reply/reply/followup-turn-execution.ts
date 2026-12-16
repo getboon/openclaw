@@ -194,6 +194,10 @@ export async function executeFollowupTurn(params: {
     disableTools: turn.queued.disableTools,
     commentaryPayloadsEnabled,
     runId: turn.runId,
+    // The hook-attempted marker is per-admitted-turn: a queued followup is a
+    // distinct turn with its own runId, so it must get its own before_agent_reply
+    // check rather than silently inheriting the triggering turn's outcome.
+    beforeAgentReplyHookAttempted: undefined,
     onBlockReply: undefined,
     onPartialReply: undefined,
     onAssistantMessageStart: undefined,
