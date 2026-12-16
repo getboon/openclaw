@@ -180,7 +180,8 @@ describe("routeReply delivery result", () => {
     expect(res).toEqual({
       ok: false,
       delivered: true,
-      error: "Failed to route reply to telegram: network reset",
+      partialFailure: true,
+      error: "Partially routed reply to telegram: network reset",
       messageId: "msg-1",
     });
   });
@@ -210,7 +211,8 @@ describe("routeReply delivery result", () => {
     expect(res).toEqual({
       ok: false,
       delivered: true,
-      error: "Failed to route reply to telegram: network reset",
+      partialFailure: true,
+      error: "Partially routed reply to telegram: network reset",
       messageId: "msg-1",
     });
   });
