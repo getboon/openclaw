@@ -243,6 +243,10 @@ async function configureFixedSessionStore(label = "default"): Promise<string> {
 }
 
 test("sessions.resolve preserves presentation facts on unique and ambiguous wire results", async () => {
+  // updatedAt must be a real recent timestamp, not a small ordering sentinel: session
+  // maintenance runs on every write and prunes entries past pruneAfterMs (default 30 days)
+  // relative to real wall-clock time, so a near-epoch value makes the *other* entry vanish
+  // before the second resolve call -- silently collapsing the ambiguous case to a false unique.
   const firstKey = "agent:main:thread:12345678-0aaa-4000-8000-000000000001";
   const secondKey = "agent:main:thread:12345678-0bbb-4000-8000-000000000002";
   const storePath = resolveStorePath(undefined, { agentId: "main" });
@@ -250,7 +254,7 @@ test("sessions.resolve preserves presentation facts on unique and ambiguous wire
     { agentId: "main", sessionKey: firstKey, storePath },
     {
       sessionId: "first-session",
-      updatedAt: 2,
+      updatedAt: Date.now(),
       displayName: "Deploy monitor",
       boardFace: "dashboard",
     },
@@ -275,7 +279,7 @@ test("sessions.resolve preserves presentation facts on unique and ambiguous wire
     { agentId: "main", sessionKey: secondKey, storePath },
     {
       sessionId: "second-session",
-      updatedAt: 1,
+      updatedAt: Date.now() - 1000,
       displayName: "Release monitor",
       boardFace: "chat",
     },
