@@ -362,8 +362,9 @@ describe("resolveDeliveryTarget — issue #91613 cross-room drain fix", () => {
       global: {
         sessionId: "sess-peer-b-global",
         updatedAt: 1000,
-        lastChannel: "alpha",
-        lastTo: "room:peer-b",
+        delivery: normalizeSessionDeliveryState({
+          context: { channel: "alpha", to: "room:peer-b" },
+        }),
       },
     });
 
