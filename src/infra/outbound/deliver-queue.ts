@@ -291,8 +291,12 @@ async function runOutboundDeliveryWithQueue(
   const shouldPersistSuppressedIntent = Boolean(
     params.deliveryIntentId || params.deliveryCompletion || params.completionRetention,
   );
+  // skipQueue only waives FIFO ordering, never durability for a stable intent:
+  // bypassing the row here would leave retry-safety resting solely on the
+  // preparation entry, which cannot distinguish a failed send from a
+  // successful one and would wrongly tombstone the intent either way.
   const queued =
-    params.skipQueue || (preparedPayloads.length === 0 && !shouldPersistSuppressedIntent)
+    !shouldPersistSuppressedIntent && (params.skipQueue || preparedPayloads.length === 0)
       ? null
       : await stageAndEnqueueOutboundDelivery(deliveryParams, preparedBatch, {
           claimForLiveDelivery: true,

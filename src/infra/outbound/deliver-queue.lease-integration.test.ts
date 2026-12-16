@@ -8,6 +8,7 @@ import { createEmptyPluginRegistry } from "../../plugins/registry.js";
 import { resetPluginRuntimeStateForTest, setActivePluginRegistry } from "../../plugins/runtime.js";
 import { createOutboundTestPlugin, createTestRegistry } from "../../test-utils/channel-plugins.js";
 import { getDeliveryQueueEntryStatus } from "../delivery-queue-sqlite.js";
+import { PlatformMessageNotDispatchedError } from "./deliver-types.js";
 import {
   boundedCronCompletionRetention,
   matrixOutboundForQueueTest,
@@ -360,6 +361,63 @@ describe("delivery producer lease integration", () => {
       blocked?.releasePreparation();
       await blocked?.delivery.catch(() => undefined);
     }
+  });
+
+  it("retries a skipQueue stable intent after a failed send instead of permanently blocking it", async () => {
+    const tmpDir = fixtures.tmpDir();
+    process.env.OPENCLAW_STATE_DIR = tmpDir;
+    const deliveryIntentId = "cron-direct-delivery:v1:skip-queue-retry-after-failure";
+    const messageId = "skip-queue-retry-message";
+    let sendAttempt = 0;
+    const sendText = vi.fn(async () => {
+      sendAttempt += 1;
+      if (sendAttempt === 1) {
+        throw new PlatformMessageNotDispatchedError("simulated pre-connect provider failure", {
+          cause: new Error("ECONNREFUSED"),
+        });
+      }
+      return {
+        messageId,
+        receipt: createMessageReceiptFromOutboundResults({
+          results: [{ channel: "matrix", messageId }],
+          kind: "text",
+        }),
+      };
+    });
+    setActivePluginRegistry(
+      createTestRegistry([
+        {
+          pluginId: "matrix",
+          source: "test",
+          plugin: {
+            ...createOutboundTestPlugin({ id: "matrix", outbound: matrixOutboundForQueueTest }),
+            message: {
+              id: "matrix",
+              durableFinal: { capabilities: { text: true } },
+              send: { text: sendText },
+            },
+          },
+        },
+      ]),
+    );
+    const sendOnce = () =>
+      deliverOutboundPayloads({
+        cfg: {} as OpenClawConfig,
+        channel: "matrix",
+        to: "!room:example",
+        payloads: [{ text: "top-level cron completion" }],
+        queuePolicy: "best_effort",
+        skipQueue: true,
+        deliveryIntentId,
+        reusePendingDeliveryIntent: true,
+      });
+
+    // Mirrors cron's top-level completion post: skipQueue bypasses FIFO
+    // ordering but a stable deliveryIntentId still needs real retry custody,
+    // not just the preparation entry's claimed/prepared bookkeeping.
+    await expect(sendOnce()).rejects.toThrow("simulated pre-connect provider failure");
+    await expect(sendOnce()).resolves.toMatchObject([{ messageId }]);
+    expect(sendText).toHaveBeenCalledTimes(2);
   });
 
   it("stops before provider I/O when the exact owner is replaced", async () => {
