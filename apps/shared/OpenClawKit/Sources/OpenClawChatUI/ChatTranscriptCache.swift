@@ -84,8 +84,8 @@ private final class CanonicalMessageProofHub: @unchecked Sendable {
 /// databases. The facade owns no SQLite connection; every gateway store from
 /// one container shares exactly one GRDB queue per database file.
 public actor OpenClawChatSQLiteTranscriptCache: OpenClawChatTranscriptCache,
-                                                OpenClawChatCanonicalTranscriptMerging,
-                                                OpenClawChatCommandOutbox
+    OpenClawChatCanonicalTranscriptMerging,
+    OpenClawChatCommandOutbox
 {
     public static let maxCachedSessions = 50
     public static let maxCachedSessionOwners = 50

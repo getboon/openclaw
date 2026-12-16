@@ -290,8 +290,8 @@ enum ChatToolDiff {
             if current?.operation == .update,
                structural.hasPrefix("*** Move to: "),
                case let path = String(structural.dropFirst("*** Move to: ".count))
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-               !path.isEmpty
+                   .trimmingCharacters(in: .whitespacesAndNewlines),
+                   !path.isEmpty
             {
                 current?.path = path
                 continue

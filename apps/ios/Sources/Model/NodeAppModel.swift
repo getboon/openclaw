@@ -7206,10 +7206,10 @@ extension NodeAppModel {
         let prompt: ExecApprovalPrompt
         if let cachedPrompt = Self.execApprovalIDKey(approvalID)
             .flatMap({ watchExecApprovalPromptsByID[$0] }),
-           GatewayStableIdentifier.matches(
-               cachedPrompt.gatewayStableID,
-               currentGatewayStableID),
-           isWatchExecApprovalPromptCurrent(cachedPrompt)
+            GatewayStableIdentifier.matches(
+                cachedPrompt.gatewayStableID,
+                currentGatewayStableID),
+            isWatchExecApprovalPromptCurrent(cachedPrompt)
         {
             prompt = cachedPrompt
         } else {

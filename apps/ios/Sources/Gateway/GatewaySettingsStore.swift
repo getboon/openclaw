@@ -159,7 +159,7 @@ enum GatewaySettingsStore {
         self.bootstrapPersistence()
         if let value = defaults.string(forKey: self.instanceIdDefaultsKey)?
             .trimmingCharacters(in: .whitespacesAndNewlines),
-           !value.isEmpty
+            !value.isEmpty
         {
             return value
         }
@@ -169,7 +169,7 @@ enum GatewaySettingsStore {
     static func loadStableInstanceID() -> String? {
         if let value = KeychainStore.loadString(service: self.nodeService, account: self.instanceIdAccount)?
             .trimmingCharacters(in: .whitespacesAndNewlines),
-           !value.isEmpty
+            !value.isEmpty
         {
             return value
         }
@@ -708,7 +708,7 @@ enum GatewaySettingsStore {
             service: self.gatewayService,
             account: self.lastGatewayConnectionAccount),
             let data = json.data(using: .utf8),
-           let stored = try? JSONDecoder().decode(LegacyLastGatewayConnectionData.self, from: data)
+            let stored = try? JSONDecoder().decode(LegacyLastGatewayConnectionData.self, from: data)
         {
             return stored
         }
@@ -980,7 +980,7 @@ enum GatewaySettingsStore {
 
         if let existing = defaults.string(forKey: self.instanceIdDefaultsKey)?
             .trimmingCharacters(in: .whitespacesAndNewlines),
-           !existing.isEmpty
+            !existing.isEmpty
         {
             if self.loadStableInstanceID() == nil {
                 self.saveStableInstanceID(existing)

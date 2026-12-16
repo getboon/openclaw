@@ -3,7 +3,7 @@ import SwiftUI
 import UserNotifications
 
 private final class WatchNotificationPresentationDelegate: NSObject, UNUserNotificationCenterDelegate,
-                                                           @unchecked Sendable
+    @unchecked Sendable
 {
     func userNotificationCenter(
         _: UNUserNotificationCenter,

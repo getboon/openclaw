@@ -298,7 +298,7 @@ extension ChatSpeechClipPlayer: @preconcurrency AVAudioPlayerDelegate {}
 /// On-device fallback voice via AVSpeechSynthesizer.
 @MainActor
 final class ChatSpeechLocalSpeaker: NSObject, ChatSpeechLocalSpeaking,
-                                    @preconcurrency AVSpeechSynthesizerDelegate
+    @preconcurrency AVSpeechSynthesizerDelegate
 {
     private let synthesizer = AVSpeechSynthesizer()
     private var continuation: CheckedContinuation<Bool, Never>?
