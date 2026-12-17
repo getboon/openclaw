@@ -201,6 +201,7 @@ describe("compactEmbeddedRunForRecovery", () => {
     });
   });
 
+  // oxlint-disable-next-line eslint/no-warning-comments -- deferred gap, kept visible until fixed
   // FIXME(merge v2026.8.35): boon's "revalidates Ultra after a model hook
   // replaces the selected model" test (full runEmbeddedAgent-level coverage
   // for GPT-5.6 Ultra thinkLevel re-validation after a before_model_resolve
