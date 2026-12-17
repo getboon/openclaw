@@ -59,6 +59,7 @@ export async function prepareEmbeddedAttemptBootstrap(params: {
       sessionId: attempt.sessionId,
       chatType: attempt.chatType,
       agentId: params.sessionAgentId,
+      senderId: attempt.senderId ?? undefined,
       warn: bootstrapWarn,
       contextMode: attempt.bootstrapContextMode,
       runKind: attempt.bootstrapContextRunKind,
