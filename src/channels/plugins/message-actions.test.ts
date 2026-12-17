@@ -10,7 +10,6 @@ import {
   createTestRegistry,
 } from "../../test-utils/channel-plugins.js";
 import {
-  testing,
   channelDeclaresMessageAction,
   channelSupportsMessageCapability,
   channelSupportsMessageCapabilityForChannel,

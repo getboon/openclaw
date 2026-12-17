@@ -5,7 +5,7 @@ import {
   resolveActiveFallbackState,
   type FallbackNoticeState,
 } from "../status/fallback-notice-state.js";
-import { buildFallbackNotice, resolveFallbackTransition } from "./fallback-state.js";
+import { resolveFallbackTransition } from "./fallback-state.js";
 
 const baseAttempt = {
   provider: "demo-primary",

@@ -46,21 +46,6 @@ async function createOoxmlBuffer(mainMime: string, partPath: string): Promise<Bu
   return await zip.generateAsync({ type: "nodebuffer" });
 }
 
-function installCanvasMediaResolver() {
-  const registry = createEmptyPluginRegistry();
-  registry.hostedMediaResolvers = [
-    {
-      pluginId: "canvas",
-      resolver: (mediaUrl) =>
-        mediaUrl === `${CANVAS_HOST_PATH}/documents/cv_test/collection.media/tiny.png`
-          ? canvasPngFile
-          : null,
-      source: "test",
-    },
-  ];
-  setActivePluginRegistry(registry);
-}
-
 beforeAll(async () => {
   ({
     effectiveImageBytesCap,
