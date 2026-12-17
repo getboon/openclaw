@@ -62,7 +62,7 @@ describe("wrapToolMemoryFlushAppendOnlyWrite date rollover", () => {
       content: "note",
     });
 
-    expect(result.details).toEqual({ path: STALE_RELATIVE_PATH, appendOnly: true });
+    expect(result.details).toEqual({ changed: true });
     await expect(fs.readFile(path.join(tmpDir, STALE_RELATIVE_PATH), "utf-8")).resolves.toBe(
       "note",
     );
@@ -89,7 +89,7 @@ describe("wrapToolMemoryFlushAppendOnlyWrite date rollover", () => {
     expect(result.content).toEqual([
       { type: "text", text: `Appended content to ${CURRENT_RELATIVE_PATH}.` },
     ]);
-    expect(result.details).toEqual({ path: CURRENT_RELATIVE_PATH, appendOnly: true });
+    expect(result.details).toEqual({ changed: true });
     await expect(fs.readFile(path.join(tmpDir, CURRENT_RELATIVE_PATH), "utf-8")).resolves.toBe(
       "today's note",
     );
@@ -131,7 +131,7 @@ describe("wrapToolMemoryFlushAppendOnlyWrite date rollover", () => {
       content: "same-day note",
     });
 
-    expect(result.details).toEqual({ path: STALE_RELATIVE_PATH, appendOnly: true });
+    expect(result.details).toEqual({ changed: true });
     await expect(fs.readFile(path.join(tmpDir, STALE_RELATIVE_PATH), "utf-8")).resolves.toBe(
       "same-day note",
     );
