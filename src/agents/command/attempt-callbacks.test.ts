@@ -67,14 +67,14 @@ describe("createAgentAttemptLifecycleCallbacks", () => {
     };
     const callbacks = createAgentAttemptLifecycleCallbacks(state);
 
-    callbacks.onAgentEvent({
+    void callbacks.onAgentEvent({
       stream: "lifecycle",
       data: {
         phase: "finishing",
         error: "Context overflow: prompt too large for the model (precheck).",
       },
     });
-    callbacks.onAgentEvent({ stream: "lifecycle", data: { phase: "finishing" } });
+    void callbacks.onAgentEvent({ stream: "lifecycle", data: { phase: "finishing" } });
 
     expect(state.lifecycleError).toBeUndefined();
     expect(state.lifecycleFinishing).toBe(true);
@@ -88,8 +88,8 @@ describe("createAgentAttemptLifecycleCallbacks", () => {
     };
     const callbacks = createAgentAttemptLifecycleCallbacks(state);
 
-    callbacks.onAgentEvent({ stream: "lifecycle", data: { phase: "finishing" } });
-    callbacks.onAgentEvent({
+    void callbacks.onAgentEvent({ stream: "lifecycle", data: { phase: "finishing" } });
+    void callbacks.onAgentEvent({
       stream: "lifecycle",
       data: { phase: "finishing", error: "provider failed" },
     });
@@ -105,7 +105,7 @@ describe("createAgentAttemptLifecycleCallbacks", () => {
     };
     const callbacks = createAgentAttemptLifecycleCallbacks(state);
 
-    callbacks.onAgentEvent({
+    void callbacks.onAgentEvent({
       stream: "lifecycle",
       data: { phase: "error", error: "provider failed" },
     });
