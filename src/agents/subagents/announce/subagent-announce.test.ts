@@ -953,9 +953,6 @@ describe("subagent announce seam flow", () => {
 
     await runCompletionFixture();
     expect(accepts).not.toHaveBeenCalled();
-    // onDeliveryResult is a fresh per-call reporter closure (it captures a
-    // one-shot "already reported" guard), so its identity always differs
-    // between calls; every other field must still be byte-identical.
     // onDeliveryResult and isSourceSessionEffectsAllowed are fresh per-call
     // closures (a one-shot delivery reporter and a lazy session-mutability
     // check), so their identity always differs between calls; every other
@@ -965,11 +962,13 @@ describe("subagent announce seam flow", () => {
       isSourceSessionEffectsAllowed: _firstEffectsCheck,
       ...firstParams
     } = legacyParams as Record<string, unknown>;
+    const secondCallParams = deliverSubagentAnnouncementArgsMock.mock.calls[0]?.[0];
+    expect(secondCallParams).toBeDefined();
     const {
       onDeliveryResult: _secondReporter,
       isSourceSessionEffectsAllowed: _secondEffectsCheck,
       ...secondParams
-    } = deliverSubagentAnnouncementArgsMock.mock.calls[0]?.[0] as Record<string, unknown>;
+    } = secondCallParams as Record<string, unknown>;
     expect(secondParams).toEqual(firstParams);
   });
 
