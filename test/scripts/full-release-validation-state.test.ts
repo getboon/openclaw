@@ -2,7 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildFullReleaseCandidateBinding } from "../../scripts/full-release-candidate-contract.mjs";
 import {
   composeReleaseAttemptJobs,
@@ -258,13 +258,13 @@ describe("full release execution plan", () => {
     };
     const ordinary = plan({ ...input, telegramWaiver: "" });
     const waived = plan(input);
-    expect(waived.children.filter((child) => child.required).map((child) => child.key)).toEqual(
+    expect(waived.children.filter((entry) => entry.required).map((entry) => entry.key)).toEqual(
       ordinary.children
-        .filter((child) => child.required && child.key !== "npmTelegram")
-        .map((child) => child.key),
+        .filter((entry) => entry.required && entry.key !== "npmTelegram")
+        .map((entry) => entry.key),
     );
     expect(waived.gates).toEqual(ordinary.gates);
-    expect(waived.children.find((child) => child.key === "npmTelegram")).toMatchObject({
+    expect(waived.children.find((entry) => entry.key === "npmTelegram")).toMatchObject({
       required: false,
       selected: false,
       result: "skipped",
@@ -789,6 +789,18 @@ describe("release child attempt composition", () => {
 });
 
 describe("release decision policy", () => {
+  // validateChildBinding/readChild read the real process.env.GITHUB_REPOSITORY
+  // (GitHub Actions always sets it to the running repo, e.g. a fork), but this
+  // block's run fixtures hardcode repository.full_name to "openclaw/openclaw".
+  // Stub it to match so provenance checks compare against the fixture, not
+  // whatever fork this suite happens to run in.
+  beforeEach(() => {
+    vi.stubEnv("GITHUB_REPOSITORY", "openclaw/openclaw");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("reports a decisive blocker while unrelated diagnostics continue", () => {
     const result = classifyReleaseSnapshot({
       children: [
