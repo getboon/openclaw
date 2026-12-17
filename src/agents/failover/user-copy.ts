@@ -133,7 +133,9 @@ function extractProviderRateLimitMessage(raw: string): string | undefined {
   ) {
     return undefined;
   }
-  return `⚠️ ${trimmed}`;
+  // sanitizeUserFacingText already prefixes its own rate-limit copy before this
+  // runs on the sanitized output (renderUserFacingText chains both); don't double it.
+  return trimmed.startsWith("⚠️") ? trimmed : `⚠️ ${trimmed}`;
 }
 
 function renderRateLimitBaseCopy(context: FailoverUserCopyContext): string {
