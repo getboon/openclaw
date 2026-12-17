@@ -131,8 +131,11 @@ describe("bundled plugin build entries", () => {
   it("builds narrow QA runner public surfaces", () => {
     const entries = listBundledPluginBuildEntries();
 
+    // msteams is boon-specific externally published (bundledDist: false, see
+    // "keeps separately published Discord and Microsoft Teams runtimes out of
+    // the root bundle" below), so unlike upstream it never gets a default
+    // build entry here -- only still-core-bundled plugins like buzz do.
     expect(entries["extensions/buzz/qa-runner-api"]).toBe("extensions/buzz/qa-runner-api.ts");
-    expect(entries["extensions/msteams/qa-runner-api"]).toBe("extensions/msteams/qa-runner-api.ts");
   });
 
   it("filters bundled plugin build entries for bounded script lanes", () => {
