@@ -195,7 +195,10 @@ const HOST_READ_ALLOWED_DOCUMENT_MIMES = new Set([
   "application/x-tar",
   "application/zip",
   // Sniffed only from an `<?xml` declaration, so the bytes are verified like other documents.
-  "application/xml",
+  // normalizeMimeType folds the sniffed "application/xml" to "text/xml" before this Set is
+  // checked (packages/media-core/src/mime.ts's MIME_SYNONYMS), so the canonical form is the
+  // one that must be listed here or XML host-reads are rejected as an unverified fallback.
+  "text/xml",
   "text/csv",
   "text/markdown",
   "text/plain",

@@ -972,7 +972,7 @@ describe("loadWebMedia", () => {
       hostReadCapability: true,
     });
     expect(result.kind).toBe("document");
-    expect(result.contentType).toBe("application/xml");
+    expect(result.contentType).toBe("text/xml");
   });
 
   it("allows trusted generated host-read HTML reports under OpenClaw temp root", async () => {
