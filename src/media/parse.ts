@@ -45,7 +45,12 @@ type SplitMediaFromOutputOptions = {
   markdownImageAllowlist?: readonly string[];
 };
 
-const FILE_URL_PREFIX_RE = /^file:(?:\/\/)?/i;
+// The "localhost" authority is a documented (RFC 8089) alias for an empty
+// host in file:// URLs; without consuming it here it survives stripping as a
+// bogus leading path segment (file://localhost/x -> "localhost/x" -> joined
+// again under the workspace dir downstream). A non-"localhost" authority is
+// left untouched rather than guessed at, since it isn't a recognized alias.
+const FILE_URL_PREFIX_RE = /^file:(?:\/\/(?:localhost(?=[/\\]|$))?)?/i;
 
 // Converts a file:// URL candidate into a plain local path for validation and
 // storage. Native-loader-owned preservation of the original file:// form
