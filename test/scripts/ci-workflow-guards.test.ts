@@ -1850,22 +1850,20 @@ NODE
     expect(historicalTargetStep.run).toContain(
       "Historical release tag ${HISTORICAL_TARGET_TAG} does not resolve to ${EXPECTED_SHA}.",
     );
-    expect(historicalTargetStep.env.GH_TOKEN).toBe("${{ github.token }}");
+    expect(historicalTargetStep.env).not.toHaveProperty("GH_TOKEN");
     expect(historicalTargetStep.run).toContain(
-      'gh api "repos/${GITHUB_REPOSITORY}/commits/${encoded_ref}" --jq .sha',
+      '--git 0 ls-remote --tags "$remote" "${tag_ref}^{}"',
     );
-    expect(historicalTargetStep.run).not.toContain("git ls-remote");
     const releaseCandidateStep = preflightSteps.find(
       (step: WorkflowStep) => step.name === "Validate release candidate target",
     );
     expect(releaseCandidateStep.run).toContain(
       "Release candidate branch ${RELEASE_CANDIDATE_REF} does not resolve to ${EXPECTED_SHA}.",
     );
-    expect(releaseCandidateStep.env.GH_TOKEN).toBe("${{ github.token }}");
+    expect(releaseCandidateStep.env).not.toHaveProperty("GH_TOKEN");
     expect(releaseCandidateStep.run).toContain(
-      'gh api "repos/${GITHUB_REPOSITORY}/commits/${encoded_ref}" --jq .sha',
+      '--git 0 ls-remote --heads "$remote" "refs/heads/${RELEASE_CANDIDATE_REF}"',
     );
-    expect(releaseCandidateStep.run).not.toContain("git ls-remote");
     const diffBaseStep = preflightSteps.find(
       (step: WorkflowStep) => step.name === "Resolve exact diff base",
     );
@@ -1992,19 +1990,25 @@ NODE
 
   it("keeps every path-filtered hosted gate runnable on landing-relevant events", () => {
     const workflows = [
-      [".github/workflows/ci-check-testbox.yml", "check"],
-      [".github/workflows/ci-check-arm-testbox.yml", "check-arm"],
-      [".github/workflows/ci-build-artifacts-testbox.yml", "build-artifacts"],
+      [".github/workflows/ci-check-testbox.yml", "check", false],
+      // ARM Blacksmith runners aren't available on this fork, so the ARM
+      // testbox job additionally stays off unless running upstream.
+      [".github/workflows/ci-check-arm-testbox.yml", "check-arm", true],
+      [".github/workflows/ci-build-artifacts-testbox.yml", "build-artifacts", false],
     ] as const;
 
-    for (const [workflowPath, jobName] of workflows) {
+    for (const [workflowPath, jobName, requiresUpstreamRepo] of workflows) {
       const workflow = readWorkflow(workflowPath);
       expect(workflow.on.pull_request).toEqual({
         types: ["opened", "reopened", "synchronize", "ready_for_review"],
         paths: [".github/workflows/**"],
       });
+      const landingRelevantIf =
+        "github.event_name != 'pull_request' || !github.event.pull_request.draft";
       expect(workflow.jobs[jobName].if).toBe(
-        "${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}",
+        requiresUpstreamRepo
+          ? `\${{ github.repository == 'openclaw/openclaw' && (${landingRelevantIf}) }}`
+          : `\${{ ${landingRelevantIf} }}`,
       );
     }
   });
@@ -3337,7 +3341,10 @@ NODE
     );
 
     expect(codeqlJob["runs-on"]).toBe("blacksmith-12vcpu-macos-26");
-    expect(codeqlSelect.run).toContain("/Applications/Xcode_26.6.app/Contents/Developer");
+    expect(codeqlSelect.run).toContain(
+      "for xcode_app in /Applications/Xcode_26.6.app /Applications/Xcode-26.6.0.app; do",
+    );
+    expect(codeqlSelect.run).toContain('sudo xcode-select -s "$xcode_app/Contents/Developer"');
     expect(codeqlSelect.run).toContain('if [[ "$xcode_version" != 26.6* ]]; then');
 
     for (const [workflowPath, selectorCount] of [
@@ -4083,10 +4090,20 @@ NODE
     expect(fetchScanHistoryStep.env).toEqual({
       PR_COMMIT_COUNT: "${{ github.event.pull_request.commits }}",
       PR_MERGE_SHA: "${{ github.sha }}",
+      BASE_SHA: "${{ steps.diff_base.outputs.sha }}",
     });
-    expect(fetchScanHistoryStep.run).toContain("fetch_depth=$((PR_COMMIT_COUNT + 2))");
+    // github.event.pull_request.commits is capped (observed: 10000) and
+    // unreliable as an exact depth for a very-large-history PR, so this
+    // deepens progressively and stops as soon as BASE_SHA is reachable
+    // instead of trusting a single commit-count-derived fetch depth.
     expect(fetchScanHistoryStep.run).toContain(
-      'fetch --no-tags --no-recurse-submodules --depth="$fetch_depth" origin "$PR_MERGE_SHA"',
+      'for depth in 50 200 800 3200 "$((PR_COMMIT_COUNT + 2))"; do',
+    );
+    expect(fetchScanHistoryStep.run).toContain(
+      'if git merge-base --is-ancestor "$BASE_SHA" "$PR_MERGE_SHA" 2>/dev/null; then',
+    );
+    expect(fetchScanHistoryStep.run).toContain(
+      'fetch --no-tags --no-recurse-submodules --deepen="$depth" origin "$PR_MERGE_SHA"',
     );
     expect(scanStep.if).toBe("github.event_name == 'pull_request'");
     expect(scanStep.uses).toBe(TRUFFLEHOG_V3_95_9);
@@ -4104,18 +4121,27 @@ NODE
       ".github/actions/setup-pnpm-store-cache/action.yml",
     ];
     const legacyInputs = [
-      "save-actions-cache",
       "save-dependency-cache",
       "save-node-compile-cache",
       "save-vitest-fs-cache",
-      "use-actions-cache",
     ];
+    // use-actions-cache/save-actions-cache are boon-only no-op compat shims
+    // for pinned/frozen past workflow refs ("Legacy frozen-workflow input;
+    // cache-mode remains authoritative."); they deliberately stay accepted.
+    const boonLegacyCompatInputs = ["use-actions-cache", "save-actions-cache"];
     for (const actionPath of setupActionPaths) {
       const action = parse(readFileSync(actionPath, "utf8"));
       const steps = action.runs.steps as WorkflowStep[];
       expect(action.inputs["cache-mode"].default, actionPath).toBe("off");
       for (const legacyInput of legacyInputs) {
         expect(action.inputs, `${actionPath}: ${legacyInput}`).not.toHaveProperty(legacyInput);
+      }
+      for (const compatInput of boonLegacyCompatInputs) {
+        if (compatInput in action.inputs) {
+          expect(action.inputs[compatInput].description, `${actionPath}: ${compatInput}`).toBe(
+            "Legacy frozen-workflow input; cache-mode remains authoritative.",
+          );
+        }
       }
       expect(
         steps.filter(
@@ -4217,8 +4243,13 @@ NODE
 
     const nodeCachePathPattern =
       /(?:^|\n)\s*(?:\.artifacts\/build-all-cache|dist\/|dist-runtime\/|packages\/\*\/dist\/|extensions\/\*\/dist\/|~\/\.cache\/ms-playwright|~\/\.local\/share\/pnpm|~\/\.cache\/pnpm|node_modules)(?:\n|$)/u;
+    // dependabot-digest.yml's weekly thread-state cache uses GitHub's native
+    // cache backend for a tiny, unrelated piece of app state (not a
+    // Blacksmith-backed node/dependency cache), so it isn't subject to the
+    // write-gating invariant the rest of this loop enforces.
+    const unscopedCacheWrites = new Set([".github/workflows/dependabot-digest.yml"]);
     for (const { file, step } of directCaches) {
-      if (step.uses?.startsWith("actions/cache/save@")) {
+      if (step.uses?.startsWith("actions/cache/save@") && !unscopedCacheWrites.has(file)) {
         const condition = String(step.if);
         expect(
           condition.includes(".outputs.cache-mode == 'read-write'") ||
@@ -4260,8 +4291,14 @@ NODE
     expect(action.inputs["cache-mode"].default).toBe("off");
     expect(action.inputs["dependency-cache"].default).toBe("false");
     expect(action.inputs).not.toHaveProperty("save-dependency-cache");
-    expect(action.inputs).not.toHaveProperty("save-actions-cache");
-    expect(action.inputs).not.toHaveProperty("use-actions-cache");
+    // use-actions-cache/save-actions-cache are boon-only no-op compat shims
+    // for pinned/frozen past workflow refs; cache-mode remains authoritative.
+    expect(action.inputs["use-actions-cache"]?.description).toBe(
+      "Legacy frozen-workflow input; cache-mode remains authoritative.",
+    );
+    expect(action.inputs["save-actions-cache"]?.description).toBe(
+      "Legacy frozen-workflow input; cache-mode remains authoritative.",
+    );
     expect(action.inputs).not.toHaveProperty("sticky-disk");
     expect(action.inputs).not.toHaveProperty("save-sticky-disk");
     expect(actionSource).not.toContain("useblacksmith/stickydisk");
@@ -6361,9 +6398,12 @@ server.listen(0, "127.0.0.1", () => {
       (step: WorkflowStep) => step.name === "Prepare trusted workflow audit configs",
     );
     expect(workflowAuditStep.env.CHECKOUT_TOKEN).toBe("${{ github.token }}");
-    expect(workflowAuditStep.run).toContain(
-      '-c "http.https://github.com/${CHECKOUT_REPO}.git.extraheader=AUTHORIZATION: basic ${auth_header}"',
-    );
+    expect(workflowAuditStep.env.CHECKOUT_REPO).toBe("${{ github.repository }}");
+    // Authenticated, bounded git access now routes through the shared
+    // git-owner action's trusted owner.py (CI_GIT_OWNER), which scopes
+    // CHECKOUT_TOKEN to an exact CHECKOUT_REPO match internally, instead of
+    // this step constructing its own git-config auth header.
+    expect(workflowAuditStep.run).toContain('exec python3 -I -S "$CI_GIT_OWNER" --policy -');
 
     const ensureBaseAction = readFileSync(".github/actions/ensure-base-commit/action.yml", "utf8");
     expect(ensureBaseAction).toContain("CHECKOUT_TOKEN: ${{ github.token }}");
@@ -6373,7 +6413,7 @@ server.listen(0, "127.0.0.1", () => {
     const workflow = readCiWorkflow();
     const steps = workflow.jobs["security-fast"].steps;
     const prepareStep = steps.find(
-      (step: WorkflowStep) => step.name === "Prepare trusted scanner config",
+      (step: WorkflowStep) => step.name === "Prepare trusted pre-commit config",
     );
     const installStep = steps.find(
       (step: WorkflowStep) => step.name === "Install security scanners",
@@ -6391,7 +6431,7 @@ server.listen(0, "127.0.0.1", () => {
     expect(prepareStep.run).toContain("entry: detect-private-key");
     expect(prepareStep.run).toContain("entry: zizmor");
     expect(prepareStep.run).not.toContain(".pre-commit-config.yaml");
-    expect(installStep.run).toContain("pre-commit==4.2.0 pre-commit-hooks==6.0.0 zizmor==1.22.0");
+    expect(installStep.run).toContain("pre-commit==4.6.2 pre-commit-hooks==6.0.0 zizmor==1.22.0");
     expect(privateKeyStep.run).toContain("GIT_ALLOW_PROTOCOL=file GIT_CONFIG_COUNT=0");
     expect(zizmorStep.run).toContain("GIT_ALLOW_PROTOCOL=file GIT_CONFIG_COUNT=0");
   });
@@ -7029,6 +7069,8 @@ server.listen(0, "127.0.0.1", () => {
     expect(policy.env).toEqual({
       BASE_REF: "${{ github.event.pull_request.base.ref }}",
       BASE_SHA: "${{ github.event.pull_request.base.sha }}",
+      CHECKOUT_REPO: "${{ github.repository }}",
+      CHECKOUT_TOKEN: "${{ github.token }}",
     });
     expect(policy.run).toContain("exec python3 -I -S \"$CI_GIT_OWNER\" --policy - <<'PYTHON'");
     expect(policy.run).not.toMatch(
@@ -10428,9 +10470,12 @@ printf '%s\n' "\${CURL_SUCCESS_IP:-203.0.113.7}"
     expect(gate.name).toBe("openclaw/ci-gate");
     expect(gate.needs).toEqual([...requiredJobs, ...selectedJobs]);
     // Every job in the file is gated; a new lane cannot slip in ungated.
+    // ci-timings-summary is the one deliberate exception: a trailing report
+    // job that itself needs every gated lane and runs after them, so it
+    // must never be a ci-gate dependency (that would be a cycle).
     expect(gate.needs.toSorted()).toEqual(
       Object.keys(workflow.jobs)
-        .filter((job) => job !== "ci-gate")
+        .filter((job) => job !== "ci-gate" && job !== "ci-timings-summary")
         .toSorted(),
     );
     expect(gate.if).toBe(
