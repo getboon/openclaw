@@ -821,7 +821,7 @@ export function createPdfTool(options?: {
             ? await loadWebMediaRaw(resolvedPath, {
                 maxBytes,
                 sandboxValidated: true,
-                readFile: createSandboxBridgeReadFile({ sandbox: sandboxConfig, maxBytes }),
+                readFile: createSandboxBridgeReadFile({ sandbox: sandboxConfig }),
               })
             : await loadWebMediaRaw(resolvedPath, {
                 maxBytes,

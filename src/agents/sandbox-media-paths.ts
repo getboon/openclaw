@@ -5,6 +5,8 @@
  */
 import path from "node:path";
 import { safeFileURLToPath } from "../infra/local-file-access.js";
+import { createBoundedOutboundMediaReadFile } from "../media/bounded-read-file.js";
+import type { OutboundMediaReadFile } from "../media/load-options.js";
 import { resolveMediaReferenceSandboxPath } from "../media/media-reference.js";
 import { assertSandboxPath } from "./sandbox-paths.js";
 import type { SandboxFsBridge, SandboxResolvedPath } from "./sandbox/fs-bridge.js";
@@ -19,24 +21,15 @@ export type SandboxedBridgeMediaPathConfig = {
 
 export function createSandboxBridgeReadFile(params: {
   sandbox: Pick<SandboxedBridgeMediaPathConfig, "root" | "bridge">;
-  maxBytes?: number;
-}): (filePath: string) => Promise<Buffer> {
-  return async (filePath: string) => {
-    // Refuse an oversized file from its stat, before readFile materializes it. Keeps the
-    // sandboxed path aligned with the host path, which caps the read inside fs-safe.
-    if (params.maxBytes !== undefined) {
-      const stat = await params.sandbox.bridge.stat({ filePath, cwd: params.sandbox.root });
-      if (stat && stat.size > params.maxBytes) {
-        throw new Error(
-          `Media file too large: ${filePath} (${stat.size} bytes, limit: ${params.maxBytes} bytes)`,
-        );
-      }
-    }
-    return await params.sandbox.bridge.readFile({
-      filePath,
-      cwd: params.sandbox.root,
-    });
-  };
+}): OutboundMediaReadFile {
+  return createBoundedOutboundMediaReadFile(
+    async (filePath, options) =>
+      await params.sandbox.bridge.readFile({
+        filePath,
+        cwd: params.sandbox.root,
+        maxBytes: options?.maxBytes,
+      }),
+  );
 }
 
 export async function resolveSandboxedBridgeMediaPath(params: {
