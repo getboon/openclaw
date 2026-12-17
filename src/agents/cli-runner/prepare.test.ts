@@ -4864,14 +4864,14 @@ describe("prepareCliRunContext", () => {
       "utf-8",
     );
     setCliBackendForPrepareTest();
-    const prepareClaudeCliSkillsPlugin = vi.fn(
+    const prepareClaudeCliSkillsPluginMock = vi.fn(
       async (_params: { explicitSkillName?: string; skillsSnapshot?: SkillSnapshot }) => ({
         args: ["--plugin-dir", path.join(dir, "openclaw-skills")],
         cleanup: vi.fn(async () => undefined),
         pluginDir: path.join(dir, "openclaw-skills"),
       }),
     );
-    setCliRunnerPrepareTestDeps({ prepareClaudeCliSkillsPlugin });
+    setCliRunnerPrepareTestDeps({ prepareClaudeCliSkillsPlugin: prepareClaudeCliSkillsPluginMock });
 
     await fixture.prepare({
       prompt: "look up steel prices",
@@ -4886,7 +4886,7 @@ describe("prepareCliRunContext", () => {
       },
     });
 
-    const pluginParams = prepareClaudeCliSkillsPlugin.mock.calls[0]?.[0];
+    const pluginParams = prepareClaudeCliSkillsPluginMock.mock.calls[0]?.[0];
     expect(pluginParams?.explicitSkillName).toBe("steel-prices");
     expect(pluginParams?.skillsSnapshot?.commandSkills?.map((skill) => skill.name)).toEqual([
       "steel-prices",
@@ -4931,14 +4931,14 @@ describe("prepareCliRunContext", () => {
       workspaceAccess: "rw",
     });
     setCliBackendForPrepareTest();
-    const prepareClaudeCliSkillsPlugin = vi.fn(
+    const prepareClaudeCliSkillsPluginMock = vi.fn(
       async (_params: { explicitSkillName?: string; skillsSnapshot?: SkillSnapshot }) => ({
         args: ["--plugin-dir", path.join(dir, "openclaw-skills")],
         cleanup: vi.fn(async () => undefined),
         pluginDir: path.join(dir, "openclaw-skills"),
       }),
     );
-    setCliRunnerPrepareTestDeps({ prepareClaudeCliSkillsPlugin });
+    setCliRunnerPrepareTestDeps({ prepareClaudeCliSkillsPlugin: prepareClaudeCliSkillsPluginMock });
 
     await fixture.prepare({
       sessionKey: "agent:main:sandboxed-user",
@@ -4954,7 +4954,7 @@ describe("prepareCliRunContext", () => {
       },
     });
 
-    const pluginParams = prepareClaudeCliSkillsPlugin.mock.calls[0]?.[0];
+    const pluginParams = prepareClaudeCliSkillsPluginMock.mock.calls[0]?.[0];
     expect(pluginParams?.skillsSnapshot?.commandSkills?.[0]?.filePath).toBe(materializedSkillPath);
     expect(ensureSandboxWorkspaceForSessionMock).toHaveBeenCalledTimes(1);
   });

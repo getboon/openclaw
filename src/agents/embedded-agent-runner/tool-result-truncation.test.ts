@@ -2201,7 +2201,7 @@ describe("truncateOversizedToolResultsInSessionManager aggregate warning", () =>
     // The warn-once set is module state; load a fresh module so earlier tests cannot pre-fill it.
     vi.resetModules();
     const { log } = await import("./logger.js");
-    const { truncateOversizedToolResultsInSessionManager } =
+    const { truncateOversizedToolResultsInSessionManager: freshTruncateOversizedToolResults } =
       await import("./tool-result-truncation.js");
     const warnSpy = vi.spyOn(log, "warn").mockImplementation(() => {});
     vi.spyOn(log, "info").mockImplementation(() => {});
@@ -2211,7 +2211,7 @@ describe("truncateOversizedToolResultsInSessionManager aggregate warning", () =>
       sessionManager.appendMessage(makeAssistantMessage("calling tools"));
       sessionManager.appendMessage(makeToolResult("a".repeat(400), "call_1"));
       sessionManager.appendMessage(makeToolResult("b".repeat(400), "call_2"));
-      truncateOversizedToolResultsInSessionManager({
+      freshTruncateOversizedToolResults({
         sessionManager,
         sessionKey,
         contextWindowTokens: 128_000,
