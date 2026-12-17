@@ -51,6 +51,7 @@ const sessionEntryTypes = new Set<string>([
   "label",
   "message",
   "model_change",
+  "reset",
   "session_info",
   "thinking_level_change",
 ] satisfies SessionEntry["type"][]);
@@ -275,6 +276,13 @@ function isSessionEntry(entry: FileEntry): entry is SessionEntry {
     case "model_change": {
       const candidate = entry as { modelId?: unknown; provider?: unknown };
       return isString(candidate.provider) && isString(candidate.modelId);
+    }
+    case "reset": {
+      const candidate = entry as { firstKeptEntryId?: unknown; reason?: unknown };
+      return (
+        isString(candidate.reason) &&
+        (candidate.firstKeptEntryId === undefined || isString(candidate.firstKeptEntryId))
+      );
     }
     case "session_info": {
       const candidate = entry as { name?: unknown };
