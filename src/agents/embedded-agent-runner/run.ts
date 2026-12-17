@@ -3167,7 +3167,7 @@ async function runEmbeddedAgentInternal(
                   lastCompactionTokensAfter = Math.floor(compactResult.result.tokensAfter);
                 }
                 if (preflightRecovery?.route === "compact_then_truncate") {
-                  const truncResult = await truncateOversizedToolResultsInSession({
+                  const truncResult = truncateOversizedToolResultsInSession({
                     // Rewrites go through the canonical session store; open a fresh
                     // manager scoped to this one-off recovery write (database-first).
                     sessionManager: SessionManager.open(runSessionTarget),
@@ -3242,7 +3242,7 @@ async function runEmbeddedAgentInternal(
                   `[context-overflow-recovery] Attempting tool result truncation for ${provider}/${modelId} ` +
                     `(contextWindow=${contextWindowTokens} tokens)`,
                 );
-                const truncResult = await truncateOversizedToolResultsInSession({
+                const truncResult = truncateOversizedToolResultsInSession({
                   // Rewrites go through the canonical session store; open a fresh
                   // manager scoped to this one-off recovery write (database-first).
                   sessionManager: SessionManager.open(runSessionTarget),

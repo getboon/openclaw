@@ -1129,8 +1129,8 @@ function createOpenClawCodingToolsInternal(options?: OpenClawCodingToolsOptions)
   // Bind memory-turn provenance tainting onto non-core-mutation tools before
   // before-tool-call-hook wrapping. Core write/edit/apply_patch tools already
   // carry their own provenance tracking; rebinding here would double-taint.
-  const bindMemoryTurnProvenance = (tools: AnyAgentTool[]) =>
-    tools.map((tool) => {
+  const bindMemoryTurnProvenance = (normalizedTools: AnyAgentTool[]) =>
+    normalizedTools.map((tool) => {
       const isCoreMutation =
         !getPluginToolMeta(tool) && ["write", "edit", "apply_patch"].includes(tool.name);
       if (isCoreMutation) {

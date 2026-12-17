@@ -28,7 +28,13 @@ function resolveSurfaceRegistry(
       return getActivePluginChannelRegistry();
     case "http-route":
       return getActivePluginHttpRouteRegistry();
+    default:
+      return assertNeverRuntimePluginRegistrySurface(surface);
   }
+}
+
+function assertNeverRuntimePluginRegistrySurface(surface: never): never {
+  throw new Error(`Unhandled active runtime plugin registry surface: ${String(surface)}`);
 }
 
 /** Return the exact active registry without triggering a fresh load on cache miss. */

@@ -23,14 +23,14 @@ import {
 } from "../../infra/exec-approvals.js";
 import type { CliBackendConfig } from "../../plugins/cli-backend.types.js";
 import { resolveAgentIdFromSessionKey } from "../../routing/session-key.js";
-import {
-  type CliOutput,
-  type CliStreamJsonOutputLimits,
-  type CliStreamingDelta,
-  type CliThinkingDelta,
-  type CliThinkingProgress,
-  type CliToolResultDelta,
-  type CliToolUseStartDelta,
+import type {
+  CliOutput,
+  CliStreamJsonOutputLimits,
+  CliStreamingDelta,
+  CliThinkingDelta,
+  CliThinkingProgress,
+  CliToolResultDelta,
+  CliToolUseStartDelta,
 } from "../cli-output-contracts.js";
 import {
   CLI_STREAM_JSON_OUTPUT_LIMITS,
