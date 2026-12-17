@@ -518,13 +518,11 @@ final class ExecApprovalsSettingsModel {
     var mutationErrorMessage: String?
 
     var obsoleteGeneratedApprovalCount: Int {
-        self.entries.count { entry in
-            let pattern = entry.pattern.trimmingCharacters(in: .whitespacesAndNewlines)
-            return entry.source == "allow-always" &&
-                !pattern.hasPrefix("=command:") &&
-                !pattern.hasPrefix("=node-command:") &&
+        self.entries.count(where: { entry in
+            entry.source == "allow-always" && !entry.pattern.hasPrefix("=command:") &&
+                !entry.pattern.hasPrefix("=node-command:") &&
                 entry.argPattern?.hasPrefix("sha256:cwd-argv:v1:") != true
-        }
+        })
     }
 
     var policyAvailable: Bool {
@@ -533,19 +531,6 @@ final class ExecApprovalsSettingsModel {
 
     var readErrorMessage: String? {
         self.policyLoadState.errorMessage
-    }
-
-    var obsoleteGeneratedApprovalCount: Int {
-        self.entries.count(where: { entry in
-            entry.source == "allow-always" && !entry.pattern.hasPrefix("=command:") &&
-                !entry.pattern.hasPrefix("=node-command:") &&
-                entry.argPattern?.hasPrefix("sha256:cwd-argv:v1:") != true
-        })
-    }
-
-    func removeObsoleteGeneratedApprovals() {
-        ExecApprovalsStore.removeObsoleteGeneratedAllowAlwaysEntries()
-        self.loadSettings(for: self.selectedAgentId)
     }
 
     var agentPickerIds: [String] {
