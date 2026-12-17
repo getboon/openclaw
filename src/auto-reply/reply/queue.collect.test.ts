@@ -231,8 +231,8 @@ describe("followup queue collect routing", () => {
   });
 
   it("serializes completion behind rejected admission and blocks later admission", async () => {
-    const admissionStarted = createDeferred<void>();
-    const releaseAdmission = createDeferred<void>();
+    const admissionStarted = createDeferred();
+    const releaseAdmission = createDeferred();
     const admissionError = new Error("admission failed");
     const events: string[] = [];
     const onAdmitted = vi.fn(async () => {
@@ -1437,8 +1437,8 @@ describe("followup queue collect routing", () => {
   it("does not deliver a context group again after concurrent overflow summarizes it", async () => {
     const key = `test-collect-overflow-stale-context-${Date.now()}`;
     const calls: FollowupRun[] = [];
-    const firstStarted = createDeferred<void>();
-    const releaseFirst = createDeferred<void>();
+    const firstStarted = createDeferred();
+    const releaseFirst = createDeferred();
     const settings = createQueueSettings({ cap: 2 });
     const createContextRun = (prompt: string, chatType: "direct" | "channel") =>
       createRun({
@@ -2123,7 +2123,7 @@ describe("followup queue collect routing", () => {
   it("splits collect batches when explicit skill selection changes", async () => {
     const key = `test-collect-explicit-skill-split-${Date.now()}`;
     const calls: FollowupRun[] = [];
-    const done = createDeferred<void>();
+    const done = createDeferred();
     const runFollowup = async (run: FollowupRun) => {
       calls.push(run);
       if (calls.length === 2) {
@@ -3095,7 +3095,7 @@ describe("followup queue collect routing", () => {
   it("admits one lifecycle-owned overflow source before delivery", async () => {
     const key = `test-overflow-summary-single-admission-${Date.now()}`;
     const events: string[] = [];
-    const done = createDeferred<void>();
+    const done = createDeferred();
     const sourceComplete = vi.fn(() => {
       events.push("source-complete");
     });
@@ -3244,7 +3244,7 @@ describe("followup queue collect routing", () => {
   it("runs distinct collected admission lifecycles independently when one retries", async () => {
     const key = `test-collect-admission-isolation-${Date.now()}`;
     const events: string[] = [];
-    const done = createDeferred<void>();
+    const done = createDeferred();
     const secondAdmissionError = new Error("second admission failed");
     const settings: QueueSettings = { mode: "collect", debounceMs: 0 };
 
@@ -3663,7 +3663,7 @@ describe("followup queue collect routing", () => {
   it("runs distinct overflow admission lifecycles independently when one retries", async () => {
     const key = `test-overflow-admission-isolation-${Date.now()}`;
     const events: string[] = [];
-    const done = createDeferred<void>();
+    const done = createDeferred();
     const secondAdmissionError = new Error("second overflow admission failed");
     const settings = createQueueSettings({ mode: "followup", cap: 1 });
 
