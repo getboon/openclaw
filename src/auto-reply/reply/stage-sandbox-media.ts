@@ -22,20 +22,35 @@ import { getMediaDir, MEDIA_MAX_BYTES } from "../../media/store.js";
 import { CONFIG_DIR } from "../../utils.js";
 import type { MsgContext, TemplateContext } from "../templating.js";
 
+/** Default per-file sandbox-staging cap, used only when no account mediaMaxMb is configured. */
 const STAGED_MEDIA_MAX_BYTES = MEDIA_MAX_BYTES;
 export const SCP_STDERR_TAIL_CHARS = 16_384;
+
+/**
+ * Resolves the sandbox-staging byte cap from the account's own configured
+ * `agents.defaults.mediaMaxMb` when set, instead of always applying the
+ * internal media-store default below it. A channel (e.g. anychat-boon-web)
+ * already enforces its own, often much larger, download cap derived from
+ * this same config value before a file ever reaches this module — reusing
+ * it here keeps sandbox staging from reintroducing a stricter cliff under
+ * whatever the channel already admitted (ENG-23317).
+ */
+function resolveStagedMediaMaxBytes(cfg: OpenClawConfig): number {
+  const configuredMb = cfg.agents?.defaults?.mediaMaxMb;
+  return configuredMb ? configuredMb * 1024 * 1024 : STAGED_MEDIA_MAX_BYTES;
+}
 
 // `staged` maps every absolute source path that was copied into the sandbox
 // (or remote cache) to its rewritten ctx path. Callers like chat.send's
 // prestage use this to detect partial failures: unstaged sources keep their
 // original absolute path in ctx.MediaPaths, so a length check against the
 // input cannot distinguish "everything staged" from "silently skipped some"
-// (e.g. the 5MB cap in STAGED_MEDIA_MAX_BYTES rejecting files that a channel
-// already admitted under its own, larger download cap). A channel-turn
-// (non-chat.send) caller has no `staged` map to inspect, so every skip/catch
-// below also pushes an InboundMediaFailure onto ctx.MediaFailures — that is
-// the general-purpose signal a channel path, the model note, and the
-// attachment-failure notice all read.
+// (e.g. the cap resolveStagedMediaMaxBytes applies rejecting files that a
+// channel already admitted under its own, larger download cap). A
+// channel-turn (non-chat.send) caller has no `staged` map to inspect, so
+// every skip/catch below also pushes an InboundMediaFailure onto
+// ctx.MediaFailures — that is the general-purpose signal a channel path, the
+// model note, and the attachment-failure notice all read.
 export type StageSandboxMediaResult = {
   staged: ReadonlyMap<string, string>;
 };
@@ -104,10 +119,12 @@ export async function stageSandboxMedia(params: {
       ? path.join("media", "inbound", `openclaw-staged-${crypto.randomUUID()}`)
       : undefined;
 
+  const maxBytes = resolveStagedMediaMaxBytes(cfg);
+
   // Pushes an InboundMediaFailure for a source that downloaded fine (it made
   // it this far as a MediaPaths entry) but silently failed to stage — most
-  // commonly the 5MB STAGED_MEDIA_MAX_BYTES cliff below the channel's own,
-  // larger download cap (see the module comment on StageSandboxMediaResult).
+  // commonly a sandbox-staging cap below the channel's own, larger download
+  // cap (see the module comment on StageSandboxMediaResult).
   // Without this, the sandboxed agent gets an unstaged absolute host path it
   // cannot open and may confidently describe a file it never read.
   //
@@ -161,7 +178,7 @@ export async function stageSandboxMedia(params: {
           remotePath: source.physicalPath,
           rootDir: effectiveWorkspaceDir,
           relativeDestPath: relativeDest,
-          maxBytes: STAGED_MEDIA_MAX_BYTES,
+          maxBytes,
         });
       } else {
         const copySource = await fs.realpath(source.physicalPath).catch(() => source.physicalPath);
@@ -169,13 +186,13 @@ export async function stageSandboxMedia(params: {
           sourcePath: copySource,
           rootDir: effectiveWorkspaceDir,
           relativeDestPath: relativeDest,
-          maxBytes: STAGED_MEDIA_MAX_BYTES,
+          maxBytes,
         });
       }
     } catch (err) {
       if (err instanceof FsSafeError && err.code === "too-large") {
         logVerbose(
-          `Blocking inbound media staging above ${STAGED_MEDIA_MAX_BYTES} bytes: ${source.physicalPath}`,
+          `Blocking inbound media staging above ${maxBytes} bytes: ${source.physicalPath}`,
         );
         recordStagingFailure(source.physicalPath, "too_large");
       } else {
