@@ -1,9 +1,7 @@
 // Tests direct runtime config overrides passed into agent runner execution.
 import fs from "node:fs/promises";
-import { writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FailoverError } from "../../agents/failover-error.js";
 import { SessionManager } from "../../agents/sessions/session-manager.js";
@@ -427,7 +425,7 @@ describe("runReplyAgent runtime config", () => {
       );
       runSessionCompactionIfNeededMock.mockResolvedValue(undefined);
       await withTestDir({ prefix: "openclaw-coauthor-input-" }, async (tempDir) => {
-        const storePath = join(tempDir, "sessions.json");
+        const storePath = path.join(tempDir, "sessions.json");
         const sessionKey = "agent:main:chat:attribution";
         const sessionEntry: SessionEntry = { sessionId: "session-1", updatedAt: 1 };
         const { replyParams } = createDirectRuntimeReplyParams({
@@ -537,7 +535,7 @@ describe("runReplyAgent runtime config", () => {
           memoryFlush: { kind: "failed", failureCount: 2 },
         };
         const sessionStore = { [sessionKey]: sessionEntry };
-        const storePath = join(tempDir, "sessions.json");
+        const storePath = path.join(tempDir, "sessions.json");
         const scope = { agentId: "main", sessionId: sessionEntry.sessionId, sessionKey, storePath };
         await replaceSessionEntry(scope, sessionEntry);
         const olderMessage = { role: "user", content: "Remember the older marker: amber-orchid" };
@@ -553,7 +551,7 @@ describe("runReplyAgent runtime config", () => {
           await appendTranscriptMessage(scope, { message });
         }
         // A file blocks the memory directory: optional maintenance fails without token pressure.
-        await writeFile(join(tempDir, "memory"), "not a directory");
+        await fs.writeFile(path.join(tempDir, "memory"), "not a directory");
         followupRun.run.workspaceDir = tempDir;
         followupRun.run.provider = "anthropic";
         followupRun.run.model = "claude-sonnet-4-6";
