@@ -1083,7 +1083,10 @@ describe("createOpenClawCodingTools", () => {
       config: { tools: { fs: { workspaceOnly: true } } },
     });
 
-    expect(latestCreateOpenClawToolsOptions().fsPolicy).toEqual({ workspaceOnly: true });
+    expect(latestCreateOpenClawToolsOptions().fsPolicy).toEqual({
+      workspaceOnly: true,
+      rootExpansionAllowed: false,
+    });
   });
 
   it.each([
@@ -1117,6 +1120,13 @@ describe("createOpenClawCodingTools", () => {
     });
 
     expect(latestCreateOpenClawToolsOptions().sandboxWorkspaceMediaReadAllowed).toBe(
+      testCase.expected,
+    );
+    // Root-expansion access (used by media/image/video/pdf generation tools to
+    // widen their read allowlist) must track this same authorization boundary,
+    // including the sandbox-level denial case: a session whose sandbox policy
+    // denies "read" must not regain wider host-read access through fsPolicy.
+    expect(latestCreateOpenClawToolsOptions().fsPolicy?.rootExpansionAllowed).toBe(
       testCase.expected,
     );
   });

@@ -105,11 +105,7 @@ import {
 } from "./session-permission-exec-mode.js";
 import { resolveSessionPlacementComputer } from "./session-placement-computer.js";
 import type { TrustedSubagentCompletionHandoff } from "./subagents/announce/subagent-announce-handoff.js";
-import {
-  createToolFsPolicy,
-  resolveEffectiveToolFsRootExpansionAllowed,
-  resolveToolFsConfig,
-} from "./tool-fs-policy.js";
+import { createToolFsPolicy, resolveToolFsConfig } from "./tool-fs-policy.js";
 import type { PreparedSessionPermissionPolicy } from "./tool-fs-policy.js";
 import { resolveToolLoopDetectionConfig } from "./tool-loop-detection-config.js";
 import { buildDeclaredToolAllowlistContext } from "./tool-policy-declared-context.js";
@@ -614,18 +610,13 @@ function createOpenClawCodingToolsInternal(options?: OpenClawCodingToolsOptions)
       // Media tools reuse this to decide whether they may widen their read
       // allowlist to a referenced file's own directory (e.g. an agent-rendered
       // /tmp crop) instead of failing closed — mirrors the outbound send path's
-      // getAgentScopedMediaLocalRootsForSources gate.
-      // NEEDS REVIEW: upstream's conversation-tool-policy-pipeline refactor
-      // (2026.8.35) removed the old per-scope policy variables
-      // (globalPolicy/agentPolicy/groupPolicy/senderPolicy/sandboxToolPolicy/
-      // subagentPolicy/inheritedToolPolicy) this gate used to check together, so
-      // it now falls back to the narrower global/agent subset via
-      // resolveEffectiveToolFsRootExpansionAllowed. Re-verify this still denies
-      // root expansion when a group/sender/sandbox/subagent policy layer denies
-      // `read`.
-      rootExpansionAllowed:
-        !fsWorkspaceOnly &&
-        resolveEffectiveToolFsRootExpansionAllowed({ cfg: options?.config, agentId }),
+      // getAgentScopedMediaLocalRootsForSources gate. Reuses
+      // sandboxWorkspaceMediaReadAllowed (not the narrower
+      // resolveEffectiveToolFsRootExpansionAllowed, which only sees
+      // cfg/agentId) so a group/sender/sandbox/subagent policy layer that
+      // denies "read" also denies root expansion here, not just the message
+      // tool's own media attachment path.
+      rootExpansionAllowed: !fsWorkspaceOnly && sandboxWorkspaceMediaReadAllowed,
     }),
     ...(sessionPermissionPolicy ? { root: sessionPermissionPolicy.root } : {}),
   };
