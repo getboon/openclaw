@@ -793,6 +793,13 @@ export function createSessionStatusTool(opts?: {
           alias,
           mainKey,
           requesterInternalKey: effectiveRequesterKey,
+          // An ordinary (non-sandboxed) requester key is always a real,
+          // resumable session, so resolveSessionReference can trust it as the
+          // live run session directly. Only a sandboxed caller's own key can
+          // be a policy-only key never persisted as a transcript, so that
+          // case alone keeps relying on the gateway sessionId-probe fallback.
+          runSessionKey:
+            opts?.runSessionKey ?? (restrictToSpawned ? undefined : effectiveRequesterKey),
           restrictToSpawned,
           callGateway: gatewayCall,
         });

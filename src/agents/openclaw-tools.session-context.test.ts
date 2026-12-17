@@ -71,6 +71,16 @@ afterEach(() => {
 describe("openclaw session lookup context", () => {
   it("binds nested session lookups to the durable caller", async () => {
     const runSessionKey = "agent:research:main";
+    // sessions_history's "current" resolution proves spawned-session ownership
+    // via sessions.resolve(spawnedBy: effectiveRequesterKey) before honoring a
+    // sandboxed caller's history read; confirm that the durable run session is
+    // reachable from its minting caller so the read isn't denied as out-of-tree.
+    embeddedGatewayResponseMock.mockImplementation((request: GatewayRequest) => {
+      if (request.method === "sessions.resolve") {
+        return { key: request.params?.key, agentId: request.params?.agentId };
+      }
+      return undefined;
+    });
     setEmbeddedMode(true);
     const tools = createTools(
       { agents: { list: [{ id: "main", default: true }, { id: "research" }] } },

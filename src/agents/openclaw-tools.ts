@@ -350,7 +350,7 @@ export function createOpenClawTools(options?: OpenClawToolsOptions): AnyAgentToo
                 }),
               ]),
           createCronTool({
-            agentSessionKey: options?.agentSessionKey,
+            agentSessionKey: options?.runSessionKey ?? options?.agentSessionKey,
             runSessionKey: options?.runSessionKey,
             agentId: sessionAgentId,
             agentAccountId: gatewayCallerAccountId,

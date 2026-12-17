@@ -103,7 +103,7 @@ export function resolveOpenClawPluginToolInputs(params: {
       workspaceDir,
       agentDir: options?.agentDir,
       agentId: sessionAgentId,
-      sessionKey: options?.agentSessionKey,
+      sessionKey,
       runSessionKey: options?.runSessionKey,
       sessionId: options?.sessionId,
       toolBindings: options?.toolBindings,

@@ -385,7 +385,9 @@ test("waiting poll never recommends successor logs for omitted original output",
       type: "text",
       text: expect.stringContaining("successor output"),
     });
-    expect(successorRemove).not.toHaveBeenCalled();
+    // The log action is the first read to observe the exited successor, so it
+    // acknowledges (and cancels) its queued notify-on-exit event itself.
+    expect(successorRemove).toHaveBeenCalledOnce();
   } finally {
     vi.useRealTimers();
   }
@@ -878,7 +880,12 @@ test.each([
     const logText = log.content[0]?.type === "text" ? log.content[0].text : "";
     expect(logText).toContain("terminal output");
     expect(logText.includes("Verify the resulting state before retrying")).toBe(timedOut);
-    expect(remove).not.toHaveBeenCalled();
+    // The log action is the first read to observe this already-exited session,
+    // so it must acknowledge (and cancel) the queued notify-on-exit event
+    // itself — the same race-safety `markTerminalPollObserved` already gives a
+    // poll that observes exit first (see the "log" case's own comment in
+    // src/agents/bash-tools.process.ts).
+    expect(remove).toHaveBeenCalledOnce();
 
     const poll = await pollSession(processTool, "toolcall-terminal-poll", sessionId);
     expect(poll.details).toMatchObject({
