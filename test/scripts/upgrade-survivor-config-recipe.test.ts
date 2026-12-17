@@ -103,6 +103,9 @@ describe("upgrade survivor config recipe command resolution", () => {
     ["2026.8.1", false],
   ])("adapts the legacy default marker for baseline %s", (version, keepsDefault) => {
     const summary = { skippedIntents: [] };
+    // Real recipe steps always carry the current agents.entries shape (the
+    // beta.2+ schema has no agents.list at all); only a pre-beta.2 baseline
+    // downgrades it to the legacy list+default=true marker it still expects.
     const step = adaptStepForBaseline(
       {
         id: "agents",
@@ -111,7 +114,7 @@ describe("upgrade survivor config recipe command resolution", () => {
           "config",
           "set",
           "agents",
-          JSON.stringify({ list: [{ id: "main", default: true }, { id: "ops" }] }),
+          JSON.stringify({ entries: { main: {}, ops: {} } }),
           "--strict-json",
         ],
       },
@@ -120,12 +123,18 @@ describe("upgrade survivor config recipe command resolution", () => {
     );
     const agents = JSON.parse(step?.argv[3] ?? "{}");
 
-    expect(agents.list[0].default).toBe(keepsDefault ? true : undefined);
+    if (keepsDefault) {
+      expect(agents.list[0].default).toBe(true);
+    } else {
+      expect(agents.entries.main.default).toBeUndefined();
+    }
     expect(summary.skippedIntents).toEqual([]);
   });
 
-  it("adapts Discord DM fields for explicit-ownership baselines", () => {
+  it("adapts Discord DM fields for pre-beta.4 baselines", () => {
     const summary = { skippedIntents: [] };
+    // Real recipe steps always carry the current flat dmPolicy/allowFrom
+    // shape; only a pre-beta.4 baseline needs it nested back under dm.
     const step = adaptStepForBaseline(
       {
         id: "channels-discord",
@@ -136,22 +145,23 @@ describe("upgrade survivor config recipe command resolution", () => {
           "channels.discord",
           JSON.stringify({
             enabled: true,
-            dm: { policy: "allowlist", allowFrom: ["111111111111111111"] },
+            dmPolicy: "allowlist",
+            allowFrom: ["111111111111111111"],
           }),
           "--strict-json",
         ],
       },
-      "2026.8.1",
+      "2026.7.2-beta.1",
       summary,
     );
     const discord = JSON.parse(step?.argv[3] ?? "{}");
 
     expect(discord).toMatchObject({
       enabled: true,
-      dmPolicy: "allowlist",
-      allowFrom: ["111111111111111111"],
+      dm: { policy: "allowlist", allowFrom: ["111111111111111111"] },
     });
-    expect(discord.dm).toBeUndefined();
+    expect(discord.dmPolicy).toBeUndefined();
+    expect(discord.allowFrom).toBeUndefined();
   });
 
   it("wraps Windows openclaw npm shims through cmd.exe", () => {
