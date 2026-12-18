@@ -601,6 +601,15 @@ export async function runSubagentAnnounceFlow(params: {
     const selectedOwnerChannel = claimedOwnerChannel ?? ownerChannel;
     const completionOwner = getSubagentCompletionOwner(selectedOwnerChannel);
     let delivery: SubagentAnnounceDeliveryResult | undefined;
+    // The owner is deliberately skipped (and core's unaudited fallback below
+    // runs instead) for two by-design reasons, neither of which can produce
+    // the ENG-21645 symptom: `expectsCompletionMessage` false means no
+    // completion message exists to route, and a subagent requester gets an
+    // internal orchestration update injected into its parent, never routed to
+    // a channel owner (`deliveryTarget.deliver` is hard-false for it below).
+    // Widening either would misroute an internal message to a user. The one
+    // real gap is a registered owner with no resolved route target (see the
+    // `completionOwner && !routeTo` branch), which is what ENG-21762 logs.
     if (expectsCompletionMessage && !requesterIsSubagent && params.signal?.aborted !== true) {
       const routeTo = ownerOrigin?.to?.trim();
       if (selectedOwnerChannel && params.claimedOwnerChannel && !completionOwner) {
@@ -610,6 +619,18 @@ export async function runSubagentAnnounceFlow(params: {
           ownerChannel: selectedOwnerChannel,
           error: `completion owner unavailable: ${selectedOwnerChannel}`,
         };
+      } else if (completionOwner && !routeTo) {
+        // An owner is registered for this channel but nothing resolved a route
+        // target: workflow-lane runs set session/provider/surface and no `to`,
+        // and the requester entry carries no lastTo either. Core's fallback
+        // then delivers without any owner audit trail, so warn here — this is
+        // the one bypass that leaves no signal on either side (ENG-21762).
+        logWarn(
+          `subagent completion owner bypassed: reason=route_target_missing ` +
+            `channel=${selectedOwnerChannel ?? completionOwner.channel} ` +
+            `claimed=${params.claimedOwnerChannel ? "yes" : "no"} ` +
+            `run=${params.childRunId} requester=${targetRequesterSessionKey}`,
+        );
       } else if (completionOwner && routeTo) {
         const ownerRequest: SubagentCompletionRequest = {
           completionId: announceId,
