@@ -59,8 +59,6 @@ function buildRuntime(
         dispatchReplyWithBufferedBlockDispatcher: vi.fn(),
         resolveEffectiveMessagesConfig: vi.fn(() => ({})),
         finalizeInboundContext: vi.fn(),
-        formatInboundEnvelope: vi.fn(() => ""),
-        resolveEnvelopeFormatOptions: vi.fn(() => ({})),
       },
       session: {
         resolveStorePath: vi.fn(() => ""),

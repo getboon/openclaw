@@ -36,9 +36,14 @@ export function resolveMSTeamsInboundMediaBody(params: {
     params.mediaCount > 0 && params.body === params.mediaPlaceholder
       ? params.materializedMediaPlaceholder
       : params.body;
+  // Nothing resolved and body is still just the raw inline placeholder: drop
+  // it rather than showing a placeholder for media that doesn't exist
+  // alongside the unavailable notice (formatInboundMediaUnavailableText no
+  // longer does this dedup itself).
+  const effectiveBody =
+    params.mediaCount === 0 && body === params.mediaPlaceholder ? undefined : body;
   return formatInboundMediaUnavailableText({
-    body,
-    mediaPlaceholder: params.mediaCount === 0 ? params.mediaPlaceholder : undefined,
+    body: effectiveBody,
     notice: `[msteams ${unavailableCount > 1 ? `${unavailableCount} attachments` : "attachment"} unavailable]`,
   });
 }

@@ -446,9 +446,9 @@ export const MATRIX_QA_SCENARIOS: MatrixQaScenarioDefinition[] = [
       audio: {
         enabled: true,
         echoTranscript: true,
-        models: [{ model: "gpt-4o-transcribe", provider: "openai" }],
         prompt: "MATRIX_QA_VOICE_PREFLIGHT_TRIGGER",
       },
+      mediaModels: [{ model: "gpt-4o-transcribe", provider: "openai", capabilities: ["audio"] }],
       groupMentionPatterns: [MATRIX_QA_VOICE_PREFLIGHT_MENTION],
       requiredPluginIds: ["openai"],
     },

@@ -26,7 +26,7 @@ describe("createAgentAttemptLifecycleCallbacks", () => {
     expect(state.lifecycleEnded).toBe(false);
   });
 
-  it("tracks terminal lifecycle phases", () => {
+  it("tracks terminal lifecycle phases", async () => {
     const state = {
       currentTurnUserMessagePersisted: false,
       lifecycleFinishing: false,
@@ -34,14 +34,14 @@ describe("createAgentAttemptLifecycleCallbacks", () => {
     };
     const callbacks = createAgentAttemptLifecycleCallbacks(state);
 
-    callbacks.onAgentEvent({ stream: "lifecycle", data: { phase: "start" } });
+    await callbacks.onAgentEvent({ stream: "lifecycle", data: { phase: "start" } });
     expect(state.lifecycleEnded).toBe(false);
 
-    callbacks.onAgentEvent({ stream: "lifecycle", data: { phase: "end" } });
+    await callbacks.onAgentEvent({ stream: "lifecycle", data: { phase: "end" } });
     expect(state.lifecycleEnded).toBe(true);
   });
 
-  it("retains deferred lifecycle errors without marking the attempt terminal", () => {
+  it("retains deferred lifecycle errors without marking the attempt terminal", async () => {
     const state: AgentAttemptLifecycleState = {
       currentTurnUserMessagePersisted: false,
       lifecycleFinishing: false,
@@ -49,7 +49,7 @@ describe("createAgentAttemptLifecycleCallbacks", () => {
     };
     const callbacks = createAgentAttemptLifecycleCallbacks(state);
 
-    callbacks.onAgentEvent({
+    await callbacks.onAgentEvent({
       stream: "lifecycle",
       data: { phase: "finishing", error: "provider failed" },
     });
@@ -67,14 +67,14 @@ describe("createAgentAttemptLifecycleCallbacks", () => {
     };
     const callbacks = createAgentAttemptLifecycleCallbacks(state);
 
-    callbacks.onAgentEvent({
+    void callbacks.onAgentEvent({
       stream: "lifecycle",
       data: {
         phase: "finishing",
         error: "Context overflow: prompt too large for the model (precheck).",
       },
     });
-    callbacks.onAgentEvent({ stream: "lifecycle", data: { phase: "finishing" } });
+    void callbacks.onAgentEvent({ stream: "lifecycle", data: { phase: "finishing" } });
 
     expect(state.lifecycleError).toBeUndefined();
     expect(state.lifecycleFinishing).toBe(true);
@@ -88,8 +88,8 @@ describe("createAgentAttemptLifecycleCallbacks", () => {
     };
     const callbacks = createAgentAttemptLifecycleCallbacks(state);
 
-    callbacks.onAgentEvent({ stream: "lifecycle", data: { phase: "finishing" } });
-    callbacks.onAgentEvent({
+    void callbacks.onAgentEvent({ stream: "lifecycle", data: { phase: "finishing" } });
+    void callbacks.onAgentEvent({
       stream: "lifecycle",
       data: { phase: "finishing", error: "provider failed" },
     });
@@ -105,12 +105,31 @@ describe("createAgentAttemptLifecycleCallbacks", () => {
     };
     const callbacks = createAgentAttemptLifecycleCallbacks(state);
 
-    callbacks.onAgentEvent({
+    void callbacks.onAgentEvent({
       stream: "lifecycle",
       data: { phase: "error", error: "provider failed" },
     });
 
     expect(state.lifecycleError).toBe("provider failed");
     expect(state.lifecycleEnded).toBe(true);
+  });
+
+  it("replaces a failed candidate lifecycle when a retry starts", async () => {
+    const state: AgentAttemptLifecycleState = {
+      currentTurnUserMessagePersisted: true,
+      lifecycleError: "provider failed",
+      lifecycleFinishing: true,
+      lifecycleEnded: false,
+    };
+    const callbacks = createAgentAttemptLifecycleCallbacks(state);
+
+    await callbacks.onAgentEvent({ stream: "lifecycle", data: { phase: "start" } });
+
+    expect(state).toEqual({
+      currentTurnUserMessagePersisted: true,
+      lifecycleError: undefined,
+      lifecycleFinishing: false,
+      lifecycleEnded: false,
+    });
   });
 });

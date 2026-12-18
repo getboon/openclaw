@@ -10,10 +10,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  clearMemoryPluginState,
-  registerMemoryFlushPlanResolver,
-} from "../plugins/memory-state.js";
+import { clearMemoryPluginState, registerMemoryCapability } from "../plugins/memory-state.js";
 import { wrapToolMemoryFlushAppendOnlyWrite } from "./agent-tools.read.js";
 import type { AnyAgentTool } from "./agent-tools.types.js";
 
@@ -65,7 +62,7 @@ describe("wrapToolMemoryFlushAppendOnlyWrite date rollover", () => {
       content: "note",
     });
 
-    expect(result.details).toEqual({ path: STALE_RELATIVE_PATH, appendOnly: true });
+    expect(result.details).toEqual({ changed: true });
     await expect(fs.readFile(path.join(tmpDir, STALE_RELATIVE_PATH), "utf-8")).resolves.toBe(
       "note",
     );
@@ -73,7 +70,9 @@ describe("wrapToolMemoryFlushAppendOnlyWrite date rollover", () => {
 
   it("accepts a write to today's path when the pinned path went stale across midnight", async () => {
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-memflush-rollover-"));
-    registerMemoryFlushPlanResolver(() => createMemoryFlushPlan(CURRENT_RELATIVE_PATH));
+    registerMemoryCapability("memory-core", {
+      flushPlanResolver: () => createMemoryFlushPlan(CURRENT_RELATIVE_PATH),
+    });
 
     // Built (pinned) before midnight; executes after — exactly the ENG-21229 shape.
     const wrapped = wrapToolMemoryFlushAppendOnlyWrite(createPassthroughWriteTool(), {
@@ -90,7 +89,7 @@ describe("wrapToolMemoryFlushAppendOnlyWrite date rollover", () => {
     expect(result.content).toEqual([
       { type: "text", text: `Appended content to ${CURRENT_RELATIVE_PATH}.` },
     ]);
-    expect(result.details).toEqual({ path: CURRENT_RELATIVE_PATH, appendOnly: true });
+    expect(result.details).toEqual({ changed: true });
     await expect(fs.readFile(path.join(tmpDir, CURRENT_RELATIVE_PATH), "utf-8")).resolves.toBe(
       "today's note",
     );
@@ -98,7 +97,9 @@ describe("wrapToolMemoryFlushAppendOnlyWrite date rollover", () => {
 
   it("still rejects a path that matches neither the pinned nor the current date, naming both", async () => {
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-memflush-reject-"));
-    registerMemoryFlushPlanResolver(() => createMemoryFlushPlan(CURRENT_RELATIVE_PATH));
+    registerMemoryCapability("memory-core", {
+      flushPlanResolver: () => createMemoryFlushPlan(CURRENT_RELATIVE_PATH),
+    });
 
     const wrapped = wrapToolMemoryFlushAppendOnlyWrite(createPassthroughWriteTool(), {
       root: tmpDir,
@@ -115,7 +116,9 @@ describe("wrapToolMemoryFlushAppendOnlyWrite date rollover", () => {
 
   it("still accepts the pinned path on same-day retries once the plan matches it again", async () => {
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-memflush-sameday-"));
-    registerMemoryFlushPlanResolver(() => createMemoryFlushPlan(STALE_RELATIVE_PATH));
+    registerMemoryCapability("memory-core", {
+      flushPlanResolver: () => createMemoryFlushPlan(STALE_RELATIVE_PATH),
+    });
 
     const wrapped = wrapToolMemoryFlushAppendOnlyWrite(createPassthroughWriteTool(), {
       root: tmpDir,
@@ -128,7 +131,7 @@ describe("wrapToolMemoryFlushAppendOnlyWrite date rollover", () => {
       content: "same-day note",
     });
 
-    expect(result.details).toEqual({ path: STALE_RELATIVE_PATH, appendOnly: true });
+    expect(result.details).toEqual({ changed: true });
     await expect(fs.readFile(path.join(tmpDir, STALE_RELATIVE_PATH), "utf-8")).resolves.toBe(
       "same-day note",
     );

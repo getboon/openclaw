@@ -1,6 +1,8 @@
 // Msteams plugin module implements shared behavior.
 import { Buffer } from "node:buffer";
 import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
+import { mediaKindFromMime, type MediaKind } from "openclaw/plugin-sdk/media-runtime";
 import {
   buildHostnameAllowlistPolicyFromSuffixAllowlist,
   isHttpsUrlAllowedByHostnameSuffixAllowlist,
@@ -510,6 +512,20 @@ export type MSTeamsAttachmentDownloadLogger = {
 
 export type MSTeamsAttachmentResolveFn = (hostname: string) => Promise<{ address: string }>;
 
+/**
+ * Bridges the single-address `MSTeamsAttachmentResolveFn` contract (used for
+ * the direct SSRF pre-check and in tests) to `LookupFn`'s all-addresses
+ * shape, so `fetchWithSsrFGuard` validates against every address a hostname
+ * resolves to, not just the first one.
+ */
+function toLookupFn(resolveFn: MSTeamsAttachmentResolveFn): LookupFn {
+  return async (hostname) => {
+    const { address } = await resolveFn(hostname);
+    const family = isIP(address);
+    return [{ address, family: family === 0 ? 4 : family }];
+  };
+}
+
 function isMockFetchFn(fetchFn: typeof fetch): boolean {
   const candidate = fetchFn as unknown as { mock?: unknown };
   return Boolean(candidate.mock || Object.hasOwn(candidate, "_isMockFunction"));
@@ -674,7 +690,7 @@ export async function safeFetch(params: {
       maxRedirects: MAX_SAFE_REDIRECTS,
       requireHttps: true,
       policy: resolveMediaSsrfPolicy(params.allowHosts),
-      lookupFn: resolveFn as LookupFn,
+      lookupFn: toLookupFn(resolveFn),
       retainAuthorizationRedirectHostnameAllowlist:
         resolveRetainedAuthorizationRedirectHostnameAllowlist(params.authorizationAllowHosts),
       auditContext: "msteams.attachment",
@@ -765,4 +781,18 @@ export async function safeFetchWithPolicy(params: {
     requestInit: params.requestInit,
     resolveFn: params.resolveFn,
   });
+}
+
+const MSTEAMS_IMAGE_EXTENSIONS = new Set(["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg"]);
+
+/** Classifies saved inbound media as "image" or "document" for MS Teams attachment handling. */
+export function resolveMSTeamsMediaKind(params: {
+  contentType?: string;
+  fileName?: string;
+}): Extract<MediaKind, "image" | "document"> {
+  if (mediaKindFromMime(params.contentType) === "image") {
+    return "image";
+  }
+  const extension = params.fileName?.split(".").pop()?.toLowerCase();
+  return extension && MSTEAMS_IMAGE_EXTENSIONS.has(extension) ? "image" : "document";
 }

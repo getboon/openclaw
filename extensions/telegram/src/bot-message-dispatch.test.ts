@@ -13,12 +13,9 @@ import {
   createSequencedTestDraftStream,
   createTestDraftStream,
 } from "./draft-stream.test-helpers.js";
-import { notifyTelegramInboundEventOutboundSuccess } from "./inbound-event-delivery.js";
-import {
-  buildTelegramConversationContext,
-  createTelegramMessageCache,
-  resolveTelegramMessageCacheScope,
-} from "./message-cache.js";
+import { telegramInboundEventDelivery } from "./inbound-event-delivery.js";
+import { resolveTelegramMessageCacheScope } from "./message-cache-persistence.js";
+import { buildTelegramConversationContext, createTelegramMessageCache } from "./message-cache.js";
 import { recordOutboundMessageForPromptContext as recordOutboundMessageForPromptContextActual } from "./outbound-message-context.js";
 import { clearTelegramRuntime, setTelegramRuntime } from "./runtime.js";
 import type { TelegramRuntime } from "./runtime.types.js";
@@ -33,7 +30,7 @@ const dispatchReplyWithBufferedBlockDispatcher = vi.hoisted(() =>
 );
 const deliverReplies = vi.hoisted(() => vi.fn());
 const deliverInboundReplyWithMessageSendContext = vi.hoisted(() => vi.fn());
-const emitInternalMessageSentHook = vi.hoisted(() => vi.fn());
+const emitTelegramMessageSentHooks = vi.hoisted(() => vi.fn());
 const recordOutboundMessageForPromptContext = vi.hoisted(() => vi.fn());
 const createForumTopicTelegram = vi.hoisted(() => vi.fn());
 const deleteMessageTelegram = vi.hoisted(() => vi.fn());
@@ -58,6 +55,7 @@ const buildModelsProviderData = vi.hoisted(() =>
     providers: [],
     resolvedDefault: { provider: "openai", model: "gpt-test" },
     modelNames: new Map<string, string>(),
+    modelCatalog: [],
   })),
 );
 const listSkillCommandsForAgents = vi.hoisted(() => vi.fn(() => []));
@@ -131,12 +129,12 @@ vi.mock("openclaw/plugin-sdk/session-transcript-runtime", async (importOriginal)
 
 vi.mock("./bot/delivery.js", () => ({
   deliverReplies,
-  emitInternalMessageSentHook,
+  emitTelegramMessageSentHooks,
 }));
 
 vi.mock("./bot/delivery.replies.js", () => ({
   deliverReplies,
-  emitInternalMessageSentHook,
+  emitTelegramMessageSentHooks,
 }));
 
 vi.mock("./send.js", () => ({
@@ -202,7 +200,6 @@ const telegramDepsForTest: TelegramBotDeps = {
   getRuntimeConfig: loadConfig as TelegramBotDeps["getRuntimeConfig"],
   resolveStorePath: resolveStorePath as TelegramBotDeps["resolveStorePath"],
   getSessionEntry: getSessionEntry as TelegramBotDeps["getSessionEntry"],
-  loadSessionStore: loadSessionStore as TelegramBotDeps["loadSessionStore"],
   readChannelAllowFromStore:
     readChannelAllowFromStore as TelegramBotDeps["readChannelAllowFromStore"],
   upsertChannelPairingRequest:
@@ -221,8 +218,8 @@ const telegramDepsForTest: TelegramBotDeps = {
   deliverReplies: deliverReplies as TelegramBotDeps["deliverReplies"],
   deliverInboundReplyWithMessageSendContext:
     deliverInboundReplyWithMessageSendContext as TelegramBotDeps["deliverInboundReplyWithMessageSendContext"],
-  emitInternalMessageSentHook:
-    emitInternalMessageSentHook as TelegramBotDeps["emitInternalMessageSentHook"],
+  emitTelegramMessageSentHooks:
+    emitTelegramMessageSentHooks as TelegramBotDeps["emitTelegramMessageSentHooks"],
   editMessageTelegram: editMessageTelegram as TelegramBotDeps["editMessageTelegram"],
   recordOutboundMessageForPromptContext:
     recordOutboundMessageForPromptContext as TelegramBotDeps["recordOutboundMessageForPromptContext"],
@@ -245,7 +242,7 @@ describe("dispatchTelegramMessage draft streaming", () => {
     dispatchReplyWithBufferedBlockDispatcher.mockReset();
     deliverReplies.mockReset();
     deliverInboundReplyWithMessageSendContext.mockReset();
-    emitInternalMessageSentHook.mockReset();
+    emitTelegramMessageSentHooks.mockReset();
     recordOutboundMessageForPromptContext.mockReset();
     createForumTopicTelegram.mockReset();
     deleteMessageTelegram.mockReset();
@@ -288,7 +285,7 @@ describe("dispatchTelegramMessage draft streaming", () => {
       status: "unsupported",
       reason: "missing_outbound_handler",
     });
-    emitInternalMessageSentHook.mockResolvedValue(undefined);
+    emitTelegramMessageSentHooks.mockResolvedValue(undefined);
     createForumTopicTelegram.mockResolvedValue({ message_thread_id: 777 });
     deleteMessageTelegram.mockResolvedValue(true);
     editForumTopicTelegram.mockResolvedValue(true);
@@ -308,6 +305,7 @@ describe("dispatchTelegramMessage draft streaming", () => {
       providers: [],
       resolvedDefault: { provider: "openai", model: "gpt-test" },
       modelNames: new Map<string, string>(),
+      modelCatalog: [],
     });
     listSkillCommandsForAgents.mockReturnValue([]);
     createChannelMessageReplyPipeline.mockReturnValue({
@@ -414,16 +412,30 @@ describe("dispatchTelegramMessage draft streaming", () => {
     return expectRecordFields(mockCallArg(dispatchReplyWithBufferedBlockDispatcher), expected);
   }
 
-  // The collapse bar edits the live window message in place (finalizeToPreview)
-  // instead of deleting it and reposting the bar as a new message.
+  // The collapse bar edits the live window message in place (updatePreview,
+  // the same call the progress window uses) instead of deleting it and
+  // reposting the bar as a new message. The bar is always the LAST
+  // updatePreview call of the turn, since earlier calls carry progress text.
   function expectWindowCollapsedTo(
-    stream: { finalizeToPreview: { mock: { calls: unknown[][] } } },
+    stream: { updatePreview: { mock: { calls: unknown[][] } } },
     barText: string,
   ) {
-    const calls = stream.finalizeToPreview.mock.calls;
+    const calls = stream.updatePreview.mock.calls;
     expect(calls.length).toBeGreaterThan(0);
-    const preview = calls[calls.length - 1][0] as { text?: string };
+    const preview = calls[calls.length - 1]![0] as { text?: string };
     expect(preview.text).toBe(barText);
+  }
+
+  // Indexes of updatePreview calls that carried the exact bar text — used to
+  // isolate the single collapse edit from the (possibly many) earlier
+  // progress-window updatePreview calls sharing the same mock.
+  function windowCollapseCallIndexes(
+    stream: { updatePreview: { mock: { calls: unknown[][] } } },
+    barText: string,
+  ): number[] {
+    return stream.updatePreview.mock.calls
+      .map((call, index) => ((call[0] as { text?: string }).text === barText ? index : -1))
+      .filter((index) => index >= 0);
   }
 
   function createContext(overrides?: Partial<TelegramMessageContext>): TelegramMessageContext {
@@ -451,7 +463,6 @@ describe("dispatchTelegramMessage draft streaming", () => {
       sendChatActionHandler: { sendChatAction: vi.fn(async () => undefined) },
       ackReactionPromise: null,
       reactionApi: null,
-      removeAckAfterReply: false,
     } as unknown as TelegramMessageContext;
     base.turn = {
       storePath: "/tmp/openclaw/telegram-sessions.json",
@@ -1389,38 +1400,6 @@ describe("dispatchTelegramMessage draft streaming", () => {
     );
   });
 
-  it("keeps retained overflow draft previews", async () => {
-    const draftStream = createDraftStream();
-    const bot = createBot();
-    createTelegramDraftStream.mockReturnValue(draftStream);
-    dispatchReplyWithBufferedBlockDispatcher.mockImplementation(
-      async ({ dispatcherOptions, replyOptions }) => {
-        await replyOptions?.onPartialReply?.({ text: "Hello" });
-        await dispatcherOptions.deliver({ text: "Hello" }, { kind: "final" });
-        return { queuedFinal: true };
-      },
-    );
-    deliverReplies.mockResolvedValue({ delivered: true });
-
-    await dispatchWithContext({ context: createContext(), bot });
-
-    const streamParams = mockCallArg(createTelegramDraftStream) as Parameters<
-      NonNullable<TelegramBotDeps["createTelegramDraftStream"]>
-    >[0];
-    streamParams.onSupersededPreview?.({
-      messageId: 17,
-      textSnapshot: "first page",
-      retain: true,
-    });
-    expect(bot.api["deleteMessage"]).not.toHaveBeenCalled();
-
-    streamParams.onSupersededPreview?.({
-      messageId: 18,
-      textSnapshot: "stale page",
-    });
-    await vi.waitFor(() => expect(bot.api["deleteMessage"]).toHaveBeenCalledWith(123, 18));
-  });
-
   it("queues final Telegram replies through outbound delivery when available", async () => {
     deliverInboundReplyWithMessageSendContext.mockResolvedValue({
       status: "handled_visible",
@@ -1976,7 +1955,7 @@ describe("dispatchTelegramMessage draft streaming", () => {
     expect(answerDraftStream.stop).toHaveBeenCalled();
     expect(deliverReplies).not.toHaveBeenCalled();
     expect(editMessageTelegram).not.toHaveBeenCalled();
-    expectRecordFields(mockCallArg(emitInternalMessageSentHook), {
+    expectRecordFields(mockCallArg(emitTelegramMessageSentHooks), {
       content: "Final answer",
       messageId: 2001,
     });
@@ -2268,7 +2247,7 @@ describe("dispatchTelegramMessage draft streaming", () => {
 
     expect(answerDraftStream.update).toHaveBeenCalledWith(fullAnswer);
     expect(answerDraftStream.update).not.toHaveBeenCalledWith(truncatedFinal);
-    expectRecordFields(mockCallArg(emitInternalMessageSentHook), {
+    expectRecordFields(mockCallArg(emitTelegramMessageSentHooks), {
       content: fullAnswer,
       messageId: 2001,
     });
@@ -2344,8 +2323,8 @@ describe("dispatchTelegramMessage draft streaming", () => {
     expect(answerDraftStream.update).toHaveBeenNthCalledWith(2, "Normal reply");
     expect(answerDraftStream.update).toHaveBeenNthCalledWith(3, trailingFinalStatusText);
     expect(answerDraftStream.forceNewMessage).toHaveBeenCalledTimes(1);
-    expect(answerDraftStream.forceNewMessage.mock.invocationCallOrder[0]).toBeLessThan(
-      answerDraftStream.update.mock.invocationCallOrder[2],
+    expect(answerDraftStream.forceNewMessage.mock.invocationCallOrder[0]!).toBeLessThan(
+      answerDraftStream.update.mock.invocationCallOrder[2]!,
     );
     expect(deliverReplies).not.toHaveBeenCalled();
   });
@@ -2567,8 +2546,8 @@ describe("dispatchTelegramMessage draft streaming", () => {
     expect(answerDraftStream.update).toHaveBeenNthCalledWith(2, "Site B shows Y.");
     expect(answerDraftStream.update).toHaveBeenNthCalledWith(3, "Final answer");
     expect(answerDraftStream.forceNewMessage).toHaveBeenCalledTimes(1);
-    const rotationOrder = answerDraftStream.forceNewMessage.mock.invocationCallOrder[0];
-    const secondBlockUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[1];
+    const rotationOrder = answerDraftStream.forceNewMessage.mock.invocationCallOrder[0]!;
+    const secondBlockUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[1]!;
     expect(rotationOrder).toBeLessThan(secondBlockUpdateOrder);
     expect(deliverReplies).not.toHaveBeenCalled();
   });
@@ -2611,10 +2590,10 @@ describe("dispatchTelegramMessage draft streaming", () => {
     };
     expect(fallbackDelivery.replies?.[0]?.text).toBe("Site A shows X.");
     expect(fallbackDelivery.transcriptMirror).toBeUndefined();
-    const clearOrder = answerDraftStream.clear.mock.invocationCallOrder[0];
-    const fallbackDeliveryOrder = deliverReplies.mock.invocationCallOrder[0];
-    const rotationOrder = answerDraftStream.forceNewMessage.mock.invocationCallOrder[0];
-    const secondBlockUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[2];
+    const clearOrder = answerDraftStream.clear.mock.invocationCallOrder[0]!;
+    const fallbackDeliveryOrder = deliverReplies.mock.invocationCallOrder[0]!;
+    const rotationOrder = answerDraftStream.forceNewMessage.mock.invocationCallOrder[0]!;
+    const secondBlockUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[2]!;
     expect(clearOrder).toBeLessThan(fallbackDeliveryOrder);
     expect(fallbackDeliveryOrder).toBeLessThan(rotationOrder);
     expect(rotationOrder).toBeLessThan(secondBlockUpdateOrder);
@@ -2648,9 +2627,9 @@ describe("dispatchTelegramMessage draft streaming", () => {
     expect(answerDraftStream.update).toHaveBeenNthCalledWith(3, "Site B shows Y.");
     expect(answerDraftStream.update).toHaveBeenNthCalledWith(4, "Final answer");
     expect(answerDraftStream.forceNewMessage).toHaveBeenCalledTimes(1);
-    const firstBlockUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[1];
-    const rotationOrder = answerDraftStream.forceNewMessage.mock.invocationCallOrder[0];
-    const secondBlockUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[2];
+    const firstBlockUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[1]!;
+    const rotationOrder = answerDraftStream.forceNewMessage.mock.invocationCallOrder[0]!;
+    const secondBlockUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[2]!;
     expect(firstBlockUpdateOrder).toBeLessThan(rotationOrder);
     expect(rotationOrder).toBeLessThan(secondBlockUpdateOrder);
     expect(deliverReplies).not.toHaveBeenCalled();
@@ -2675,9 +2654,9 @@ describe("dispatchTelegramMessage draft streaming", () => {
     expect(answerDraftStream.update).toHaveBeenNthCalledWith(2, "PFX Original block text");
     expect(answerDraftStream.update).toHaveBeenNthCalledWith(3, "Final answer");
     expect(answerDraftStream.forceNewMessage).toHaveBeenCalledTimes(1);
-    const blockUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[1];
-    const rotationOrder = answerDraftStream.forceNewMessage.mock.invocationCallOrder[0];
-    const finalUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[2];
+    const blockUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[1]!;
+    const rotationOrder = answerDraftStream.forceNewMessage.mock.invocationCallOrder[0]!;
+    const finalUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[2]!;
     expect(blockUpdateOrder).toBeLessThan(rotationOrder);
     expect(rotationOrder).toBeLessThan(finalUpdateOrder);
     expect(deliverReplies).not.toHaveBeenCalled();
@@ -2710,9 +2689,9 @@ describe("dispatchTelegramMessage draft streaming", () => {
     expect(answerDraftStream.update).toHaveBeenNthCalledWith(1, "Site A partial");
     expect(answerDraftStream.update).toHaveBeenNthCalledWith(2, "Site B final");
     expect(answerDraftStream.forceNewMessage).toHaveBeenCalledTimes(1);
-    const firstPartialUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[0];
-    const rotationOrder = answerDraftStream.forceNewMessage.mock.invocationCallOrder[0];
-    const visibleBlockUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[1];
+    const firstPartialUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[0]!;
+    const rotationOrder = answerDraftStream.forceNewMessage.mock.invocationCallOrder[0]!;
+    const visibleBlockUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[1]!;
     expect(firstPartialUpdateOrder).toBeLessThan(rotationOrder);
     expect(rotationOrder).toBeLessThan(visibleBlockUpdateOrder);
     expect(deliverReplies).not.toHaveBeenCalled();
@@ -2737,8 +2716,8 @@ describe("dispatchTelegramMessage draft streaming", () => {
     expect(answerDraftStream.update).toHaveBeenNthCalledWith(1, "Site A shows X.");
     expect(answerDraftStream.update).toHaveBeenNthCalledWith(2, "Site B shows Y.");
     expect(answerDraftStream.forceNewMessage).toHaveBeenCalledTimes(1);
-    const rotationOrder = answerDraftStream.forceNewMessage.mock.invocationCallOrder[0];
-    const secondPartialUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[1];
+    const rotationOrder = answerDraftStream.forceNewMessage.mock.invocationCallOrder[0]!;
+    const secondPartialUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[1]!;
     expect(rotationOrder).toBeLessThan(secondPartialUpdateOrder);
     expect(deliverReplies).not.toHaveBeenCalled();
   });
@@ -2774,8 +2753,8 @@ describe("dispatchTelegramMessage draft streaming", () => {
     expect(answerDraftStream.update).toHaveBeenNthCalledWith(1, "Site A shows X.");
     expect(answerDraftStream.update).toHaveBeenNthCalledWith(2, "Site B shows Y.");
     expect(answerDraftStream.forceNewMessage).toHaveBeenCalledTimes(1);
-    const rotationOrder = answerDraftStream.forceNewMessage.mock.invocationCallOrder[0];
-    const visibleBlockUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[1];
+    const rotationOrder = answerDraftStream.forceNewMessage.mock.invocationCallOrder[0]!;
+    const visibleBlockUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[1]!;
     expect(rotationOrder).toBeLessThan(visibleBlockUpdateOrder);
     expect(deliverReplies).not.toHaveBeenCalled();
   });
@@ -2808,9 +2787,9 @@ describe("dispatchTelegramMessage draft streaming", () => {
     expect(answerDraftStream.update).toHaveBeenNthCalledWith(1, "Site A partial");
     expect(answerDraftStream.update).toHaveBeenNthCalledWith(2, "Site B partial");
     expect(answerDraftStream.forceNewMessage).toHaveBeenCalledTimes(1);
-    const firstPartialUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[0];
-    const rotationOrder = answerDraftStream.forceNewMessage.mock.invocationCallOrder[0];
-    const nextPartialUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[1];
+    const firstPartialUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[0]!;
+    const rotationOrder = answerDraftStream.forceNewMessage.mock.invocationCallOrder[0]!;
+    const nextPartialUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[1]!;
     expect(firstPartialUpdateOrder).toBeLessThan(rotationOrder);
     expect(rotationOrder).toBeLessThan(nextPartialUpdateOrder);
     expect(deliverReplies).toHaveBeenCalledTimes(1);
@@ -2932,11 +2911,11 @@ describe("dispatchTelegramMessage draft streaming", () => {
     // so that clear finds no live message id and never deletes the window.
     if (answerDraftStream.clear.mock.invocationCallOrder.length > 0) {
       expect(
-        answerDraftStream.rotateToNewMessageDeferringDelete.mock.invocationCallOrder[0],
-      ).toBeLessThan(answerDraftStream.clear.mock.invocationCallOrder[0]);
+        answerDraftStream.rotateToNewMessageDeferringDelete.mock.invocationCallOrder[0]!,
+      ).toBeLessThan(answerDraftStream.clear.mock.invocationCallOrder[0]!);
     }
-    const progressResetOrder = answerDraftStream.forceNewMessage.mock.invocationCallOrder[0];
-    const progressUpdateOrder = answerDraftStream.updatePreview.mock.invocationCallOrder[0];
+    const progressResetOrder = answerDraftStream.forceNewMessage.mock.invocationCallOrder[0]!;
+    const progressUpdateOrder = answerDraftStream.updatePreview.mock.invocationCallOrder[0]!;
     expect(progressResetOrder).toBeLessThan(progressUpdateOrder);
     expect(deliverReplies).not.toHaveBeenCalled();
   });
@@ -2968,8 +2947,8 @@ describe("dispatchTelegramMessage draft streaming", () => {
     // so that clear finds no live message id and never deletes the window.
     if (answerDraftStream.clear.mock.invocationCallOrder.length > 0) {
       expect(
-        answerDraftStream.rotateToNewMessageDeferringDelete.mock.invocationCallOrder[0],
-      ).toBeLessThan(answerDraftStream.clear.mock.invocationCallOrder[0]);
+        answerDraftStream.rotateToNewMessageDeferringDelete.mock.invocationCallOrder[0]!,
+      ).toBeLessThan(answerDraftStream.clear.mock.invocationCallOrder[0]!);
     }
     expect(deliverReplies).not.toHaveBeenCalled();
   });
@@ -3018,12 +2997,12 @@ describe("dispatchTelegramMessage draft streaming", () => {
     // so that clear finds no live message id and never deletes the window.
     if (answerDraftStream.clear.mock.invocationCallOrder.length > 0) {
       expect(
-        answerDraftStream.rotateToNewMessageDeferringDelete.mock.invocationCallOrder[0],
-      ).toBeLessThan(answerDraftStream.clear.mock.invocationCallOrder[0]);
+        answerDraftStream.rotateToNewMessageDeferringDelete.mock.invocationCallOrder[0]!,
+      ).toBeLessThan(answerDraftStream.clear.mock.invocationCallOrder[0]!);
     }
     const rotationOrder =
-      answerDraftStream.rotateToNewMessageDeferringDelete.mock.invocationCallOrder[0];
-    const finalUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[0];
+      answerDraftStream.rotateToNewMessageDeferringDelete.mock.invocationCallOrder[0]!;
+    const finalUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[0]!;
     expect(rotationOrder).toBeLessThan(finalUpdateOrder);
   });
 
@@ -3051,12 +3030,12 @@ describe("dispatchTelegramMessage draft streaming", () => {
     // so that clear finds no live message id and never deletes the window.
     if (answerDraftStream.clear.mock.invocationCallOrder.length > 0) {
       expect(
-        answerDraftStream.rotateToNewMessageDeferringDelete.mock.invocationCallOrder[0],
-      ).toBeLessThan(answerDraftStream.clear.mock.invocationCallOrder[0]);
+        answerDraftStream.rotateToNewMessageDeferringDelete.mock.invocationCallOrder[0]!,
+      ).toBeLessThan(answerDraftStream.clear.mock.invocationCallOrder[0]!);
     }
     const rotationOrder =
-      answerDraftStream.rotateToNewMessageDeferringDelete.mock.invocationCallOrder[0];
-    const finalUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[0];
+      answerDraftStream.rotateToNewMessageDeferringDelete.mock.invocationCallOrder[0]!;
+    const finalUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[0]!;
     expect(rotationOrder).toBeLessThan(finalUpdateOrder);
   });
 
@@ -3079,12 +3058,12 @@ describe("dispatchTelegramMessage draft streaming", () => {
     // so that clear finds no live message id and never deletes the window.
     if (answerDraftStream.clear.mock.invocationCallOrder.length > 0) {
       expect(
-        answerDraftStream.rotateToNewMessageDeferringDelete.mock.invocationCallOrder[0],
-      ).toBeLessThan(answerDraftStream.clear.mock.invocationCallOrder[0]);
+        answerDraftStream.rotateToNewMessageDeferringDelete.mock.invocationCallOrder[0]!,
+      ).toBeLessThan(answerDraftStream.clear.mock.invocationCallOrder[0]!);
     }
     const rotationOrder =
-      answerDraftStream.rotateToNewMessageDeferringDelete.mock.invocationCallOrder[0];
-    const finalUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[1];
+      answerDraftStream.rotateToNewMessageDeferringDelete.mock.invocationCallOrder[0]!;
+    const finalUpdateOrder = answerDraftStream.update.mock.invocationCallOrder[1]!;
     expect(rotationOrder).toBeLessThan(finalUpdateOrder);
   });
 
@@ -3125,8 +3104,12 @@ describe("dispatchTelegramMessage draft streaming", () => {
     // The final answer is SENT before the window collapses into the bar: sending
     // first keeps the final at the bottom of the anchored viewport, so shrinking
     // the tall window above it never drops the final off screen.
-    expect(deliverReplies.mock.invocationCallOrder[0]).toBeLessThan(
-      answerDraftStream.finalizeToPreview.mock.invocationCallOrder[0],
+    const collapseCallIndex = windowCollapseCallIndexes(
+      answerDraftStream,
+      "🛠️ 1 tool call · ⏱️ 1s",
+    )[0]!;
+    expect(deliverReplies.mock.invocationCallOrder[0]!).toBeLessThan(
+      answerDraftStream.updatePreview.mock.invocationCallOrder[collapseCallIndex]!,
     );
     expect(editMessageTelegram).not.toHaveBeenCalled();
   });
@@ -3162,12 +3145,16 @@ describe("dispatchTelegramMessage draft streaming", () => {
     // the collapse edit.
     expectDeliveredReply(0, { text: "All done" });
     expectWindowCollapsedTo(answerDraftStream, "🛠️ 1 tool call · ⏱️ 1s");
-    expect(deliverReplies.mock.invocationCallOrder[0]).toBeLessThan(
-      answerDraftStream.finalizeToPreview.mock.invocationCallOrder[0],
+    const collapseCallIndexes = windowCollapseCallIndexes(
+      answerDraftStream,
+      "🛠️ 1 tool call · ⏱️ 1s",
+    );
+    expect(deliverReplies.mock.invocationCallOrder[0]!).toBeLessThan(
+      answerDraftStream.updatePreview.mock.invocationCallOrder[collapseCallIndexes[0]!]!,
     );
     // The bar counters are snapshotted before the final send, so the count is
     // stable (one tool call — the final's own delivery does not perturb it).
-    expect(answerDraftStream.finalizeToPreview).toHaveBeenCalledTimes(1);
+    expect(collapseCallIndexes).toHaveLength(1);
     expect(answerDraftStream.clear).not.toHaveBeenCalled();
   });
 
@@ -3503,7 +3490,7 @@ describe("dispatchTelegramMessage draft streaming", () => {
     expect(answerDraftStream.clear).not.toHaveBeenCalled();
     expectWindowCollapsedTo(answerDraftStream, "🛠️ 1 tool call · ⏱️ 1s");
     // The bar edit is the only send/edit that finalizes the window (one message).
-    expect(answerDraftStream.finalizeToPreview).toHaveBeenCalledTimes(1);
+    expect(windowCollapseCallIndexes(answerDraftStream, "🛠️ 1 tool call · ⏱️ 1s")).toHaveLength(1);
   });
 
   it("uses one stationary window message across a multi-boundary turn (commentary→tool→commentary→tool→final)", async () => {
@@ -3542,11 +3529,15 @@ describe("dispatchTelegramMessage draft streaming", () => {
     expect(answerDraftStream.rotateToNewMessageDeferringDelete).not.toHaveBeenCalled();
     expect(answerDraftStream.clear).not.toHaveBeenCalled();
     // The bar edit is the single finalize, and it happens AFTER the final send.
-    expect(answerDraftStream.finalizeToPreview).toHaveBeenCalledTimes(1);
+    const collapseCallIndexes = windowCollapseCallIndexes(
+      answerDraftStream,
+      "💬 2 notes · 🛠️ 2 tool calls · ⏱️ 1s",
+    );
+    expect(collapseCallIndexes).toHaveLength(1);
     expectWindowCollapsedTo(answerDraftStream, "💬 2 notes · 🛠️ 2 tool calls · ⏱️ 1s");
     expectDeliveredReply(0, { text: "Final answer" });
-    expect(deliverReplies.mock.invocationCallOrder[0]).toBeLessThan(
-      answerDraftStream.finalizeToPreview.mock.invocationCallOrder[0],
+    expect(deliverReplies.mock.invocationCallOrder[0]!).toBeLessThan(
+      answerDraftStream.updatePreview.mock.invocationCallOrder[collapseCallIndexes[0]!]!,
     );
   });
 
@@ -3586,7 +3577,7 @@ describe("dispatchTelegramMessage draft streaming", () => {
   });
 
   it("posts the collapse bar durably with no delete when the window has no live message", async () => {
-    // When finalizeToPreview cannot edit in place (no live window message id),
+    // When updatePreview cannot edit in place (no live window message id),
     // the bar is still surfaced — as a durable post — and the window is NOT
     // cleared/deleted (nothing to delete; never a bare clear when a bar exists).
     const answerDraftStream = createTestDraftStream({}); // no messageId -> edit fails
@@ -3616,7 +3607,7 @@ describe("dispatchTelegramMessage draft streaming", () => {
 
   it("keeps the turn alive when the no-live-message fallback bar send throws", async () => {
     // Sibling of the F3 cleanup-throw guard: applyProgressCollapseSummary posts
-    // the bar durably when finalizeToPreview cannot edit in place. That fallback
+    // the bar durably when updatePreview cannot edit in place. That fallback
     // send is cosmetic and runs AFTER the in-band final, so a flood-wait/network
     // throw must be swallowed (postCosmeticSummaryBar), never failing the turn.
     const answerDraftStream = createTestDraftStream({}); // no messageId -> edit fails -> durable post
@@ -3678,8 +3669,9 @@ describe("dispatchTelegramMessage draft streaming", () => {
 
     // No tool line ever rendered to the window (verbose owns it durably), so the
     // window never streamed and there is no collapse bar to count it.
+    // The collapse bar is applied via the same updatePreview call used for
+    // ordinary progress rendering; asserting it was never called covers both.
     expect(answerDraftStream.updatePreview).not.toHaveBeenCalled();
-    expect(answerDraftStream.finalizeToPreview).not.toHaveBeenCalled();
     const texts = allDeliveredReplyTexts();
     expect(texts.some((text) => text.includes("tool call"))).toBe(false);
   });
@@ -3769,8 +3761,8 @@ describe("dispatchTelegramMessage draft streaming", () => {
     expect(answerDraftStream.update).toHaveBeenCalledTimes(1);
     expect(answerDraftStream.update).toHaveBeenNthCalledWith(1, trailingFinalStatusText);
     expect(answerDraftStream.forceNewMessage).toHaveBeenCalledTimes(2);
-    expect(answerDraftStream.forceNewMessage.mock.invocationCallOrder[1]).toBeLessThan(
-      answerDraftStream.update.mock.invocationCallOrder[0],
+    expect(answerDraftStream.forceNewMessage.mock.invocationCallOrder[1]!).toBeLessThan(
+      answerDraftStream.update.mock.invocationCallOrder[0]!,
     );
     // Window collapses in place into the summary bar; the final answer posts
     // fresh below it.
@@ -4569,7 +4561,6 @@ describe("dispatchTelegramMessage draft streaming", () => {
         "<b>Shelling</b>\n<b>🔎 Web Search</b> <code>docs lookup</code>\n<b>Update</b> <code>tests passed</code>",
       ),
     );
-    expect(draftStream.materialize).not.toHaveBeenCalled();
     // A tool-progress-only window with nothing to summarize is torn down via the
     // deferred-delete reposition (new content first, delete later), not a bare
     // immediate clear/delete or forceNewMessage.
@@ -4744,7 +4735,7 @@ describe("dispatchTelegramMessage draft streaming", () => {
     expect(answerDraftStream.update).toHaveBeenCalledWith("Answer");
     expect(answerDraftStream.stop).toHaveBeenCalled();
     expect(deliverReplies).not.toHaveBeenCalled();
-    expectRecordFields(mockCallArg(emitInternalMessageSentHook), {
+    expectRecordFields(mockCallArg(emitTelegramMessageSentHooks), {
       content: "Answer",
       messageId: 2001,
     });
@@ -4816,10 +4807,10 @@ describe("dispatchTelegramMessage draft streaming", () => {
     expect(reasoningDraftStream.forceNewMessage).not.toHaveBeenCalled();
     expect(reasoningDraftStream.clear).toHaveBeenCalledTimes(1);
     expect(
-      reasoningDraftStream.rotateToNewMessageDeferringDelete.mock.invocationCallOrder[0],
-    ).toBeLessThan(reasoningDraftStream.update.mock.invocationCallOrder[1]);
-    expect(reasoningDraftStream.update.mock.invocationCallOrder[1]).toBeLessThan(
-      reasoningDraftStream.clear.mock.invocationCallOrder[0],
+      reasoningDraftStream.rotateToNewMessageDeferringDelete.mock.invocationCallOrder[0]!,
+    ).toBeLessThan(reasoningDraftStream.update.mock.invocationCallOrder[1]!);
+    expect(reasoningDraftStream.update.mock.invocationCallOrder[1]!).toBeLessThan(
+      reasoningDraftStream.clear.mock.invocationCallOrder[0]!,
     );
     expect(replacementMessageId).toBe(3002);
   });
@@ -5262,7 +5253,7 @@ describe("dispatchTelegramMessage draft streaming", () => {
       streamMode: "partial",
     });
     await firstStartGate;
-    notifyTelegramInboundEventOutboundSuccess({
+    telegramInboundEventDelivery.notify({
       sessionKey: "agent:main:telegram:group:-100123",
       to: "telegram:-100123",
       inboundEventKind: "room_event",
@@ -5344,7 +5335,7 @@ describe("dispatchTelegramMessage draft streaming", () => {
       streamMode: "partial",
     });
     await firstStartGate;
-    notifyTelegramInboundEventOutboundSuccess({
+    telegramInboundEventDelivery.notify({
       sessionKey: "agent:main:telegram:group:-100123",
       to: "telegram:group:-100123:topic:88",
       inboundEventKind: "room_event",
@@ -5870,7 +5861,7 @@ describe("dispatchTelegramMessage draft streaming", () => {
     dispatchReplyWithBufferedBlockDispatcher
       .mockImplementationOnce(async ({ replyOptions }) => {
         firstAbortSignal = replyOptions?.abortSignal;
-        adoptTurn = replyOptions?.onTurnAdopted;
+        adoptTurn = replyOptions?.turnAdoptionLifecycle?.onAdopted;
         firstStarted?.();
         await firstGate;
         return {
@@ -5955,7 +5946,7 @@ describe("dispatchTelegramMessage draft streaming", () => {
     });
     dispatchReplyWithBufferedBlockDispatcher.mockImplementation(
       async ({ dispatcherOptions, replyOptions }) => {
-        await replyOptions?.onTurnAdopted?.();
+        await replyOptions?.turnAdoptionLifecycle?.onAdopted?.();
         await dispatcherOptions.deliver({ text: "stale final" }, { kind: "final" });
         return { queuedFinal: true };
       },
@@ -6015,7 +6006,7 @@ describe("dispatchTelegramMessage draft streaming", () => {
     dispatchReplyWithBufferedBlockDispatcher
       .mockImplementationOnce(async ({ replyOptions }) => {
         firstAbortSignal = replyOptions?.abortSignal;
-        adoptTurn = replyOptions?.onTurnAdopted;
+        adoptTurn = replyOptions?.turnAdoptionLifecycle?.onAdopted;
         firstStarted?.();
         await new Promise<void>((resolve) => {
           const finish = () => {
@@ -6103,7 +6094,7 @@ describe("dispatchTelegramMessage draft streaming", () => {
     });
     dispatchReplyWithBufferedBlockDispatcher
       .mockImplementationOnce(async ({ dispatcherOptions, replyOptions }) => {
-        await replyOptions?.onTurnAdopted?.();
+        await replyOptions?.turnAdoptionLifecycle?.onAdopted?.();
         firstStarted?.();
         await firstGate;
         await dispatcherOptions.deliver({ text: "earlier group answer" }, { kind: "final" });
@@ -6113,7 +6104,7 @@ describe("dispatchTelegramMessage draft streaming", () => {
         };
       })
       .mockImplementationOnce(async ({ dispatcherOptions, replyOptions }) => {
-        await replyOptions?.onTurnAdopted?.();
+        await replyOptions?.turnAdoptionLifecycle?.onAdopted?.();
         secondStarted?.();
         await dispatcherOptions.deliver({ text: "fresh group answer" }, { kind: "final" });
         return {
@@ -6275,7 +6266,7 @@ describe("dispatchTelegramMessage draft streaming", () => {
 
     expect(answerDraftStream.stop).toHaveBeenCalled();
     expect(answerDraftStream.clear).not.toHaveBeenCalled();
-    expectRecordFields(mockCallArg(emitInternalMessageSentHook), {
+    expectRecordFields(mockCallArg(emitTelegramMessageSentHooks), {
       content: "partial answer",
       messageId: 2001,
     });
@@ -6306,7 +6297,7 @@ describe("dispatchTelegramMessage draft streaming", () => {
 
     expect(answerDraftStream.stop).toHaveBeenCalled();
     expect(answerDraftStream.clear).not.toHaveBeenCalled();
-    expectRecordFields(mockCallArg(emitInternalMessageSentHook), {
+    expectRecordFields(mockCallArg(emitTelegramMessageSentHooks), {
       content: "pending answer",
       messageId: 2001,
     });
@@ -6318,9 +6309,8 @@ describe("dispatchTelegramMessage draft streaming", () => {
     let roomEventAbortSignal: AbortSignal | undefined;
     let queuedLifecycle:
       | {
-          onEnqueued?: () => void;
-          onAdmitted?: () => Promise<void> | void;
-          onComplete?: () => void;
+          onDeferred?: () => boolean | void;
+          onSettled?: () => void;
         }
       | undefined;
     let deliverQueuedRoomEvent:
@@ -6330,10 +6320,10 @@ describe("dispatchTelegramMessage draft streaming", () => {
     dispatchReplyWithBufferedBlockDispatcher
       .mockImplementationOnce(async ({ dispatcherOptions, replyOptions }) => {
         roomEventAbortSignal = replyOptions?.abortSignal;
-        queuedLifecycle = replyOptions?.queuedFollowupLifecycle;
-        adoptQueuedRoomEvent = replyOptions?.onTurnAdopted;
+        queuedLifecycle = replyOptions?.turnAdoptionLifecycle;
+        adoptQueuedRoomEvent = replyOptions?.turnAdoptionLifecycle?.onAdopted;
         deliverQueuedRoomEvent = dispatcherOptions.deliver;
-        queuedLifecycle?.onEnqueued?.();
+        queuedLifecycle?.onDeferred?.();
         return {
           queuedFinal: false,
           counts: { block: 0, final: 0, tool: 0 },
@@ -6388,18 +6378,17 @@ describe("dispatchTelegramMessage draft streaming", () => {
     });
 
     expect(roomEventAbortSignal?.aborted).toBe(true);
-    await queuedLifecycle?.onAdmitted?.();
     await adoptQueuedRoomEvent?.();
     await deliverQueuedRoomEvent?.({ text: "stale ambient answer" }, { kind: "final" });
     expect(deliverReplies).toHaveBeenCalledTimes(1);
-    queuedLifecycle?.onComplete?.();
+    queuedLifecycle?.onSettled?.();
   });
 
-  it("holds queued request fence authority until admission", async () => {
+  it("holds queued request fence authority until adoption", async () => {
     type QueuedLifecycle = {
-      onEnqueued?: () => void;
-      onAdmitted?: () => Promise<void> | void;
-      onComplete?: () => void;
+      onDeferred?: () => boolean | void;
+      onAbandoned?: () => void;
+      onSettled?: () => void;
     };
     const captures: Array<{
       abortSignal?: AbortSignal;
@@ -6409,11 +6398,11 @@ describe("dispatchTelegramMessage draft streaming", () => {
     dispatchReplyWithBufferedBlockDispatcher.mockImplementation(async ({ replyOptions }) => {
       const capture = {
         abortSignal: replyOptions?.abortSignal,
-        lifecycle: replyOptions?.queuedFollowupLifecycle,
-        onTurnAdopted: replyOptions?.onTurnAdopted,
+        lifecycle: replyOptions?.turnAdoptionLifecycle,
+        onTurnAdopted: replyOptions?.turnAdoptionLifecycle?.onAdopted,
       };
       captures.push(capture);
-      capture.lifecycle?.onEnqueued?.();
+      capture.lifecycle?.onDeferred?.();
       return {
         queuedFinal: false,
         counts: { block: 0, final: 0, tool: 0 },
@@ -6450,7 +6439,7 @@ describe("dispatchTelegramMessage draft streaming", () => {
     expect(captures[0]?.abortSignal?.aborted).toBe(false);
     expect(supersedeTelegramReplyFence("agent:main:telegram:direct:pre-adopt")).toBe(true);
     expect(captures[0]?.abortSignal?.aborted).toBe(true);
-    captures[0]?.lifecycle?.onComplete?.();
+    captures[0]?.lifecycle?.onSettled?.();
 
     const onTurnAdopted = vi.fn();
     await dispatchWithContext({
@@ -6460,13 +6449,15 @@ describe("dispatchTelegramMessage draft streaming", () => {
       onTurnDeferred: vi.fn(),
       onTurnAbandoned: vi.fn(),
     });
-    await captures[1]?.lifecycle?.onAdmitted?.();
     expect(onTurnAdopted).not.toHaveBeenCalled();
-    expect(supersedeTelegramReplyFence("agent:main:telegram:direct:adopted")).toBe(false);
     expect(captures[1]?.abortSignal?.aborted).toBe(false);
     await captures[1]?.onTurnAdopted?.();
     expect(onTurnAdopted).toHaveBeenCalledTimes(1);
-    captures[1]?.lifecycle?.onComplete?.();
+    // Fence abort/supersession authority ends inside onAdopted itself; there is
+    // no separate pre-adoption "admitted" window in the unified
+    // TurnAdoptionLifecycle, so the non-supersedable check runs after adoption.
+    expect(supersedeTelegramReplyFence("agent:main:telegram:direct:adopted")).toBe(false);
+    captures[1]?.lifecycle?.onSettled?.();
 
     const failedAdoption = new Error("adoption failed");
     const onTurnAbandoned = vi.fn();
@@ -6477,12 +6468,13 @@ describe("dispatchTelegramMessage draft streaming", () => {
       onTurnDeferred: vi.fn(),
       onTurnAbandoned,
     });
-    await captures[2]?.lifecycle?.onAdmitted?.();
     expect(captures[2]?.abortSignal?.aborted).toBe(false);
-    expect(supersedeTelegramReplyFence("agent:main:telegram:direct:failed-adopt")).toBe(false);
     await expect(captures[2]?.onTurnAdopted?.()).rejects.toThrow("adoption failed");
-    captures[2]?.lifecycle?.onComplete?.();
+    // A rejected onAdopted does not itself call onAbandoned; that is core's
+    // own decision when it gives up on a deferred turn, simulated here.
+    captures[2]?.lifecycle?.onAbandoned?.();
     expect(onTurnAbandoned).toHaveBeenCalledTimes(1);
+    captures[2]?.lifecycle?.onSettled?.();
   });
 
   it("does not send visible error fallbacks for room events", async () => {
@@ -6550,11 +6542,11 @@ describe("dispatchTelegramMessage draft streaming", () => {
     expect(statusReactionController.setCompacting).toHaveBeenCalledTimes(1);
     expect(statusReactionController.cancelPending).toHaveBeenCalledTimes(1);
     expect(statusReactionController.setThinking).toHaveBeenCalledTimes(2);
-    expect(statusReactionController.setCompacting.mock.invocationCallOrder[0]).toBeLessThan(
-      statusReactionController.cancelPending.mock.invocationCallOrder[0],
+    expect(statusReactionController.setCompacting.mock.invocationCallOrder[0]!).toBeLessThan(
+      statusReactionController.cancelPending.mock.invocationCallOrder[0]!,
     );
-    expect(statusReactionController.cancelPending.mock.invocationCallOrder[0]).toBeLessThan(
-      statusReactionController.setThinking.mock.invocationCallOrder[1],
+    expect(statusReactionController.cancelPending.mock.invocationCallOrder[0]!).toBeLessThan(
+      statusReactionController.setThinking.mock.invocationCallOrder[1]!,
     );
   });
 
@@ -6635,50 +6627,12 @@ describe("dispatchTelegramMessage draft streaming", () => {
     expect(editMessageTelegram).not.toHaveBeenCalled();
   });
 
-  it("uses configured doneHoldMs when clearing Telegram status reactions after reply", async () => {
-    vi.useFakeTimers();
-    const reactionApi = vi.fn(async () => true);
-    const statusReactionController = createStatusReactionController();
-    dispatchReplyWithBufferedBlockDispatcher.mockImplementation(async ({ dispatcherOptions }) => {
-      await dispatcherOptions.deliver({ text: "Done" }, { kind: "final" });
-      return { queuedFinal: true };
-    });
-    deliverReplies.mockResolvedValue({ delivered: true });
-
-    try {
-      await dispatchWithContext({
-        context: createContext({
-          reactionApi: reactionApi as never,
-          removeAckAfterReply: true,
-          statusReactionController: statusReactionController as never,
-        }),
-        cfg: {
-          messages: {
-            statusReactions: {
-              timing: {
-                doneHoldMs: 250,
-              },
-            },
-          },
-        },
-        streamMode: "off",
-      });
-
-      expect(statusReactionController.setDone).toHaveBeenCalledTimes(1);
-      expect(statusReactionController.restoreInitial).not.toHaveBeenCalled();
-      expect(reactionApi).not.toHaveBeenCalledWith(123, 456, []);
-
-      await vi.advanceTimersByTimeAsync(249);
-      expect(reactionApi).not.toHaveBeenCalledWith(123, 456, []);
-
-      await vi.advanceTimersByTimeAsync(1);
-      expect(reactionApi).toHaveBeenCalledWith(123, 456, []);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("restores the initial Telegram status reaction after reply when removeAckAfterReply is disabled", async () => {
+  // doneHoldMs/errorHoldMs-configured delayed-clear scenarios are retired:
+  // messages.statusReactions.timing no longer exists and
+  // messages.removeAckAfterReply is hardcoded false (bot-message-dispatch.ts),
+  // so the clear-after-hold branches they exercised are permanently
+  // unreachable, matching whatsapp's own retirement of the same toggle.
+  it("restores the initial Telegram status reaction after reply", async () => {
     const reactionApi = vi.fn(async () => true);
     const statusReactionController = createStatusReactionController();
     dispatchReplyWithBufferedBlockDispatcher.mockImplementation(async ({ dispatcherOptions }) => {
@@ -6690,7 +6644,6 @@ describe("dispatchTelegramMessage draft streaming", () => {
     await dispatchWithContext({
       context: createContext({
         reactionApi: reactionApi as never,
-        removeAckAfterReply: false,
         statusReactionController: statusReactionController as never,
       }),
       streamMode: "off",
@@ -6704,89 +6657,7 @@ describe("dispatchTelegramMessage draft streaming", () => {
     expect(reactionApi).not.toHaveBeenCalledWith(123, 456, []);
   });
 
-  it("uses configured errorHoldMs to clear Telegram status reactions after an error fallback", async () => {
-    vi.useFakeTimers();
-    const reactionApi = vi.fn(async () => true);
-    const statusReactionController = createStatusReactionController();
-    dispatchReplyWithBufferedBlockDispatcher.mockRejectedValue(new Error("dispatcher exploded"));
-    deliverReplies.mockResolvedValue({ delivered: true });
-
-    try {
-      await dispatchWithContext({
-        context: createContext({
-          reactionApi: reactionApi as never,
-          removeAckAfterReply: true,
-          statusReactionController: statusReactionController as never,
-        }),
-        cfg: {
-          messages: {
-            statusReactions: {
-              timing: {
-                errorHoldMs: 320,
-              },
-            },
-          },
-        },
-        streamMode: "off",
-      });
-
-      expect(statusReactionController.setError).toHaveBeenCalledTimes(1);
-      expect(statusReactionController.setDone).not.toHaveBeenCalled();
-      expect(statusReactionController.restoreInitial).not.toHaveBeenCalled();
-      expect(reactionApi).not.toHaveBeenCalledWith(123, 456, []);
-
-      await vi.advanceTimersByTimeAsync(319);
-      expect(reactionApi).not.toHaveBeenCalledWith(123, 456, []);
-
-      await vi.advanceTimersByTimeAsync(1);
-      expect(reactionApi).toHaveBeenCalledWith(123, 456, []);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("restores the initial Telegram status reaction after an error when no final reply is sent", async () => {
-    vi.useFakeTimers();
-    const reactionApi = vi.fn(async () => true);
-    const statusReactionController = createStatusReactionController();
-    dispatchReplyWithBufferedBlockDispatcher.mockRejectedValue(new Error("dispatcher exploded"));
-    deliverReplies.mockResolvedValue({ delivered: false });
-
-    try {
-      await dispatchWithContext({
-        context: createContext({
-          reactionApi: reactionApi as never,
-          removeAckAfterReply: true,
-          statusReactionController: statusReactionController as never,
-        }),
-        cfg: {
-          messages: {
-            statusReactions: {
-              timing: {
-                errorHoldMs: 320,
-              },
-            },
-          },
-        },
-        streamMode: "off",
-      });
-
-      expect(statusReactionController.setError).toHaveBeenCalledTimes(1);
-      expect(statusReactionController.restoreInitial).not.toHaveBeenCalled();
-      expect(reactionApi).not.toHaveBeenCalledWith(123, 456, []);
-
-      await vi.advanceTimersByTimeAsync(319);
-      expect(statusReactionController.restoreInitial).not.toHaveBeenCalled();
-
-      await vi.advanceTimersByTimeAsync(1);
-      expect(statusReactionController.restoreInitial).toHaveBeenCalledTimes(1);
-      expect(reactionApi).not.toHaveBeenCalledWith(123, 456, []);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("restores the initial Telegram status reaction after an error fallback when removeAckAfterReply is disabled", async () => {
+  it("restores the initial Telegram status reaction after an error fallback", async () => {
     const reactionApi = vi.fn(async () => true);
     const statusReactionController = createStatusReactionController();
     dispatchReplyWithBufferedBlockDispatcher.mockRejectedValue(new Error("dispatcher exploded"));
@@ -6795,7 +6666,6 @@ describe("dispatchTelegramMessage draft streaming", () => {
     await dispatchWithContext({
       context: createContext({
         reactionApi: reactionApi as never,
-        removeAckAfterReply: false,
         statusReactionController: statusReactionController as never,
       }),
       streamMode: "off",

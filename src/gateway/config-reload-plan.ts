@@ -1,11 +1,16 @@
 // Gateway config reload planner.
 // Maps changed config paths to hot-reload actions, no-ops, or full restarts.
-import { type ChannelId, listChannelPlugins } from "../channels/plugins/index.js";
 import {
-  getActivePluginChannelRegistryVersion,
+  type ChannelId,
+  type ChannelPlugin,
+  listChannelPlugins,
+} from "../channels/plugins/index.js";
+import type { OpenClawConfig } from "../config/types.openclaw.js";
+import {
   getActivePluginHttpRouteRegistry,
   getActivePluginHttpRouteRegistryVersion,
 } from "../plugins/runtime.js";
+import { DEFAULT_ACCOUNT_ID } from "../routing/account-id.js";
 import { isPlainObject } from "../utils.js";
 
 export type ChannelKind = ChannelId;
@@ -16,20 +21,44 @@ export type GatewayReloadPlan = {
   restartReasons: string[];
   hotReasons: string[];
   reloadHooks: boolean;
+  /** Refresh the hook target-policy snapshot without invalidating transform modules. */
+  refreshHooksPolicy?: boolean;
   restartGmailWatcher: boolean;
   restartCron: boolean;
   restartHeartbeat: boolean;
+  reconcileSkillReviewJobs?: boolean;
   restartHealthMonitor: boolean;
   reloadPlugins: boolean;
   restartChannels: Set<ChannelKind>;
   disposeMcpRuntimes: boolean;
+  /** Account targets; absent means no targeted restarts for hand-built plans. */
+  restartChannelAccounts?: Map<ChannelKind, Set<string>>;
   noopPaths: string[];
 };
+
+export function isNoopGatewayReloadPlan(plan: GatewayReloadPlan): boolean {
+  return (
+    !plan.restartGateway &&
+    plan.hotReasons.length === 0 &&
+    !plan.reloadHooks &&
+    !plan.refreshHooksPolicy &&
+    !plan.restartGmailWatcher &&
+    !plan.restartCron &&
+    !plan.restartHeartbeat &&
+    !plan.reconcileSkillReviewJobs &&
+    !plan.restartHealthMonitor &&
+    !plan.reloadPlugins &&
+    !plan.disposeMcpRuntimes &&
+    plan.restartChannels.size === 0 &&
+    (plan.restartChannelAccounts?.size ?? 0) === 0
+  );
+}
 
 type ReloadRule = {
   prefix: string;
   kind: "restart" | "hot" | "none";
   actions?: ReloadAction[];
+  accountScopedPlugin?: ChannelPlugin;
 };
 
 type ConfigReloadMetadata = {
@@ -38,17 +67,22 @@ type ConfigReloadMetadata = {
 
 type ReloadAction =
   | "reload-hooks"
+  | "refresh-hooks-policy"
   | "restart-gmail-watcher"
   | "restart-cron"
   | "restart-heartbeat"
+  | "reconcile-skill-review-jobs"
   | "restart-health-monitor"
   | "reload-plugins"
   | "dispose-mcp-runtimes"
+  | `restart-channel-account:${ChannelId}`
   | `restart-channel:${ChannelId}`;
 
 type GatewayReloadPlanOptions = {
   noopPaths?: Iterable<string>;
   forceChangedPaths?: Iterable<string>;
+  /** Candidate config used to reject removed, unknown, or unresolvable account targets. */
+  candidateConfig?: OpenClawConfig;
 };
 
 const PLUGIN_INSTALL_TIMESTAMP_KEYS = ["installedAt", "resolvedAt"] as const;
@@ -98,7 +132,18 @@ const BASE_RELOAD_RULES: ReloadRule[] = [
     actions: ["restart-heartbeat"],
   },
   {
+    prefix: "agents.defaults.sessionStore",
+    kind: "hot",
+    actions: ["refresh-hooks-policy"],
+  },
+  { prefix: "agents.defaults", kind: "hot" },
+  {
     prefix: "agents.defaults.models",
+    kind: "hot",
+    actions: ["restart-heartbeat"],
+  },
+  {
+    prefix: "agents.defaults.modelPolicy",
     kind: "hot",
     actions: ["restart-heartbeat"],
   },
@@ -125,11 +170,30 @@ const BASE_RELOAD_RULES: ReloadRule[] = [
     kind: "hot",
     actions: ["restart-heartbeat"],
   },
+  {
+    prefix: "agents.entries",
+    kind: "hot",
+    actions: ["restart-heartbeat", "refresh-hooks-policy"],
+  },
+  { prefix: "agents.ownership", kind: "hot", actions: ["refresh-hooks-policy"] },
   { prefix: "agent.heartbeat", kind: "hot", actions: ["restart-heartbeat"] },
+  {
+    prefix: "skills.workshop.autonomous.mode",
+    kind: "hot",
+    actions: ["reconcile-skill-review-jobs"],
+  },
   { prefix: "cron", kind: "hot", actions: ["restart-cron"] },
+  // The dedicated Apps listener and origin are created once during Gateway
+  // startup; disposing MCP runtimes cannot move or create that HTTP server.
+  { prefix: "mcp.apps", kind: "restart" },
   { prefix: "mcp", kind: "hot", actions: ["dispose-mcp-runtimes"] },
+  // The proxy listener, per-start CA, and run-token registry are Gateway-owned.
+  { prefix: "secrets.egressProxy", kind: "restart" },
   { prefix: "plugins.load", kind: "restart" },
   { prefix: "plugins.installs", kind: "restart" },
+  // Capability ownership changes must replace the plugin generation that owns its routes.
+  { prefix: "talk.provider", kind: "hot", actions: ["reload-plugins"] },
+  { prefix: "talk.realtime.provider", kind: "hot", actions: ["reload-plugins"] },
 ];
 
 const BASE_RELOAD_RULES_TAIL: ReloadRule[] = [
@@ -138,7 +202,7 @@ const BASE_RELOAD_RULES_TAIL: ReloadRule[] = [
   { prefix: "wizard", kind: "none" },
   { prefix: "logging", kind: "none" },
   { prefix: "agents", kind: "none" },
-  { prefix: "tools", kind: "none" },
+  { prefix: "tools", kind: "hot" },
   { prefix: "bindings", kind: "none" },
   { prefix: "audio", kind: "none" },
   { prefix: "agent", kind: "none" },
@@ -148,6 +212,8 @@ const BASE_RELOAD_RULES_TAIL: ReloadRule[] = [
   { prefix: "talk", kind: "none" },
   { prefix: "skills", kind: "none" },
   { prefix: "secrets", kind: "none" },
+  { prefix: "session.scope", kind: "hot", actions: ["refresh-hooks-policy"] },
+  { prefix: "session.store", kind: "hot", actions: ["refresh-hooks-policy"] },
   { prefix: "plugins", kind: "hot", actions: ["reload-plugins", "dispose-mcp-runtimes"] },
   { prefix: "tui", kind: "none" },
   { prefix: "ui", kind: "none" },
@@ -158,39 +224,39 @@ const BASE_RELOAD_RULES_TAIL: ReloadRule[] = [
 let cachedReloadRules: ReloadRule[] | null = null;
 let cachedRegistry: ReturnType<typeof getActivePluginHttpRouteRegistry> | null = null;
 let cachedGatewayRegistryVersion = -1;
-let cachedChannelRegistryVersion = -1;
 
 function listReloadRules(): ReloadRule[] {
-  // Reload metadata is Gateway policy. Agent-scoped registry activation must
-  // not replace the pinned Gateway surface and silently change restart rules.
+  // Reload metadata is gateway policy owned by the process-root registry.
   const registry = getActivePluginHttpRouteRegistry();
   const gatewayRegistryVersion = getActivePluginHttpRouteRegistryVersion();
-  const channelRegistryVersion = getActivePluginChannelRegistryVersion();
-  // Plugin/channel reload rules are process-stable until the active registry
+  // Plugin/channel reload rules are process-stable until the root registry
   // version changes; cache them to keep every config diff cheap.
-  if (
-    registry !== cachedRegistry ||
-    gatewayRegistryVersion !== cachedGatewayRegistryVersion ||
-    channelRegistryVersion !== cachedChannelRegistryVersion
-  ) {
+  if (registry !== cachedRegistry || gatewayRegistryVersion !== cachedGatewayRegistryVersion) {
     cachedReloadRules = null;
     cachedRegistry = registry;
     cachedGatewayRegistryVersion = gatewayRegistryVersion;
-    cachedChannelRegistryVersion = channelRegistryVersion;
   }
   if (cachedReloadRules) {
     return cachedReloadRules;
   }
   // Channel docking: plugins contribute hot reload/no-op prefixes here.
-  const channelReloadRules: ReloadRule[] = listChannelPlugins().flatMap((plugin) =>
-    (plugin.reload?.configPrefixes ?? [])
-      .map(
-        (prefix): ReloadRule => ({
+  const channelPlugins = listChannelPlugins();
+  const channelReloadRules: ReloadRule[] = channelPlugins.flatMap((plugin) => {
+    const restartAction = plugin.reload?.accountScopedRestart
+      ? (`restart-channel-account:${plugin.id}` as ReloadAction)
+      : (`restart-channel:${plugin.id}` as ReloadAction);
+    return (plugin.reload?.configPrefixes ?? [])
+      .map((prefix): ReloadRule => {
+        const rule: ReloadRule = {
           prefix,
           kind: "hot",
-          actions: [`restart-channel:${plugin.id}` as ReloadAction],
-        }),
-      )
+          actions: [restartAction],
+        };
+        if (plugin.reload?.accountScopedRestart) {
+          rule.accountScopedPlugin = plugin;
+        }
+        return rule;
+      })
       .concat(
         (plugin.reload?.noopPrefixes ?? []).map(
           (prefix): ReloadRule => ({
@@ -198,9 +264,9 @@ function listReloadRules(): ReloadRule[] {
             kind: "none",
           }),
         ),
-      ),
-  );
-  const channelPluginStateRules: ReloadRule[] = listChannelPlugins().flatMap((plugin) => [
+      );
+  });
+  const channelPluginStateRules: ReloadRule[] = channelPlugins.flatMap((plugin) => [
     {
       prefix: `plugins.entries.${plugin.id}`,
       kind: "hot",
@@ -234,11 +300,18 @@ function listReloadRules(): ReloadRule[] {
         ),
       ),
   );
-  const rules = [
+  const rules: ReloadRule[] = [
     ...BASE_RELOAD_RULES,
     ...pluginReloadRules,
     ...channelReloadRules,
     ...channelPluginStateRules,
+    // Channel snapshots capture the shared fallback. Fan out by default while
+    // preserving explicit plugin/channel policies above on equal-prefix ties.
+    {
+      prefix: "agents.defaults.mediaMaxMb",
+      kind: "hot",
+      actions: channelPlugins.map(({ id }): ReloadAction => `restart-channel:${id}`),
+    },
     ...BASE_RELOAD_RULES_TAIL,
   ];
   // Narrow config contracts must override broad owner fallbacks. Sort once per
@@ -341,12 +414,53 @@ export function listPluginInstallWholeRecordPaths(
   );
 }
 
+function extractAccountIdFromPath(channel: ChannelId, path: string): string | null {
+  const prefix = `channels.${channel}.accounts.`;
+  if (!path.startsWith(prefix)) {
+    return null;
+  }
+  const rest = path.slice(prefix.length);
+  if (rest.length === 0) {
+    return null;
+  }
+  const dotIdx = rest.indexOf(".");
+  const id = dotIdx === -1 ? rest : rest.slice(0, dotIdx);
+  if (id.length === 0) {
+    return null;
+  }
+  // Default config is the inheritance base, so it can change every account.
+  if (id === DEFAULT_ACCOUNT_ID) {
+    return null;
+  }
+  return id;
+}
+
+function isResolvableChannelAccount(params: {
+  plugin: ChannelPlugin | undefined;
+  accountId: string;
+  config: OpenClawConfig;
+}): boolean {
+  if (!params.plugin) {
+    return false;
+  }
+  try {
+    if (!params.plugin.config.listAccountIds(params.config).includes(params.accountId)) {
+      return false;
+    }
+    params.plugin.config.resolveAccount(params.config, params.accountId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function buildGatewayReloadPlan(
   changedPaths: string[],
   options: GatewayReloadPlanOptions = {},
 ): GatewayReloadPlan {
   const noopPaths = new Set(options.noopPaths);
   const forceChangedPaths = new Set(options.forceChangedPaths);
+  const restartChannelAccounts = new Map<ChannelKind, Set<string>>();
   const plan: GatewayReloadPlan = {
     changedPaths,
     restartGateway: false,
@@ -356,14 +470,46 @@ export function buildGatewayReloadPlan(
     restartGmailWatcher: false,
     restartCron: false,
     restartHeartbeat: false,
+    reconcileSkillReviewJobs: false,
     restartHealthMonitor: false,
     reloadPlugins: false,
     restartChannels: new Set(),
     disposeMcpRuntimes: false,
+    restartChannelAccounts,
     noopPaths: [],
   };
 
-  const applyAction = (action: ReloadAction) => {
+  const applyAction = (
+    action: ReloadAction,
+    originatingPath: string,
+    accountScopedPlugin?: ChannelPlugin,
+  ) => {
+    if (action.startsWith("restart-channel-account:")) {
+      const channel = action.slice("restart-channel-account:".length) as ChannelId;
+      const accountId = extractAccountIdFromPath(channel, originatingPath);
+      if (accountId !== null) {
+        if (
+          options.candidateConfig &&
+          !isResolvableChannelAccount({
+            plugin: accountScopedPlugin,
+            accountId,
+            config: options.candidateConfig,
+          })
+        ) {
+          plan.restartChannels.add(channel);
+          return;
+        }
+        let set = restartChannelAccounts.get(channel);
+        if (!set) {
+          set = new Set<string>();
+          restartChannelAccounts.set(channel, set);
+        }
+        set.add(accountId);
+        return;
+      }
+      plan.restartChannels.add(channel);
+      return;
+    }
     if (action.startsWith("restart-channel:")) {
       const channel = action.slice("restart-channel:".length) as ChannelId;
       plan.restartChannels.add(channel);
@@ -373,6 +519,9 @@ export function buildGatewayReloadPlan(
       case "reload-hooks":
         plan.reloadHooks = true;
         break;
+      case "refresh-hooks-policy":
+        plan.refreshHooksPolicy = true;
+        break;
       case "restart-gmail-watcher":
         plan.restartGmailWatcher = true;
         break;
@@ -381,6 +530,9 @@ export function buildGatewayReloadPlan(
         break;
       case "restart-heartbeat":
         plan.restartHeartbeat = true;
+        break;
+      case "reconcile-skill-review-jobs":
+        plan.reconcileSkillReviewJobs = true;
         break;
       case "restart-health-monitor":
         plan.restartHealthMonitor = true;
@@ -421,8 +573,13 @@ export function buildGatewayReloadPlan(
     }
     plan.hotReasons.push(path);
     for (const action of rule.actions ?? []) {
-      applyAction(action);
+      applyAction(action, path, rule.accountScopedPlugin);
     }
+  }
+
+  // A wholesale restart covers its account targets and must run only once.
+  for (const channel of plan.restartChannels) {
+    restartChannelAccounts.delete(channel);
   }
 
   if (plan.restartGmailWatcher) {

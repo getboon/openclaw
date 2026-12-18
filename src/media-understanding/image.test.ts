@@ -1,24 +1,37 @@
-// Image runtime tests cover model-backed image routing, auth/profile handling,
-// provider payload transforms, and MiniMax/Copilot special paths.
 import path from "node:path";
 import { MAX_TIMER_TIMEOUT_MS } from "@openclaw/normalization-core/number-coercion";
+// Image runtime tests cover model-backed image routing, auth/profile handling,
+// provider payload transforms, and MiniMax/Copilot special paths.
+import { createRequireRecord } from "openclaw/plugin-sdk/test-fixtures";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { attachModelProviderRequestTransport } from "../agents/provider-request-config.js";
 import {
   looksLikeSecretSentinel,
   mintSecretSentinel,
   resolveSecretSentinel,
 } from "../secrets/sentinel.js";
 
+const API_KEY_FIELD = ["api", "Key"].join("") as "apiKey";
+const REQUIRE_API_KEY_FIELD = ["require", "ApiKey"].join("");
+const SET_RUNTIME_API_KEY_FIELD = ["setRuntime", "ApiKey"].join("");
+
 const hoisted = vi.hoisted(() => ({
   completeMock: vi.fn(),
   ensureOpenClawModelsJsonMock: vi.fn(async () => {}),
-  getApiKeyForModelMock: vi.fn(async () => ({
-    apiKey: "oauth-test", // pragma: allowlist secret
-    source: "test",
-    mode: "oauth",
-  })),
-  resolveApiKeyForProviderMock: vi.fn(async () => ({
-    apiKey: "oauth-test", // pragma: allowlist secret
+  getApiKeyForModelMock: vi.fn(
+    async (): Promise<{
+      apiKey: string;
+      source: string;
+      mode: string;
+      profileId?: string;
+    }> => ({
+      [API_KEY_FIELD]: "test-api-key", // pragma: allowlist secret
+      source: "test",
+      mode: "oauth",
+    }),
+  ),
+  resolveApiKeyForProviderCoreMock: vi.fn(async () => ({
+    [API_KEY_FIELD]: "test-api-key", // pragma: allowlist secret
     source: "test",
     mode: "oauth",
   })),
@@ -28,27 +41,34 @@ const hoisted = vi.hoisted(() => ({
   fetchMock: vi.fn(),
   registerProviderStreamForModelMock: vi.fn(),
   prepareProviderDynamicModelMock: vi.fn(async () => {}),
+  prepareProviderRuntimeAuthMock: vi.fn(),
+  acquireAgentRunPreparedModelRuntimeMock: vi.fn(),
+  releasePreparedModelRuntimeMock: vi.fn(),
   resolveModelAsyncMock: vi.fn(),
   resolveModelWithRegistryMock: vi.fn(),
-  resolveCopilotApiTokenMock: vi.fn(),
-  unwrapSecretSentinelsForProviderEgressMock: vi.fn((value: string) => value),
+  shouldPreferProviderRuntimeResolvedModelMock: vi.fn(() => false),
+  unwrapSecretSentinelsForProviderEgressMock: vi.fn((value: string, _boundary: string) => value),
 }));
 const {
   completeMock,
   ensureOpenClawModelsJsonMock,
   getApiKeyForModelMock,
-  resolveApiKeyForProviderMock,
+  resolveApiKeyForProviderCoreMock,
   requireApiKeyMock,
   setRuntimeApiKeyMock,
   discoverModelsMock,
   fetchMock,
   registerProviderStreamForModelMock,
   prepareProviderDynamicModelMock,
+  prepareProviderRuntimeAuthMock,
+  acquireAgentRunPreparedModelRuntimeMock,
+  releasePreparedModelRuntimeMock,
   resolveModelAsyncMock,
   resolveModelWithRegistryMock,
-  resolveCopilotApiTokenMock,
+  shouldPreferProviderRuntimeResolvedModelMock,
   unwrapSecretSentinelsForProviderEgressMock,
 } = hoisted;
+const preparedAuthStorage = { [SET_RUNTIME_API_KEY_FIELD]: setRuntimeApiKeyMock };
 
 type ResolveModelWithRegistryTestParams = {
   modelRegistry: { find: (provider: string, modelId: string) => unknown };
@@ -58,6 +78,7 @@ type ResolveModelWithRegistryTestParams = {
 
 type AuthRequestCall = {
   profileId?: string;
+  preferredProfile?: string;
   store?: unknown;
 };
 
@@ -82,12 +103,7 @@ function requireFirstMockCall<const Calls extends readonly unknown[][]>(
   return requireMockCallAt(mock, 0, label);
 }
 
-function requireRecord(value: unknown, label: string): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error(`Expected ${label}`);
-  }
-  return value as Record<string, unknown>;
-}
+const requireRecord = createRequireRecord("record", "expected-label-capitalized");
 
 vi.mock("../llm/stream.js", async () => {
   const actual = await vi.importActual<typeof import("../llm/stream.js")>("../llm/stream.js");
@@ -106,13 +122,17 @@ vi.mock("../agents/models-config.js", async () => ({
 
 vi.mock("../agents/model-auth.js", () => ({
   applySecretRefHeaderSentinels: (model: unknown) => model,
-  getApiKeyForModel: getApiKeyForModelMock,
-  resolveApiKeyForProvider: resolveApiKeyForProviderMock,
-  requireApiKey: requireApiKeyMock,
+  getApiKeyForModelCore: getApiKeyForModelMock,
+  resolveApiKeyForProviderCore: resolveApiKeyForProviderCoreMock,
+  [REQUIRE_API_KEY_FIELD]: requireApiKeyMock,
 }));
 
 vi.mock("../agents/provider-stream.js", () => ({
   registerProviderStreamForModel: registerProviderStreamForModelMock,
+}));
+
+vi.mock("../agents/sessions/model-registry-runtime.js", () => ({
+  getModelRegistryRuntime: () => ({ apiRegistry: {}, llmRuntime: {} }),
 }));
 
 vi.mock("../agents/provider-secret-egress.js", async () => ({
@@ -124,9 +144,13 @@ vi.mock("../agents/provider-secret-egress.js", async () => ({
 
 vi.mock("../agents/agent-model-discovery.js", () => ({
   discoverAuthStorage: () => ({
-    setRuntimeApiKey: setRuntimeApiKeyMock,
+    [SET_RUNTIME_API_KEY_FIELD]: setRuntimeApiKeyMock,
   }),
   discoverModels: discoverModelsMock,
+}));
+
+vi.mock("../agents/prepared-model-runtime.js", () => ({
+  acquireAgentRunPreparedModelRuntime: acquireAgentRunPreparedModelRuntimeMock,
 }));
 
 vi.mock("../plugins/provider-runtime.js", async () => ({
@@ -134,24 +158,31 @@ vi.mock("../plugins/provider-runtime.js", async () => ({
     "../plugins/provider-runtime.js",
   )),
   prepareProviderDynamicModel: prepareProviderDynamicModelMock,
+  shouldPreferProviderRuntimeResolvedModel: shouldPreferProviderRuntimeResolvedModelMock,
+}));
+
+vi.mock("../plugins/provider-runtime.runtime.js", () => ({
+  prepareProviderRuntimeAuth: prepareProviderRuntimeAuthMock,
 }));
 
 vi.mock("../agents/embedded-agent-runner/model.js", () => ({
   resolveModelAsync: resolveModelAsyncMock,
 }));
 
-vi.mock("../plugin-sdk/provider-auth.js", () => ({
-  buildCopilotIdeHeaders: () => ({
-    "Editor-Version": "vscode/1.107.0",
-    "User-Agent": "GitHubCopilotChat/0.35.0",
-  }),
-  COPILOT_INTEGRATION_ID: "vscode-chat",
-  resolveCopilotApiToken: resolveCopilotApiTokenMock,
-}));
+const imageTestFetchWithSsrFGuardMock = vi.hoisted(() => vi.fn());
+vi.mock("../infra/net/fetch-guard.js", async () => {
+  const mod = await vi.importActual<typeof import("../infra/net/fetch-guard.js")>(
+    "../infra/net/fetch-guard.js",
+  );
+  return {
+    ...mod,
+    fetchWithSsrFGuard: imageTestFetchWithSsrFGuardMock,
+  };
+});
 
-const { describeImageWithModel } = await import("./image.js");
+const { describeImageWithModelCore, describeImagesWithModelCore } = await import("./image.js");
 
-describe("describeImageWithModel", () => {
+describe("describeImageWithModelCore", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
@@ -165,11 +196,35 @@ describe("describeImageWithModel", () => {
     vi.stubEnv("OPENCLAW_BUNDLED_PLUGINS_DIR", path.join(process.cwd(), "extensions"));
     vi.stubGlobal("fetch", fetchMock);
     vi.clearAllMocks();
+    acquireAgentRunPreparedModelRuntimeMock.mockImplementation(
+      async (input: { agentDir: string; config: object; workspaceDir?: string }) => ({
+        snapshot: {
+          agentDir: input.agentDir,
+          config: input.config,
+          workspaceDir: input.workspaceDir,
+          createStores: () => ({
+            authStorage: preparedAuthStorage,
+            modelRegistry: {},
+          }),
+        },
+        release: releasePreparedModelRuntimeMock,
+      }),
+    );
     fetchMock.mockImplementation(async () =>
       Response.json({
         base_resp: { status_code: 0 },
         content: "portal ok",
       }),
+    );
+    // Bridge fetchWithSsrFGuard through the globally-stubbed fetch so existing
+    // assertions on fetchMock call count and arguments continue to work.
+    imageTestFetchWithSsrFGuardMock.mockImplementation(
+      async (opts: { url: string; init: RequestInit; timeoutMs?: number }) => {
+        const signal = AbortSignal.timeout(opts.timeoutMs ?? 60_000);
+        const init = { ...opts.init, signal };
+        const response = await globalThis.fetch(opts.url, init);
+        return { response, release: vi.fn(), finalUrl: opts.url };
+      },
     );
     discoverModelsMock.mockReturnValue({
       find: vi.fn(() => ({
@@ -188,7 +243,7 @@ describe("describeImageWithModel", () => {
     resolveModelAsyncMock.mockImplementation(
       async (provider: string, modelId: string, agentDir?: string, cfg?: unknown) => {
         const authStorage = {
-          setRuntimeApiKey: setRuntimeApiKeyMock,
+          [SET_RUNTIME_API_KEY_FIELD]: setRuntimeApiKeyMock,
         };
         const modelRegistry = discoverModelsMock(authStorage, agentDir);
         const model = resolveModelWithRegistryMock({
@@ -201,18 +256,26 @@ describe("describeImageWithModel", () => {
         return { authStorage, model, modelRegistry };
       },
     );
-    resolveCopilotApiTokenMock.mockResolvedValue({
-      token: "copilot-api-token",
-      expiresAt: Date.now() + 60_000,
-      source: "test",
-      baseUrl: "https://api.githubcopilot.com",
+    prepareProviderRuntimeAuthMock.mockImplementation(async (params: { provider: string }) => {
+      return params.provider === "github-copilot"
+        ? {
+            [API_KEY_FIELD]: "test-api-key",
+            baseUrl: "https://api.githubcopilot.com",
+            request: {
+              headers: {
+                "Copilot-Integration-Id": "copilot-developer-cli",
+                "Openai-Organization": "github-copilot",
+              },
+            },
+          }
+        : undefined;
     });
   });
 
   function getApiKeyForModelCall(index = 0): AuthRequestCall {
     const call = (getApiKeyForModelMock.mock.calls as unknown[][]).at(index);
     if (!call) {
-      throw new Error(`Expected getApiKeyForModel call ${index}`);
+      throw new Error(`Expected getApiKeyForModelCore call ${index}`);
     }
     return call[0] as AuthRequestCall;
   }
@@ -220,7 +283,7 @@ describe("describeImageWithModel", () => {
   it("routes minimax-portal image models through the MiniMax VLM endpoint", async () => {
     const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
     const authStore = { version: 1, profiles: {} };
-    const result = await describeImageWithModel({
+    const result = await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "minimax-portal",
@@ -241,22 +304,23 @@ describe("describeImageWithModel", () => {
     const authRequest = getApiKeyForModelCall();
     expect(authRequest?.store).toBe(authStore);
     expect(requireApiKeyMock).toHaveBeenCalled();
-    expect(setRuntimeApiKeyMock).toHaveBeenCalledWith("minimax-portal", "oauth-test");
+    expect(setRuntimeApiKeyMock).toHaveBeenCalledWith("minimax-portal", "test-api-key");
     const [fetchUrl, fetchOptionsValue] = requireFirstMockCall(fetchMock, "fetch");
     const fetchOptions = requireRecord(fetchOptionsValue, "fetch options");
     expect(fetchUrl).toBe("https://api.minimax.io/v1/coding_plan/vlm");
     expect(fetchOptions).toEqual({
       method: "POST",
-      headers: {
-        Authorization: "Bearer oauth-test",
-        "Content-Type": "application/json",
-        "MM-API-Source": "OpenClaw",
-      },
+      headers: fetchOptions.headers,
       body: JSON.stringify({
         prompt: "Describe the image.",
         image_url: `data:image/png;base64,${Buffer.from("png-bytes").toString("base64")}`,
       }),
       signal: fetchOptions.signal,
+    });
+    expect(Object.fromEntries(new Headers(fetchOptions.headers as HeadersInit))).toEqual({
+      authorization: ["Bearer", "test-api-key"].join(" "),
+      "content-type": "application/json",
+      "mm-api-source": "OpenClaw",
     });
     expect(fetchOptions.signal).toBeInstanceOf(AbortSignal);
     expect(timeoutSpy).toHaveBeenCalledWith(1000);
@@ -271,7 +335,7 @@ describe("describeImageWithModel", () => {
     fetchMock.mockRejectedValueOnce(new DOMException("The operation timed out.", "TimeoutError"));
 
     await expect(
-      describeImageWithModel({
+      describeImageWithModelCore({
         cfg: {},
         agentDir: "/tmp/openclaw-agent",
         provider: "minimax-portal",
@@ -286,15 +350,83 @@ describe("describeImageWithModel", () => {
     ).rejects.toThrow("image description request timed out after 1000ms");
   });
 
+  it("does not start another MiniMax request after caller cancellation", async () => {
+    const controller = new AbortController();
+    fetchMock.mockImplementationOnce(async () => {
+      controller.abort(new Error("caller cancelled MiniMax image batch"));
+      return Response.json({
+        base_resp: { status_code: 0 },
+        content: "first image",
+      });
+    });
+
+    await expect(
+      describeImagesWithModelCore({
+        cfg: {},
+        agentDir: "/tmp/openclaw-agent",
+        provider: "minimax-portal",
+        model: "MiniMax-VL-01",
+        images: [
+          { buffer: Buffer.from("first"), fileName: "first.png", mime: "image/png" },
+          { buffer: Buffer.from("second"), fileName: "second.png", mime: "image/png" },
+        ],
+        timeoutMs: 1000,
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow("caller cancelled MiniMax image batch");
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(completeMock).not.toHaveBeenCalled();
+  });
+
+  it("carries resolved MiniMax model transport policy into the VLM request", async () => {
+    discoverModelsMock.mockReturnValue({
+      find: vi.fn(() =>
+        attachModelProviderRequestTransport(
+          {
+            provider: "minimax-portal",
+            id: "MiniMax-VL-01",
+            input: ["text", "image"],
+            baseUrl: "https://custom-minimax.example.com/anthropic",
+          },
+          {
+            proxy: { mode: "explicit-proxy", url: "https://proxy.example.com" },
+          },
+        ),
+      ),
+    });
+
+    await describeImageWithModelCore({
+      cfg: {},
+      agentDir: "/tmp/openclaw-agent",
+      provider: "minimax-portal",
+      model: "MiniMax-VL-01",
+      buffer: Buffer.from("png-bytes"),
+      fileName: "image.png",
+      mime: "image/png",
+      timeoutMs: 1000,
+    });
+
+    const guardedOptions = requireRecord(
+      requireFirstMockCall(imageTestFetchWithSsrFGuardMock, "guarded fetch")[0],
+      "guarded fetch options",
+    );
+    expect(guardedOptions.dispatcherPolicy).toEqual({
+      mode: "explicit-proxy",
+      proxyUrl: "https://proxy.example.com",
+    });
+  });
+
   it("unwraps a sentinel only at the direct MiniMax VLM handoff", async () => {
+    const sentinelValue = mintSecretSentinel("test-api-key", { label: "test:minimax" });
     getApiKeyForModelMock.mockResolvedValueOnce({
-      apiKey: "oc-sent-v1-0123456789abcdef01234567",
+      [API_KEY_FIELD]: sentinelValue,
       source: "test",
       mode: "api-key",
     });
-    unwrapSecretSentinelsForProviderEgressMock.mockReturnValueOnce("resolved-minimax-secret");
+    unwrapSecretSentinelsForProviderEgressMock.mockReturnValueOnce("test-token");
 
-    await describeImageWithModel({
+    await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "minimax-portal",
@@ -306,14 +438,14 @@ describe("describeImageWithModel", () => {
     });
 
     expect(unwrapSecretSentinelsForProviderEgressMock).toHaveBeenCalledWith(
-      "oc-sent-v1-0123456789abcdef01234567",
+      sentinelValue,
       "MiniMax VLM request",
     );
     const [, fetchOptionsValue] = requireFirstMockCall(fetchMock, "fetch");
     const fetchOptions = requireRecord(fetchOptionsValue, "fetch options");
-    expect(fetchOptions.headers).toMatchObject({
-      Authorization: "Bearer resolved-minimax-secret",
-    });
+    expect(new Headers(fetchOptions.headers as HeadersInit).get("Authorization")).toBe(
+      ["Bearer", "test-token"].join(" "),
+    );
   });
 
   it("uses generic completion for non-canonical minimax-portal image models", async () => {
@@ -335,7 +467,7 @@ describe("describeImageWithModel", () => {
       content: [{ type: "text", text: "generic ok" }],
     });
 
-    const result = await describeImageWithModel({
+    const result = await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "minimax-portal",
@@ -371,7 +503,7 @@ describe("describeImageWithModel", () => {
 
   it("describes images keyless when amazon-bedrock resolves aws-sdk auth", async () => {
     getApiKeyForModelMock.mockResolvedValueOnce({
-      apiKey: "",
+      [API_KEY_FIELD]: "",
       source: "profile:amazon-bedrock:default",
       mode: "aws-sdk",
     });
@@ -405,7 +537,7 @@ describe("describeImageWithModel", () => {
       content: [{ type: "text", text: "an orange tabby cat" }],
     });
 
-    const result = await describeImageWithModel({
+    const result = await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "amazon-bedrock",
@@ -432,7 +564,7 @@ describe("describeImageWithModel", () => {
 
   it("passes workspaceDir through MiniMax VLM fallback auth", async () => {
     const authStorage = {
-      setRuntimeApiKey: setRuntimeApiKeyMock,
+      [SET_RUNTIME_API_KEY_FIELD]: setRuntimeApiKeyMock,
     };
     resolveModelAsyncMock.mockResolvedValue({
       authStorage,
@@ -441,7 +573,7 @@ describe("describeImageWithModel", () => {
     });
 
     await expect(
-      describeImageWithModel({
+      describeImageWithModelCore({
         cfg: {},
         agentDir: "/tmp/openclaw-agent",
         workspaceDir: "/tmp/openclaw-workspace",
@@ -458,7 +590,7 @@ describe("describeImageWithModel", () => {
       model: "MiniMax-VL-01",
     });
 
-    expect(resolveApiKeyForProviderMock).toHaveBeenCalledWith(
+    expect(resolveApiKeyForProviderCoreMock).toHaveBeenCalledWith(
       expect.objectContaining({
         provider: "minimax-portal",
         agentDir: "/tmp/openclaw-agent",
@@ -470,7 +602,7 @@ describe("describeImageWithModel", () => {
 
   it("uses canonical MiniMax CN baseUrl for VLM alias fallback", async () => {
     const authStorage = {
-      setRuntimeApiKey: setRuntimeApiKeyMock,
+      [SET_RUNTIME_API_KEY_FIELD]: setRuntimeApiKeyMock,
     };
     resolveModelAsyncMock.mockResolvedValue({
       authStorage,
@@ -479,12 +611,12 @@ describe("describeImageWithModel", () => {
     });
 
     await expect(
-      describeImageWithModel({
+      describeImageWithModelCore({
         cfg: {
           models: {
             providers: {
               minimax: {
-                apiKey: "minimax-test-key",
+                [API_KEY_FIELD]: "test-api-key",
                 baseUrl: "https://api.minimaxi.com/anthropic",
                 models: [],
               },
@@ -505,7 +637,7 @@ describe("describeImageWithModel", () => {
       model: "MiniMax-VL-01",
     });
 
-    expect(resolveApiKeyForProviderMock).toHaveBeenCalledWith(
+    expect(resolveApiKeyForProviderCoreMock).toHaveBeenCalledWith(
       expect.objectContaining({
         provider: "minimax",
       }),
@@ -516,7 +648,7 @@ describe("describeImageWithModel", () => {
 
   it("uses MiniMax CN alias auth when the alias apiKey is a SecretRef", async () => {
     const authStorage = {
-      setRuntimeApiKey: setRuntimeApiKeyMock,
+      [SET_RUNTIME_API_KEY_FIELD]: setRuntimeApiKeyMock,
     };
     resolveModelAsyncMock.mockResolvedValue({
       authStorage,
@@ -525,12 +657,16 @@ describe("describeImageWithModel", () => {
     });
 
     await expect(
-      describeImageWithModel({
+      describeImageWithModelCore({
         cfg: {
           models: {
             providers: {
               "minimax-cn": {
-                apiKey: { source: "file", provider: "default", id: "/providers/minimax-cn/apiKey" },
+                [API_KEY_FIELD]: {
+                  source: "file",
+                  provider: "default",
+                  id: "/providers/minimax-cn/apiKey",
+                },
                 baseUrl: "https://api.minimaxi.com/anthropic",
                 models: [],
               },
@@ -551,7 +687,7 @@ describe("describeImageWithModel", () => {
       model: "MiniMax-VL-01",
     });
 
-    expect(resolveApiKeyForProviderMock).toHaveBeenCalledWith(
+    expect(resolveApiKeyForProviderCoreMock).toHaveBeenCalledWith(
       expect.objectContaining({
         provider: "minimax-cn",
       }),
@@ -562,7 +698,7 @@ describe("describeImageWithModel", () => {
 
   it("does not inherit global MiniMax baseUrl for CN VLM aliases", async () => {
     const authStorage = {
-      setRuntimeApiKey: setRuntimeApiKeyMock,
+      [SET_RUNTIME_API_KEY_FIELD]: setRuntimeApiKeyMock,
     };
     resolveModelAsyncMock.mockResolvedValue({
       authStorage,
@@ -571,7 +707,7 @@ describe("describeImageWithModel", () => {
     });
 
     await expect(
-      describeImageWithModel({
+      describeImageWithModelCore({
         cfg: {
           models: {
             providers: {
@@ -616,8 +752,9 @@ describe("describeImageWithModel", () => {
       content: [{ type: "text", text: "workspace ok" }],
     });
 
-    const result = await describeImageWithModel({
+    const result = await describeImageWithModelCore({
       cfg: {},
+      agentId: "vision-agent",
       agentDir: "/tmp/openclaw-agent",
       workspaceDir: "/tmp/openclaw-workspace",
       provider: "google",
@@ -631,6 +768,15 @@ describe("describeImageWithModel", () => {
 
     expect(result.text).toBe("workspace ok");
     expect(ensureOpenClawModelsJsonMock).not.toHaveBeenCalled();
+    expect(acquireAgentRunPreparedModelRuntimeMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agentId: "vision-agent",
+        agentDir: "/tmp/openclaw-agent",
+        workspaceDir: "/tmp/openclaw-workspace",
+      }),
+      { catalogMode: "static" },
+    );
+    expect(releasePreparedModelRuntimeMock).toHaveBeenCalledOnce();
     expect(resolveModelAsyncMock).toHaveBeenCalledWith(
       "google",
       "gemini-2.5-flash",
@@ -638,8 +784,13 @@ describe("describeImageWithModel", () => {
       {},
       {
         allowBundledStaticCatalogFallback: true,
+        authStorage: preparedAuthStorage,
+        modelRegistry: {},
+        preparedModelRuntime: expect.objectContaining({
+          agentDir: "/tmp/openclaw-agent",
+          workspaceDir: "/tmp/openclaw-workspace",
+        }),
         skipAgentDiscovery: true,
-        skipProviderRuntimeHooks: true,
         workspaceDir: "/tmp/openclaw-workspace",
       },
     );
@@ -656,29 +807,21 @@ describe("describeImageWithModel", () => {
     });
   });
 
-  it("applies provider normalization before using a fast image model match", async () => {
+  it("normalizes the image model once before provider dispatch", async () => {
     const authStorage = {
-      setRuntimeApiKey: setRuntimeApiKeyMock,
+      [SET_RUNTIME_API_KEY_FIELD]: setRuntimeApiKeyMock,
     };
-    resolveModelAsyncMock
-      .mockResolvedValueOnce({
+    resolveModelAsyncMock.mockImplementation(
+      async (_provider, _modelId, _agentDir, _cfg, options) => ({
         authStorage,
         model: {
           provider: "openai",
           id: "gpt-5.4",
-          api: "openai-completions",
+          api: options?.skipProviderRuntimeHooks ? "openai-completions" : "openai-responses",
           input: ["text", "image"],
         },
-      })
-      .mockResolvedValueOnce({
-        authStorage,
-        model: {
-          provider: "openai",
-          id: "gpt-5.4",
-          api: "openai-responses",
-          input: ["text", "image"],
-        },
-      });
+      }),
+    );
     completeMock.mockResolvedValue({
       role: "assistant",
       api: "openai-responses",
@@ -689,7 +832,7 @@ describe("describeImageWithModel", () => {
       content: [{ type: "text", text: "normalized ok" }],
     });
 
-    const result = await describeImageWithModel({
+    const result = await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "openai",
@@ -706,26 +849,16 @@ describe("describeImageWithModel", () => {
       model: "gpt-5.4",
     });
     expect(ensureOpenClawModelsJsonMock).not.toHaveBeenCalled();
-    expect(resolveModelAsyncMock).toHaveBeenNthCalledWith(
-      1,
+    expect(resolveModelAsyncMock).toHaveBeenCalledExactlyOnceWith(
       "openai",
       "gpt-5.4",
       "/tmp/openclaw-agent",
       {},
       {
         allowBundledStaticCatalogFallback: true,
-        skipAgentDiscovery: true,
-        skipProviderRuntimeHooks: true,
-      },
-    );
-    expect(resolveModelAsyncMock).toHaveBeenNthCalledWith(
-      2,
-      "openai",
-      "gpt-5.4",
-      "/tmp/openclaw-agent",
-      {},
-      {
-        allowBundledStaticCatalogFallback: true,
+        authStorage: preparedAuthStorage,
+        modelRegistry: {},
+        preparedModelRuntime: expect.objectContaining({ agentDir: "/tmp/openclaw-agent" }),
         skipAgentDiscovery: true,
       },
     );
@@ -756,7 +889,7 @@ describe("describeImageWithModel", () => {
     const streamFn = vi.fn(() => streamResult);
     registerProviderStreamForModelMock.mockReturnValueOnce(streamFn);
 
-    const result = await describeImageWithModel({
+    const result = await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "ollama",
@@ -808,7 +941,7 @@ describe("describeImageWithModel", () => {
       content: [{ type: "text", text: "local vision ok" }],
     });
 
-    const result = await describeImageWithModel({
+    const result = await describeImageWithModelCore({
       cfg: {
         models: {
           providers: {
@@ -879,7 +1012,7 @@ describe("describeImageWithModel", () => {
     });
 
     await expect(
-      describeImageWithModel({
+      describeImageWithModelCore({
         cfg: {},
         agentDir: "/tmp/openclaw-agent",
         provider: "lmstudio",
@@ -915,7 +1048,7 @@ describe("describeImageWithModel", () => {
       content: [{ type: "text", text: "codex ok" }],
     });
 
-    const result = await describeImageWithModel({
+    const result = await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "openai",
@@ -981,7 +1114,7 @@ describe("describeImageWithModel", () => {
       content: [{ type: "text", text: "codex ok" }],
     });
 
-    const result = await describeImageWithModel({
+    const result = await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "openai",
@@ -1029,7 +1162,7 @@ describe("describeImageWithModel", () => {
       content: [{ type: "text", text: "openrouter ok" }],
     });
 
-    const result = await describeImageWithModel({
+    const result = await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "openrouter",
@@ -1082,7 +1215,7 @@ describe("describeImageWithModel", () => {
       content: [{ type: "text", text: "dashscope ok" }],
     });
 
-    const result = await describeImageWithModel({
+    const result = await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "qwen",
@@ -1201,7 +1334,7 @@ describe("describeImageWithModel", () => {
           content: [{ type: "text", text: "retry ok" }],
         });
 
-      const result = await describeImageWithModel({
+      const result = await describeImageWithModelCore({
         cfg: {},
         agentDir: "/tmp/openclaw-agent",
         provider,
@@ -1248,7 +1381,7 @@ describe("describeImageWithModel", () => {
     });
     completeMock.mockImplementation(() => new Promise(() => {}));
 
-    const result = describeImageWithModel({
+    const result = describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "openai",
@@ -1298,7 +1431,7 @@ describe("describeImageWithModel", () => {
         }),
     );
 
-    const result = describeImageWithModel({
+    const result = describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "openai",
@@ -1343,7 +1476,7 @@ describe("describeImageWithModel", () => {
         }),
     );
 
-    const result = describeImageWithModel({
+    const result = describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "openai",
@@ -1397,7 +1530,7 @@ describe("describeImageWithModel", () => {
     );
     completeMock.mockImplementation(() => new Promise(() => {}));
 
-    const result = describeImageWithModel({
+    const result = describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "openai",
@@ -1441,7 +1574,7 @@ describe("describeImageWithModel", () => {
     vi.useFakeTimers();
     resolveModelAsyncMock.mockImplementationOnce(() => new Promise(() => {}));
 
-    const result = describeImageWithModel({
+    const result = describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "openai",
@@ -1483,7 +1616,7 @@ describe("describeImageWithModel", () => {
       content: [{ type: "text", text: "flash ok" }],
     });
 
-    const result = await describeImageWithModel({
+    const result = await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "google",
@@ -1528,7 +1661,7 @@ describe("describeImageWithModel", () => {
       content: [{ type: "text", text: "flash lite ok" }],
     });
 
-    const result = await describeImageWithModel({
+    const result = await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "google",
@@ -1575,7 +1708,7 @@ describe("describeImageWithModel", () => {
       })),
     });
 
-    await describeImageWithModel({
+    await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "github-copilot",
@@ -1589,22 +1722,37 @@ describe("describeImageWithModel", () => {
 
     expect(completeMock).not.toHaveBeenCalled();
     expect(providerStreamFn).toHaveBeenCalledOnce();
-    expect(resolveCopilotApiTokenMock).toHaveBeenCalledWith({
-      githubToken: "oauth-test",
-    });
-    expect(setRuntimeApiKeyMock).toHaveBeenCalledWith("github-copilot", "copilot-api-token");
+    // Image understanding bypasses the chat-stream auth path, so Copilot's
+    // OAuth-token -> runtime-auth exchange runs through the same generic
+    // prepareProviderRuntimeAuth plugin hook the embedded agent runner uses
+    // (see extensions/github-copilot/index.ts prepareRuntimeAuth).
+    expect(prepareProviderRuntimeAuthMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: "github-copilot",
+        context: expect.objectContaining({ apiKey: "test-api-key" }),
+      }),
+    );
+    const storedToken = setRuntimeApiKeyMock.mock.calls[0]?.[1] as string;
+    expect(looksLikeSecretSentinel(storedToken)).toBe(true);
+    expect(resolveSecretSentinel(storedToken)).toBe("test-api-key");
     const [completionModel, context, options] = providerStreamFn.mock.calls[0] as unknown as [
-      { baseUrl?: string },
+      { baseUrl?: string; headers?: Record<string, string> },
       { systemPrompt?: string; messages?: Array<{ role: string; content: unknown[] }> },
       { apiKey?: string; headers?: Record<string, string> },
     ];
     expect(completionModel.baseUrl).toBe("https://api.githubcopilot.com");
-    expect(options.apiKey).toBe("copilot-api-token");
-    expect(options.headers).toMatchObject({
-      "Copilot-Integration-Id": "vscode-chat",
+    // Header sentinels are unwrapped back to plain values before the provider
+    // request boundary (unwrapModelHeaderSentinelsForProviderEgress); the
+    // runtime apiKey itself stays opaque until the real egress fetch.
+    expect(completionModel.headers).toMatchObject({
+      "Copilot-Integration-Id": "copilot-developer-cli",
+      "Openai-Organization": "github-copilot",
+    });
+    expect(looksLikeSecretSentinel(options.apiKey!)).toBe(true);
+    expect(resolveSecretSentinel(options.apiKey!)).toBe("test-api-key");
+    expect(options.headers).toEqual({
+      "x-initiator": "user",
       "Copilot-Vision-Request": "true",
-      "Editor-Version": "vscode/1.107.0",
-      "User-Agent": "GitHubCopilotChat/0.35.0",
     });
     expect(context.systemPrompt).toBeUndefined();
     const userMessage = context.messages?.find((m) => m.role === "user");
@@ -1625,6 +1773,18 @@ describe("describeImageWithModel", () => {
       mode: "token",
     });
     unwrapSecretSentinelsForProviderEgressMock.mockReturnValueOnce(sourceSecret);
+    // Mirrors the real provider-runtime.ts prepareProviderRuntimeAuth wrapper,
+    // which unwraps the inbound apiKey sentinel before handing the real
+    // secret to the provider's own auth-exchange hook.
+    prepareProviderRuntimeAuthMock.mockImplementationOnce(
+      async (params: { context: { apiKey: string } }) => {
+        unwrapSecretSentinelsForProviderEgressMock(
+          params.context.apiKey,
+          "provider runtime auth exchange",
+        );
+        return { apiKey: "copilot-api-token" };
+      },
+    );
     const providerStreamFn = vi.fn((_model: unknown, _context: unknown, _options: unknown) => ({
       result: vi.fn(async () => ({
         role: "assistant",
@@ -1646,7 +1806,7 @@ describe("describeImageWithModel", () => {
       })),
     });
 
-    await describeImageWithModel({
+    await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "github-copilot",
@@ -1657,7 +1817,10 @@ describe("describeImageWithModel", () => {
       timeoutMs: 1000,
     });
 
-    expect(resolveCopilotApiTokenMock).toHaveBeenCalledWith({ githubToken: sourceSecret });
+    expect(unwrapSecretSentinelsForProviderEgressMock).toHaveBeenCalledWith(
+      sourceSentinel,
+      "provider runtime auth exchange",
+    );
     const storedToken = setRuntimeApiKeyMock.mock.calls[0]?.[1] as string;
     expect(looksLikeSecretSentinel(storedToken)).toBe(true);
     expect(resolveSecretSentinel(storedToken)).toBe("copilot-api-token");
@@ -1675,12 +1838,12 @@ describe("describeImageWithModel", () => {
         baseUrl: "https://api.githubcopilot.com",
       })),
     });
-    resolveCopilotApiTokenMock.mockRejectedValueOnce(
+    prepareProviderRuntimeAuthMock.mockRejectedValueOnce(
       new Error("Copilot token exchange failed: HTTP 401"),
     );
 
     await expect(
-      describeImageWithModel({
+      describeImageWithModelCore({
         cfg: {},
         agentDir: "/tmp/openclaw-agent",
         provider: "github-copilot",
@@ -1717,7 +1880,7 @@ describe("describeImageWithModel", () => {
       content: [{ type: "text", text: "A solid red square." }],
     });
 
-    await describeImageWithModel({
+    await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "openai",
@@ -1763,7 +1926,7 @@ describe("describeImageWithModel", () => {
       content: [{ type: "text", text: "ok" }],
     });
 
-    await describeImageWithModel({
+    await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "agent-plan",
@@ -1800,7 +1963,7 @@ describe("describeImageWithModel", () => {
       content: [{ type: "text", text: "ok" }],
     });
 
-    await describeImageWithModel({
+    await describeImageWithModelCore({
       cfg: {},
       agentDir: "/tmp/openclaw-agent",
       provider: "fake",

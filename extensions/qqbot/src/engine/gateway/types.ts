@@ -1,9 +1,7 @@
 // Qqbot type declarations define plugin contracts.
 import type { OpenClawConfig } from "openclaw/plugin-sdk/core";
-import type { EngineLogger } from "../types.js";
+import type { EngineLogger, GatewayAccount as _GatewayAccount } from "../types.js";
 export type { EngineLogger };
-
-import type { GatewayAccount as _GatewayAccount } from "../types.js";
 export type GatewayAccount = _GatewayAccount;
 
 export interface GatewayPluginRuntime {
@@ -33,8 +31,6 @@ export interface GatewayPluginRuntime {
         agentId?: string,
       ) => { responsePrefix?: string };
       finalizeInboundContext: (fields: Record<string, unknown>) => unknown;
-      formatInboundEnvelope: (params: unknown) => string;
-      resolveEnvelopeFormatOptions: (cfg: unknown) => unknown;
     };
     session: {
       resolveStorePath: (store: unknown, params: { agentId: string }) => string;

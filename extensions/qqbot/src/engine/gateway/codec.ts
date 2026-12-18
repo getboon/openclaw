@@ -38,10 +38,8 @@ export function decodeGatewayMessageData(data: unknown): string {
  * Guild, C2C, and Group events may carry a `message_scene` object
  * with an `ext` string array used for ref-index parsing.
  */
-export function readOptionalMessageSceneExt(event: Record<string, unknown>): string[] | undefined {
-  if (!("message_scene" in event)) {
-    return undefined;
-  }
-  const scene = event.message_scene as { ext?: string[] } | undefined;
-  return scene?.ext;
+export function readOptionalMessageSceneExt(event: {
+  message_scene?: { ext?: string[] };
+}): string[] | undefined {
+  return event.message_scene?.ext;
 }

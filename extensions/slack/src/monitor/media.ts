@@ -1,6 +1,7 @@
 // Slack plugin module implements media behavior.
 import fs from "node:fs/promises";
 import type { WebClient as SlackWebClient } from "@slack/web-api";
+import { runTasksWithConcurrency } from "openclaw/plugin-sdk/concurrency-runtime";
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { normalizeHostname } from "openclaw/plugin-sdk/host-runtime";
 import { resolveRequestUrl } from "openclaw/plugin-sdk/request-url";
@@ -14,13 +15,11 @@ import type { SlackAttachment, SlackFile } from "../types.js";
 export {
   MAX_SLACK_MEDIA_FILES,
   type SlackMediaFailure,
-  type SlackMediaOutcome,
   type SlackMediaResult,
 } from "./media-types.js";
 import {
   MAX_SLACK_MEDIA_FILES,
   type SlackMediaFailure,
-  type SlackMediaOutcome,
   type SlackMediaResult,
 } from "./media-types.js";
 import {
@@ -28,20 +27,20 @@ import {
   fetchWithRuntimeDispatcher,
   MediaFetchError,
   saveRemoteMedia,
+  slackMediaLog,
 } from "./media.runtime.js";
+import { isGovSlackClient } from "./slack-client-kind.js";
 import { logVerbose } from "./thread.runtime.js";
-export {
-  resetSlackThreadStarterCacheForTest,
-  resolveSlackThreadHistory,
-  resolveSlackThreadStarter,
-  type SlackThreadMessage,
-  type SlackThreadStarter,
-} from "./thread.js";
 
-function isSlackHostname(hostname: string): boolean {
+function isSlackHostname(hostname: string, govSlack: boolean): boolean {
   const normalized = normalizeHostname(hostname);
   if (!normalized) {
     return false;
+  }
+  // GovSlack is a separate compliance plane; its token must never follow
+  // commercial Slack/CDN URLs or undocumented government subdomains.
+  if (govSlack) {
+    return normalized === "files.slack-gov.com";
   }
   // Slack-hosted files typically come from *.slack.com and redirect to Slack CDN domains.
   // Include a small allowlist of known Slack domains to avoid leaking tokens if a file URL
@@ -52,7 +51,7 @@ function isSlackHostname(hostname: string): boolean {
   );
 }
 
-function assertSlackFileUrl(rawUrl: string): URL {
+function assertSlackFileUrl(rawUrl: string, govSlack: boolean): URL {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -62,7 +61,7 @@ function assertSlackFileUrl(rawUrl: string): URL {
   if (parsed.protocol !== "https:") {
     throw new Error(`Refusing Slack file URL with non-HTTPS protocol: ${parsed.protocol}`);
   }
-  if (!isSlackHostname(parsed.hostname)) {
+  if (!isSlackHostname(parsed.hostname, govSlack)) {
     throw new Error(
       `Refusing to send Slack token to non-Slack host "${parsed.hostname}" (url: ${rawUrl})`,
     );
@@ -77,11 +76,12 @@ function createSlackAuthHeaders(token: string): HeadersInit {
 function createSlackMediaRequest(
   url: string,
   token: string,
+  govSlack: boolean,
 ): {
   url: string;
   requestInit: RequestInit;
 } {
-  const parsed = assertSlackFileUrl(url);
+  const parsed = assertSlackFileUrl(url, govSlack);
   return {
     url: parsed.href,
     // Let the shared guarded-fetch redirect logic preserve auth on same-origin
@@ -101,13 +101,13 @@ function isMockedFetch(fetchImpl: typeof fetch | undefined): boolean {
   return candidate.mock !== undefined || candidate["_isMockFunction"] === true;
 }
 
-function createSlackMediaFetch(): FetchLike {
+function createSlackMediaFetch(govSlack: boolean): FetchLike {
   return async (input, init) => {
     const url = resolveRequestUrl(input);
     if (!url) {
       throw new Error("Unsupported fetch input: expected string, URL, or Request");
     }
-    const parsed = assertSlackFileUrl(url);
+    const parsed = assertSlackFileUrl(url, govSlack);
     const fetchImpl =
       "dispatcher" in (init ?? {}) && !isMockedFetch(globalThis.fetch)
         ? fetchWithRuntimeDispatcher
@@ -119,6 +119,10 @@ function createSlackMediaFetch(): FetchLike {
 const SLACK_MEDIA_SSRF_POLICY = {
   allowedHostnames: ["*.slack.com", "*.slack-edge.com", "*.slack-files.com"],
   hostnameAllowlist: ["*.slack.com", "*.slack-edge.com", "*.slack-files.com"],
+  allowRfc2544BenchmarkRange: true,
+};
+const SLACK_GOV_MEDIA_SSRF_POLICY = {
+  hostnameAllowlist: ["files.slack-gov.com"],
   allowRfc2544BenchmarkRange: true,
 };
 export const SLACK_MEDIA_READ_IDLE_TIMEOUT_MS = 60_000;
@@ -302,6 +306,7 @@ async function isHtmlAuthPageDownload(saved: {
 
 const MAX_SLACK_MEDIA_CONCURRENCY = 3;
 const MAX_SLACK_FORWARDED_ATTACHMENTS = 8;
+const SLACK_MEDIA_LIMIT_REASON = `omitted: ${MAX_SLACK_MEDIA_FILES}-file limit`;
 
 async function fetchFreshSlackFileUrl(params: {
   file: SlackFile;
@@ -315,6 +320,7 @@ async function fetchFreshSlackFileUrl(params: {
     const info = await params.client.files.info({ file: params.file.id });
     const freshFile = info.file as SlackFile | undefined;
     if (freshFile && params.isRefreshedFileAllowed?.(freshFile) === false) {
+      logVerbose(`slack: refreshed file metadata rejected for file id=${params.file.id}`);
       return null;
     }
     const freshUrl = freshFile?.url_private_download ?? freshFile?.url_private;
@@ -358,16 +364,21 @@ async function downloadSlackMediaFile(params: {
   readIdleTimeoutMs?: number;
   totalTimeoutMs?: number;
   abortSignal?: AbortSignal;
+  govSlack: boolean;
 }): Promise<SlackMediaDownloadResult> {
   let saved: Awaited<ReturnType<typeof saveSlackMedia>>;
   try {
     // createSlackMediaRequest throws on a malformed URL, a non-HTTPS
     // protocol, or a non-Slack hostname (assertSlackFileUrl) — it must stay
-    // inside this try, or one bad attachment throws out of mapLimit's
-    // Promise.all and rejects the entire batch instead of becoming a
-    // per-attachment failure.
-    const { url: slackUrl, requestInit } = createSlackMediaRequest(params.url, params.token);
-    const fetchImpl = createSlackMediaFetch();
+    // inside this try, or one bad attachment throws out of
+    // runTasksWithConcurrency and rejects the entire batch instead of
+    // becoming a per-attachment failure.
+    const { url: slackUrl, requestInit } = createSlackMediaRequest(
+      params.url,
+      params.token,
+      params.govSlack,
+    );
+    const fetchImpl = createSlackMediaFetch(params.govSlack);
     saved = await saveSlackMedia({
       options: {
         url: slackUrl,
@@ -376,7 +387,7 @@ async function downloadSlackMediaFile(params: {
         filePathHint: params.file.name,
         fallbackContentType: resolveSlackMediaMimetype(params.file, params.file.mimetype),
         maxBytes: params.maxBytes,
-        ssrfPolicy: SLACK_MEDIA_SSRF_POLICY,
+        ssrfPolicy: params.govSlack ? SLACK_GOV_MEDIA_SSRF_POLICY : SLACK_MEDIA_SSRF_POLICY,
         retry: SLACK_MEDIA_FETCH_RETRY,
       },
       readIdleTimeoutMs: params.readIdleTimeoutMs,
@@ -411,6 +422,7 @@ async function downloadSlackMediaFile(params: {
     media: {
       path: saved.path,
       ...(contentType ? { contentType } : {}),
+      ...(label ? { fileName: label } : {}),
       placeholder: `[Slack file: ${formatSlackFileReference({ ...params.file, name: label })}]`,
     },
   };
@@ -421,14 +433,17 @@ function isForwardedSlackAttachment(attachment: SlackAttachment): boolean {
   return attachment.is_share === true;
 }
 
-function resolveForwardedAttachmentImageUrl(attachment: SlackAttachment): string | null {
+function resolveForwardedAttachmentImageUrl(
+  attachment: SlackAttachment,
+  govSlack: boolean,
+): string | null {
   const rawUrl = attachment.image_url?.trim();
   if (!rawUrl) {
     return null;
   }
   try {
     const parsed = new URL(rawUrl);
-    if (parsed.protocol !== "https:" || !isSlackHostname(parsed.hostname)) {
+    if (parsed.protocol !== "https:" || !isSlackHostname(parsed.hostname, govSlack)) {
       return null;
     }
     return parsed.toString();
@@ -438,49 +453,10 @@ function resolveForwardedAttachmentImageUrl(attachment: SlackAttachment): string
 }
 
 /**
- * Best-effort display name for a forwarded image that failed before a local
- * filename was ever known (saveSlackMedia threw) — falls back to the URL's
- * basename so the failure names something more specific than "file 1".
- */
-function resolveForwardedImageUrlBasename(imageUrl: string): string {
-  try {
-    const basename = new URL(imageUrl).pathname.split("/").at(-1);
-    return basename ? decodeURIComponent(basename) : "forwarded image";
-  } catch {
-    return "forwarded image";
-  }
-}
-
-async function mapLimit<T, R>(
-  items: T[],
-  limit: number,
-  fn: (item: T) => Promise<R>,
-): Promise<R[]> {
-  if (items.length === 0) {
-    return [];
-  }
-  const results: R[] = [];
-  results.length = items.length;
-  let nextIndex = 0;
-  const workerCount = Math.max(1, Math.min(limit, items.length));
-  await Promise.all(
-    Array.from({ length: workerCount }, async () => {
-      while (true) {
-        const idx = nextIndex++;
-        if (idx >= items.length) {
-          return;
-        }
-        results[idx] = await fn(items[idx]);
-      }
-    }),
-  );
-  return results;
-}
-
-/**
  * Downloads all files attached to a Slack message. Never silently drops a
  * failed file — every attachment that didn't download successfully is
- * reported in `failures` instead of vanishing.
+ * recorded into the caller-supplied `unavailableFiles` map instead of
+ * vanishing.
  */
 export async function resolveSlackMedia(params: {
   files?: SlackFile[];
@@ -491,88 +467,74 @@ export async function resolveSlackMedia(params: {
   readIdleTimeoutMs?: number;
   totalTimeoutMs?: number;
   abortSignal?: AbortSignal;
-}): Promise<SlackMediaOutcome> {
+  preloadedMedia?: ReadonlyMap<SlackFile, SlackMediaResult>;
+  unavailableFiles?: Map<SlackFile, string>;
+}): Promise<SlackMediaResult[] | null> {
+  const govSlack = isGovSlackClient(params.client);
   const files = params.files ?? [];
   const limitedFiles =
     files.length > MAX_SLACK_MEDIA_FILES ? files.slice(0, MAX_SLACK_MEDIA_FILES) : files;
-  const overflowFiles =
-    files.length > MAX_SLACK_MEDIA_FILES ? files.slice(MAX_SLACK_MEDIA_FILES) : [];
-
-  const resolved = await mapLimit<SlackFile, SlackMediaDownloadResult>(
-    limitedFiles,
-    MAX_SLACK_MEDIA_CONCURRENCY,
-    async (file) => {
-      const eventUrl = file.url_private_download ?? file.url_private;
-      const url =
-        eventUrl ??
-        (await fetchFreshSlackFileUrl({
-          file,
-          client: params.client,
-          isRefreshedFileAllowed: params.isRefreshedFileAllowed,
-        }));
-      if (!url) {
-        return slackMediaDownloadFailure(file, "fetch_failed");
-      }
-      const result = await downloadSlackMediaFile({
-        file,
-        url,
-        token: params.token,
-        maxBytes: params.maxBytes,
-        readIdleTimeoutMs: params.readIdleTimeoutMs,
-        totalTimeoutMs: params.totalTimeoutMs,
-        abortSignal: params.abortSignal,
-      });
-      // A fresh URL only helps a stale/expired signature — the file is
-      // still oversize (or over the file-count cap) no matter which URL
-      // fetches it, so retrying would just re-download the same too-large
-      // body for nothing.
-      if (result.status === "ok" || !eventUrl || result.failure.reason === "too_large") {
-        return result;
-      }
-
-      // The event-carried URL failed (commonly an expired signature) — retry
-      // once against a freshly minted URL from files.info before giving up.
-      const freshUrl = await fetchFreshSlackFileUrl({
-        file,
-        client: params.client,
-        isRefreshedFileAllowed: params.isRefreshedFileAllowed,
-      });
-      if (!freshUrl) {
-        return result;
-      }
-      return await downloadSlackMediaFile({
-        file,
-        url: freshUrl,
-        token: params.token,
-        maxBytes: params.maxBytes,
-        readIdleTimeoutMs: params.readIdleTimeoutMs,
-        totalTimeoutMs: params.totalTimeoutMs,
-        abortSignal: params.abortSignal,
-      });
-    },
-  );
-
-  const media: SlackMediaResult[] = [];
-  const failures: SlackMediaFailure[] = [];
-  for (const entry of resolved) {
-    if (entry.status === "ok") {
-      media.push(entry.media);
-    } else {
-      failures.push(entry.failure);
-    }
+  for (const file of files.slice(MAX_SLACK_MEDIA_FILES)) {
+    params.unavailableFiles?.set(file, SLACK_MEDIA_LIMIT_REASON);
   }
-  for (const file of overflowFiles) {
-    failures.push({
-      name: normalizeOptionalString(file.name),
-      contentType: file.mimetype,
-      reason: "over_file_limit",
+  const refreshFileUrl = (file: SlackFile) =>
+    fetchFreshSlackFileUrl({
+      file,
+      client: params.client,
+      isRefreshedFileAllowed: params.isRefreshedFileAllowed,
     });
-  }
-  return { media, failures };
+
+  const { results } = await runTasksWithConcurrency({
+    tasks: limitedFiles.map((file) => async (): Promise<SlackMediaResult | null> => {
+      // Audio preflight keys the original event file object so admission can
+      // reuse that exact download without turning this into a persistent cache.
+      const preloaded = params.preloadedMedia?.get(file);
+      if (preloaded) {
+        return preloaded;
+      }
+      const eventUrl = file.url_private_download ?? file.url_private;
+      let url = eventUrl ?? (await refreshFileUrl(file));
+      let reason = "no private download URL";
+      for (let attempt = 0; url && attempt < 2; attempt += 1) {
+        const result = await downloadSlackMediaFile({
+          file,
+          url,
+          token: params.token,
+          maxBytes: params.maxBytes,
+          readIdleTimeoutMs: params.readIdleTimeoutMs,
+          totalTimeoutMs: params.totalTimeoutMs,
+          abortSignal: params.abortSignal,
+          govSlack,
+        });
+        if (result.status === "ok") {
+          return result.media;
+        }
+        reason = result.failure.reason;
+        // A fresh URL only helps a stale/expired signature — the file is
+        // still oversize no matter which URL fetches it, so retrying would
+        // just re-download the same too-large body for nothing. Only a
+        // failed event URL gets the existing files.info retry.
+        if (result.failure.reason === "too_large" || !(attempt === 0 && eventUrl)) {
+          break;
+        }
+        url = await refreshFileUrl(file);
+      }
+      params.unavailableFiles?.set(file, reason);
+      slackMediaLog.warn(`slack: file ${formatSlackFileReference(file)} unavailable (${reason})`);
+      return null;
+    }),
+    limit: MAX_SLACK_MEDIA_CONCURRENCY,
+    errorMode: "stop",
+    throwOnError: true,
+  });
+  const resolved = results.filter((result): result is SlackMediaResult => result !== null);
+
+  return resolved.length > 0 ? resolved : null;
 }
 
 /** Extracts text and media from forwarded-message attachments. Returns null when empty. */
 export async function resolveSlackAttachmentContent(params: {
+  files?: SlackFile[];
   attachments?: SlackAttachment[];
   client?: SlackWebClient;
   isRefreshedFileAllowed?: (file: SlackFile) => boolean;
@@ -581,22 +543,84 @@ export async function resolveSlackAttachmentContent(params: {
   readIdleTimeoutMs?: number;
   totalTimeoutMs?: number;
   abortSignal?: AbortSignal;
-}): Promise<{ text: string; media: SlackMediaResult[]; failures: SlackMediaFailure[] } | null> {
-  const attachments = params.attachments;
-  if (!attachments || attachments.length === 0) {
-    return null;
-  }
-
-  const forwardedAttachments = attachments
+  preloadedMedia?: ReadonlyMap<SlackFile, SlackMediaResult>;
+}): Promise<{
+  text: string;
+  media: SlackMediaResult[];
+  files?: (SlackFile & { reason: string })[];
+  unavailableMediaCount: number;
+} | null> {
+  const forwardedAttachments = (params.attachments ?? [])
     .filter((attachment) => isForwardedSlackAttachment(attachment))
     .slice(0, MAX_SLACK_FORWARDED_ATTACHMENTS);
-  if (forwardedAttachments.length === 0) {
+  const candidates = [
+    ...(params.files ?? []),
+    ...forwardedAttachments.flatMap((attachment) => attachment.files ?? []),
+  ];
+  if (forwardedAttachments.length === 0 && candidates.length === 0) {
     return null;
   }
 
+  const fileIds = new Set<string>();
+  const allFiles = candidates
+    .filter((file) => {
+      const fileId = normalizeOptionalString(file.id);
+      if (!fileId) {
+        return true;
+      }
+      if (fileIds.has(fileId)) {
+        return false;
+      }
+      fileIds.add(fileId);
+      return true;
+    })
+    .map((file, index) => {
+      if (index >= MAX_SLACK_MEDIA_FILES) {
+        return file;
+      }
+      const fileId = normalizeOptionalString(file.id);
+      const preloaded =
+        fileId &&
+        candidates.find(
+          (candidate) =>
+            normalizeOptionalString(candidate.id) === fileId &&
+            params.preloadedMedia?.has(candidate),
+        );
+      if (preloaded) {
+        return preloaded;
+      }
+      if (!fileId || file.url_private_download || file.url_private) {
+        return file;
+      }
+      const downloadable = candidates.find(
+        (candidate) =>
+          normalizeOptionalString(candidate.id) === fileId &&
+          (candidate.url_private_download || candidate.url_private),
+      );
+      return downloadable ? Object.assign({}, file, downloadable) : file;
+    });
+  const pendingFiles = new Map<SlackFile | string, SlackFile>(
+    allFiles
+      .slice(0, MAX_SLACK_MEDIA_FILES)
+      .map((file) => [normalizeOptionalString(file.id) ?? file, file]),
+  );
+  const unavailableFileReasons = new Map<SlackFile, string>();
+  const resolveFiles = (files?: SlackFile[]) =>
+    resolveSlackMedia({
+      ...params,
+      unavailableFiles: unavailableFileReasons,
+      files: files?.flatMap((file) => {
+        const key = normalizeOptionalString(file.id) ?? file;
+        const selected = pendingFiles.get(key);
+        pendingFiles.delete(key);
+        return selected ? [selected] : [];
+      }),
+    });
+  const directMediaPromise = resolveFiles(params.files);
   const textBlocks: string[] = [];
-  const allMedia: SlackMediaResult[] = [];
-  const allFailures: SlackMediaFailure[] = [];
+  const attachmentMedia: SlackMediaResult[] = [];
+  let unavailableMediaCount = 0;
+  const govSlack = isGovSlackClient(params.client);
 
   for (const att of forwardedAttachments) {
     const text = att.text?.trim() || att.fallback?.trim();
@@ -606,18 +630,22 @@ export async function resolveSlackAttachmentContent(params: {
       textBlocks.push(`${heading}\n${text}`);
     }
 
-    const imageUrl = resolveForwardedAttachmentImageUrl(att);
+    const imageUrl = resolveForwardedAttachmentImageUrl(att, govSlack);
     if (imageUrl) {
       try {
-        const { url: slackUrl, requestInit } = createSlackMediaRequest(imageUrl, params.token);
-        const fetchImpl = createSlackMediaFetch();
+        const { url: slackUrl, requestInit } = createSlackMediaRequest(
+          imageUrl,
+          params.token,
+          govSlack,
+        );
+        const fetchImpl = createSlackMediaFetch(govSlack);
         const saved = await saveSlackMedia({
           options: {
             url: slackUrl,
             fetchImpl,
             requestInit,
             maxBytes: params.maxBytes,
-            ssrfPolicy: SLACK_MEDIA_SSRF_POLICY,
+            ssrfPolicy: govSlack ? SLACK_GOV_MEDIA_SSRF_POLICY : SLACK_MEDIA_SSRF_POLICY,
             retry: SLACK_MEDIA_FETCH_RETRY,
           },
           readIdleTimeoutMs: params.readIdleTimeoutMs,
@@ -627,49 +655,51 @@ export async function resolveSlackAttachmentContent(params: {
         // A forwarded attachment is only ever treated as an image (see
         // resolveForwardedAttachmentImageUrl), so unlike downloadSlackMediaFile
         // there is no "expected HTML" exception to check first. Note: this
-        // does NOT skip the att.files check below — a forwarded attachment
+        // does NOT skip the att.files handling below — a forwarded attachment
         // can carry both an image_url and separate files.
         if (await isHtmlAuthPageDownload(saved)) {
           await fs.rm(saved.path, { force: true }).catch(() => undefined);
-          allFailures.push({
-            name: saved.fileName ?? "forwarded image",
-            contentType: saved.contentType,
-            reason: "expired_link",
-          });
+          unavailableMediaCount += 1;
+          slackMediaLog.warn("slack: forwarded image unavailable (expired_link)");
         } else {
           const label = saved.fileName ?? "forwarded image";
-          allMedia.push({
+          attachmentMedia.push({
             path: saved.path,
             contentType: saved.contentType,
+            ...(saved.fileName ? { fileName: saved.fileName } : {}),
             placeholder: `[Forwarded image: ${label}]`,
           });
         }
       } catch (err) {
-        allFailures.push({
-          name: resolveForwardedImageUrlBasename(imageUrl),
-          reason: classifySlackMediaFetchError(err),
-        });
+        unavailableMediaCount += 1;
+        slackMediaLog.warn(
+          `slack: forwarded image unavailable (${classifySlackMediaFetchError(err)})`,
+        );
       }
     }
-
-    if (att.files && att.files.length > 0) {
-      const fileOutcome = await resolveSlackMedia({
-        files: att.files,
-        client: params.client,
-        token: params.token,
-        maxBytes: params.maxBytes,
-        readIdleTimeoutMs: params.readIdleTimeoutMs,
-        totalTimeoutMs: params.totalTimeoutMs,
-        abortSignal: params.abortSignal,
-      });
-      allMedia.push(...fileOutcome.media);
-      allFailures.push(...fileOutcome.failures);
-    }
+    attachmentMedia.push(...((await resolveFiles(att.files)) ?? []));
   }
 
+  const allMedia = [...((await directMediaPromise) ?? []), ...attachmentMedia];
+  const unavailableFiles = allFiles.flatMap((file, index) => {
+    const reason =
+      index >= MAX_SLACK_MEDIA_FILES ? SLACK_MEDIA_LIMIT_REASON : unavailableFileReasons.get(file);
+    return reason ? [{ ...file, reason }] : [];
+  });
+  unavailableMediaCount += unavailableFiles.length;
   const combinedText = textBlocks.join("\n\n");
-  if (!combinedText && allMedia.length === 0 && allFailures.length === 0) {
+  if (
+    !combinedText &&
+    allMedia.length === 0 &&
+    allFiles.length === 0 &&
+    unavailableMediaCount === 0
+  ) {
     return null;
   }
-  return { text: combinedText, media: allMedia, failures: allFailures };
+  return {
+    text: combinedText,
+    media: allMedia,
+    unavailableMediaCount,
+    ...(unavailableFiles.length > 0 ? { files: unavailableFiles } : {}),
+  };
 }

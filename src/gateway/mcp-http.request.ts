@@ -2,7 +2,10 @@
 // Authenticates local MCP POST requests and extracts scoped Gateway context.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
-import type { SourceReplyDeliveryMode } from "../auto-reply/get-reply-options.types.js";
+import type {
+  SourceReplyDeliveryMode,
+  TaskSuggestionDeliveryMode,
+} from "../auto-reply/get-reply-options.types.js";
 import type { InboundEventKind } from "../channels/inbound-event/kind.js";
 import { resolveMainSessionKey } from "../config/sessions.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
@@ -59,8 +62,10 @@ type McpRequestContext = McpLoopbackRequestContext;
 type McpLoopbackRequestAuth = {
   senderIsOwner: boolean;
   boundSessionKey?: string;
+  boundAgentId?: string;
   boundContext?: McpLoopbackRequestContext;
   boundCaptureKey?: string;
+  boundGrantToken?: string;
 };
 
 function resolveScopedSessionKey(cfg: OpenClawConfig, rawSessionKey: string | undefined): string {
@@ -78,6 +83,12 @@ function normalizeMcpSourceReplyDeliveryMode(
 ): SourceReplyDeliveryMode | undefined {
   const trimmed = normalizeOptionalString(value);
   return trimmed === "automatic" || trimmed === "message_tool_only" ? trimmed : undefined;
+}
+
+function normalizeMcpTaskSuggestionDeliveryMode(
+  value: string | undefined,
+): TaskSuggestionDeliveryMode | undefined {
+  return normalizeOptionalString(value) === "gateway" ? "gateway" : undefined;
 }
 
 function normalizeMcpBooleanHeader(value: string | undefined): boolean | undefined {
@@ -137,11 +148,16 @@ function resolveMcpSender(params: {
       senderIsOwner: clientGrant.context.senderIsOwner,
       boundContext: clientGrant.context,
       boundCaptureKey: clientGrant.captureKey,
+      boundGrantToken: grantToken,
     };
   }
   const grant = grantToken ? resolveAttachGrant(grantToken) : undefined;
   if (grant) {
-    return { senderIsOwner: false, boundSessionKey: grant.sessionKey };
+    return {
+      senderIsOwner: false,
+      boundSessionKey: grant.sessionKey,
+      ...(grant.agentId ? { boundAgentId: grant.agentId } : {}),
+    };
   }
   return undefined;
 }
@@ -271,8 +287,10 @@ export function validateMcpLoopbackRequest(params: {
   return {
     senderIsOwner: sender.senderIsOwner,
     boundSessionKey: sender.boundSessionKey,
+    boundAgentId: sender.boundAgentId,
     boundContext: sender.boundContext,
     boundCaptureKey: sender.boundCaptureKey,
+    boundGrantToken: sender.boundGrantToken,
   };
 }
 
@@ -389,6 +407,13 @@ export function resolveMcpCliCaptureKey(
   return normalizeOptionalString(getHeader(req, "x-openclaw-cli-capture-key"));
 }
 
+function normalizeMcpClientCapsHeader(value: string | undefined): string[] | undefined {
+  const clientCaps = [...new Set((value ?? "").split(",").map((cap) => cap.trim()))].filter(
+    Boolean,
+  );
+  return clientCaps.length > 0 ? clientCaps : undefined;
+}
+
 export function resolveMcpRequestContext(
   req: IncomingMessage,
   cfg: OpenClawConfig,
@@ -404,13 +429,15 @@ export function resolveMcpRequestContext(
   // caller-supplied delivery/action context header (message channel, account, current channel/
   // thread/message, inbound-audio, event-kind, source-reply mode, explicit-target). Those headers
   // feed scoped tools and the message tool, so a grant holder must not be able to spoof them —
-  // only the grant's pinned sessionKey is trusted. Owner/non-owner (the cooperative, gateway-
-  // launched cli-backend) keep header-driven context.
+  // only the grant's pinned sessionKey (and, for the global session, its agent owner) is trusted.
+  // Owner/non-owner (the cooperative, gateway-launched cli-backend) keep header-driven context.
   if (auth.boundSessionKey) {
     return {
       sessionKey: auth.boundSessionKey,
+      agentId: auth.boundAgentId,
       sessionId: undefined,
       messageProvider: undefined,
+      clientCaps: undefined,
       currentChannelId: undefined,
       currentThreadTs: undefined,
       currentMessageId: undefined,
@@ -418,6 +445,7 @@ export function resolveMcpRequestContext(
       accountId: undefined,
       inboundEventKind: undefined,
       sourceReplyDeliveryMode: undefined,
+      taskSuggestionDeliveryMode: undefined,
       requireExplicitMessageTarget: undefined,
       senderIsOwner: auth.senderIsOwner,
     };
@@ -427,6 +455,9 @@ export function resolveMcpRequestContext(
     sessionId: normalizeOptionalString(getHeader(req, "x-openclaw-session-id")),
     messageProvider:
       normalizeMessageChannel(getHeader(req, "x-openclaw-message-channel")) ?? undefined,
+    // The token-authenticated loopback client is gateway-spawned on 127.0.0.1. Caps only
+    // widen tool availability; sender ownership remains derived from the bearer token.
+    clientCaps: normalizeMcpClientCapsHeader(getHeader(req, "x-openclaw-client-caps")),
     currentChannelId: normalizeOptionalString(getHeader(req, "x-openclaw-current-channel-id")),
     currentThreadTs: normalizeOptionalString(getHeader(req, "x-openclaw-current-thread-ts")),
     currentMessageId: normalizeOptionalString(getHeader(req, "x-openclaw-current-message-id")),
@@ -437,6 +468,9 @@ export function resolveMcpRequestContext(
     inboundEventKind: normalizeMcpInboundEventKind(getHeader(req, "x-openclaw-inbound-event-kind")),
     sourceReplyDeliveryMode: normalizeMcpSourceReplyDeliveryMode(
       getHeader(req, "x-openclaw-source-reply-delivery-mode"),
+    ),
+    taskSuggestionDeliveryMode: normalizeMcpTaskSuggestionDeliveryMode(
+      getHeader(req, "x-openclaw-task-suggestion-delivery-mode"),
     ),
     requireExplicitMessageTarget: normalizeMcpBooleanHeader(
       getHeader(req, "x-openclaw-require-explicit-message-target"),

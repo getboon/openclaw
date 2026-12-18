@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  compareOpenClawVersions,
   parseArgs,
   resolveDefaultReleaseUpgradeBaseline,
-} from "../../scripts/lib/release-upgrade-baseline.mjs";
+  resolveFrozenExtendedStableUpgradeBaseline,
+} from "../../scripts/lib/release-upgrade-baseline.mts";
 
 describe("release upgrade baseline resolver", () => {
   it("rejects short flag values before resolving baselines", () => {
@@ -33,20 +33,26 @@ describe("release upgrade baseline resolver", () => {
         "2026.6.34",
         "2026.7.1",
         "2026.8.1",
+        "2026.7.1-beta.2",
+        "2026.7.1-2",
       ]),
     ).toBe(`openclaw@${expected}`);
   });
 
   it("uses the same stable version only when no older stable exists", () => {
-    expect(resolveDefaultReleaseUpgradeBaseline("2026.6.2", ["2026.6.2", "2026.6.6"])).toBe(
-      "openclaw@2026.6.2",
-    );
+    expect(
+      resolveDefaultReleaseUpgradeBaseline("2026.7.1", ["2026.7.1-beta.2", "2026.7.1", "2026.8.1"]),
+    ).toBe("openclaw@2026.7.1");
   });
 
-  it("rejects candidates with no stable baseline at or below them", () => {
-    expect(() =>
-      resolveDefaultReleaseUpgradeBaseline("2026.6.2-beta.2", ["2026.6.2-beta.1", "2026.6.2"]),
-    ).toThrow("no published stable OpenClaw baseline");
+  it.each([
+    ["2026.8.1-beta.2", ["2026.8.1-beta.1", "2026.8.1"]],
+    ["2026.7.1", ["2026.8.1", "invalid"]],
+    ["2026.7.1", []],
+  ])("rejects missing stable baselines for %s", (candidate, versions) => {
+    expect(() => resolveDefaultReleaseUpgradeBaseline(candidate, versions)).toThrow(
+      "no published stable OpenClaw baseline",
+    );
   });
 
   it("does not pick a newer stable release for a prerelease candidate", () => {
@@ -59,8 +65,80 @@ describe("release upgrade baseline resolver", () => {
     ).toBe("openclaw@2026.6.6");
   });
 
-  it("compares prerelease versions with semver ordering", () => {
-    expect(compareOpenClawVersions("2026.6.7-beta.2", "2026.6.7-beta.10")).toBeLessThan(0);
-    expect(compareOpenClawVersions("2026.6.7", "2026.6.7-beta.10")).toBeGreaterThan(0);
+  it("selects the latest stable release from the frozen release month", () => {
+    expect(
+      resolveFrozenExtendedStableUpgradeBaseline(
+        "2026.6.35",
+        ["2026.6.34", "2026.6.33", "2026.6.35", "2026.7.1", "2026.6.34-1"],
+        {
+          targetContextRef: "extended-stable/2026.6.33",
+        },
+      ),
+    ).toBe("openclaw@2026.6.34-1");
+  });
+
+  it("selects a stable predecessor for the first frozen .33 candidate", () => {
+    expect(
+      resolveFrozenExtendedStableUpgradeBaseline(
+        "2026.8.33",
+        ["2026.7.34", "2026.8.1", "2026.8.2", "2026.9.1"],
+        {
+          targetContextRef: "extended-stable/2026.8.33",
+        },
+      ),
+    ).toBe("openclaw@2026.8.2");
+  });
+
+  it("honors an explicit published predecessor from the frozen extended-stable line", () => {
+    expect(
+      resolveFrozenExtendedStableUpgradeBaseline(
+        "2026.6.35",
+        ["2026.6.33", "2026.6.34", "2026.6.35"],
+        {
+          previousVersion: "2026.6.33",
+          targetContextRef: "extended-stable/2026.6.33",
+        },
+      ),
+    ).toBe("openclaw@2026.6.33");
+  });
+
+  it.each(["2026.6.35", "2026.7.1", "2026.6.31"])(
+    "rejects an incompatible explicit frozen baseline %s",
+    (previousVersion) => {
+      expect(() =>
+        resolveFrozenExtendedStableUpgradeBaseline(
+          "2026.6.35",
+          ["2026.6.33", "2026.6.34", "2026.6.35"],
+          {
+            previousVersion,
+            targetContextRef: "extended-stable/2026.6.33",
+          },
+        ),
+      ).toThrow("previous_version");
+    },
+  );
+
+  it.each([
+    ["2026.7.1", "extended-stable/2026.6.33"],
+    ["2026.6.35-beta.1", "extended-stable/2026.6.33"],
+    ["2026.6.33", "extended-stable/2026.6.33"],
+    ["2026.6.35", "extended-stable/2026.6.34"],
+  ])(
+    "rejects incompatible frozen extended-stable targets",
+    (candidateVersion, targetContextRef) => {
+      expect(() =>
+        resolveFrozenExtendedStableUpgradeBaseline(candidateVersion, ["2026.6.34", "2026.6.33"], {
+          targetContextRef,
+        }),
+      ).toThrow();
+    },
+  );
+
+  it("leaves non-extended-stable contexts on their latest baseline policy", () => {
+    expect(
+      resolveFrozenExtendedStableUpgradeBaseline("2026.6.35", ["2026.6.34"], {
+        targetContextRef: "release/2026.6.35",
+      }),
+    ).toBeUndefined();
   });
 });

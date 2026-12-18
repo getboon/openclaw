@@ -7,8 +7,8 @@ vi.mock("../infra/heartbeat-wake.js", () => ({
 }));
 
 let killExecProcessesForSessions: typeof import("./bash-process-abort.js").killExecProcessesForSessions;
-let resetProcessRegistryForTests: typeof import("./bash-process-registry.js").resetProcessRegistryForTests;
-let resolveProcessToolScopeKey: typeof import("./agent-tools.js").resolveProcessToolScopeKey;
+let resetProcessRegistryForTests: typeof import("./bash-process-registry.test-support.js").resetProcessRegistryForTests;
+let resolveProcessToolScopeKey: typeof import("./bash-process-scope.js").resolveProcessToolScopeKey;
 let runExecProcess: typeof import("./bash-tools.exec-runtime.js").runExecProcess;
 
 const sessionKey = "agent:main:789:thread-1:thread:1";
@@ -84,8 +84,8 @@ async function waitFor<T>(read: () => T | undefined, timeoutMs: number): Promise
 describe.runIf(process.platform === "linux")("killExecProcessesForSessions in service mode", () => {
   beforeAll(async () => {
     ({ killExecProcessesForSessions } = await import("./bash-process-abort.js"));
-    ({ resetProcessRegistryForTests } = await import("./bash-process-registry.js"));
-    ({ resolveProcessToolScopeKey } = await import("./agent-tools.js"));
+    ({ resetProcessRegistryForTests } = await import("./bash-process-registry.test-support.js"));
+    ({ resolveProcessToolScopeKey } = await import("./bash-process-scope.js"));
     ({ runExecProcess } = await import("./bash-tools.exec-runtime.js"));
   });
 

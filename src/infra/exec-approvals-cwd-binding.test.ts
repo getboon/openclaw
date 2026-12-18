@@ -2,7 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { resolveAllowAlwaysPatternEntries } from "./exec-approvals-allowlist.js";
-import { makeExecutable, makePathEnv, makeTempDir } from "./exec-approvals-test-helpers.js";
+import {
+  makeExecApprovalsTempDir,
+  makeExecutable,
+  makePathEnv,
+} from "./exec-approvals-test-helpers.js";
 import { analyzeArgvCommand, evaluateExecAllowlist, resolveSafeBins } from "./exec-approvals.js";
 import { buildCwdBoundHashedArgPattern, matchAllowlist } from "./exec-command-resolution.js";
 import {
@@ -12,7 +16,7 @@ import {
 
 describe("cwd-bound generated approvals", () => {
   it("reuses exactly approved argv only in the approved working directory", () => {
-    const root = makeTempDir();
+    const root = makeExecApprovalsTempDir();
     try {
       const exe = makeExecutable(root, "status-command");
       const first = path.join(root, "first");
@@ -57,6 +61,7 @@ describe("cwd-bound generated approvals", () => {
 
   it("rejects obsolete generated rules but preserves hand-authored rules", () => {
     const resolution = {
+      kind: "executable" as const,
       rawExecutable: "/usr/bin/git",
       resolvedPath: "/usr/bin/git",
       executableName: "git",
@@ -84,7 +89,7 @@ describe("cwd-bound generated approvals", () => {
   });
 
   it("detects replacement of the approved directory object", () => {
-    const root = makeTempDir();
+    const root = makeExecApprovalsTempDir();
     try {
       const cwd = path.join(root, "cwd");
       fs.mkdirSync(cwd);

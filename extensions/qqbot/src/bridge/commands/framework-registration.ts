@@ -46,7 +46,7 @@ export function registerQQBotFrameworkCommands(api: OpenClawPluginApi): void {
         const groupCommandLevel =
           from.msgType === "group" || from.msgType === "guild"
             ? resolveGroupCommandLevelFromAccountConfig(
-                account.config as unknown as Record<string, unknown>,
+                account.config as Record<string, unknown>,
                 from.targetId,
               )
             : undefined;

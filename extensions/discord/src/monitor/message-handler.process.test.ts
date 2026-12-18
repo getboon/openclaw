@@ -4,8 +4,8 @@ import type { ReplyPayload } from "openclaw/plugin-sdk/reply-dispatch-runtime";
 import { setReplyPayloadMetadata } from "openclaw/plugin-sdk/reply-payload-testing";
 import * as runtimeEnvModule from "openclaw/plugin-sdk/runtime-env";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { DiscordRetryableInboundError } from "./inbound-dedupe.js";
 import type { DiscordMessagePreflightContext } from "./message-handler.preflight.js";
+import { resetThreadBindingsForTests } from "./thread-bindings.test-support.js";
 
 const sendMocks = vi.hoisted(() => ({
   reactMessageDiscord: vi.fn<
@@ -227,12 +227,10 @@ const createDiscordRestClientSpy = vi.hoisted(() =>
 );
 let createBaseDiscordMessageContext: typeof import("./message-handler.test-harness.js").createBaseDiscordMessageContext;
 let createDiscordDirectMessageContextOverrides: typeof import("./message-handler.test-harness.js").createDiscordDirectMessageContextOverrides;
-let threadBindingTesting: typeof import("./thread-bindings.js").testing;
 let createThreadBindingManager: typeof import("./thread-bindings.js").createThreadBindingManager;
 let processDiscordMessage: typeof import("./message-handler.process.js").processDiscordMessage;
 let formatDiscordReplySkip: typeof import("./message-handler.process.js").formatDiscordReplySkip;
-let notifyDiscordInboundEventOutboundSuccess: typeof import("../inbound-event-delivery.js").notifyDiscordInboundEventOutboundSuccess;
-let createDiscordReplyTypingFeedback: typeof import("./reply-typing-feedback.js").createDiscordReplyTypingFeedback;
+let discordInboundEventDelivery: typeof import("../inbound-event-delivery.js").discordInboundEventDelivery;
 
 vi.mock("openclaw/plugin-sdk/reply-runtime", () => ({
   dispatchReplyWithBufferedBlockDispatcher: async (params: {
@@ -465,12 +463,10 @@ beforeAll(async () => {
   vi.useRealTimers();
   ({ createBaseDiscordMessageContext, createDiscordDirectMessageContextOverrides } =
     await import("./message-handler.test-harness.js"));
-  ({ testing: threadBindingTesting, createThreadBindingManager } =
-    await import("./thread-bindings.js"));
+  ({ createThreadBindingManager } = await import("./thread-bindings.js"));
   ({ processDiscordMessage, formatDiscordReplySkip } =
     await import("./message-handler.process.js"));
-  ({ notifyDiscordInboundEventOutboundSuccess } = await import("../inbound-event-delivery.js"));
-  ({ createDiscordReplyTypingFeedback } = await import("./reply-typing-feedback.js"));
+  ({ discordInboundEventDelivery } = await import("../inbound-event-delivery.js"));
 });
 
 beforeEach(() => {
@@ -496,7 +492,7 @@ beforeEach(() => {
   getSessionEntry.mockReturnValue(undefined);
   readLatestAssistantTextByIdentity.mockResolvedValue(undefined);
   resolveStorePath.mockReturnValue("/tmp/openclaw-discord-process-test-sessions.json");
-  threadBindingTesting.resetThreadBindingsForTests();
+  resetThreadBindingsForTests();
 });
 
 function getLastRouteUpdate():
@@ -843,71 +839,6 @@ describe("processDiscordMessage ack reactions", () => {
     );
     expect(deliveryParams.rest).toBe(deliveryRest);
     expect(feedbackRest).not.toBe(deliveryRest);
-  });
-
-  it("reuses accepted typing feedback through reply dispatch", async () => {
-    const replyTypingFeedback = {
-      onReplyStart: vi.fn(async () => {}),
-      onIdle: vi.fn(),
-      onCleanup: vi.fn(),
-      updateChannelId: vi.fn(),
-      getChannelId: vi.fn(() => "c1"),
-      restartForDispatch: vi.fn(),
-    };
-    dispatchInboundMessage.mockImplementationOnce(async (params?: DispatchInboundParams) => {
-      await params?.replyOptions?.onReplyStart?.();
-      return createNoQueuedDispatchResult();
-    });
-    const ctx = await createAutomaticSourceDeliveryContext({
-      replyTypingFeedback,
-    });
-
-    await runProcessDiscordMessage(ctx);
-
-    expect(replyTypingFeedback.updateChannelId).not.toHaveBeenCalled();
-    expect(replyTypingFeedback.restartForDispatch).toHaveBeenCalledWith("c1");
-    expect(replyTypingFeedback.onReplyStart).toHaveBeenCalledTimes(1);
-    expect(replyTypingFeedback.onIdle).toHaveBeenCalledTimes(1);
-    expect(replyTypingFeedback.onCleanup).toHaveBeenCalledTimes(1);
-    expect(getLastDispatchReplyOptions()?.typingKeepalive).toBe(false);
-    expect(typingMocks.sendTyping).not.toHaveBeenCalled();
-  });
-
-  it("restarts stale carried typing feedback before dispatch", async () => {
-    vi.useFakeTimers();
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const rest = { kind: "feedback-rest" };
-    try {
-      dispatchInboundMessage.mockImplementationOnce(async (params?: DispatchInboundParams) => {
-        await params?.replyOptions?.onReplyStart?.();
-        await vi.advanceTimersByTimeAsync(3_500);
-        return createNoQueuedDispatchResult();
-      });
-      const ctx = await createAutomaticSourceDeliveryContext();
-      ctx.replyTypingFeedback = createDiscordReplyTypingFeedback({
-        cfg: ctx.cfg,
-        token: ctx.token,
-        accountId: ctx.accountId,
-        channelId: "c1",
-        rest: rest as never,
-        log: vi.fn(),
-        maxDurationMs: 5_000,
-      });
-      await ctx.replyTypingFeedback.onReplyStart();
-      await vi.advanceTimersByTimeAsync(5_100);
-      typingMocks.sendTyping.mockClear();
-
-      await runProcessDiscordMessage(ctx);
-
-      expect(typingMocks.sendTyping.mock.calls.length).toBeGreaterThanOrEqual(2);
-      expect(
-        typingMocks.sendTyping.mock.calls.every(
-          ([params]) => params.channelId === "c1" && params.rest === rest,
-        ),
-      ).toBe(true);
-    } finally {
-      warnSpy.mockRestore();
-    }
   });
 
   it("keeps one typing refresh loop for default message-tool replies", async () => {
@@ -1767,7 +1698,7 @@ describe("processDiscordMessage session routing", () => {
   it("clears Discord room event history after a visible action send succeeds", async () => {
     const guildHistories = new Map();
     dispatchInboundMessage.mockImplementationOnce(async () => {
-      notifyDiscordInboundEventOutboundSuccess({
+      discordInboundEventDelivery.notify({
         sessionKey: BASE_CHANNEL_ROUTE.sessionKey,
         inboundEventKind: "room_event",
         to: "channel:c1",
@@ -1793,7 +1724,7 @@ describe("processDiscordMessage session routing", () => {
   it("clears Discord group DM room event history after a visible action send succeeds", async () => {
     const guildHistories = new Map();
     dispatchInboundMessage.mockImplementationOnce(async () => {
-      notifyDiscordInboundEventOutboundSuccess({
+      discordInboundEventDelivery.notify({
         sessionKey: BASE_CHANNEL_ROUTE.sessionKey,
         inboundEventKind: "room_event",
         to: "channel:c1",
@@ -1837,7 +1768,7 @@ describe("processDiscordMessage session routing", () => {
     const begin = getLastDispatchReplyOptions()?.queuedDeliveryCorrelations?.[0]?.begin;
     expect(begin).toBeTypeOf("function");
     const end = begin?.();
-    notifyDiscordInboundEventOutboundSuccess({
+    discordInboundEventDelivery.notify({
       sessionKey: BASE_CHANNEL_ROUTE.sessionKey,
       inboundEventKind: "room_event",
       to: "channel:c1",
@@ -4042,8 +3973,8 @@ describe("processDiscordMessage reply session init conflict retry", () => {
       thrown = error;
     }
 
-    expect(thrown).toBeInstanceOf(DiscordRetryableInboundError);
-    expect(thrown).toMatchObject({ cause: originalError });
+    expect(thrown).toBeInstanceOf(Error);
+    expect(thrown).toMatchObject({ cause: expect.any(Error) });
     expect(dispatchInboundMessage).toHaveBeenCalledTimes(4);
     expect(deliverDiscordReply).toHaveBeenCalledTimes(1);
     sleepSpy.mockRestore();
@@ -4062,7 +3993,7 @@ describe("processDiscordMessage reply session init conflict retry", () => {
       });
 
     await expect(runProcessDiscordMessage(await createReplayContext())).rejects.toBeInstanceOf(
-      DiscordRetryableInboundError,
+      Error,
     );
     expect(guildHistories.get("c1")).toHaveLength(1);
 

@@ -128,15 +128,18 @@ function isSlashCommand(msg: QueuedMessage): boolean {
  * A single-message batch is returned unchanged (no merge overhead).
  */
 export function mergeGroupMessages(batch: QueuedMessage[]): QueuedMessage {
-  if (batch.length === 0) {
+  const first = batch[0];
+  if (!first) {
     throw new Error("mergeGroupMessages: empty batch");
   }
   if (batch.length === 1) {
-    return batch[0];
+    return first;
   }
 
-  const first = batch[0];
   const last = batch[batch.length - 1];
+  if (!last) {
+    throw new Error("mergeGroupMessages: empty batch");
+  }
 
   const mergedContent = batch
     .map((m) => `[${m.senderName ?? m.senderId}]: ${m.content}`)

@@ -138,8 +138,12 @@ export function parseRelativeTime(timeStr: string): number | null {
     }
     matched = true;
     consumed = regex.lastIndex;
-    const value = Number.parseFloat(match[1]);
+    const numeric = match[1];
     const unit = match[2];
+    if (!numeric || !unit) {
+      continue;
+    }
+    const value = Number.parseFloat(numeric);
     switch (unit) {
       case "d":
         totalMs += value * 86_400_000;

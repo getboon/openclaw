@@ -10,11 +10,11 @@ import type { SessionEntry } from "../config/sessions/types.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { isGatewayClosing } from "../process/command-queue.js";
 import { isSubagentSessionKey } from "../routing/session-key.js";
-import type { SubagentRunOutcome } from "./subagent-announce-output.js";
-import type { SubagentRunRecord } from "./subagent-registry.types.js";
-import { STALE_UNENDED_SUBAGENT_RUN_MS } from "./subagent-run-liveness.js";
-import { resolveSubagentRunDeadlineMs } from "./subagent-run-timeout.js";
-import { getSubagentSessionStartedAt } from "./subagent-session-metrics.js";
+import type { SubagentRunOutcome } from "./subagents/announce/subagent-announce-output.js";
+import type { SubagentRunRecord } from "./subagents/registry/subagent-registry.types.js";
+import { STALE_UNENDED_SUBAGENT_RUN_MS } from "./subagents/registry/subagent-run-liveness.js";
+import { resolveSubagentRunDeadlineMs } from "./subagents/registry/subagent-run-timeout.js";
+import { getSubagentSessionStartedAt } from "./subagents/registry/subagent-session-metrics.js";
 
 /**
  * Boot action for a restored run:
@@ -40,7 +40,7 @@ export function isSubagentRestartResumeEnabled(cfg: OpenClawConfig): boolean {
 
 export function isRestoredSubagentRunResumeCandidate(run: SubagentRunRecord): boolean {
   return (
-    typeof run.endedAt !== "number" &&
+    typeof run.execution.endedAt !== "number" &&
     run.pauseReason !== "sessions_yield" &&
     isSubagentSessionKey(run.childSessionKey)
   );
@@ -80,10 +80,14 @@ export function resolveSubagentRunResumeAgeMs(run: SubagentRunRecord, now: numbe
   return sessionStartedAt === undefined ? Number.POSITIVE_INFINITY : now - sessionStartedAt;
 }
 
-export function isSubagentRunPastDeadline(
-  run: Pick<SubagentRunRecord, "createdAt" | "startedAt" | "runTimeoutSeconds">,
-  now: number,
-): boolean {
+type SubagentRunDeadlineInput = Pick<
+  SubagentRunRecord,
+  "collect" | "createdAt" | "runTimeoutSeconds"
+> & {
+  execution: Pick<SubagentRunRecord["execution"], "startedAt">;
+};
+
+export function isSubagentRunPastDeadline(run: SubagentRunDeadlineInput, now: number): boolean {
   const deadlineMs = resolveSubagentRunDeadlineMs(run);
   return deadlineMs !== undefined && now >= deadlineMs;
 }
@@ -92,7 +96,7 @@ export function shouldKeepSubagentRunUnendedOnGatewayClose(params: {
   childSessionKey: string | undefined;
   outcomeStatus: SubagentRunOutcome["status"];
   explicitKill: boolean;
-  run?: Pick<SubagentRunRecord, "createdAt" | "startedAt" | "runTimeoutSeconds">;
+  run?: SubagentRunDeadlineInput;
   getConfig?: () => OpenClawConfig;
 }): boolean {
   if (params.outcomeStatus === "ok" || params.explicitKill || !isGatewayClosing()) {

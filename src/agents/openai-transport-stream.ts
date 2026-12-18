@@ -1,9 +1,23 @@
+import "./ai-transport-runtime-host.js";
 /**
- * OpenAI-compatible streaming transport.
+ * Public OpenAI transport surface.
  *
- * Handles Chat Completions, Responses, Azure variants, tool-call replay, reasoning events, and
- * provider-specific payload policy before converting SDK streams into OpenClaw assistant events.
+ * Responses and Chat Completions own independent streaming implementations. This facade keeps the
+ * established imports stable while sharing only transport-neutral primitives between them.
  */
+// NEEDS REVIEW: upstream v2026.8.35 extracted this whole file's Responses and
+// Completions transport implementations into the `@openclaw/ai/transports`
+// package, leaving only `export { createOpenAIResponsesTransportStreamFn }
+// from "@openclaw/ai/transports"` and a one-line `buildOpenAICompletionsParams`
+// delegating to `buildOpenAICompletionsParamsImpl` from that package. This
+// merge kept boon's full local implementation below (including the GPT-5.x
+// Codex compat/sanitization helpers and `__testing` export) instead, since
+// adopting the package re-export would need an audit proving
+// `@openclaw/ai/transports` reproduces every boon-owned behavior here —
+// out of scope for a conflict-marker-only pass. Needs a dedicated porting
+// pass (likely alongside the embedded-agent-runner split work) to either
+// confirm the package is a safe drop-in or keep this file as the owner and
+// delete the now-dead package import path.
 import { randomUUID } from "node:crypto";
 import {
   clampOpenAIPromptCacheKey,
@@ -65,7 +79,7 @@ import type {
   ResponseReasoningItem,
 } from "openai/resources/responses/responses.js";
 import type { ModelCompatConfig } from "../config/types.models.js";
-import { sha256Hex, sha256HexPrefix } from "../infra/crypto-digest.js";
+import { sha256Hex, sha256HexPrefixCore } from "../infra/crypto-digest.js";
 import type { Api, Context, Model, Usage } from "../llm/types.js";
 import "../llm/ai-transport-host.js";
 import { createAssistantMessageEventStream } from "../llm/utils/event-stream.js";
@@ -1007,10 +1021,13 @@ async function createResponsesStreamWithEncryptedContentRetry(params: {
   model: Model;
 }): Promise<AsyncIterable<unknown>> {
   try {
-    return (await params.client.responses.create(
-      params.request as never,
+    // request already carries the `stream: true` literal OpenAIResponsesRequestParams
+    // requires, so this single assertion selects the real streaming overload (whose
+    // settled value already implements AsyncIterable) instead of discarding it twice.
+    return await params.client.responses.create(
+      params.request as ResponseCreateParamsStreaming,
       params.requestOptions as never,
-    )) as unknown as AsyncIterable<unknown>;
+    );
   } catch (error) {
     const retryRequest = stripResponsesRequestEncryptedContent(params.request);
     if (!isInvalidEncryptedContentError(error) || retryRequest === params.request) {
@@ -1020,10 +1037,10 @@ async function createResponsesStreamWithEncryptedContentRetry(params: {
       `[responses] retrying without encrypted reasoning content provider=${params.model.provider} ` +
         `api=${params.model.api} model=${params.model.id}`,
     );
-    return (await params.client.responses.create(
-      retryRequest as never,
+    return await params.client.responses.create(
+      retryRequest as ResponseCreateParamsStreaming,
       params.requestOptions as never,
-    )) as unknown as AsyncIterable<unknown>;
+    );
   }
 }
 
@@ -1032,7 +1049,7 @@ export function resolveAzureOpenAIApiVersion(env = process.env): string {
 }
 
 function shortHash(value: string): string {
-  return sha256HexPrefix(value, 16);
+  return sha256HexPrefixCore(value, 16);
 }
 
 function normalizeResponsesReplayItemId(
@@ -1142,7 +1159,8 @@ function convertResponsesMessages(
     if (!id.includes("|")) {
       return normalizeIdPart(id);
     }
-    const [callId, itemId] = id.split("|");
+    // The `id.includes("|")` check above guarantees split("|") returns 2+ parts.
+    const [callId = "", itemId = ""] = id.split("|");
     const normalizedCallId = normalizeIdPart(callId);
     const isForeignToolCall = source.provider !== model.provider || source.api !== model.api;
     let normalizedItemId = isForeignToolCall
@@ -1273,7 +1291,8 @@ function convertResponsesMessages(
           output.push(messageItem as ResponseInputItem);
           previousReplayItemWasReasoning = false;
         } else if (block.type === "toolCall") {
-          const [callId, itemIdRaw] = block.id.split("|");
+          // split("|")'s first element always exists regardless of separator presence.
+          const [callId = "", itemIdRaw] = block.id.split("|");
           const itemId =
             shouldReplayResponsesItemIds && !(isDifferentModel && itemIdRaw?.startsWith("fc_"))
               ? itemIdRaw
@@ -1300,7 +1319,7 @@ function convertResponsesMessages(
       const hasText = sanitizedTextResult.trim().length > 0;
       const mediaPlaceholder = describeToolResultMediaPlaceholder(msg.content);
       const hasImages = msg.content.some((item) => item.type === "image");
-      const [callId] = msg.toolCallId.split("|");
+      const [callId = ""] = msg.toolCallId.split("|");
       messages.push({
         type: "function_call_output",
         call_id: callId,
@@ -1426,7 +1445,7 @@ function shouldLogOpenAIStrictToolDowngradeDiagnostic(
   return true;
 }
 
-async function processResponsesStream(
+async function processOpenAIResponsesStreamLocal(
   openaiStream: AsyncIterable<unknown>,
   output: MutableAssistantOutput,
   stream: { push(event: unknown): void },
@@ -2014,7 +2033,8 @@ export function createOpenAIResponsesTransportStreamFn(): StreamFn {
   return (model, context, options) => {
     const responsesOptions = options as OpenAIResponsesOptions | undefined;
     const eventStream = createAssistantMessageEventStream();
-    const stream = eventStream as unknown as { push(event: unknown): void; end(): void };
+    // AssistantMessageEventStream already implements the push/end contract directly.
+    const stream = eventStream;
     void (async () => {
       const output: MutableAssistantOutput = {
         role: "assistant" as const,
@@ -2098,7 +2118,7 @@ export function createOpenAIResponsesTransportStreamFn(): StreamFn {
             `elapsedMs=${Date.now() - requestStartedAt}`,
         );
         stream.push({ type: "start", partial: output as never });
-        await processResponsesStream(responseStream, output, stream, model, {
+        await processOpenAIResponsesStreamLocal(responseStream, output, stream, model, {
           serviceTier: responsesOptions?.serviceTier,
           applyServiceTierPricing,
           firstEventTimeoutMs: getFirstStreamEventTimeoutMs(options),
@@ -2128,7 +2148,7 @@ export function createOpenAIResponsesTransportStreamFn(): StreamFn {
         firstEventAbort?.dispose();
       }
     })();
-    return eventStream as unknown as ReturnType<StreamFn>;
+    return eventStream;
   };
 }
 
@@ -2471,7 +2491,8 @@ export function createAzureOpenAIResponsesTransportStreamFn(): StreamFn {
   return (model, context, options) => {
     const responsesOptions = options as OpenAIResponsesOptions | undefined;
     const eventStream = createAssistantMessageEventStream();
-    const stream = eventStream as unknown as { push(event: unknown): void; end(): void };
+    // AssistantMessageEventStream already implements the push/end contract directly.
+    const stream = eventStream;
     void (async () => {
       const output: MutableAssistantOutput = {
         role: "assistant" as const,
@@ -2542,17 +2563,20 @@ export function createAzureOpenAIResponsesTransportStreamFn(): StreamFn {
             `baseUrl=${formatModelTransportDebugBaseUrl(model.baseUrl)} timeoutMs=${safeDebugValue(requestOptions?.timeout)} ` +
             `apiKey=${apiKey ? "present" : "missing"} ${summarizeResponsesPayload(params)}`,
         );
-        const responseStream = (await client.responses.create(
-          params as never,
+        // params already carries the `stream: true` literal OpenAIResponsesRequestParams
+        // requires, so this single assertion selects the real streaming overload (whose
+        // settled value already implements AsyncIterable) instead of discarding it twice.
+        const responseStream = await client.responses.create(
+          params as ResponseCreateParamsStreaming,
           requestOptions,
-        )) as unknown as AsyncIterable<unknown>;
+        );
         emitModelTransportDebug(
           log,
           `[responses] headers provider=${model.provider} api=${model.api} model=${model.id} ` +
             `elapsedMs=${Date.now() - requestStartedAt}`,
         );
         stream.push({ type: "start", partial: output as never });
-        await processResponsesStream(responseStream, output, stream, model, {
+        await processOpenAIResponsesStreamLocal(responseStream, output, stream, model, {
           firstEventTimeoutMs:
             getFirstStreamEventTimeoutMs(options) ?? AZURE_RESPONSES_FIRST_EVENT_TIMEOUT_MS,
           abortFirstEventStream: firstEventAbort.abort,
@@ -2581,7 +2605,7 @@ export function createAzureOpenAIResponsesTransportStreamFn(): StreamFn {
         firstEventAbort?.dispose();
       }
     })();
-    return eventStream as unknown as ReturnType<StreamFn>;
+    return eventStream;
   };
 }
 
@@ -2753,7 +2777,8 @@ function buildOpenAICompletionsClientConfig(
 export function createOpenAICompletionsTransportStreamFn(): StreamFn {
   return (model, context, options) => {
     const eventStream = createAssistantMessageEventStream();
-    const stream = eventStream as unknown as { push(event: unknown): void; end(): void };
+    // AssistantMessageEventStream already implements the push/end contract directly.
+    const stream = eventStream;
     void (async () => {
       const output: MutableAssistantOutput = {
         role: "assistant" as const,
@@ -2820,7 +2845,7 @@ export function createOpenAICompletionsTransportStreamFn(): StreamFn {
         firstEventAbort?.dispose();
       }
     })();
-    return eventStream as unknown as ReturnType<StreamFn>;
+    return eventStream;
   };
 }
 
@@ -4307,6 +4332,8 @@ function sanitizeCompletionsReasoningReplayFields(
   }
 }
 
+// Keep this SDK-exported declaration anchored to the long-lived facade while the
+// completions implementation remains independently owned.
 export function buildOpenAICompletionsParams(
   model: OpenAIModeModel,
   context: Context,
@@ -4562,7 +4589,7 @@ export const testing = {
   sanitizeOpenAICodexResponsesParams,
   buildOpenAICompletionsClientConfig,
   processOpenAICompletionsStream,
-  processResponsesStream,
+  processOpenAIResponsesStreamLocal,
   shouldEmitOpenAICompletionsReasoningForModel,
   formatModelTransportDebugBaseUrl,
   buildResponsesFailedNoDetailsObservation,

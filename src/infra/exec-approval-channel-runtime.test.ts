@@ -1,9 +1,15 @@
 // Covers gateway-backed approval channel runtime behavior.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createDeferred } from "../../test/helpers/promise.js";
 import type { GatewayClient } from "../gateway/client.js";
-import { createDeferred } from "../test-utils/deferred.js";
+import { withGatewayNativeApprovalRuntime } from "./approval-gateway-runtime-context.js";
+import type { GatewayNativeApprovalRuntime } from "./approval-gateway-runtime.types.js";
 import type { ExecApprovalRequest } from "./exec-approvals.js";
 import type { PluginApprovalRequest, PluginApprovalResolved } from "./plugin-approvals.js";
+import type {
+  SystemAgentApprovalRequest,
+  SystemAgentApprovalResolved,
+} from "./system-agent-approvals.js";
 
 const mockGatewayClientStarts = vi.hoisted(() => vi.fn());
 const mockGatewayClientStops = vi.hoisted(() => vi.fn());
@@ -83,9 +89,28 @@ function createPluginReplayRequest(id = "plugin:abc"): PluginApprovalRequest {
   };
 }
 
+function createSystemAgentReplayRequest(
+  id = "system-agent:approval-1",
+): SystemAgentApprovalRequest {
+  return {
+    id,
+    request: {
+      title: "OpenClaw change",
+      description: "Set gateway.port to 19001",
+      command: "Set gateway.port to 19001",
+      proposalHash: "a".repeat(64),
+      sessionId: "delegation-1",
+      allowedDecisions: ["allow-once", "deny"],
+    },
+    createdAtMs: 1000,
+    expiresAtMs: 2000,
+  };
+}
+
 function mockReplayLists(params: {
   exec?: ExecApprovalRequest[];
   plugin?: PluginApprovalRequest[];
+  systemAgent?: SystemAgentApprovalRequest[];
 }) {
   mockGatewayClientRequests.mockImplementation(async (method: string) => {
     if (method === "exec.approval.list") {
@@ -93,6 +118,9 @@ function mockReplayLists(params: {
     }
     if (method === "plugin.approval.list") {
       return params.plugin ?? [];
+    }
+    if (method === "openclaw.approval.list") {
+      return params.systemAgent ?? [];
     }
     return { ok: true };
   });
@@ -318,6 +346,65 @@ describe("createExecApprovalChannelRuntime", () => {
     expect(mockGatewayClientRequests).toHaveBeenCalledWith("exec.approval.list", {});
   });
 
+  it("subscribes before replay and dedupes live events that overlap the pending list", async () => {
+    const replay = createDeferred<ExecApprovalRequest[]>();
+    let subscriber:
+      | {
+          onRequested: (request: ExecApprovalRequest) => void;
+          onResolved: (resolved: never) => void;
+          shouldHandle: (request: ExecApprovalRequest) => boolean;
+        }
+      | undefined;
+    const unsubscribe = vi.fn();
+    const request = vi.fn(async (method: string) => {
+      expect(subscriber, "internal subscriber before replay").toBeDefined();
+      return method === "exec.approval.list" ? await replay.promise : { ok: true };
+    });
+    const shouldHandle = vi.fn(() => true);
+    const deliverRequested = vi.fn(async (approval: ExecApprovalRequest) => [{ id: approval.id }]);
+    const gatewayRuntime: GatewayNativeApprovalRuntime = {
+      request: request as GatewayNativeApprovalRuntime["request"],
+      requestRoute: vi.fn(),
+      routeCoordinator: {} as never,
+      subscribe: (nextSubscriber) => {
+        subscriber = nextSubscriber as typeof subscriber;
+        return unsubscribe;
+      },
+    };
+    const runtime = withGatewayNativeApprovalRuntime(gatewayRuntime, () =>
+      createExecApprovalChannelRuntime({
+        label: "test/exec-approvals",
+        clientDisplayName: "Test Exec Approvals",
+        cfg: {} as never,
+        isConfigured: () => true,
+        shouldHandle,
+        deliverRequested,
+        finalizeResolved: async () => undefined,
+      }),
+    );
+
+    await runtime.start();
+    const approval = createExecReplayRequest("overlap");
+    if (subscriber?.shouldHandle(approval)) {
+      subscriber.onRequested(approval);
+    }
+    replay.resolve([approval]);
+    await vi.waitFor(() => expect(deliverRequested).toHaveBeenCalledTimes(1));
+    expect(shouldHandle).toHaveBeenCalledTimes(1);
+
+    await runtime.request("exec.approval.list", {});
+    expect(request).toHaveBeenLastCalledWith(
+      "exec.approval.list",
+      {},
+      { clientDisplayName: "Test Exec Approvals" },
+    );
+
+    expect(mockCreateOperatorApprovalsGatewayClient).not.toHaveBeenCalled();
+    await runtime.stop();
+    await runtime.stop();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+  });
+
   it("rejects write RPCs before they reach the approvals-only gateway client", async () => {
     const runtime = createExecApprovalChannelRuntime({
       label: "test/exec-approvals",
@@ -355,7 +442,7 @@ describe("createExecApprovalChannelRuntime", () => {
     const runtime = createExecApprovalChannelRuntime({
       label: "test/exec-approvals",
       clientDisplayName: "Test Exec Approvals",
-      cfg: { gateway: { handshakeTimeoutMs: 30_000 } } as never,
+      cfg: {},
       isConfigured: () => true,
       shouldHandle: () => true,
       deliverRequested: async () => [],
@@ -368,7 +455,7 @@ describe("createExecApprovalChannelRuntime", () => {
 
     expect(mockGatewayClientStarts).not.toHaveBeenCalled();
     expect(mockGatewayClientStops).toHaveBeenCalledTimes(1);
-    expectStartGatewayClientCall(30_000);
+    expectStartGatewayClientCall();
   });
 
   it("can retry start after gateway client creation fails", async () => {
@@ -617,6 +704,50 @@ describe("createExecApprovalChannelRuntime", () => {
     });
   });
 
+  it("replays and resolves pending system-agent approvals", async () => {
+    const request = createSystemAgentReplayRequest();
+    mockReplayLists({ systemAgent: [request] });
+    const deliverRequested = vi.fn(async (approval) => [{ id: approval.id }]);
+    const finalizeResolved = vi.fn(async () => undefined);
+    const runtime = createExecApprovalChannelRuntime<
+      { id: string },
+      SystemAgentApprovalRequest,
+      SystemAgentApprovalResolved
+    >({
+      label: "test/system-agent-approvals",
+      clientDisplayName: "Test System Agent Approvals",
+      cfg: {} as never,
+      eventKinds: ["system-agent"],
+      isConfigured: () => true,
+      shouldHandle: () => true,
+      deliverRequested,
+      finalizeResolved,
+    });
+
+    await runtime.start();
+    await vi.waitFor(() => {
+      expect(mockGatewayClientRequests).toHaveBeenCalledWith("openclaw.approval.list", {});
+      expectDeliveredRequestId(deliverRequested, request.id);
+    });
+
+    lastGatewayEventClientParams()?.onEvent?.({
+      event: "openclaw.approval.resolved",
+      payload: {
+        id: request.id,
+        decision: "deny",
+        resolvedBy: "telegram:9",
+        ts: 1500,
+      },
+    });
+    await vi.waitFor(() => {
+      expectFinalizedResolved(finalizeResolved, {
+        id: request.id,
+        decision: "deny",
+        entries: [{ id: request.id }],
+      });
+    });
+  });
+
   it("replays pending approvals after the gateway connection is ready", async () => {
     mockReplayLists({ exec: [createExecReplayRequest()] });
     const deliverRequested = vi.fn(async (request) => [{ id: request.id }]);
@@ -636,6 +767,53 @@ describe("createExecApprovalChannelRuntime", () => {
       expect(mockGatewayClientRequests).toHaveBeenCalledWith("exec.approval.list", {});
       expectDeliveredRequestId(deliverRequested, "abc");
     });
+  });
+
+  it("round-trips old-shape replay requests without mutating their serialized form", async () => {
+    const oldShapeRequest = createPluginReplayRequest("plugin:old-shape");
+    const oldShapeJson = JSON.stringify(oldShapeRequest);
+    mockReplayLists({ plugin: [oldShapeRequest] });
+    const deliverRequested = vi.fn(async (request) => [{ id: request.id }]);
+    const finalizeResolved = vi.fn(async () => undefined);
+    const runtime = createExecApprovalChannelRuntime<
+      { id: string },
+      PluginApprovalRequest,
+      PluginApprovalResolved
+    >({
+      label: "test/plugin-old-shape-replay",
+      clientDisplayName: "Test Plugin Old Shape Replay",
+      cfg: {} as never,
+      eventKinds: ["plugin"],
+      isConfigured: () => true,
+      shouldHandle: () => true,
+      deliverRequested,
+      finalizeResolved,
+    });
+
+    await runtime.start();
+    await vi.waitFor(() => {
+      expect(deliverRequested).toHaveBeenCalledWith({
+        ...oldShapeRequest,
+        approvalKind: "plugin",
+      });
+    });
+
+    await runtime.handleResolved({
+      id: oldShapeRequest.id,
+      decision: "allow-once",
+      ts: 1500,
+    });
+
+    expect(finalizeResolved).toHaveBeenCalledWith({
+      request: { ...oldShapeRequest, approvalKind: "plugin" },
+      resolved: {
+        id: oldShapeRequest.id,
+        decision: "allow-once",
+        ts: 1500,
+      },
+      entries: [{ id: oldShapeRequest.id }],
+    });
+    expect(JSON.stringify(oldShapeRequest)).toBe(oldShapeJson);
   });
 
   it("does not block start on pending approval replay delivery", async () => {

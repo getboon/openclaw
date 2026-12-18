@@ -56,7 +56,7 @@ export function buildFrameworkSlashContext({
     args,
     accountId: account.accountId,
     appId: account.appId,
-    accountConfig: account.config as unknown as Record<string, unknown>,
+    accountConfig: account.config as Record<string, unknown>,
     commandAuthorized: ctx.isAuthorizedSender,
     groupCommandLevel,
     queueSnapshot: { ...DEFAULT_QUEUE_SNAPSHOT },

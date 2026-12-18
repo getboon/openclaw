@@ -1,0 +1,5 @@
+{
+  "startupJsGzipBytes": 350432,
+  "reason": "Upstream v2026.8.35 sync (PR #349, 3177 ui/ files changed) grew startup JS gzip to 350432 B (+2640 B, 0.76% over prior baseline); measured in the canonical isolated production build, still well under the 358400 B maintainer-approved cap",
+  "updatedAt": "2026-12-03"
+}

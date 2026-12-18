@@ -1,15 +1,17 @@
 /** Covers plugin runtime registration API behavior and registry mutation guards. */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { clearActivatedPluginRuntimeState } from "./loader.js";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
+import { createDeferredCore } from "../shared/deferred.js";
+import { getPluginRunContext, setPluginRunContext } from "./host-hook-runtime.js";
 import { isPluginRegistryRetired } from "./registry-lifecycle.js";
 import { createEmptyPluginRegistry } from "./registry.js";
 import type { PluginHttpRouteRegistration } from "./registry.js";
 import {
+  clearActivePluginRegistry,
   getActivePluginGatewayCommandRegistry,
   getActivePluginHostServices,
   getActivePluginHttpRouteRegistryVersion,
-  getActivePluginRegistryVersion,
   getActivePluginRegistry,
+  getActivePluginRegistryVersion,
   getActivePluginSessionExtensionRegistry,
   listImportedRuntimePluginIds,
   pinActivePluginChannelRegistry,
@@ -23,7 +25,7 @@ import {
   resolveActivePluginHttpRouteRegistry,
   setActivePluginRegistry,
 } from "./runtime.js";
-import { createPluginRecord } from "./status.test-helpers.js";
+import { createPluginRecord } from "./status.test-fixtures.js";
 
 function createRegistryWithRoute(path: string) {
   const registry = createEmptyPluginRegistry();
@@ -351,16 +353,6 @@ describe("setActivePluginRegistry", () => {
     expect(getActivePluginHostServices()?.cron).toBe(cron);
   });
 
-  it("does not clear the shared hostServices reference via clearActivatedPluginRuntimeState (runs on every real reload, including ones unaware of hostServices)", () => {
-    const cron = {} as import("../cron/service-contract.js").CronServiceContract;
-    setActivePluginRegistry(createEmptyPluginRegistry(), undefined, undefined, undefined, { cron });
-    expect(getActivePluginHostServices()?.cron).toBe(cron);
-
-    clearActivatedPluginRuntimeState();
-
-    expect(getActivePluginHostServices()?.cron).toBe(cron);
-  });
-
   it("clears the shared hostServices reference via resetPluginRuntimeStateForTest (test-only teardown)", () => {
     const cron = {} as import("../cron/service-contract.js").CronServiceContract;
     setActivePluginRegistry(createEmptyPluginRegistry(), undefined, undefined, undefined, { cron });
@@ -410,20 +402,10 @@ describe("setActivePluginRegistry", () => {
       },
     },
   ] as const)("continues cleanup when the $name", async ({ refresh }) => {
-    let releaseFirstCleanup: (() => void) | undefined;
-    let markFirstCleanupStarted: (() => void) | undefined;
-    let markSecondCleanupCalled: (() => void) | undefined;
-    const firstCleanupStarted = new Promise<void>((resolve) => {
-      markFirstCleanupStarted = resolve;
-    });
-    const secondCleanupCalled = new Promise<void>((resolve) => {
-      markSecondCleanupCalled = resolve;
-    });
-    if (!markFirstCleanupStarted || !markSecondCleanupCalled) {
-      throw new Error("Expected cleanup signal callbacks to be initialized");
-    }
-    const notifyFirstCleanupStarted = markFirstCleanupStarted;
-    const notifySecondCleanupCalled = markSecondCleanupCalled;
+    const firstCleanupStarted = createDeferredCore();
+    const firstCleanupReleased = createDeferredCore();
+    const secondCleanupCalled = createDeferredCore();
+    onTestFinished(() => firstCleanupReleased.resolve());
     const previous = createEmptyPluginRegistry();
     previous.plugins.push(
       createPluginRecord({
@@ -439,10 +421,8 @@ describe("setActivePluginRegistry", () => {
         lifecycle: {
           id: "first-cleanup",
           async cleanup() {
-            notifyFirstCleanupStarted();
-            await new Promise<void>((resolve) => {
-              releaseFirstCleanup = resolve;
-            });
+            firstCleanupStarted.resolve();
+            await firstCleanupReleased.promise;
           },
         },
         source: "/virtual/cleanup-refresh-race/index.ts",
@@ -454,7 +434,7 @@ describe("setActivePluginRegistry", () => {
         lifecycle: {
           id: "second-cleanup",
           cleanup() {
-            notifySecondCleanupCalled();
+            secondCleanupCalled.resolve();
           },
         },
         source: "/virtual/cleanup-refresh-race/index.ts",
@@ -465,20 +445,62 @@ describe("setActivePluginRegistry", () => {
 
     setActivePluginRegistry(previous);
     setActivePluginRegistry(next);
-    await waitForCleanupSignal(firstCleanupStarted, "first cleanup start");
+    // The race starts inside cleanup; cold lazy imports are not a cleanup deadline.
+    await firstCleanupStarted.promise;
 
     refresh(next);
-    if (!releaseFirstCleanup) {
-      throw new Error("Expected first cleanup release callback to be initialized");
-    }
-    releaseFirstCleanup();
+    firstCleanupReleased.resolve();
 
-    await waitForCleanupSignal(secondCleanupCalled, "second cleanup");
+    await waitForCleanupSignal(secondCleanupCalled.promise, "second cleanup");
   });
 
   it("includes plugin ids imported before registration failed", () => {
     recordImportedPluginId("broken-plugin");
 
     expect(listImportedRuntimePluginIds()).toEqual(["broken-plugin"]);
+  });
+
+  it("clears the root only after its host cleanup completes", async () => {
+    let cleanupCount = 0;
+    const registry = createEmptyPluginRegistry();
+    registry.plugins.push(
+      createPluginRecord({ id: "cleanup-on-close", name: "Cleanup on close", status: "loaded" }),
+    );
+    registry.runtimeLifecycles = [
+      {
+        pluginId: "cleanup-on-close",
+        pluginName: "Cleanup on close",
+        lifecycle: {
+          id: "cleanup-on-close",
+          cleanup() {
+            cleanupCount += 1;
+          },
+        },
+        source: "/virtual/cleanup-on-close/index.ts",
+        rootDir: "/virtual/cleanup-on-close",
+      },
+    ];
+    setActivePluginRegistry(registry);
+
+    await clearActivePluginRegistry();
+
+    expect(getActivePluginRegistry()).toBeNull();
+    expect(cleanupCount).toBe(1);
+  });
+
+  it("clears plugin host run contexts with the active registry", async () => {
+    setPluginRunContext({
+      pluginId: "runtime-test",
+      patch: { runId: "run-1", namespace: "state", value: { ready: true } },
+    });
+
+    await clearActivePluginRegistry();
+
+    expect(
+      getPluginRunContext({
+        pluginId: "runtime-test",
+        get: { runId: "run-1", namespace: "state" },
+      }),
+    ).toBeUndefined();
   });
 });

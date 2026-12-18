@@ -39,16 +39,26 @@ const MAX_DIGEST_ENTRIES = 8;
 /** Derives an honest total/completed pair from explicit outcomes when present,
  * or from the surfaced failure records when a legacy producer omits outcomes. */
 function resolveToolCounts(
-  toolMetas: readonly { errored?: boolean; status?: "blocked" | "partial" }[],
+  toolMetas: readonly {
+    errored?: boolean;
+    isError?: boolean;
+    status?: "blocked" | "partial";
+  }[],
   surfacedFailureCount: number,
 ): Pick<ToolFailureDigest, "totalToolCount" | "completedToolCount"> {
-  const hasErroredFlags = toolMetas.some((meta) => meta.errored !== undefined);
+  // Two producers tag the same per-call outcome under different names
+  // (`errored` from the embedded-attempt collector, `isError` from other
+  // toolMeta producers); treat either as the authoritative error signal.
+  const hasErroredFlags = toolMetas.some(
+    (meta) => meta.errored !== undefined || meta.isError !== undefined,
+  );
   if (hasErroredFlags) {
     return {
       totalToolCount: toolMetas.length,
-      completedToolCount: toolMetas.filter(
-        (meta) => !meta.errored && meta.status !== "blocked" && meta.status !== "partial",
-      ).length,
+      completedToolCount: toolMetas.filter((meta) => {
+        const erroredOut = meta.errored ?? meta.isError ?? false;
+        return !erroredOut && meta.status !== "blocked" && meta.status !== "partial";
+      }).length,
     };
   }
   // Current embedded and Codex collectors set per-call outcomes. This branch
@@ -71,7 +81,7 @@ function resolveToolCounts(
  */
 export function buildToolFailureDigest(params: {
   toolFailures: readonly (ToolErrorSummary & { retried?: boolean })[];
-  toolMetas: readonly { errored?: boolean; status?: "blocked" | "partial" }[];
+  toolMetas: readonly { errored?: boolean; isError?: boolean; status?: "blocked" | "partial" }[];
   surfaceContext: ToolFailureSurfaceContext;
 }): ToolFailureDigest | undefined {
   const surfaced = params.toolFailures.filter(

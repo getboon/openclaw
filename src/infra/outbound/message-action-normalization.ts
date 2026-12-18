@@ -5,17 +5,42 @@ import type {
   ChannelMessageActionName,
   ChannelThreadingToolContext,
 } from "../../channels/plugins/types.public.js";
+import { parseAgentSessionKey } from "../../sessions/session-key-utils.js";
 import {
   isDeliverableMessageChannel,
+  isInternalNonDeliveryChannel,
   normalizeMessageChannel,
 } from "../../utils/message-channel.js";
 import { applyTargetToParams } from "./channel-target.js";
 import {
+  actionHasResourceReference,
   actionHasTarget,
   actionRequiresTarget,
   resolveActionDeliveryTargetAlias,
   type ActionDeliveryTargetAliasSpec,
 } from "./message-action-spec.js";
+import { missingMessageActionTargetError } from "./target-errors.js";
+
+export function resolveImplicitMessageActionTarget(
+  toolContext: ChannelThreadingToolContext | undefined,
+): string | undefined {
+  for (const value of [toolContext?.currentChannelId, toolContext?.currentMessagingTarget]) {
+    const target = normalizeOptionalString(value);
+    if (!target) {
+      continue;
+    }
+    if (isInternalNonDeliveryChannel(target)) {
+      continue;
+    }
+    // A session can arrive bare or wrapped as a channel target; neither is
+    // a transport destination. Keep searching for the real conversation.
+    if (parseAgentSessionKey(target.replace(/^channel:/i, ""))) {
+      continue;
+    }
+    return target;
+  }
+  return undefined;
+}
 
 /**
  * Whether a resolved action target came from the agent's own args or was
@@ -37,6 +62,7 @@ export function normalizeMessageActionInput(params: {
   args: Record<string, unknown>;
   toolContext?: ChannelThreadingToolContext;
   targetAliasSpec?: ActionDeliveryTargetAliasSpec;
+  allowResourceOnly?: boolean;
 }): NormalizedMessageActionInput {
   const normalizedArgs = { ...params.args };
   const { action, toolContext } = params;
@@ -46,6 +72,7 @@ export function normalizeMessageActionInput(params: {
     explicitChannel || normalizeMessageChannel(toolContext?.currentChannelProvider) || "";
 
   const explicitTarget = normalizeOptionalString(normalizedArgs.target) ?? "";
+  const hasExplicitTargets = Object.hasOwn(normalizedArgs, "targets");
   const hasLegacyTargetFields =
     typeof normalizedArgs.to === "string" || typeof normalizedArgs.channelId === "string";
   const hasLegacyTarget =
@@ -56,6 +83,10 @@ export function normalizeMessageActionInput(params: {
     normalizeOptionalString(normalizedArgs.channelId) ??
     "";
   const deliveryAliasTarget = resolveActionDeliveryTargetAlias(action, normalizedArgs, {
+    channel: inferredChannel,
+    aliasSpec: params.targetAliasSpec,
+  });
+  const hasResourceReference = actionHasResourceReference(action, normalizedArgs, {
     channel: inferredChannel,
     aliasSpec: params.targetAliasSpec,
   });
@@ -79,14 +110,13 @@ export function normalizeMessageActionInput(params: {
 
   if (
     !explicitTarget &&
+    !hasExplicitTargets &&
     !hasLegacyTarget &&
     !deliveryAliasTarget &&
     actionRequiresTarget(action) &&
-    !actionHasTarget(action, normalizedArgs, { channel: inferredChannel })
+    (hasResourceReference || !actionHasTarget(action, normalizedArgs, { channel: inferredChannel }))
   ) {
-    const inferredTarget =
-      normalizeOptionalString(toolContext?.currentChannelId) ??
-      normalizeOptionalString(toolContext?.currentMessagingTarget);
+    const inferredTarget = resolveImplicitMessageActionTarget(toolContext);
     if (inferredTarget) {
       normalizedArgs.target = inferredTarget;
       targetSource = "tool-context";
@@ -108,11 +138,17 @@ export function normalizeMessageActionInput(params: {
   }
 
   applyTargetToParams({ action, args: normalizedArgs });
+  const hasCanonicalTarget = [
+    normalizedArgs.target,
+    normalizedArgs.to,
+    normalizedArgs.channelId,
+  ].some((value) => Boolean(normalizeOptionalString(value)));
   if (
     actionRequiresTarget(action) &&
-    !actionHasTarget(action, normalizedArgs, { channel: inferredChannel })
+    (!actionHasTarget(action, normalizedArgs, { channel: inferredChannel }) ||
+      (hasResourceReference && !hasCanonicalTarget && !params.allowResourceOnly))
   ) {
-    throw new Error(`Action ${action} requires a target.`);
+    throw missingMessageActionTargetError(action);
   }
 
   return { args: normalizedArgs, targetSource };

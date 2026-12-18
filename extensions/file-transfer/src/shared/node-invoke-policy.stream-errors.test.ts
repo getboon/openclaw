@@ -4,12 +4,12 @@ import type { OpenClawPluginNodeInvokePolicyContext } from "openclaw/plugin-sdk/
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { projectBoundedTextTail } from "./append-bounded-text-tail.js";
 
-const { runCommandBufferedMock } = vi.hoisted(() => ({
-  runCommandBufferedMock: vi.fn(),
+const { runCommandWithTimeoutMock } = vi.hoisted(() => ({
+  runCommandWithTimeoutMock: vi.fn(),
 }));
 
-vi.mock("./buffered-command.js", () => ({
-  runCommandBuffered: runCommandBufferedMock,
+vi.mock("openclaw/plugin-sdk/process-runtime", () => ({
+  runCommandWithTimeout: runCommandWithTimeoutMock,
 }));
 
 import { createFileTransferNodeInvokePolicy } from "./node-invoke-policy.js";
@@ -29,7 +29,7 @@ function commandResult(overrides: Record<string, unknown> = {}) {
 }
 
 function mockCommandResult(overrides: Record<string, unknown> = {}) {
-  runCommandBufferedMock.mockImplementationOnce(
+  runCommandWithTimeoutMock.mockImplementationOnce(
     async (
       _argv: string[],
       options: { onOutputChunk?: (chunk: Buffer, stream: string) => boolean | void },
@@ -98,12 +98,12 @@ async function runPolicy() {
 }
 
 afterEach(() => {
-  runCommandBufferedMock.mockReset();
+  runCommandWithTimeoutMock.mockReset();
 });
 
 describe("dir.fetch archive policy process wrapper", () => {
   it("fails archive listing closed on wrapper errors", async () => {
-    runCommandBufferedMock.mockRejectedValueOnce(new Error("policy listing read failed"));
+    runCommandWithTimeoutMock.mockRejectedValueOnce(new Error("policy listing read failed"));
 
     await expect(runPolicy()).resolves.toMatchObject({
       ok: false,
@@ -116,9 +116,9 @@ describe("dir.fetch archive policy process wrapper", () => {
     mockCommandResult({ stdout: "./ok.txt\n" });
 
     await expect(runPolicy()).resolves.toMatchObject({ ok: true });
-    expect(runCommandBufferedMock).toHaveBeenCalledWith(
+    expect(runCommandWithTimeoutMock).toHaveBeenCalledWith(
       expect.any(Array),
-      expect.objectContaining({ discardOutput: { stdout: true } }),
+      expect.objectContaining({ tolerateOutputError: { stderr: true } }),
     );
   });
 

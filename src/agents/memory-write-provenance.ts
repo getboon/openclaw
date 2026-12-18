@@ -1,7 +1,6 @@
 import path from "node:path";
 import { resolvePathViaExistingAncestorSync } from "../infra/boundary-path.js";
-import { extractErrorCode } from "../infra/errors.js";
-import { FsSafeError } from "../infra/fs-safe.js";
+import { isMissingPathError } from "../infra/errors.js";
 import { logWarn } from "../logger.js";
 import {
   clearMemoryArtifactProvenance,
@@ -45,10 +44,7 @@ export function withMemoryWriteProvenance<T extends ProvenanceWriteOperations>(
         .readFile(absolutePath)
         .then((value) => (Buffer.isBuffer(value) ? value.toString("utf8") : value))
         .catch((error: unknown) => {
-          if (
-            !(error instanceof FsSafeError && error.code === "not-found") &&
-            !["ENOENT", "ENOTDIR"].includes(extractErrorCode(error) ?? "")
-          ) {
+          if (!isMissingPathError(error)) {
             throw error;
           }
           return "";
@@ -68,10 +64,7 @@ export function withMemoryWriteProvenance<T extends ProvenanceWriteOperations>(
                   .readFile(absolutePath)
                   .then((value) => (Buffer.isBuffer(value) ? value.toString("utf8") : value))
                   .catch((error: unknown) => {
-                    if (
-                      !(error instanceof FsSafeError && error.code === "not-found") &&
-                      !["ENOENT", "ENOTDIR"].includes(extractErrorCode(error) ?? "")
-                    ) {
+                    if (!isMissingPathError(error)) {
                       throw error;
                     }
                     return "";
@@ -105,6 +98,8 @@ export function createMemoryWriteProvenanceObserver(params: {
   mutationRoot: string;
   workspaceDir: string;
   resolveOriginClass: () => "agent" | "untrusted";
+  sessionId?: string;
+  sessionKey?: string;
   now?: () => number;
 }): MemoryWriteProvenanceObserver {
   const now = params.now ?? Date.now;
@@ -124,6 +119,8 @@ export function createMemoryWriteProvenanceObserver(params: {
         contentAfter,
         originClass: params.resolveOriginClass(),
         observedAt: now(),
+        sessionId: params.sessionId,
+        sessionKey: params.sessionKey,
       });
       try {
         await commit();

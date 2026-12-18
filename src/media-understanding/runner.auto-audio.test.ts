@@ -7,7 +7,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { OpenClawConfig } from "../config/types.js";
 import type { MediaUnderstandingConfig } from "../config/types.tools.js";
 import { withEnvAsync } from "../test-utils/env.js";
-import { clearMediaUnderstandingBinaryCacheForTests, runCapability } from "./runner.js";
+import { runCapability } from "./runner.js";
+import { clearMediaUnderstandingBinaryCacheForTests } from "./runner.test-support.js";
 import { withAudioFixture } from "./runner.test-utils.js";
 import type { AudioTranscriptionRequest, MediaUnderstandingProvider } from "./types.js";
 
@@ -111,14 +112,14 @@ describe("runCapability auto audio entries", () => {
   it("skips OpenAI audio auto-selection when only ChatGPT OAuth is available", async () => {
     const modelAuth = await import("../agents/model-auth.js");
     const hasAvailableAuthForProvider = vi.mocked(modelAuth.hasAvailableAuthForProvider);
-    const resolveApiKeyForProvider = vi.mocked(modelAuth.resolveApiKeyForProvider);
+    const resolveApiKeyForProviderCore = vi.mocked(modelAuth.resolveApiKeyForProviderCore);
     hasAvailableAuthForProvider.mockImplementation(async (params) => {
       if (params.provider === "openai") {
         return params.modelApi === undefined;
       }
       return params.provider === "mistral";
     });
-    resolveApiKeyForProvider.mockImplementation(async (params) => ({
+    resolveApiKeyForProviderCore.mockImplementation(async (params) => ({
       apiKey: `${params.provider}-key`,
       source: "test",
       mode: "api-key",
@@ -189,8 +190,8 @@ describe("runCapability auto audio entries", () => {
     } finally {
       hasAvailableAuthForProvider.mockReset();
       hasAvailableAuthForProvider.mockResolvedValue(true);
-      resolveApiKeyForProvider.mockReset();
-      resolveApiKeyForProvider.mockResolvedValue({
+      resolveApiKeyForProviderCore.mockReset();
+      resolveApiKeyForProviderCore.mockResolvedValue({
         apiKey: "test-key",
         source: "test",
         mode: "api-key",
@@ -200,8 +201,8 @@ describe("runCapability auto audio entries", () => {
 
   it("passes workspaceDir to auto-selected audio provider execution auth", async () => {
     const modelAuth = await import("../agents/model-auth.js");
-    const resolveApiKeyForProvider = vi.mocked(modelAuth.resolveApiKeyForProvider);
-    resolveApiKeyForProvider.mockClear();
+    const resolveApiKeyForProviderCore = vi.mocked(modelAuth.resolveApiKeyForProviderCore);
+    resolveApiKeyForProviderCore.mockClear();
 
     await withAudioFixture("openclaw-auto-audio-workspace-auth", async ({ ctx, media, cache }) => {
       const result = await runCapability({
@@ -230,7 +231,7 @@ describe("runCapability auto audio entries", () => {
       expect(requireCapabilityOutput(result, 0).text).toBe("workspace test-key");
     });
 
-    expect(resolveApiKeyForProvider).toHaveBeenCalledWith(
+    expect(resolveApiKeyForProviderCore).toHaveBeenCalledWith(
       expect.objectContaining({
         provider: "openai",
         agentDir: "/tmp/openclaw-agent",
@@ -290,6 +291,55 @@ describe("runCapability auto audio entries", () => {
     expect(seenModel).toBe("gpt-4o-transcribe");
   });
 
+  it("does not leak the active xAI chat model into model-less batch STT", async () => {
+    let runResult: Awaited<ReturnType<typeof runCapability>> | undefined;
+    let seenModel: string | undefined;
+
+    await withAudioFixture("openclaw-auto-audio-xai", async ({ ctx, media, cache }) => {
+      const providerRegistry = createProviderRegistry({
+        xai: {
+          id: "xai",
+          capabilities: ["audio"],
+          transcribeAudio: async (req) => {
+            seenModel = req.model;
+            return { text: "xai audio" };
+          },
+        },
+      });
+      const cfg = {
+        models: {
+          providers: {
+            xai: {
+              apiKey: "xai-test-key", // pragma: allowlist secret
+              models: [],
+            },
+          },
+        },
+      } as unknown as OpenClawConfig;
+
+      runResult = await runCapability({
+        capability: "audio",
+        cfg,
+        ctx,
+        attachments: cache,
+        media,
+        providerRegistry,
+        activeModel: { provider: "xai", model: "grok-4.3" },
+      });
+    });
+
+    if (!runResult) {
+      throw new Error("expected xAI audio result");
+    }
+    expect(requireCapabilityOutput(runResult, 0)).toEqual({
+      kind: "audio.transcription",
+      attachmentIndex: 0,
+      provider: "xai",
+      text: "xai audio",
+    });
+    expect(seenModel).toBeUndefined();
+  });
+
   it("prefers provider keys over auto-detected local whisper", async () => {
     const binDir = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-auto-audio-bin-"));
     try {
@@ -331,6 +381,15 @@ describe("runCapability auto audio entries", () => {
       cfgExtra: {
         tools: {
           media: {
+            models: [
+              {
+                provider: "openai",
+                model: "whisper-1",
+                prompt: "entry prompt",
+                language: "de",
+                capabilities: ["audio"],
+              },
+            ],
             audio: {
               enabled: false,
             },
@@ -352,9 +411,7 @@ describe("runCapability auto audio entries", () => {
       cfgExtra: {
         tools: {
           media: {
-            audio: {
-              models: [{ provider: "openai", model: "whisper-1" }],
-            },
+            models: [{ provider: "openai", model: "whisper-1", capabilities: ["audio"] }],
           },
         },
       },
@@ -376,20 +433,21 @@ describe("runCapability auto audio entries", () => {
       cfgExtra: {
         tools: {
           media: {
+            models: [
+              {
+                provider: "openai",
+                model: "whisper-1",
+                capabilities: ["audio"],
+                language: "pt",
+                prompt: "entry prompt",
+              },
+            ],
             audio: {
               enabled: true,
               prompt: "configured prompt",
               language: "fr",
               _requestPromptOverride: "Focus on names",
               _requestLanguageOverride: "en",
-              models: [
-                {
-                  provider: "openai",
-                  model: "whisper-1",
-                  prompt: "entry prompt",
-                  language: "de",
-                },
-              ],
             },
           },
         },
@@ -413,10 +471,10 @@ describe("runCapability auto audio entries", () => {
       cfgExtra: {
         tools: {
           media: {
+            models: [{ provider: "openai", model: "whisper-1", capabilities: ["audio"] }],
             audio: {
               enabled: true,
               language: "ru",
-              models: [{ provider: "openai", model: "whisper-1" }],
             },
           },
         },
@@ -452,7 +510,7 @@ describe("runCapability auto audio entries", () => {
       prompt: "Transcribe in Russian.",
       models: [{ provider: "openai", model: "whisper-1" }],
     });
-    for (const language of ["en-US", "eng", "english"]) {
+    for (const language of ["en", " en-US ", "eng", "english", "EN_us"]) {
       await runCase({
         enabled: true,
         language,
@@ -461,6 +519,7 @@ describe("runCapability auto audio entries", () => {
     }
     await runCase({
       enabled: true,
+      prompt: "OpenClaw, Whisper, and Groq.",
       models: [{ provider: "openai", model: "whisper-1" }],
     });
 
@@ -470,8 +529,35 @@ describe("runCapability auto audio entries", () => {
       "Transcribe the audio.",
       "Transcribe the audio.",
       "Transcribe the audio.",
+      "Transcribe the audio.",
+      "OpenClaw, Whisper, and Groq.",
     ]);
   });
+
+  it.each([undefined, "", " \t "])(
+    "omits the implicit audio prompt for autodetect language %j",
+    async (language) => {
+      const requests: AudioTranscriptionRequest[] = [];
+      const result = await runAutoAudioCase({
+        transcribeAudio: async (request) => {
+          requests.push(request);
+          return { text: "Bonjour.", model: request.model ?? "unknown" };
+        },
+        cfgExtra: {
+          tools: {
+            media: {
+              models: [{ provider: "openai", model: "whisper-1", capabilities: ["audio"] }],
+              audio: { enabled: true, language },
+            },
+          },
+        },
+      });
+      expect(requireCapabilityOutput(result, 0).text).toBe("Bonjour.");
+      expect(requests).toHaveLength(1);
+      expect(requests[0]?.prompt).toBeUndefined();
+      expect(requests[0]?.language).toBe(language);
+    },
+  );
 
   it("uses mistral when only mistral key is configured", async () => {
     const isolatedAgentDir = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-audio-agent-"));

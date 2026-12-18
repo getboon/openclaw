@@ -41,7 +41,7 @@ function isMatrixQaCliSecretPositionalArg(args: string[], index: number): boolea
 
 function redactMatrixQaCliArgs(args: string[]): string[] {
   return args.map((arg, index) => {
-    const [flag] = arg.split("=", 1);
+    const flag = arg.split("=", 1)[0] ?? arg;
     if (MATRIX_QA_CLI_SECRET_ARG_FLAGS.has(flag) && arg.includes("=")) {
       return `${flag}=[REDACTED]`;
     }

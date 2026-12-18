@@ -2,10 +2,13 @@ import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { useAutoCleanupTempDirTracker } from "../../test/helpers/temp-dir.js";
+import { assertSqliteSchemaContains } from "../infra/sqlite-schema-contract.js";
+import { tableExists } from "../state/openclaw-state-db-schema-helpers.js";
 import {
   closeOpenClawStateDatabaseForTest,
   openOpenClawStateDatabase,
 } from "../state/openclaw-state-db.js";
+import { getOpenClawStateRuntimeSchema } from "../state/openclaw-state-schema-compatibility.js";
 import { loadGatewayConfigRevisionProjector } from "./config-revision-token.js";
 
 const tempDirs = useAutoCleanupTempDirTracker(afterEach);
@@ -19,16 +22,14 @@ afterEach(() => {
 });
 
 describe("Gateway config revision tokens", () => {
-  it("persists one opaque domain-separated key without changing schema version", () => {
+  it("lazily persists one opaque domain-separated key without changing schema version", () => {
     const options = stateOptions();
     const database = openOpenClawStateDatabase(options).db;
     const schemaVersion = database.prepare("PRAGMA user_version").get()?.user_version;
     database.exec("DROP TABLE config_revision_keys;");
     closeOpenClawStateDatabaseForTest();
     const reopened = openOpenClawStateDatabase(options).db;
-    expect(
-      reopened.prepare("SELECT name FROM sqlite_master WHERE name = 'config_revision_keys'").get(),
-    ).toBeDefined();
+    expect(tableExists(reopened, "config_revision_keys")).toBe(false);
 
     const projector = loadGatewayConfigRevisionProjector(options);
     const rawHash = "9ef81838b8fc191a44f1d20308dbb4e6d961dc7ee1294f9d4bd92471bde9475a";
@@ -47,9 +48,13 @@ describe("Gateway config revision tokens", () => {
     expect(resolvedToken).not.toBe(rawToken);
     expect(projector.projectRawHash(rawHash)).toBe(rawToken);
     expect(projector.projectRawHash(`${rawHash}0`)).not.toBe(rawToken);
-    expect(loadGatewayConfigRevisionProjector(stateOptions()).projectRawHash(rawHash)).not.toBe(
-      rawToken,
-    );
+    expect(() =>
+      assertSqliteSchemaContains(
+        reopened,
+        "previous state-schema reader",
+        getOpenClawStateRuntimeSchema({ includeVersionLazyAdditiveTables: false }),
+      ),
+    ).not.toThrow();
 
     closeOpenClawStateDatabaseForTest();
     expect(loadGatewayConfigRevisionProjector(options).projectRawHash(rawHash)).toBe(rawToken);

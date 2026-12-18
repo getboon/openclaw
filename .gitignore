@@ -50,7 +50,6 @@ apps/swabble/Package.resolved
 **/ModuleCache/
 bin/
 bin/clawdbot-mac
-bin/docs-list
 apps/macos/.build-local/
 apps/macos/.swiftpm/
 apps/shared/MoltbotKit/.swiftpm/
@@ -109,6 +108,9 @@ docs/internal/
 tmp/
 IDENTITY.md
 USER.md
+# Keep packaged workspace templates visible to Git-aware remote syncs.
+!docs/reference/templates/IDENTITY.md
+!docs/reference/templates/USER.md
 # Exception: oc-path real-world test fixtures need to be tracked even
 # though the bare names match the local-untracked rule above.
 !extensions/oc-path/src/oc-path/tests/fixtures/real/IDENTITY.md
@@ -123,6 +125,7 @@ USER.md
 .antigravitycli/
 .serena/
 .crabbox/
+/.openclaw/trajectory-exports/
 
 # local QA evidence mirrors; CI publishes canonical Mantis files as Actions artifacts
 /mantis/
@@ -132,6 +135,8 @@ USER.md
 .agents/skills/*
 !.agents/skills/agent-transcript/
 !.agents/skills/agent-transcript/**
+!.agents/skills/auto-qa/
+!.agents/skills/auto-qa/**
 !.agents/skills/autoreview/
 !.agents/skills/autoreview/**
 !.agents/skills/channel-message-flows/
@@ -146,6 +151,8 @@ USER.md
 !.agents/skills/control-ui-e2e/**
 !.agents/skills/crabbox/
 !.agents/skills/crabbox/**
+!.agents/skills/deslop/
+!.agents/skills/deslop/**
 !.agents/skills/discord-clawd/
 !.agents/skills/discord-clawd/**
 !.agents/skills/discord-user-post/
@@ -170,6 +177,8 @@ USER.md
 !.agents/skills/openclaw-ghsa-maintainer/**
 !.agents/skills/openclaw-landable-bug-sweep/
 !.agents/skills/openclaw-landable-bug-sweep/**
+!.agents/skills/openclaw-live-updater/
+!.agents/skills/openclaw-live-updater/**
 !.agents/skills/openclaw-parallels-smoke/
 !.agents/skills/openclaw-parallels-smoke/**
 !.agents/skills/openclaw-pr-maintainer/
@@ -178,18 +187,24 @@ USER.md
 !.agents/skills/openclaw-qa-testing/**
 !.agents/skills/openclaw-refactor-docs/
 !.agents/skills/openclaw-refactor-docs/**
+!.agents/skills/openclaw-release-validation/
+!.agents/skills/openclaw-release-validation/**
+!.agents/skills/openclaw-repair-sweep/
+!.agents/skills/openclaw-repair-sweep/**
 !.agents/skills/openclaw-secret-scanning-maintainer/
 !.agents/skills/openclaw-secret-scanning-maintainer/**
-!.agents/skills/openclaw-small-bugfix-sweep/
-!.agents/skills/openclaw-small-bugfix-sweep/**
 !.agents/skills/openclaw-test-heap-leaks/
 !.agents/skills/openclaw-test-heap-leaks/**
 !.agents/skills/openclaw-test-performance/
 !.agents/skills/openclaw-test-performance/**
 !.agents/skills/openclaw-testing/
 !.agents/skills/openclaw-testing/**
+!.agents/skills/openclaw-update/
+!.agents/skills/openclaw-update/**
 !.agents/skills/parallels-discord-roundtrip/
 !.agents/skills/parallels-discord-roundtrip/**
+!.agents/skills/prototype-openclaw-tui/
+!.agents/skills/prototype-openclaw-tui/**
 !.agents/skills/release-openclaw-announcement/
 !.agents/skills/release-openclaw-announcement/**
 !.agents/skills/release-openclaw-ci/
@@ -210,8 +225,12 @@ USER.md
 !.agents/skills/tag-duplicate-prs-issues/**
 !.agents/skills/technical-documentation/
 !.agents/skills/technical-documentation/**
-!.agents/skills/telegram-crabbox-e2e-proof/
-!.agents/skills/telegram-crabbox-e2e-proof/**
+!.agents/skills/telegram-e2e-userbot/
+!.agents/skills/telegram-e2e-userbot/**
+!.agents/skills/test-audit/
+!.agents/skills/test-audit/**
+!.agents/skills/update-team-server/
+!.agents/skills/update-team-server/**
 !.agents/skills/verify-release/
 !.agents/skills/verify-release/**
 .agents/skills/**/*.orig
@@ -225,8 +244,14 @@ USER.md
 /local/
 /client_secret_*.json
 package-lock.json
+!.github/release/clawhub-cli/package-lock.json
 !src/commands/copilot-sdk-install-manifest/package-lock.json
-.claude/
+.claude/*
+# Track the shared Claude Code project config (worktree auto-install hook) and the
+# skills symlink into .agents/skills; keep everything else under .claude/
+# (worktrees, settings.local.json) ignored.
+!.claude/settings.json
+!.claude/skills
 .agent/
 skills-lock.json
 
@@ -243,6 +268,7 @@ apps/swabble/build/
 
 # Generated protocol schema (produced via pnpm protocol:gen)
 dist/protocol.schema.json
+packages/gateway-protocol/protocol.schema.json
 .ant-colony/
 
 # Eclipse
@@ -262,9 +288,12 @@ ui/src/ui/__screenshots__
 ui/src/ui/views/__screenshots__
 ui/.vitest-attachments
 
-# Generated docs baseline artifacts (locally generated, only hashes tracked)
+# Generated docs baseline artifacts (locally generated, only drift detectors tracked)
 docs/.generated/*.json
+!docs/.generated/config-baseline.counts.json
 docs/.generated/*.jsonl
+!docs/.generated/plugin-sdk-api-baseline/
+!docs/.generated/plugin-sdk-api-baseline/*.json
 
 # Deprecated changelog fragment workflow
 changelog/fragments/
@@ -277,6 +306,7 @@ changelog/fragments/
 .mypy_cache/
 .vmux*
 .artifacts/
+.amp/portals/
 .openclaw-config-doc-cache/
 openclaw-path-alias-*/
 /.pi/
@@ -298,8 +328,12 @@ extensions/**/.openclaw-runtime-deps.json
 extensions/**/.openclaw-runtime-deps-stamp.json
 extensions/diffs/assets/viewer-runtime.js
 extensions/diffs-language-pack/assets/viewer-runtime.js
+extensions/discord/assets/embedded-app-sdk.mjs
 
 # Output dir for scripts/run-opengrep.sh (local opengrep scans)
 /.opengrep-out/
 /.crabbox-artifacts
 .comux*
+
+# Pinned Swift lint/format tools installed by scripts/install-swift-tools.sh
+.build/

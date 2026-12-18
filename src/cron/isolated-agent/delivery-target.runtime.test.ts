@@ -37,6 +37,7 @@ function callDelivery(input: string) {
   return resolveChannelTargetForDelivery({
     cfg: {} as OpenClawConfig,
     channel: "threadchat" as never,
+    agentId: "agent-macc",
     input,
   });
 }

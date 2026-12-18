@@ -8,13 +8,18 @@ import {
   type ErrorShape,
 } from "../../packages/gateway-protocol/src/index.js";
 import { normalizeTalkSection } from "../config/talk.js";
-import { buildRealtimeVoiceAgentConsultChatMessage } from "../talk/agent-consult-tool.js";
-import { chatHandlers } from "./server-methods/chat.js";
+import {
+  REALTIME_VOICE_AGENT_CONSULT_TOOL_NAME,
+  buildRealtimeVoiceAgentConsultChatMessage,
+} from "../talk/agent-consult-tool.js";
+import { abortChatRunById } from "./chat-abort.js";
+import { handleTrustedInternalChatSend } from "./server-methods/chat-send-handler.js";
 import type {
   GatewayClient,
   GatewayRequestContext,
-  GatewayRequestHandlers,
+  GatewayRequestHandlerOptions,
 } from "./server-methods/shared-types.js";
+import { resolveTalkAgentConsultAuthority } from "./talk-client-gateway-control.js";
 import { registerTalkRealtimeRelayAgentRun } from "./talk-realtime-relay.js";
 import { formatForLog } from "./ws-log.js";
 
@@ -65,6 +70,7 @@ export async function startTalkRealtimeAgentConsult(params: {
   args: unknown;
   relaySessionId?: string;
   connId?: string;
+  onRunStarted?: (runId: string) => void;
 }): Promise<
   { ok: true; runId: string; idempotencyKey: string } | { ok: false; error: ErrorShape }
 > {
@@ -76,11 +82,13 @@ export async function startTalkRealtimeAgentConsult(params: {
   }
   const idempotencyKey = `talk-${params.callId}-${randomUUID()}`;
   const normalizedTalk = normalizeTalkSection(params.context.getRuntimeConfig().talk);
+  const authority = resolveTalkAgentConsultAuthority(params.client?.connect?.scopes);
+  let acknowledgedRunId: string | undefined;
   const chatResponse = await new Promise<
     { ok: true; result: unknown } | { ok: false; error: ErrorShape } | undefined
   >((resolve) => {
     let acknowledged = false;
-    const chatSendResult = chatHandlers["chat.send"]({
+    const chatSendOptions = {
       req: {
         type: "req",
         id: `${params.requestId}:talk-tool-call`,
@@ -93,6 +101,11 @@ export async function startTalkRealtimeAgentConsult(params: {
         sessionKey: params.sessionKey,
         message,
         idempotencyKey,
+        suppressCommandInterpretation: true,
+        systemInputProvenance: {
+          kind: "internal_system",
+          sourceTool: REALTIME_VOICE_AGENT_CONSULT_TOOL_NAME,
+        },
         ...(normalizedTalk?.consultThinkingLevel
           ? { thinking: normalizedTalk.consultThinkingLevel }
           : {}),
@@ -102,6 +115,37 @@ export async function startTalkRealtimeAgentConsult(params: {
       },
       respond: (ok: boolean, result?: unknown, error?: ErrorShape) => {
         acknowledged = true;
+        if (ok && !terminalTalkChatSendAckError(normalizeTalkChatSendAckStatus(result))) {
+          const candidateRunId =
+            result && typeof result === "object" && !Array.isArray(result)
+              ? (result as Record<string, unknown>).runId
+              : undefined;
+          const runId = typeof candidateRunId === "string" ? candidateRunId : idempotencyKey;
+          try {
+            if (params.relaySessionId && params.connId) {
+              registerTalkRealtimeRelayAgentRun({
+                relaySessionId: params.relaySessionId,
+                connId: params.connId,
+                sessionKey: params.sessionKey,
+                runId,
+                callId: params.callId,
+              });
+            }
+            params.onRunStarted?.(runId);
+            acknowledgedRunId = runId;
+          } catch (registrationError) {
+            abortChatRunById(params.context, {
+              runId,
+              sessionKey: params.sessionKey,
+              stopReason: "voice session binding failed",
+            });
+            resolve({
+              ok: false,
+              error: errorShape(ErrorCodes.UNAVAILABLE, formatForLog(registrationError)),
+            });
+            return;
+          }
+        }
         resolve(
           ok
             ? { ok: true, result }
@@ -112,7 +156,13 @@ export async function startTalkRealtimeAgentConsult(params: {
               },
         );
       },
-    } as Parameters<GatewayRequestHandlers[string]>[0]);
+    } as GatewayRequestHandlerOptions;
+    // Keep the caller's tool boundary while hiding generated consult input;
+    // the finalized speech already owns the human transcript.
+    const chatSendResult = handleTrustedInternalChatSend(chatSendOptions, undefined, {
+      toolsAllow: authority.toolsAllow,
+      display: false,
+    });
     void Promise.resolve(chatSendResult).then(
       () => {
         if (!acknowledged) {
@@ -148,20 +198,11 @@ export async function startTalkRealtimeAgentConsult(params: {
   if (terminalAckError) {
     return { ok: false, error: terminalAckError };
   }
-  const runId =
-    result && typeof result === "object" && !Array.isArray(result)
-      ? typeof (result as Record<string, unknown>).runId === "string"
-        ? (result as Record<string, string>).runId
-        : idempotencyKey
-      : idempotencyKey;
-  if (params.relaySessionId && params.connId) {
-    registerTalkRealtimeRelayAgentRun({
-      relaySessionId: params.relaySessionId,
-      connId: params.connId,
-      sessionKey: params.sessionKey,
-      runId,
-      callId: params.callId,
-    });
+  if (!acknowledgedRunId) {
+    return {
+      ok: false,
+      error: errorShape(ErrorCodes.UNAVAILABLE, "chat.send did not acknowledge an active run"),
+    };
   }
-  return { ok: true, runId, idempotencyKey };
+  return { ok: true, runId: acknowledgedRunId, idempotencyKey };
 }

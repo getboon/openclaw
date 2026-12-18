@@ -1,7 +1,8 @@
 // Xai plugin module implements runtime model compat behavior.
-// Reasoning effort is configurable for grok-4.3* and grok-4.6*; encrypted reasoning include/replay is
-// handled separately in stream.ts for all reasoning-capable xAI models.
+// Reasoning effort is configurable only for current flagship Grok models; encrypted reasoning
+// include/replay is handled separately in stream.ts for every reasoning-capable xAI model.
 import { applyXaiModelCompat } from "./model-compat.js";
+import { isXaiFrontierModelId, isXaiGrok46ModelId } from "./model-id.js";
 
 type XaiRuntimeModelCompat = {
   compat?: unknown;
@@ -32,11 +33,10 @@ const XAI_REASONING_EFFORTS = {
 } satisfies NonNullable<XaiRuntimeModelCompat["thinkingLevelMap"]>;
 
 const XAI_SUPPORTED_REASONING_EFFORTS = ["low", "medium", "high"] as const;
-const XAI_GROK_46_REASONING_EFFORTS = {
-  ...XAI_REASONING_EFFORTS,
-  xhigh: "xhigh",
-} satisfies NonNullable<XaiRuntimeModelCompat["thinkingLevelMap"]>;
-const XAI_GROK_46_SUPPORTED_REASONING_EFFORTS = ["low", "medium", "high", "xhigh"] as const;
+
+function isGrok43Model(id: string): boolean {
+  return id === "grok-latest" || id === "grok-4.3" || id.startsWith("grok-4.3-");
+}
 
 function normalizeXaiCompatModelId(id: unknown): string {
   return typeof id === "string" ? id.trim().toLowerCase() : "";
@@ -44,13 +44,8 @@ function normalizeXaiCompatModelId(id: unknown): string {
 
 function supportsConfigurableXaiReasoningEffort(model: XaiRuntimeModelCompat): boolean {
   const id = normalizeXaiCompatModelId(model.id);
-  return (
-    model.reasoning === true &&
-    (id === "grok-4.3" ||
-      id.startsWith("grok-4.3-") ||
-      id === "grok-4.6" ||
-      id.startsWith("grok-4.6-"))
-  );
+  const isConfigurableModel = isGrok43Model(id) || isXaiFrontierModelId(id);
+  return model.reasoning === true && isConfigurableModel;
 }
 
 function resolveXaiReasoningEffortCompat(model: XaiRuntimeModelCompat): Record<string, unknown> {
@@ -59,9 +54,9 @@ function resolveXaiReasoningEffortCompat(model: XaiRuntimeModelCompat): Record<s
     return {
       supportsReasoningEffort: true,
       supportedReasoningEfforts: [
-        ...(id === "grok-4.6" || id.startsWith("grok-4.6-")
-          ? XAI_GROK_46_SUPPORTED_REASONING_EFFORTS
-          : XAI_SUPPORTED_REASONING_EFFORTS),
+        ...(isGrok43Model(id) ? ["none"] : []),
+        ...XAI_SUPPORTED_REASONING_EFFORTS,
+        ...(isXaiGrok46ModelId(id) ? ["xhigh"] : []),
       ],
     };
   }
@@ -73,7 +68,7 @@ export function applyXaiRuntimeModelCompat<T extends XaiRuntimeModelCompat>(
 ): T & { compat: Record<string, unknown>; thinkingLevelMap: XaiThinkingLevelMap } {
   const withCompat = applyXaiModelCompat(model);
   const supportsReasoningEffort = supportsConfigurableXaiReasoningEffort(withCompat);
-  const modelId = normalizeXaiCompatModelId(withCompat.id);
+  const id = normalizeXaiCompatModelId(withCompat.id);
   const existingCompat =
     withCompat.compat && typeof withCompat.compat === "object"
       ? (withCompat.compat as Record<string, unknown>)
@@ -86,11 +81,9 @@ export function applyXaiRuntimeModelCompat<T extends XaiRuntimeModelCompat>(
     },
     thinkingLevelMap: {
       ...withCompat.thinkingLevelMap,
-      ...(supportsReasoningEffort
-        ? modelId === "grok-4.6" || modelId.startsWith("grok-4.6-")
-          ? XAI_GROK_46_REASONING_EFFORTS
-          : XAI_REASONING_EFFORTS
-        : XAI_UNSUPPORTED_REASONING_EFFORTS),
+      ...(supportsReasoningEffort ? XAI_REASONING_EFFORTS : XAI_UNSUPPORTED_REASONING_EFFORTS),
+      ...(supportsReasoningEffort && isGrok43Model(id) ? { off: "none" } : {}),
+      ...(supportsReasoningEffort && isXaiGrok46ModelId(id) ? { xhigh: "xhigh" } : {}),
     },
   };
 }

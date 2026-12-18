@@ -10,6 +10,7 @@ import {
   isFutureDateTimestampMs,
   resolveExpiresAtMsFromDurationMs,
 } from "openclaw/plugin-sdk/number-runtime";
+import { buildTelegramGroupPeerId, type TelegramThreadSpec } from "./bot/helpers.js";
 
 type TelegramErrorPolicy = "always" | "once" | "silent";
 
@@ -61,10 +62,12 @@ export function resolveTelegramErrorPolicy(params: {
 export function buildTelegramErrorScopeKey(params: {
   accountId: string;
   chatId: string | number;
-  threadId?: string | number | null;
+  threadSpec?: TelegramThreadSpec;
 }): string {
-  const threadId = params.threadId == null ? "main" : String(params.threadId);
-  return `${params.accountId}:${String(params.chatId)}:${threadId}`;
+  return `${params.accountId}:${buildTelegramGroupPeerId(
+    params.chatId,
+    params.threadSpec ?? { scope: "none" },
+  )}`;
 }
 
 export function shouldSuppressTelegramError(params: {
@@ -115,8 +118,4 @@ export function shouldSuppressTelegramError(params: {
 
 export function isSilentErrorPolicy(policy: TelegramErrorPolicy): boolean {
   return policy === "silent";
-}
-
-export function resetTelegramErrorPolicyStoreForTest() {
-  errorCooldownStore.clear();
 }

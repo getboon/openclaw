@@ -2,6 +2,8 @@
  * Regression coverage for internal runtime-context stripping and extraction.
  * Verifies protected delimiters, legacy blocks, and custom-message filtering.
  */
+
+import { expectDefined } from "@openclaw/normalization-core";
 import { describe, expect, it } from "vitest";
 import {
   escapeInternalRuntimeContextDelimiters,
@@ -128,6 +130,19 @@ describe("internal runtime context codec", () => {
     expect(hasInternalRuntimeContext(preface)).toBe(true);
     expect(stripInternalRuntimeContext(preface)).toBe("");
     expect(stripInternalRuntimeContext(input)).toBe("Visible reply");
+    expect(
+      stripInternalRuntimeContext(
+        ` \t${header}\r\n ${OPENCLAW_RUNTIME_CONTEXT_NOTICE} \r\n\r\nVisible reply`,
+      ),
+    ).toBe("Visible reply");
+  });
+
+  it.each([
+    [`Visible reply\n${INTERNAL_RUNTIME_CONTEXT_END}`, "Visible reply"],
+    [`Visible reply\n${INTERNAL_RUNTIME_CONTEXT_BEGIN}\nprivate`, "Visible reply"],
+    [" \tVisible reply\r\n\r\n", " \tVisible reply\r\n\r\n"],
+  ])("preserves delimiter cleanup and ordinary whitespace in %j", (text, expected) => {
+    expect(stripInternalRuntimeContext(text)).toBe(expected);
   });
 
   it("preserves text when the runtime-context header or notice does not match", () => {
@@ -156,7 +171,10 @@ describe("internal runtime context codec", () => {
       const lineCount = 4 + Math.floor(rng() * 12);
       const payloadLines: string[] = [];
       for (let i = 0; i < lineCount; i++) {
-        const token = tokenPool[Math.floor(rng() * tokenPool.length)];
+        const token = expectDefined(
+          tokenPool[Math.floor(rng() * tokenPool.length)],
+          "tokenPool[Math.floor(rng() * tokenPool.length)] test invariant",
+        );
         payloadLines.push(token);
       }
       const escapedPayload = payloadLines.map((line) =>

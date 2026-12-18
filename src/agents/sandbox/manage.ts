@@ -4,9 +4,8 @@
  * Lists and removes registered runtime and browser containers using backend manager status.
  */
 import { getRuntimeConfig } from "../../config/config.js";
-import { stopBrowserBridgeServer } from "../../plugin-sdk/browser-bridge.js";
 import { getSandboxBackendManager } from "./backend.js";
-import { BROWSER_BRIDGES } from "./browser-bridges.js";
+import { stopCachedBrowserBridgesForContainer } from "./browser-bridges.js";
 import { dockerSandboxBackendManager } from "./docker-backend.js";
 import {
   readBrowserRegistry,
@@ -38,12 +37,19 @@ function toBrowserDockerRuntimeEntry(entry: SandboxBrowserRegistryEntry): Sandbo
 }
 
 /** Lists registered sandbox containers with live backend status and config-label match state. */
-export async function listSandboxContainers(): Promise<SandboxContainerInfo[]> {
+export async function listSandboxContainers(
+  matches?: (entry: SandboxRegistryEntry) => boolean,
+): Promise<SandboxContainerInfo[]> {
   const config = getRuntimeConfig();
   const registry = await readRegistry();
   const results: SandboxContainerInfo[] = [];
 
   for (const entry of registry.entries) {
+    // Scope selection precedes backend probes: an unrelated target can be offline
+    // or require a different connection without blocking this runtime's recovery.
+    if (matches && !matches(entry)) {
+      continue;
+    }
     const backendId = entry.backendId ?? "docker";
     const manager = getSandboxBackendManager(backendId);
     if (!manager) {
@@ -72,12 +78,17 @@ export async function listSandboxContainers(): Promise<SandboxContainerInfo[]> {
 }
 
 /** Lists registered browser sandbox containers with live Docker status. */
-export async function listSandboxBrowsers(): Promise<SandboxBrowserInfo[]> {
+export async function listSandboxBrowsers(
+  matches?: (entry: SandboxBrowserRegistryEntry) => boolean,
+): Promise<SandboxBrowserInfo[]> {
   const config = getRuntimeConfig();
   const registry = await readBrowserRegistry();
   const results: SandboxBrowserInfo[] = [];
 
   for (const entry of registry.entries) {
+    if (matches && !matches(entry)) {
+      continue;
+    }
     const agentId = resolveSandboxAgentId(entry.sessionKey);
     const runtime = await dockerSandboxBackendManager.describeRuntime({
       entry: toBrowserDockerRuntimeEntry(entry),
@@ -101,8 +112,14 @@ export async function removeSandboxContainer(containerName: string): Promise<voi
   const registry = await readRegistry();
   const entry = registry.entries.find((item) => item.containerName === containerName);
   if (entry) {
-    const manager = getSandboxBackendManager(entry.backendId ?? "docker");
-    await manager?.removeRuntime({
+    const backendId = entry.backendId ?? "docker";
+    const manager = getSandboxBackendManager(backendId);
+    if (!manager) {
+      throw new Error(
+        `Sandbox backend "${backendId}" is unavailable; enable its plugin before removing this runtime.`,
+      );
+    }
+    await manager.removeRuntime({
       entry,
       config,
       agentId: resolveSandboxAgentId(entry.sessionKey),
@@ -116,6 +133,7 @@ export async function removeSandboxBrowserContainer(containerName: string): Prom
   const config = getRuntimeConfig();
   const registry = await readBrowserRegistry();
   const entry = registry.entries.find((item) => item.containerName === containerName);
+  await stopCachedBrowserBridgesForContainer(containerName);
   if (entry) {
     await dockerSandboxBackendManager.removeRuntime({
       entry: toBrowserDockerRuntimeEntry(entry),
@@ -123,11 +141,4 @@ export async function removeSandboxBrowserContainer(containerName: string): Prom
     });
   }
   await removeBrowserRegistryEntry(containerName);
-
-  for (const [sessionKey, bridge] of BROWSER_BRIDGES.entries()) {
-    if (bridge.containerName === containerName) {
-      await stopBrowserBridgeServer(bridge.bridge.server).catch(() => undefined);
-      BROWSER_BRIDGES.delete(sessionKey);
-    }
-  }
 }

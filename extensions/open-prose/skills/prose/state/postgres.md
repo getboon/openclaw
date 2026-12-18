@@ -505,7 +505,7 @@ Your output goes to PostgreSQL state.
 
 | Property | Value |
 |----------|-------|
-| Connection | `postgresql://user:***@host:5432/db` |
+| Connection | `postgresql://user:***@host:5432/db` | <!-- trufflehog:ignore -->
 | Schema | `openprose` |
 | Run ID | `20260116-143052-a7b3c9` |
 | Binding | `research` |
@@ -535,7 +535,7 @@ Your output goes to PostgreSQL state.
 
 | Property | Value |
 |----------|-------|
-| Connection | `postgresql://user:***@host:5432/db` |
+| Connection | `postgresql://user:***@host:5432/db` | <!-- trufflehog:ignore -->
 | Schema | `openprose` |
 | Run ID | `20260116-143052-a7b3c9` |
 | Binding | `result` |

@@ -114,13 +114,13 @@ final class ContactsService: ContactsServicing {
     private static func ensureAuthorization(status: CNAuthorizationStatus) -> Bool {
         switch status {
         case .authorized, .limited:
-            return true
+            true
         case .notDetermined:
-            return false
+            false
         case .restricted, .denied:
-            return false
+            false
         @unknown default:
-            return false
+            false
         }
     }
 

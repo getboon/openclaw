@@ -1,5 +1,6 @@
 // Qqbot plugin module implements channel behavior.
 import { getExecApprovalReplyMetadata } from "openclaw/plugin-sdk/approval-runtime";
+import type { ChannelOutboundPayloadHint } from "openclaw/plugin-sdk/channel-contract";
 import { buildChannelOutboundSessionRoute } from "openclaw/plugin-sdk/channel-core";
 import {
   createMessageReceiptFromOutboundResults,
@@ -14,7 +15,7 @@ import { createLazyRuntimeModule } from "openclaw/plugin-sdk/lazy-runtime";
 import "./bridge/bootstrap.js";
 import { sanitizeAssistantVisibleText } from "openclaw/plugin-sdk/text-chunking";
 import { getQQBotApprovalCapability } from "./bridge/approval/capability.js";
-import { qqbotConfigAdapter, qqbotMeta, qqbotSetupAdapterShared } from "./bridge/config-shared.js";
+import { qqbotConfigAdapter, qqbotMeta, qqbotSetupContract } from "./bridge/config-shared.js";
 import {
   applyQQBotAccountConfig,
   DEFAULT_ACCOUNT_ID,
@@ -230,7 +231,7 @@ function shouldSuppressLocalQQBotApprovalPrompt(params: {
   cfg: OpenClawConfig;
   accountId?: string | null;
   payload: { text?: string; channelData?: unknown };
-  hint?: { kind: "approval-pending" | "approval-resolved"; approvalKind: "exec" | "plugin" };
+  hint?: ChannelOutboundPayloadHint;
 }): boolean {
   if (params.hint?.kind !== "approval-pending" || params.hint.approvalKind !== "exec") {
     return false;
@@ -281,9 +282,7 @@ export const qqbotPlugin: ChannelPlugin<ResolvedQQBotAccount> = {
       return Boolean(backup?.appId && backup?.clientSecret);
     },
   },
-  setup: {
-    ...qqbotSetupAdapterShared,
-  },
+  setupContract: qqbotSetupContract,
   approvalCapability: getQQBotApprovalCapability(),
   groups: {
     resolveToolPolicy: resolveQQBotGroupToolPolicy,
@@ -428,7 +427,7 @@ export const qqbotPlugin: ChannelPlugin<ResolvedQQBotAccount> = {
     },
     logoutAccount: async ({ accountId, cfg }) => {
       const { nextCfg, cleared, changed } = clearAccountCredentials(
-        cfg as unknown as Record<string, unknown>,
+        cfg as Record<string, unknown>,
         accountId,
       );
 

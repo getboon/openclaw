@@ -17,7 +17,6 @@ function normalizeClaudeModelId(modelId?: string): string {
 
 export const CLAUDE_FABLE_5_THINKING_PROFILE = {
   levels: [
-    { id: "off" },
     { id: "minimal" },
     { id: "low" },
     { id: "medium" },
@@ -79,6 +78,26 @@ export function resolveClaudeMythos5ModelIdentity(ref: ClaudeModelRef): string |
   return normalized.slice((match.index ?? 0) + (match[0].startsWith("-") ? 1 : 0));
 }
 
+/** Resolve the Opus 5.5 contract without matching other Opus 5 generations. */
+export function resolveClaudeOpus55ModelIdentity(ref: ClaudeModelRef): string | undefined {
+  const normalized = resolveClaudeModelIdentity(ref);
+  if (normalized === "opus-5-5") {
+    return "claude-opus-5-5";
+  }
+  return /^claude-opus-5-5(?=$|[^a-z0-9])/.test(normalized) ? normalized : undefined;
+}
+
+/**
+ * Prefix-bound thinking requires append-only runtime context. Extend this list
+ * only with live replay proof for the model (Mythos 5.1 remains unproven).
+ */
+export function bindsClaudeThinkingPrefix(ref: ClaudeModelRef): boolean {
+  return (
+    resolveClaudeOpus55ModelIdentity(ref) !== undefined ||
+    /^claude-fable-5-1(?=$|[^a-z0-9])/.test(resolveClaudeModelIdentity(ref))
+  );
+}
+
 /** Return whether a Claude model requires adaptive thinking instead of manual budgets. */
 export function requiresClaudeMandatoryAdaptiveThinking(ref: ClaudeModelRef): boolean {
   const modelId = resolveClaudeModelIdentity(ref);
@@ -99,9 +118,12 @@ export function resolveClaudeSonnet5ModelIdentity(ref: ClaudeModelRef): string |
   return normalized.slice((match.index ?? 0) + (match[0].startsWith("-") ? 1 : 0));
 }
 
-/** Resolve Claude Opus 5 through direct ids, cloud ids, or deployment metadata. */
+/** Resolve Claude Opus 5 through aliases, direct ids, cloud ids, or deployment metadata. */
 export function resolveClaudeOpus5ModelIdentity(ref: ClaudeModelRef): string | undefined {
   const normalized = resolveClaudeModelIdentity(ref);
+  if (normalized === "opus" || normalized === "opus-5") {
+    return "claude-opus-5";
+  }
   const match = /(?:^|-)claude-opus-5(?=$|[^a-z0-9])/.exec(normalized);
   if (!match) {
     return undefined;
@@ -112,24 +134,51 @@ export function resolveClaudeOpus5ModelIdentity(ref: ClaudeModelRef): string | u
 /** Return whether a Claude model supports adaptive thinking. */
 export function supportsClaudeAdaptiveThinking(ref: ClaudeModelRef): boolean {
   const modelId = resolveClaudeModelIdentity(ref);
-  return /(?:^|-)claude-(?:fable-5|mythos-(?:5|preview)|opus-(?:4-(?:6|7|8)|5)|sonnet-(?:5|4-6))(?=$|[^a-z0-9])/.test(
-    modelId,
+  return (
+    resolveClaudeOpus5ModelIdentity(ref) !== undefined ||
+    /(?:^|-)claude-(?:fable-5|mythos-(?:5|preview)|opus-4-(?:6|7|8)|sonnet-(?:5|4-6))(?=$|[^a-z0-9])/.test(
+      modelId,
+    )
+  );
+}
+
+/** Return whether a Claude model has a native 1M-token context window. */
+export function supportsClaude1MContext(ref: ClaudeModelRef): boolean {
+  const modelId = resolveClaudeModelIdentity(ref);
+  return (
+    resolveClaudeOpus5ModelIdentity(ref) !== undefined ||
+    /(?:^|-)claude-(?:fable-5|mythos-(?:5|preview)|opus-4-(?:6|7|8)|sonnet-(?:5|4-6))(?=$|[^a-z0-9])/.test(
+      modelId,
+    )
+  );
+}
+
+/** Return whether a Claude model supports Anthropic's native fast mode. */
+export function supportsClaudeFastMode(ref: ClaudeModelRef): boolean {
+  const modelId = resolveClaudeModelIdentity(ref);
+  return (
+    resolveClaudeOpus5ModelIdentity(ref) !== undefined ||
+    /(?:^|-)claude-opus-4-8(?=$|[^a-z0-9])/.test(modelId)
   );
 }
 
 /** Return whether a Claude model supports native max effort. */
 export function supportsClaudeNativeMaxEffort(ref: ClaudeModelRef): boolean {
   const modelId = resolveClaudeModelIdentity(ref);
-  return /(?:^|-)claude-(?:fable-5|mythos-5|opus-(?:4-(?:6|7|8)|5)|sonnet-(?:5|4-6))(?=$|[^a-z0-9])/.test(
-    modelId,
+  return (
+    resolveClaudeOpus5ModelIdentity(ref) !== undefined ||
+    /(?:^|-)claude-(?:fable-5|mythos-5|opus-4-(?:6|7|8)|sonnet-(?:5|4-6))(?=$|[^a-z0-9])/.test(
+      modelId,
+    )
   );
 }
 
 /** Return whether a Claude model supports native xhigh effort. */
 export function supportsClaudeNativeXhighEffort(ref: ClaudeModelRef): boolean {
   const modelId = resolveClaudeModelIdentity(ref);
-  return /(?:^|-)claude-(?:fable-5|mythos-5|opus-(?:4-(?:7|8)|5)|sonnet-5)(?=$|[^a-z0-9])/.test(
-    modelId,
+  return (
+    resolveClaudeOpus5ModelIdentity(ref) !== undefined ||
+    /(?:^|-)claude-(?:fable-5|mythos-5|opus-4-(?:7|8)|sonnet-5)(?=$|[^a-z0-9])/.test(modelId)
   );
 }
 

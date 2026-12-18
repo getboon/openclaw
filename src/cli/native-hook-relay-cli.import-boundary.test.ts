@@ -28,17 +28,27 @@ describe("native hook relay CLI import boundary", () => {
     expect(generalCli).toBeGreaterThan(relayDispatch);
   });
 
-  it("keeps server, event, permission, writable state, and Gateway owners out of the client", () => {
-    const client = readSource("src/agents/harness/native-hook-relay-client.ts");
+  it("keeps server, event, permission, and writable state owners out of the client", () => {
+    const clientGraph = [
+      "src/agents/harness/native-hook-relay-client.ts",
+      "src/agents/harness/native-hook-relay-client-store.ts",
+      "src/agents/harness/native-hook-relay-bridge-record.ts",
+      "src/agents/harness/native-hook-relay-constants.ts",
+      "src/agents/harness/native-hook-relay-response-codec.ts",
+    ]
+      .map(readSource)
+      .join("\n");
 
     for (const forbiddenImport of [
-      "native-hook-relay.js",
-      "gateway/call.js",
+      "native-hook-relay-bridge.js",
+      "native-hook-relay-events.js",
+      "native-hook-relay-permissions.js",
+      "native-hook-relay-state.js",
+      "native-hook-relay-store.js",
       "openclaw-state-db.js",
-      "hook-helpers.js",
-      "lifecycle-hook-helpers.js",
+      "gateway/call.js",
     ]) {
-      expect(client).not.toContain(forbiddenImport);
+      expect(clientGraph).not.toContain(forbiddenImport);
     }
   });
 });

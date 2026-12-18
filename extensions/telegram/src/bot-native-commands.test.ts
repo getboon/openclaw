@@ -329,7 +329,7 @@ describe("registerTelegramNativeCommands", () => {
     expect(registeredCommands).toHaveLength(92);
     expect(
       registeredCommands.some(
-        (entry) => entry.description.length < customCommands[0].description.length,
+        (entry) => entry.description.length < customCommands[0]!.description.length,
       ),
     ).toBe(true);
     expect(runtimeLog).toHaveBeenCalledWith(

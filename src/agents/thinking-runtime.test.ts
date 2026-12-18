@@ -4,10 +4,38 @@ import {
   clearAgentHarnesses,
   listRegisteredAgentHarnesses,
   registerAgentHarness,
-  restoreRegisteredAgentHarnesses,
 } from "./harness/registry.js";
+import { restoreRegisteredAgentHarnesses } from "./harness/registry.test-support.js";
 import type { AgentHarness } from "./harness/types.js";
-import { resolveCandidateThinkingLevel, resolveEffectiveAgentRuntime } from "./thinking-runtime.js";
+import {
+  hasResolvedThinkingCatalogEntry,
+  resolveCandidateThinkingLevel,
+  resolveEffectiveAgentRuntime,
+} from "./thinking-runtime.js";
+
+describe("hasResolvedThinkingCatalogEntry", () => {
+  it("requires authoritative reasoning metadata for the selected model", () => {
+    const catalog = [
+      { provider: "ollama", id: "unknown", reasoning: true },
+      { provider: "OLLAMA", id: "minimax-m3:cloud" },
+    ];
+
+    expect(
+      hasResolvedThinkingCatalogEntry({
+        catalog,
+        provider: "ollama",
+        model: "minimax-m3:cloud",
+      }),
+    ).toBe(false);
+    expect(
+      hasResolvedThinkingCatalogEntry({
+        catalog: [{ provider: "OLLAMA", id: "minimax-m3:cloud", reasoning: false }],
+        provider: "ollama",
+        model: "minimax-m3:cloud",
+      }),
+    ).toBe(true);
+  });
+});
 
 function openAIConfig(runtime: string): OpenClawConfig {
   return {
@@ -65,7 +93,29 @@ describe("resolveEffectiveAgentRuntime", () => {
     ).toBe("openclaw");
   });
 
-  it("resolves residual auto through a registered Codex harness", () => {
+  it("uses static auto-selection facts before resolving provider routes", () => {
+    const supports = vi.fn<AgentHarness["supports"]>(() => ({ supported: true, priority: 100 }));
+    registerAgentHarness({
+      id: "codex",
+      label: "Codex",
+      autoSelection: { providerIds: ["openai", "codex"] },
+      supports,
+      runAttempt: async () => {
+        throw new Error("not exercised");
+      },
+    });
+
+    expect(
+      resolveEffectiveAgentRuntime({
+        cfg: {},
+        provider: "deepseek",
+        modelId: "deepseek-v4-pro",
+      }),
+    ).toBe("openclaw");
+    expect(supports).not.toHaveBeenCalled();
+  });
+
+  it("keeps an authored custom route on OpenClaw before registered harness selection", () => {
     const supports = vi.fn<AgentHarness["supports"]>(({ provider }) =>
       provider === "openai" ? { supported: true, priority: 100 } : { supported: false },
     );
@@ -94,13 +144,8 @@ describe("resolveEffectiveAgentRuntime", () => {
         provider: "openai",
         modelId: "gpt-5.6-luna",
       }),
-    ).toBe("codex");
-    expect(supports).toHaveBeenCalledWith(
-      expect.not.objectContaining({
-        providerOwnerStatus: expect.anything(),
-        providerOwnerPluginIds: expect.anything(),
-      }),
-    );
+    ).toBe("openclaw");
+    expect(supports).not.toHaveBeenCalled();
   });
 
   it("prefers explicit session overrides and treats legacy harness ids as observational", () => {
@@ -119,13 +164,6 @@ describe("resolveEffectiveAgentRuntime", () => {
         provider: "openai",
         modelId: "gpt-5.6-luna",
         sessionEntry: { agentHarnessId: "codex" },
-      }),
-    ).toBe("openclaw");
-    expect(
-      resolveEffectiveAgentRuntime({
-        cfg,
-        provider: "openai",
-        modelId: "gpt-5.6-luna",
       }),
     ).toBe("openclaw");
   });

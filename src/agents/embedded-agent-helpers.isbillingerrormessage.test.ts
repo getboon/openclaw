@@ -991,12 +991,18 @@ describe("isFailoverErrorMessage", () => {
   it("matches abort stop-reason timeout variants", () => {
     expectTimeoutFailoverSamples([
       "Unhandled stop reason: abort",
-      "Unhandled stop reason: error",
       "stop reason: abort",
-      "stop reason: error",
       "reason: abort",
-      "reason: error",
     ]);
+  });
+
+  // A bare `error` stop/finish reason is a provider-completed failure, not a
+  // hang: it classifies as server_error (not timeout) so diagnostics stay
+  // accurate while fallback still runs (#109218).
+  it("classifies bare-error stop-reason variants as server_error, not timeout", () => {
+    for (const sample of ["Unhandled stop reason: error", "stop reason: error", "reason: error"]) {
+      expect(classifyFailoverReason(sample)).toBe("server_error");
+    }
   });
 
   it("matches AbortError / stream-abort messages as timeout (#58315)", () => {
@@ -1487,10 +1493,13 @@ describe("classifyFailoverReason provider messages", () => {
       ),
     ).toBe("overloaded");
   });
-  it("classifies bare 'service unavailable' as timeout instead of rate_limit (#32828)", () => {
+  it("classifies bare 'service unavailable' as a retryable failure, not rate_limit (#32828)", () => {
     // A generic "service unavailable" from a proxy/CDN should stay retryable,
-    // but it should not be treated as provider overload / rate limit.
-    expect(classifyFailoverReason("LLM error: service unavailable")).toBe("timeout");
+    // but it should not be treated as rate limit. refactor-02 later moved
+    // bare "service unavailable" from timeout to overloaded (still retryable
+    // via failover) — see the golden corpus in
+    // failover-classification.overflow-server-misc.cases.ts.
+    expect(classifyFailoverReason("LLM error: service unavailable")).toBe("overloaded");
     expect(classifyFailoverReason("503 Internal Database Error")).toBe("timeout");
     // Raw 529 text without explicit overload keywords still classifies as overloaded.
     expect(classifyFailoverReason("529 API is busy")).toBe("overloaded");
@@ -1527,12 +1536,13 @@ describe("classifyFailoverReason provider messages", () => {
     expect(
       classifyFailoverReason('{"type":"api_error","message":"unknown error, 520 (1000)"}'),
     ).toBe("timeout");
-    // Overloaded variant
+    // Overloaded variant (refactor-02 moved this from timeout to overloaded;
+    // see the golden corpus's "billing-api-error-unavailable" case).
     expect(
       classifyFailoverReason(
         '{"type":"error","error":{"type":"api_error","message":"Service temporarily unavailable"}}',
       ),
-    ).toBe("timeout");
+    ).toBe("overloaded");
     // Anthropic "unexpected error" variant (#57010)
     expect(
       classifyFailoverReason(

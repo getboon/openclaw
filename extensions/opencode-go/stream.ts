@@ -1,13 +1,16 @@
 // Opencode Go plugin module implements stream behavior.
 import type { ProviderWrapStreamFnContext } from "openclaw/plugin-sdk/plugin-entry";
 import {
+  composeProviderStreamWrappers,
   createDeepSeekV4OpenAICompatibleThinkingWrapper,
-  streamWithPayloadPatch,
+  createOpenAICompatibleCompletionsThinkingOffWrapper,
+  createPayloadPatchStreamWrapper,
 } from "openclaw/plugin-sdk/provider-stream-shared";
 import {
   isOpencodeGoKimiNoReasoningModelId,
   normalizeOpencodeGoBaseUrl,
 } from "./provider-catalog.js";
+import { isOpencodeGoFixedAnthropicReasoningModelId } from "./provider-policy-api.js";
 import { stripOpencodeGoKimiReasoningPayload } from "./reasoning-sanitizer.js";
 import {
   createOpencodeGoStalledStreamWrapper,
@@ -38,45 +41,12 @@ export function createOpencodeGoSessionHeaderWrapper(
     ) {
       return baseStreamFn(model, context, options);
     }
+    // OpenCode Go routes and caches each conversation by this stable provider header.
+    // Forward the runtime-owned session identity instead of minting request-local values.
     return baseStreamFn(model, context, {
       ...options,
       headers: { ...options?.headers, [OPENCODE_SESSION_HEADER]: sessionId },
     });
-  };
-}
-
-function isOpencodeGoDeepSeekV4ModelId(modelId: unknown): boolean {
-  return modelId === "deepseek-v4-flash" || modelId === "deepseek-v4-pro";
-}
-
-function createOpencodeGoDeepSeekV4Wrapper(
-  baseStreamFn: ProviderWrapStreamFnContext["streamFn"],
-  thinkingLevel: ProviderWrapStreamFnContext["thinkingLevel"],
-): ProviderWrapStreamFnContext["streamFn"] {
-  return createDeepSeekV4OpenAICompatibleThinkingWrapper({
-    baseStreamFn,
-    thinkingLevel,
-    shouldPatchModel: (model) =>
-      model.provider === "opencode-go" && isOpencodeGoDeepSeekV4ModelId(model.id),
-  });
-}
-
-function stripReasoningParams(payloadObj: Record<string, unknown>): void {
-  stripOpencodeGoKimiReasoningPayload(payloadObj);
-}
-
-function createOpencodeGoKimiNoReasoningWrapper(
-  baseStreamFn: ProviderWrapStreamFnContext["streamFn"],
-): ProviderWrapStreamFnContext["streamFn"] {
-  if (!baseStreamFn) {
-    return undefined;
-  }
-  const underlying = baseStreamFn;
-  return (model, context, options) => {
-    if (model.provider !== "opencode-go" || !isOpencodeGoKimiNoReasoningModelId(model.id)) {
-      return underlying(model, context, options);
-    }
-    return streamWithPayloadPatch(underlying, model, context, options, stripReasoningParams);
   };
 }
 
@@ -87,13 +57,69 @@ export function createOpencodeGoWrapper(
   if (!baseStreamFn) {
     return undefined;
   }
-  const kimiWrapped = createOpencodeGoKimiNoReasoningWrapper(baseStreamFn) ?? baseStreamFn;
-  const deepSeekWrapped =
-    createOpencodeGoDeepSeekV4Wrapper(kimiWrapped, thinkingLevel) ?? kimiWrapped;
+  const wrapped =
+    composeProviderStreamWrappers(
+      baseStreamFn,
+      (streamFn) =>
+        streamFn
+          ? createPayloadPatchStreamWrapper(
+              streamFn,
+              ({ payload }) => stripOpencodeGoKimiReasoningPayload(payload),
+              {
+                shouldPatch: ({ model }) =>
+                  model.provider === "opencode-go" && isOpencodeGoKimiNoReasoningModelId(model.id),
+              },
+            )
+          : undefined,
+      (streamFn) => {
+        if (!streamFn) {
+          return undefined;
+        }
+        const thinkingOff = createOpenAICompatibleCompletionsThinkingOffWrapper(
+          streamFn,
+          thinkingLevel,
+        );
+        return (model, context, options) =>
+          model.provider === "opencode-go" && model.id === "kimi-k3"
+            ? thinkingOff(model, context, options)
+            : streamFn(model, context, options);
+      },
+      (streamFn) =>
+        streamFn
+          ? createPayloadPatchStreamWrapper(
+              streamFn,
+              ({ payload }) => {
+                delete payload.thinking;
+                delete payload.output_config;
+              },
+              {
+                shouldPatch: ({ model }) =>
+                  model.provider === "opencode-go" &&
+                  isOpencodeGoFixedAnthropicReasoningModelId(model.id),
+              },
+            )
+          : undefined,
+      (streamFn) =>
+        createDeepSeekV4OpenAICompatibleThinkingWrapper({
+          baseStreamFn: streamFn,
+          thinkingLevel,
+          shouldPatchModel: (model) =>
+            model.provider === "opencode-go" && model.id === "deepseek-v4-flash",
+          resolveReasoningEffort: (level) =>
+            level === "low" ? "low" : level === "max" ? "max" : "high",
+        }) ?? streamFn,
+      (streamFn) =>
+        createDeepSeekV4OpenAICompatibleThinkingWrapper({
+          baseStreamFn: streamFn,
+          thinkingLevel,
+          shouldPatchModel: (model) =>
+            model.provider === "opencode-go" && model.id === "deepseek-v4-pro",
+        }) ?? streamFn,
+    ) ?? baseStreamFn;
   // Outermost layer: provider-owned stalled SSE termination so the underlying
   // OpenAI SDK request is aborted at the raw opencode-go boundary instead of
   // waiting for the shared runtime stuck-session recovery.
-  const stalledWrapped = createOpencodeGoStalledStreamWrapper(deepSeekWrapped, {
+  const stalledWrapped = createOpencodeGoStalledStreamWrapper(wrapped, {
     provider: "opencode-go",
     idleTimeoutMs: OPENCODE_GO_STREAM_IDLE_TIMEOUT_MS_DEFAULT,
     firstEventTimeoutMs: OPENCODE_GO_STREAM_FIRST_EVENT_TIMEOUT_MS_DEFAULT,
