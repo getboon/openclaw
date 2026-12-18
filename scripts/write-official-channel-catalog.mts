@@ -24,6 +24,7 @@ type CatalogEntry = Partial<Record<"version" | "description" | "source" | "kind"
     contracts?: Record<string, string[] | undefined>;
     channel: Record<string, unknown>;
     channelHostConfig?: Record<string, unknown>;
+    channelSecrets?: Record<string, unknown>;
     channelConfigs?: Record<string, { schema?: unknown; label?: string }>;
     providerEndpoints?: Array<Record<string, unknown>>;
     install: CatalogInstall;
@@ -185,6 +186,8 @@ function buildCatalogEntry(packageJson: unknown, pluginManifest: unknown): Catal
   }
   const channelHostConfig =
     manifest && isRecord(manifest.channelHostConfig) ? manifest.channelHostConfig : null;
+  const channelSecrets =
+    manifest && isRecord(manifest.channelSecrets) ? manifest.channelSecrets : null;
   const setupFeatures =
     manifest && isRecord(manifest.setupFeatures) ? manifest.setupFeatures : null;
   const version = trimString(packageJson.version);
@@ -200,6 +203,7 @@ function buildCatalogEntry(packageJson: unknown, pluginManifest: unknown): Catal
       ...(setupFeatures ? { setupFeatures } : {}),
       channel,
       ...(channelHostConfig ? { channelHostConfig } : {}),
+      ...(channelSecrets ? { channelSecrets } : {}),
       install,
     },
   };
