@@ -10,6 +10,7 @@ import { normalizeTextForComparison } from "../../embedded-agent-helpers.js";
 import {
   isExecLikeToolName,
   shouldSurfaceToolFailure,
+  type ProcessTerminalDiagnostic,
   type ToolErrorSummary,
 } from "../../tool-error-summary.js";
 import {
@@ -430,9 +431,27 @@ function formatTerminalToolFailureText(params: {
   useMarkdown: boolean;
   /** False when the tool never ran (e.g. rejected approval); renders "blocked" instead of "failed". */
   executionStarted?: boolean;
+  terminalDiagnostic?: ProcessTerminalDiagnostic;
 }): string {
   const verb = params.executionStarted === false ? "blocked" : "failed";
   const errorSuffix = params.includeRawError && params.error ? `: ${params.error}` : "";
+  if (params.terminalDiagnostic?.kind === "process") {
+    const toolLabel = formatToolAggregate(
+      "process",
+      params.includeDetails ? [params.terminalDiagnostic.sessionId] : undefined,
+      { markdown: params.useMarkdown },
+    );
+    const reason =
+      params.terminalDiagnostic.reason.kind === "exit"
+        ? `exit ${params.terminalDiagnostic.reason.exitCode}`
+        : params.terminalDiagnostic.reason.kind === "signal"
+          ? `signal ${params.terminalDiagnostic.reason.signal}`
+          : params.terminalDiagnostic.reason.timeoutKind === "no-output-timeout"
+            ? "timed out waiting for output"
+            : "timed out";
+    const recoveryHint = params.includeDetails ? "" : ". Use /verbose full for complete output";
+    return `⚠️ ${toolLabel} ${verb} (${reason})${errorSuffix}${recoveryHint}.`;
+  }
   if (!isExecLikeToolName(params.toolName)) {
     const toolSummary = formatToolAggregate(
       params.toolName,
@@ -605,6 +624,7 @@ export function buildFailureWarning(params: {
           includeRawError: warningPolicy.includeRawError,
           useMarkdown: params.useMarkdown,
           executionStarted: params.lastToolError.executionStarted,
+          terminalDiagnostic: params.lastToolError.terminalDiagnostic,
         });
   return {
     text,
