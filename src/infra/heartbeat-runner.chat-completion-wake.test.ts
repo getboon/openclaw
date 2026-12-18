@@ -248,8 +248,10 @@ describe("startHeartbeatRunner chat command completion wakes", () => {
 
     await vi.advanceTimersByTimeAsync(2);
     expect(sessionKeysRun(runSpy)).toEqual([undefined, DM_KEY]);
+    // wakeExecEvent's own 1ms advance elapses between enqueuing the event and the
+    // scheduler evaluating it, so the computed spacing retry is 1ms short of 20s.
     expect(deferredLogs()).toEqual([
-      { agentId: "main", sessionKey: DM_KEY, reason: "min-spacing", retryInMs: 20_000 },
+      { agentId: "main", sessionKey: DM_KEY, reason: "min-spacing", retryInMs: 19_999 },
     ]);
 
     await vi.advanceTimersByTimeAsync(10 * 60_000);

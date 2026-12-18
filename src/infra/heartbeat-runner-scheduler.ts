@@ -62,9 +62,12 @@ export type HeartbeatRunner = {
   updateConfig: (cfg: OpenClawConfig) => void;
 };
 
-// A chat-session exec completion (not the periodic/isolated heartbeat session itself)
-// waking its own heartbeat is a command-completion notification, not a scheduled tick.
-function isChatCommandCompletion(params: {
+// True when an exec-event wake's session resolves to a chat session distinct
+// from the agent's own periodic/isolated heartbeat session. A plain exec-event
+// wake against the heartbeat's own session is a cadence check, not a command
+// completion notification, however its "not-due" guard result should be
+// handled.
+function resolvesToDistinctChatSession(params: {
   cfg: OpenClawConfig;
   agentId: string;
   heartbeat?: HeartbeatConfig;
@@ -90,6 +93,23 @@ function isChatCommandCompletion(params: {
       return false;
     }
   }
+  return true;
+}
+
+// A distinct chat session with a pending exec completion queued is a command-
+// completion notification, not a scheduled tick.
+function hasPendingExecCompletion(params: {
+  cfg: OpenClawConfig;
+  agentId: string;
+  heartbeat?: HeartbeatConfig;
+  sessionKey: string;
+}): boolean {
+  const runSessionKey = resolveHeartbeatSession(
+    params.cfg,
+    params.agentId,
+    params.heartbeat,
+    params.sessionKey,
+  ).sessionKey;
   return peekSystemEventEntries(runSessionKey).some((event) => isExecCompletionEvent(event.text));
 }
 
@@ -378,14 +398,22 @@ export function startHeartbeatRunner(opts: {
       // A targeted exec-event wake for a chat session (not the agent's own
       // periodic/isolated heartbeat session) is a command-completion
       // notification, not a scheduled tick: it must not advance cadence.
-      const chatCommandCompletion =
+      const isDistinctChatSessionWake =
         execEventWake &&
         requestedSessionKey !== undefined &&
-        isChatCommandCompletion({
+        resolvesToDistinctChatSession({
           cfg: wakeConfig,
           agentId,
           heartbeat,
           sessionKey: requestedSessionKey,
+        });
+      const chatCommandCompletion =
+        isDistinctChatSessionWake &&
+        hasPendingExecCompletion({
+          cfg: wakeConfig,
+          agentId,
+          heartbeat,
+          sessionKey: requestedSessionKey as string,
         });
 
       if (agent) {
@@ -414,6 +442,18 @@ export function startHeartbeatRunner(opts: {
             authoritativeScheduledTick,
             execEventWake,
           });
+          // A distinct-chat-session exec-event wake that drops for "not-due" is
+          // terminal: the completion was already consumed (chatCommandCompletion
+          // is false here only because of that), and this scheduler already
+          // logged the drop above. "not-due" collides with heartbeat-wake.ts's
+          // RETRYABLE_GUARD_SKIP_REASONS, so echoing it here would make the wake
+          // queue resurrect a notification this scheduler just dropped, with no
+          // armCompletionRetry owning it. An exec wake against the heartbeat's
+          // own session still wants the generic retry: it is the "stale exec
+          // wake" cadence check, not a completion handoff.
+          if (execEventWake && deferral.reason === "not-due" && isDistinctChatSessionWake) {
+            return { ran: false, result: { status: "skipped", reason: "exec-event-stale" } };
+          }
           return {
             ran: false,
             result: {
