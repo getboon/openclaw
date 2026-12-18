@@ -409,11 +409,12 @@ export function startHeartbeatRunner(opts: {
         });
       const chatCommandCompletion =
         isDistinctChatSessionWake &&
+        requestedSessionKey !== undefined &&
         hasPendingExecCompletion({
           cfg: wakeConfig,
           agentId,
           heartbeat,
-          sessionKey: requestedSessionKey as string,
+          sessionKey: requestedSessionKey,
         });
 
       if (agent) {
