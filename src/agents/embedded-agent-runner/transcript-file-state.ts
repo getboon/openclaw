@@ -278,6 +278,7 @@ function isSessionEntry(entry: FileEntry): entry is SessionEntry {
       return isString(candidate.provider) && isString(candidate.modelId);
     }
     case "reset": {
+      // SAFETY: both fields are validated with isString() immediately below.
       const candidate = entry as { firstKeptEntryId?: unknown; reason?: unknown };
       return (
         isString(candidate.reason) &&
