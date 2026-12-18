@@ -2,37 +2,6 @@
  * Outbound messaging — aggregates reply limits, audio port, media sends, and text orchestration.
  */
 
-export { setOutboundAudioPort } from "./outbound-audio-port.js";
-export type {
-  OutboundContext,
-  MediaOutboundContext,
-  OutboundResult,
-  OutboundErrorCode,
-  MediaTargetContext,
-} from "./outbound-types.js";
-export { OUTBOUND_ERROR_CODES, DEFAULT_MEDIA_SEND_ERROR } from "./outbound-types.js";
-
-export {
-  checkMessageReplyLimit,
-  recordMessageReply,
-  getMessageReplyStats,
-  getMessageReplyConfig,
-  MESSAGE_REPLY_LIMIT,
-} from "./outbound-reply.js";
-export type { ReplyLimitResult } from "./outbound-reply.js";
-
-export { resolveUserFacingMediaError } from "./outbound-result-helpers.js";
-
-export {
-  buildMediaTarget,
-  parseTarget,
-  resolveOutboundMediaPath,
-  sendDocument,
-  sendPhoto,
-  sendVideoMsg,
-  sendVoice,
-} from "./outbound-media-send.js";
-
 import { truncateUtf16Safe } from "openclaw/plugin-sdk/text-utility-runtime";
 import type { EngineLogger, GatewayAccount } from "../types.js";
 import { formatErrorMessage } from "../utils/format.js";
@@ -76,6 +45,37 @@ import {
   sendText as senderSendText,
   type DeliveryTarget,
 } from "./sender.js";
+
+export { setOutboundAudioPort } from "./outbound-audio-port.js";
+export type {
+  OutboundContext,
+  MediaOutboundContext,
+  OutboundResult,
+  OutboundErrorCode,
+  MediaTargetContext,
+} from "./outbound-types.js";
+export { OUTBOUND_ERROR_CODES, DEFAULT_MEDIA_SEND_ERROR } from "./outbound-types.js";
+
+export {
+  checkMessageReplyLimit,
+  recordMessageReply,
+  getMessageReplyStats,
+  getMessageReplyConfig,
+  MESSAGE_REPLY_LIMIT,
+} from "./outbound-reply.js";
+export type { ReplyLimitResult } from "./outbound-reply.js";
+
+export { resolveUserFacingMediaError } from "./outbound-result-helpers.js";
+
+export {
+  buildMediaTarget,
+  parseTarget,
+  resolveOutboundMediaPath,
+  sendDocument,
+  sendPhoto,
+  sendVideoMsg,
+  sendVoice,
+} from "./outbound-media-send.js";
 
 const isImageFile = coreIsImageFile;
 const isVideoFile = coreIsVideoFile;

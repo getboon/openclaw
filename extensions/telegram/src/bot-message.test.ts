@@ -324,6 +324,26 @@ describe("telegram bot message processor", () => {
     );
   });
 
+  it("formats Telegram inbound summaries without message content", () => {
+    expect(
+      formatTelegramInboundLogLine({
+        from: "telegram:123",
+        to: "@openclaw_bot",
+        chatType: "direct",
+        body: "secret message",
+      }),
+    ).toBe("Inbound message telegram:123 -> @openclaw_bot (direct, 14 chars)");
+    expect(
+      formatTelegramInboundLogLine({
+        from: "telegram:group:-100",
+        to: "@openclaw_bot",
+        chatType: "group",
+        body: "<media:image>",
+        mediaType: "image/jpeg",
+      }),
+    ).toBe("Inbound message telegram:group:-100 -> @openclaw_bot (group, image/jpeg, 13 chars)");
+  });
+
   it("keeps dispatch running when the early typing cue fails", async () => {
     const sendTyping = vi.fn().mockRejectedValue(new Error("typing failed"));
     buildTelegramMessageContext.mockResolvedValue(
