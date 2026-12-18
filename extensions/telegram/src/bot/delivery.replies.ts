@@ -846,12 +846,17 @@ export async function deliverReplies(params: {
   // the normal markdown/rich pipeline so a reader can reassemble one logical turn.
   const chunkText: ChunkTextFn = params.standardMessages
     ? (text) =>
-        buildTelegramStandardTextChunks(text, { tableMode: params.tableMode }).map((chunk) => ({
-          plainText: chunk.plainText,
-          sourceText: chunk.htmlText ?? chunk.plainText,
-          sourceTextMode: chunk.htmlText ? "html" : "markdown",
-          ...(chunk.htmlText ? { htmlText: chunk.htmlText } : {}),
-        }))
+        buildTelegramStandardTextChunks(text, { tableMode: params.tableMode }).map((chunk) => {
+          const page: TelegramTextDeliveryPage = {
+            plainText: chunk.plainText,
+            sourceText: chunk.htmlText ?? chunk.plainText,
+            sourceTextMode: chunk.htmlText ? "html" : "markdown",
+          };
+          if (chunk.htmlText) {
+            page.htmlText = chunk.htmlText;
+          }
+          return page;
+        })
     : (text) =>
         planTelegramTextDeliveryPages({
           text,
