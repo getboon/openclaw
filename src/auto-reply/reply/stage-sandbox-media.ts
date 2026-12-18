@@ -17,27 +17,28 @@ import { root as fsRoot, FsSafeError } from "../../infra/fs-safe.js";
 import { normalizeScpRemoteHost, normalizeScpRemotePath } from "../../infra/scp-host.js";
 import { resolvePreferredOpenClawTmpDir } from "../../infra/tmp-openclaw-dir.js";
 import { resolveChannelRemoteInboundAttachmentRoots } from "../../media/channel-inbound-roots.js";
+import { resolveChannelAccountMediaMaxBytes } from "../../media/configured-max-bytes.js";
 import { resolveInboundMediaReference } from "../../media/media-reference.js";
 import { getMediaDir, MEDIA_MAX_BYTES } from "../../media/store.js";
 import { CONFIG_DIR } from "../../utils.js";
 import type { MsgContext, TemplateContext } from "../templating.js";
 
-/** Default per-file sandbox-staging cap, used only when no account mediaMaxMb is configured. */
+/** Default per-file sandbox-staging cap, used only when no channel, account, or global mediaMaxMb is configured. */
 const STAGED_MEDIA_MAX_BYTES = MEDIA_MAX_BYTES;
 export const SCP_STDERR_TAIL_CHARS = 16_384;
 
 /**
- * Resolves the sandbox-staging byte cap from the account's own configured
- * `agents.defaults.mediaMaxMb` when set, instead of always applying the
- * internal media-store default below it. A channel (e.g. anychat-boon-web)
- * already enforces its own, often much larger, download cap derived from
- * this same config value before a file ever reaches this module — reusing
- * it here keeps sandbox staging from reintroducing a stricter cliff under
- * whatever the channel already admitted (ENG-23317).
+ * Resolves the sandbox-staging byte cap from the turn's own channel/account
+ * (or global default) mediaMaxMb, so staging never re-imposes a stricter
+ * cliff than whatever the channel already admitted.
  */
-function resolveStagedMediaMaxBytes(cfg: OpenClawConfig): number {
-  const configuredMb = cfg.agents?.defaults?.mediaMaxMb;
-  return configuredMb ? configuredMb * 1024 * 1024 : STAGED_MEDIA_MAX_BYTES;
+function resolveStagedMediaMaxBytes(params: { cfg: OpenClawConfig; ctx: MsgContext }): number {
+  return resolveChannelAccountMediaMaxBytes({
+    cfg: params.cfg,
+    channel: params.ctx.Provider,
+    accountId: params.ctx.AccountId,
+    fallbackBytes: STAGED_MEDIA_MAX_BYTES,
+  });
 }
 
 // `staged` maps every absolute source path that was copied into the sandbox
@@ -119,7 +120,7 @@ export async function stageSandboxMedia(params: {
       ? path.join("media", "inbound", `openclaw-staged-${crypto.randomUUID()}`)
       : undefined;
 
-  const maxBytes = resolveStagedMediaMaxBytes(cfg);
+  const maxBytes = resolveStagedMediaMaxBytes({ cfg, ctx });
 
   // Pushes an InboundMediaFailure for a source that downloaded fine (it made
   // it this far as a MediaPaths entry) but silently failed to stage — most
