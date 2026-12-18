@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { resolveGeneratedMediaMaxBytes } from "../plugin-sdk/media-generation-runtime.js";
-import { resolveOutboundMediaMaxBytes } from "./configured-max-bytes.js";
+import { resolveChannelAccountMediaMaxBytes } from "./configured-max-bytes.js";
+import { MEDIA_MAX_BYTES } from "./store.js";
 
 const MB = 1024 * 1024;
 
@@ -22,9 +23,14 @@ describe("outbound routed account media limits", () => {
         agents: { defaults: { mediaMaxMb: 4 } },
         channels: { "qa-channel": { mediaMaxMb: 1, accounts } },
       };
-      expect(resolveOutboundMediaMaxBytes({ cfg, channel: "qa-channel", accountId })).toBe(
-        expected * MB,
-      );
+      expect(
+        resolveChannelAccountMediaMaxBytes({
+          cfg,
+          channel: "qa-channel",
+          accountId,
+          fallbackBytes: MEDIA_MAX_BYTES,
+        }),
+      ).toBe(expected * MB);
     },
   );
 });

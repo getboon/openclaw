@@ -4,7 +4,6 @@ import { ErrorCodes, errorShape } from "../../../packages/gateway-protocol/src/i
 import { resolveAgentWorkspaceDir } from "../../agents/agent-scope.js";
 import { ensureSandboxWorkspaceForSession } from "../../agents/sandbox/context.js";
 import {
-  SANDBOX_MEDIA_MAX_BYTES,
   stageSandboxMedia,
   type StageSandboxMediaResult,
 } from "../../auto-reply/reply/stage-sandbox-media.js";
@@ -13,6 +12,7 @@ import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import { clearAgentRunContext } from "../../infra/agent-run-registry.js";
 import { measureDiagnosticsTimelineSpan } from "../../infra/diagnostics-timeline.js";
 import { formatErrorMessage } from "../../infra/errors.js";
+import { resolveChannelAccountMediaMaxBytes } from "../../media/configured-max-bytes.js";
 import { parseInboundMediaUri } from "../../media/media-reference.js";
 import { resolveChatAttachmentMaxBytes } from "../chat-attachment-policy.js";
 import {
@@ -35,6 +35,13 @@ import type { PreparedChatSendSession } from "./chat-send-session.js";
 import { roundedChatSendTimingMs } from "./chat-server-timing.js";
 import type { GatewayRequestHandlerOptions } from "./types.js";
 
+// Default per-file sandbox-staging cap for chat.send's own pre-ACK check,
+// used only when no channel, account, or global mediaMaxMb is configured.
+// Deliberately larger than the generic media-store MEDIA_MAX_BYTES (5 MiB):
+// a smaller default here previously rejected files stageSandboxMedia itself
+// would have happily staged (#90097).
+const CHAT_SEND_STAGING_DEFAULT_MAX_BYTES = 50 * 1024 * 1024;
+
 function isPdfOffloadedRef(ref: OffloadedRef): boolean {
   const mime = ref.mimeType.trim().toLowerCase();
   if (mime === "application/pdf" || mime.endsWith("+pdf")) {
@@ -56,9 +63,12 @@ function isManagedInboundPdfOffloadRef(ref: OffloadedRef): boolean {
   }
 }
 
-function shouldPassThroughManagedInboundPdfOffloadRef(ref: OffloadedRef): boolean {
+function shouldPassThroughManagedInboundPdfOffloadRef(
+  ref: OffloadedRef,
+  maxBytes: number,
+): boolean {
   // Host-readable managed PDFs above the staging cap do not need a sandbox copy.
-  return ref.sizeBytes > SANDBOX_MEDIA_MAX_BYTES && isManagedInboundPdfOffloadRef(ref);
+  return ref.sizeBytes > maxBytes && isManagedInboundPdfOffloadRef(ref);
 }
 
 // Stage media before ACK so permanent client errors stay 4xx and retryable
@@ -80,10 +90,22 @@ async function prestageMediaPathOffloads(params: {
     paths: refs.map((ref) => ref.path),
     types: refs.map((ref) => ref.mimeType),
   });
+  // No channel/account is bound to a direct chat.send RPC, so this falls
+  // through to the global agents.defaults.mediaMaxMb, or the staging default,
+  // while still honoring an operator's own larger configured cap.
+  const maxBytes = resolveChannelAccountMediaMaxBytes({
+    cfg: params.cfg,
+    channel: undefined,
+    accountId: undefined,
+    fallbackBytes: CHAT_SEND_STAGING_DEFAULT_MAX_BYTES,
+  });
   const passThroughRefs: OffloadedRef[] = [];
   const refsToStage: OffloadedRef[] = [];
   for (const ref of mediaPathRefs) {
-    (shouldPassThroughManagedInboundPdfOffloadRef(ref) ? passThroughRefs : refsToStage).push(ref);
+    (shouldPassThroughManagedInboundPdfOffloadRef(ref, maxBytes)
+      ? passThroughRefs
+      : refsToStage
+    ).push(ref);
   }
   if (refsToStage.length === 0) {
     return refsByManagedPath(mediaPathRefs);
@@ -103,16 +125,14 @@ async function prestageMediaPathOffloads(params: {
 
     // The parser admits more than the sandbox can stage. Reject non-PDF files
     // in that gap as permanent 4xx instead of a retryable staging failure.
-    const oversizedForSandbox = refsToStage.filter(
-      (ref) => ref.sizeBytes > SANDBOX_MEDIA_MAX_BYTES,
-    );
+    const oversizedForSandbox = refsToStage.filter((ref) => ref.sizeBytes > maxBytes);
     if (oversizedForSandbox.length > 0) {
       const details = oversizedForSandbox
         .map((ref) => `${ref.label} (${ref.sizeBytes} bytes)`)
         .join(", ");
       throw new UnsupportedAttachmentError(
         "non-image-too-large-for-sandbox",
-        `attachments exceed sandbox staging limit (${SANDBOX_MEDIA_MAX_BYTES} bytes): ${details}`,
+        `attachments exceed sandbox staging limit (${maxBytes} bytes): ${details}`,
       );
     }
 

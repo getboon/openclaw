@@ -18,11 +18,12 @@ import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import { logVerbose } from "../../globals.js";
 import { sanitizeUntrustedFileName } from "../../infra/fs-safe-advanced.js";
 import { FsSafeError } from "../../infra/fs-safe.js";
-import { resolveOutboundMediaMaxBytes } from "../../media/configured-max-bytes.js";
+import { resolveChannelAccountMediaMaxBytes } from "../../media/configured-max-bytes.js";
 import type { OutboundMediaAccess } from "../../media/load-options.js";
 import { HostReadMediaTypeError, LocalMediaAccessError } from "../../media/local-media-access.js";
 import { resolveOutboundAttachmentFromUrl } from "../../media/outbound-attachment.js";
 import { resolveAgentScopedOutboundMediaAccess } from "../../media/read-capability.js";
+import { MEDIA_MAX_BYTES } from "../../media/store.js";
 import {
   appendReplyMediaFailures,
   copyReplyPayloadMetadata,
@@ -137,10 +138,11 @@ export function createReplyMediaPathNormalizer(params: {
     (params.sessionKey
       ? resolveSessionAgentId({ sessionKey: params.sessionKey, config: params.cfg })
       : undefined);
-  const maxBytes = resolveOutboundMediaMaxBytes({
+  const maxBytes = resolveChannelAccountMediaMaxBytes({
     cfg: params.cfg,
     channel: params.messageProvider,
     accountId: params.accountId,
+    fallbackBytes: MEDIA_MAX_BYTES,
   });
   const explicitSandboxRoot = params.sandboxRoot?.trim();
   let sandboxWorkspacePromise:

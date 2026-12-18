@@ -3,10 +3,11 @@ import type { ReplyPayload } from "../../auto-reply/reply-payload.js";
 import type { ChannelId } from "../../channels/plugins/types.public.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import { isPathInside } from "../../infra/path-guards.js";
-import { resolveOutboundMediaMaxBytes } from "../../media/configured-max-bytes.js";
+import { resolveChannelAccountMediaMaxBytes } from "../../media/configured-max-bytes.js";
 import type { OutboundMediaAccess } from "../../media/load-options.js";
 import { resolveLocalMediaPath } from "../../media/local-media-path.js";
 import { resolveOutboundAttachmentFromUrl } from "../../media/outbound-attachment.js";
+import { MEDIA_MAX_BYTES } from "../../media/store.js";
 
 export async function stageGatewayWorkspaceMedia(params: {
   cfg: OpenClawConfig;
@@ -22,10 +23,11 @@ export async function stageGatewayWorkspaceMedia(params: {
   if (!mediaUrls?.length || workspaceRoots.length === 0) {
     return params.payload;
   }
-  const maxBytes = resolveOutboundMediaMaxBytes({
+  const maxBytes = resolveChannelAccountMediaMaxBytes({
     cfg: params.cfg,
     channel: params.channel,
     accountId: params.accountId,
+    fallbackBytes: MEDIA_MAX_BYTES,
   });
   const stagedMediaUrls = await Promise.all(
     mediaUrls.map(async (mediaUrl) => {

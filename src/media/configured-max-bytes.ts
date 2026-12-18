@@ -4,7 +4,6 @@ import { asOptionalObjectRecord } from "@openclaw/normalization-core/record-coer
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { normalizeAccountId } from "../routing/account-id.js";
 import { resolveNormalizedAccountEntry } from "../routing/account-lookup.js";
-import { MEDIA_MAX_BYTES } from "./store.js";
 
 const MB = 1024 * 1024;
 type GeneratedMediaKind = Extract<MediaKind, "audio" | "image" | "video">;
@@ -42,15 +41,22 @@ export function resolveChannelAccountMediaMaxMb(params: {
   return (typeof accountMediaMax === "number" ? accountMediaMax : undefined) ?? channelMediaMax;
 }
 
-/** Resolves the byte cap for staging an outbound reply's media: channel/account, then agent default. */
-export function resolveOutboundMediaMaxBytes(params: {
+/**
+ * Resolves a per-turn media byte cap: the channel/account's own configured
+ * `mediaMaxMb` first, then the global `agents.defaults.mediaMaxMb`, then
+ * `fallbackBytes`. Shared by reply-media normalization and sandbox staging so
+ * a channel's larger admitted cap is never silently narrowed by a hardcoded
+ * fallback downstream.
+ */
+export function resolveChannelAccountMediaMaxBytes(params: {
   cfg: OpenClawConfig;
   channel?: string | null;
   accountId?: string | null;
+  fallbackBytes: number;
 }): number {
   const limitMb =
     resolveChannelAccountMediaMaxMb(params) ?? params.cfg.agents?.defaults?.mediaMaxMb;
   return typeof limitMb === "number" && Number.isFinite(limitMb) && limitMb > 0
     ? Math.floor(limitMb * MB)
-    : MEDIA_MAX_BYTES;
+    : params.fallbackBytes;
 }

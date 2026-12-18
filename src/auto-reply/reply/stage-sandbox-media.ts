@@ -15,6 +15,7 @@ import { safeFileURLToPath } from "../../infra/local-file-access.js";
 import { normalizeScpRemoteHost, normalizeScpRemotePath } from "../../infra/scp-host.js";
 import { resolvePreferredOpenClawTmpDir } from "../../infra/tmp-openclaw-dir.js";
 import { resolveChannelRemoteInboundAttachmentRoots } from "../../media/channel-inbound-roots.js";
+import { resolveChannelAccountMediaMaxBytes } from "../../media/configured-max-bytes.js";
 import { normalizeMediaFacts, type MediaFact } from "../../media/media-facts.js";
 import { resolveInboundMediaReference } from "../../media/media-reference.js";
 import {
@@ -22,24 +23,37 @@ import {
   stagedInputDirectory,
   stagedInputFileName,
 } from "../../media/staged-inputs.js";
-import { getMediaDir } from "../../media/store.js";
+import { getMediaDir, MEDIA_MAX_BYTES } from "../../media/store.js";
 import { runCommandWithTimeout } from "../../process/exec.js";
 import { CONFIG_DIR } from "../../utils.js";
 import type { RuntimeMsgContext as MsgContext, TemplateContext } from "../templating.js";
 
-/** Maximum size of one file copied into an agent sandbox or staging workspace. */
-export const SANDBOX_MEDIA_MAX_BYTES = 50 * 1024 * 1024;
-const SCP_STDERR_TAIL_CHARS = 16_384;
+/** Default per-file sandbox-staging cap, used only when no channel, account, or global mediaMaxMb is configured. */
+const STAGED_MEDIA_MAX_BYTES = MEDIA_MAX_BYTES;
+export const SCP_STDERR_TAIL_CHARS = 16_384;
+
+/**
+ * Resolves the sandbox-staging byte cap from the turn's own channel/account
+ * (or global default) mediaMaxMb, so staging never re-imposes a stricter
+ * cliff than whatever the channel already admitted.
+ */
+function resolveStagedMediaMaxBytes(params: { cfg: OpenClawConfig; ctx: MsgContext }): number {
+  return resolveChannelAccountMediaMaxBytes({
+    cfg: params.cfg,
+    channel: params.ctx.Provider,
+    accountId: params.ctx.AccountId,
+    fallbackBytes: STAGED_MEDIA_MAX_BYTES,
+  });
+}
 
 // Attachment indexes are the staging identity. Callers use this map to detect
 // partial failures without matching rewritten strings back to source paths:
 // an index missing from `staged` means that media fact silently failed to
-// stage (e.g. the SANDBOX_MEDIA_MAX_BYTES cap rejecting a file that a channel
-// already admitted under its own, larger download cap). A channel-turn
-// caller has no `staged` map to inspect, so every skip/catch below also
-// pushes an InboundMediaFailure onto ctx.MediaFailures — that is the
-// general-purpose signal a channel path, the model note, and the
-// attachment-failure notice all read.
+// stage (e.g. a sandbox-staging cap below the channel's own, larger download
+// cap). A channel-turn caller has no `staged` map to inspect, so every
+// skip/catch below also pushes an InboundMediaFailure onto ctx.MediaFailures
+// — that is the general-purpose signal a channel path, the model note, and
+// the attachment-failure notice all read.
 export type StageSandboxMediaResult = {
   staged: ReadonlyMap<number, string>;
 };
@@ -111,10 +125,12 @@ export async function stageSandboxMedia(params: {
   const inputDirectory = stagedInputDirectory(crypto.randomUUID());
   let stagingReady = false;
 
+  const maxBytes = resolveStagedMediaMaxBytes({ cfg, ctx });
+
   // Pushes an InboundMediaFailure for a source that downloaded fine (it made
   // it this far as a MediaPaths entry) but silently failed to stage — most
-  // commonly the SANDBOX_MEDIA_MAX_BYTES cap below the channel's own, larger
-  // download cap (see the module comment on StageSandboxMediaResult).
+  // commonly a sandbox-staging cap below the channel's own, larger download
+  // cap (see the module comment on StageSandboxMediaResult).
   // Without this, the sandboxed agent gets an unstaged absolute host path it
   // cannot open and may confidently describe a file it never read.
   //
@@ -165,7 +181,7 @@ export async function stageSandboxMedia(params: {
           remotePath: source.physicalPath,
           rootDir: effectiveWorkspaceDir,
           relativeDestPath: relativeDest,
-          maxBytes: SANDBOX_MEDIA_MAX_BYTES,
+          maxBytes,
         });
       } else {
         const copySource = await fs.realpath(source.physicalPath).catch(() => source.physicalPath);
@@ -173,13 +189,13 @@ export async function stageSandboxMedia(params: {
           sourcePath: copySource,
           rootDir: effectiveWorkspaceDir,
           relativeDestPath: relativeDest,
-          maxBytes: SANDBOX_MEDIA_MAX_BYTES,
+          maxBytes,
         });
       }
     } catch (err) {
       if (err instanceof FsSafeError && err.code === "too-large") {
         logVerbose(
-          `Blocking inbound media staging above ${SANDBOX_MEDIA_MAX_BYTES} bytes: ${source.physicalPath}`,
+          `Blocking inbound media staging above ${maxBytes} bytes: ${source.physicalPath}`,
         );
         recordStagingFailure(source.physicalPath, "too_large");
       } else {

@@ -2,7 +2,8 @@
 import { randomUUID } from "node:crypto";
 import { createRenderedMessageBatchPlan } from "../../channels/message/rendered-batch.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
-import { resolveOutboundMediaMaxBytes } from "../../media/configured-max-bytes.js";
+import { resolveChannelAccountMediaMaxBytes } from "../../media/configured-max-bytes.js";
+import { MEDIA_MAX_BYTES } from "../../media/store.js";
 import { getOrCreatePromise } from "../../shared/lazy-promise.js";
 import {
   movePendingDeliveryQueueEntryNamespace,
@@ -398,10 +399,11 @@ async function finalizePreparedMigration(params: {
         params.entry.channel,
         collectPayloadMediaSources(acceptedPayloads),
       ),
-      maxBytes: resolveOutboundMediaMaxBytes({
+      maxBytes: resolveChannelAccountMediaMaxBytes({
         cfg: params.cfg,
         channel: params.entry.channel,
         accountId: params.entry.accountId,
+        fallbackBytes: MEDIA_MAX_BYTES,
       }),
       stateDir: params.stateDir,
     });

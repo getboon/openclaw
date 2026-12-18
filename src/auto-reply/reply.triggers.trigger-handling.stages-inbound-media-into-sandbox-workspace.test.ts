@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveStagedInputMediaPaths } from "../media/staged-inputs.js";
 import { MEDIA_MAX_BYTES } from "../media/store.js";
-import { SANDBOX_MEDIA_MAX_BYTES, stageSandboxMedia } from "./reply/stage-sandbox-media.js";
+import { stageSandboxMedia } from "./reply/stage-sandbox-media.js";
 import {
   createSandboxMediaContexts,
   createSandboxMediaStageConfig,
@@ -539,41 +539,10 @@ describe("stageSandboxMedia", () => {
     });
   });
 
-  it("stages media above the generic media-store limit", async () => {
-    await withSandboxMediaTempHome("openclaw-triggers-", async (home) => {
-      const { cfg, workspaceDir, sandboxDir } = await setupSandboxWorkspace(home);
-
-      const mediaPath = await writeInboundMedia(
-        home,
-        "larger-than-generic-limit.bin",
-        Buffer.alloc(MEDIA_MAX_BYTES + 1, 0x41),
-      );
-
-      const { ctx, sessionCtx } = createSandboxMediaContexts(mediaPath);
-      const result = await stageSandboxMedia({
-        ctx,
-        sessionCtx,
-        cfg,
-        sessionKey: "agent:main:main",
-        workspaceDir,
-      });
-
-      const stagedPath = result.staged.get(0)!;
-      expect(stagedPath).toMatch(
-        /^media\/inbound\/openclaw-staged-[0-9a-f-]+\/input-larger-than-generic-limit\.bin$/,
-      );
-      expect(ctx.media?.[0]?.path).toBe(stagedPath);
-      expect(sessionCtx.media?.[0]?.path).toBe(stagedPath);
-      await expect(fs.stat(join(sandboxDir, stagedPath))).resolves.toMatchObject({
-        size: MEDIA_MAX_BYTES + 1,
-      });
-    });
-  });
-
   it("skips oversized media staging, keeps original media paths, and records the failure", async () => {
     await withSandboxMediaTempHome("openclaw-triggers-", async (home) => {
       const { cfg, workspaceDir, sandboxDir } = await setupSandboxWorkspace(home);
-      const stagingMaxBytes = SANDBOX_MEDIA_MAX_BYTES;
+      const stagingMaxBytes = MEDIA_MAX_BYTES;
       const mediaPath = await writeInboundMedia(home, "oversized.bin", "");
       await fs.truncate(mediaPath, stagingMaxBytes + 1);
 
@@ -601,11 +570,101 @@ describe("stageSandboxMedia", () => {
     });
   });
 
+  it("stages media above the 5MB default when the account's configured mediaMaxMb allows it", async () => {
+    await withSandboxMediaTempHome("openclaw-triggers-", async (home) => {
+      const { cfg, workspaceDir, sandboxDir } = await setupSandboxWorkspace(home);
+      cfg.agents!.defaults!.mediaMaxMb = 10; // 10MB cap: above both the 5MB default and this file's size.
+
+      const mediaPath = await writeInboundMedia(
+        home,
+        "medium.bin",
+        Buffer.alloc(MEDIA_MAX_BYTES + 1, 0x41), // > 5MB default, < configured 10MB cap.
+      );
+
+      const { ctx, sessionCtx } = createSandboxMediaContexts(mediaPath);
+      await stageSandboxMedia({
+        ctx,
+        sessionCtx,
+        cfg,
+        sessionKey: "agent:main:main",
+        workspaceDir,
+      });
+
+      const stagedPath = ctx.media?.[0]?.path;
+      expect(stagedPath).toMatch(/^media\/inbound\/openclaw-staged-[0-9a-f-]+\/input-medium\.bin$/);
+      expect(ctx.MediaFailures).toBeUndefined();
+      const stagedStats = await fs.stat(join(sandboxDir, stagedPath!));
+      expect(stagedStats.isFile()).toBe(true);
+    });
+  });
+
+  it("stages media above the 5MB default when only the channel's configured mediaMaxMb allows it", async () => {
+    await withSandboxMediaTempHome("openclaw-triggers-", async (home) => {
+      const { cfg, workspaceDir, sandboxDir } = await setupSandboxWorkspace(home);
+      // No agents.defaults.mediaMaxMb set — only the channel-level override.
+      cfg.channels!.whatsapp = { ...cfg.channels!.whatsapp, mediaMaxMb: 10 };
+
+      const mediaPath = await writeInboundMedia(
+        home,
+        "medium.bin",
+        Buffer.alloc(MEDIA_MAX_BYTES + 1, 0x41), // > 5MB default, < channel's 10MB cap.
+      );
+
+      const { ctx, sessionCtx } = createSandboxMediaContexts(mediaPath);
+      await stageSandboxMedia({
+        ctx,
+        sessionCtx,
+        cfg,
+        sessionKey: "agent:main:main",
+        workspaceDir,
+      });
+
+      const stagedPath = ctx.media?.[0]?.path;
+      expect(stagedPath).toMatch(/^media\/inbound\/openclaw-staged-[0-9a-f-]+\/input-medium\.bin$/);
+      expect(ctx.MediaFailures).toBeUndefined();
+      const stagedStats = await fs.stat(join(sandboxDir, stagedPath!));
+      expect(stagedStats.isFile()).toBe(true);
+    });
+  });
+
+  it("stages media above the 5MB default when only the account's configured mediaMaxMb allows it", async () => {
+    await withSandboxMediaTempHome("openclaw-triggers-", async (home) => {
+      const { cfg, workspaceDir, sandboxDir } = await setupSandboxWorkspace(home);
+      // No agents.defaults.mediaMaxMb or channel-level override — only this account's.
+      cfg.channels!.whatsapp = {
+        ...cfg.channels!.whatsapp,
+        accounts: { acct1: { mediaMaxMb: 10 } },
+      };
+
+      const mediaPath = await writeInboundMedia(
+        home,
+        "medium.bin",
+        Buffer.alloc(MEDIA_MAX_BYTES + 1, 0x41), // > 5MB default, < account's 10MB cap.
+      );
+
+      const { ctx, sessionCtx } = createSandboxMediaContexts(mediaPath);
+      ctx.AccountId = "acct1";
+      await stageSandboxMedia({
+        ctx,
+        sessionCtx,
+        cfg,
+        sessionKey: "agent:main:main",
+        workspaceDir,
+      });
+
+      const stagedPath = ctx.media?.[0]?.path;
+      expect(stagedPath).toMatch(/^media\/inbound\/openclaw-staged-[0-9a-f-]+\/input-medium\.bin$/);
+      expect(ctx.MediaFailures).toBeUndefined();
+      const stagedStats = await fs.stat(join(sandboxDir, stagedPath!));
+      expect(stagedStats.isFile()).toBe(true);
+    });
+  });
+
   it("records a staging failure for each of two different oversized files that share a basename", async () => {
     await withSandboxMediaTempHome("openclaw-triggers-", async (home) => {
       const { cfg, workspaceDir } = await setupSandboxWorkspace(home);
 
-      const oversizedPayload = Buffer.alloc(SANDBOX_MEDIA_MAX_BYTES + 1, 0x41);
+      const oversizedPayload = Buffer.alloc(MEDIA_MAX_BYTES + 1, 0x41);
       const firstDir = join(home, ".openclaw", "media", "inbound", "a");
       const secondDir = join(home, ".openclaw", "media", "inbound", "b");
       await fs.mkdir(firstDir, { recursive: true });
