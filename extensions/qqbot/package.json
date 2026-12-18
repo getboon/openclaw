@@ -38,6 +38,11 @@
     },
     "channel": {
       "id": "qqbot",
+      "configuredState": {
+        "env": {
+          "allOf": ["QQBOT_APP_ID", "QQBOT_CLIENT_SECRET"]
+        }
+      },
       "approvalFlags": ["native"],
       "label": "QQ Bot",
       "selectionLabel": "QQ Bot (Official API)",
