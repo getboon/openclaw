@@ -185,6 +185,8 @@ function buildCatalogEntry(packageJson: unknown, pluginManifest: unknown): Catal
   }
   const channelHostConfig =
     manifest && isRecord(manifest.channelHostConfig) ? manifest.channelHostConfig : null;
+  const setupFeatures =
+    manifest && isRecord(manifest.setupFeatures) ? manifest.setupFeatures : null;
   const version = trimString(packageJson.version);
   const description = trimString(packageJson.description);
   return {
@@ -195,6 +197,7 @@ function buildCatalogEntry(packageJson: unknown, pluginManifest: unknown): Catal
     kind: "channel",
     openclaw: {
       ...toCatalogManifestFields(pluginManifest),
+      ...(setupFeatures ? { setupFeatures } : {}),
       channel,
       ...(channelHostConfig ? { channelHostConfig } : {}),
       install,
