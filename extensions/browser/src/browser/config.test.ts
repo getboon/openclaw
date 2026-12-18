@@ -577,7 +577,7 @@ describe("browser config", () => {
         profiles: {
           secure: {
             cdpPort: 18800,
-            cdpUrl: "https://user:pass@remote-browser.example.com:443/json/version?token=abc#frag",
+            cdpUrl: "https://user:pass@remote-browser.example.com:443/json/version?token=abc#frag", // trufflehog:ignore
             color: "#0066CC",
             driver: "openclaw",
           },
@@ -616,7 +616,7 @@ describe("browser config", () => {
         profiles: {
           openclaw: {
             cdpPort: 18800,
-            cdpUrl: "http://user:pass@127.0.0.1/json/version",
+            cdpUrl: "http://user:pass@127.0.0.1/json/version", // trufflehog:ignore
             color: "#FF4500",
             driver: "openclaw",
           },
@@ -624,7 +624,7 @@ describe("browser config", () => {
       });
       const profile = resolveProfile(resolved, "openclaw");
       expect(profile?.cdpPort).toBe(18800);
-      expect(profile?.cdpUrl).toBe("http://user:pass@127.0.0.1:18800/json/version");
+      expect(profile?.cdpUrl).toBe("http://user:pass@127.0.0.1:18800/json/version"); // trufflehog:ignore
     });
   });
 

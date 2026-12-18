@@ -102,7 +102,7 @@ describe("createDiscordRestClient proxy support", () => {
       channels: {
         discord: {
           token: "Bot test-token",
-          proxy: "http://user:secret@mitm-proxy:8080",
+          proxy: "http://user:secret@mitm-proxy:8080", // trufflehog:ignore
         },
       },
     } as OpenClawConfig;

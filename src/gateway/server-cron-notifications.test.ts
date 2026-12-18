@@ -736,7 +736,7 @@ describe("dispatchGatewayCronFinishedNotifications", () => {
         mode: "announce",
         completionDestination: {
           mode: "webhook",
-          to: "ftp://user:secret@example.invalid/hook?token=secret",
+          to: "ftp://user:secret@example.invalid/hook?token=secret", // trufflehog:ignore
         },
       },
       state: {},

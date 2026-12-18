@@ -164,7 +164,7 @@ describe("proxy cli runtime", () => {
       ok: true,
       config: {
         enabled: true,
-        proxyUrl: "http://user:secret@proxy.example:3128?token=secret#fragment",
+        proxyUrl: "http://user:secret@proxy.example:3128?token=secret#fragment", // trufflehog:ignore
         source: "config",
         errors: [],
       },
@@ -176,7 +176,7 @@ describe("proxy cli runtime", () => {
       "Proxy validation passed\n\n" +
         "Proxy\n" +
         "  Source: config\n" +
-        "  URL:    http://redacted:redacted@proxy.example:3128/\n",
+        "  URL:    http://redacted:redacted@proxy.example:3128/\n", // trufflehog:ignore
     );
   });
 

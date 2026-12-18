@@ -97,8 +97,8 @@ describe("assertFirecrawlScrapeTargetAllowed", () => {
 
   it("rejects URL with embedded credentials targeting a blocked host", () => {
     // Credentials in the URL do not bypass the hostname/IP check.
-    expect(() =>
-      firecrawlClient.assertFirecrawlScrapeTargetAllowed("http://user:pass@127.0.0.1"),
+    expect(
+      () => firecrawlClient.assertFirecrawlScrapeTargetAllowed("http://user:pass@127.0.0.1"), // trufflehog:ignore
     ).toThrow(/Blocked/);
   });
 

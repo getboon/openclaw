@@ -483,7 +483,7 @@ Stopping behavior differs by profile mode:
 Remote CDP URLs can include auth:
 
 - Query tokens (e.g., `https://provider.example?token=<token>`)
-- HTTP Basic auth (e.g., `https://user:pass@provider.example`)
+- HTTP Basic auth (e.g., `https://user:pass@provider.example`) <!-- trufflehog:ignore -->
 
 OpenClaw preserves the auth when calling `/json/*` endpoints and when connecting
 to the CDP WebSocket. Prefer environment variables or secrets managers for

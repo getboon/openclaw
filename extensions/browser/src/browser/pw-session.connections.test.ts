@@ -260,7 +260,7 @@ describe("pw-session connection scoping", () => {
   });
 
   it("keeps credentialed HTTP discovery out of Playwright's redirect path", async () => {
-    const cdpUrl = "https://browser-user:browser-password@browserless.example/cdp";
+    const cdpUrl = "https://browser-user:browser-password@browserless.example/cdp"; // trufflehog:ignore
     getChromeWebSocketUrlSpy.mockResolvedValue(null);
 
     await expect(listPagesViaPlaywright({ cdpUrl })).rejects.toThrow(

@@ -267,7 +267,7 @@ describe("plugins marketplace entries", () => {
         entries: [],
       },
       metadata: {
-        url: "https://user:secret@packages.acme.example/openclaw/feed?token=leak#frag",
+        url: "https://user:secret@packages.acme.example/openclaw/feed?token=leak#frag", // trufflehog:ignore
         status: 200,
         checksum: "feed-sha",
       },

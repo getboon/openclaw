@@ -259,7 +259,7 @@ describe("browser server-context existing-session profile", () => {
     state.resolved.ssrfPolicy = undefined;
     state.resolved.profiles["chrome-live"] = {
       ...chromeLiveProfile,
-      cdpUrl: "http://openclaw:relay-token@127.0.0.1:9222",
+      cdpUrl: "http://openclaw:relay-token@127.0.0.1:9222", // trufflehog:ignore
     };
     const ctx = createBrowserRouteContext({ getState: () => state });
 

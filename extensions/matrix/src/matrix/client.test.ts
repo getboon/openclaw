@@ -265,7 +265,7 @@ describe("resolveMatrixAuth", () => {
     const cfg = {
       channels: {
         matrix: {
-          homeserver: "https://user:pass@matrix.example.org",
+          homeserver: "https://user:pass@matrix.example.org", // trufflehog:ignore
           accessToken: "tok-123",
         },
       },

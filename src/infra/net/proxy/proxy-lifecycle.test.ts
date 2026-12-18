@@ -320,7 +320,7 @@ describe("startProxy", () => {
 
   it("redacts proxy credentials before logging the active proxy URL", async () => {
     await startProxy({
-      proxyUrl: "http://user:pass@127.0.0.1:3128",
+      proxyUrl: "http://user:pass@127.0.0.1:3128", // trufflehog:ignore
     });
 
     expect(mockLogInfo).toHaveBeenCalledWith(

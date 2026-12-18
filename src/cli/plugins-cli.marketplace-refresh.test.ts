@@ -339,7 +339,7 @@ describe("plugins marketplace refresh", () => {
     mocks.loadConfiguredHostedOfficialExternalPluginCatalogEntries.mockResolvedValue(
       createHostedMarketplaceFeedFixture({
         entries: [{ name: "@acme/calendar" }, { name: "@acme/docs" }],
-        url: "https://user:secret@packages.acme.example/openclaw/feed?token=leak#frag",
+        url: "https://user:secret@packages.acme.example/openclaw/feed?token=leak#frag", // trufflehog:ignore
         etag: '"abc"',
       }),
     );

@@ -21,7 +21,7 @@ function normalizeElevenLabsBaseUrlWithProtocols(
     parsed = new URL(normalized);
   } catch {
     // Do not interpolate the raw value: an explicit baseUrl may embed userinfo
-    // (https://user:token@host) or credential-bearing query params that would
+    // (https://user:token@host) or credential-bearing query params that would  // trufflehog:ignore
     // otherwise leak into logs/diagnostics via this error.
     throw new Error("Invalid ElevenLabs baseUrl: value is not a valid URL");
   }

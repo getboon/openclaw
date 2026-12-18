@@ -3312,7 +3312,7 @@ class AutoreviewHardeningTests(unittest.TestCase):
                 self.assertTrue(self.helper["safe_proxy_url"](value))
 
         for value in (
-            "http://review-user:review-password@proxy.example.invalid:8080",
+            "http://review-user:review-password@proxy.example.invalid:8080",  # trufflehog:ignore
             "socks5://review-user:review-password@proxy.example.invalid:1080",
         ):
             with self.subTest(value=value):

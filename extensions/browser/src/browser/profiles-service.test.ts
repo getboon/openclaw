@@ -370,7 +370,7 @@ describe("BrowserProfilesService", () => {
       ssrfPolicy: { dangerouslyAllowPrivateNetwork: true },
     });
     const { ctx } = createCtx(resolved);
-    const cdpUrl = "http://browser-user:browser-password@127.0.0.1:9222/?token=browser-token";
+    const cdpUrl = "http://browser-user:browser-password@127.0.0.1:9222/?token=browser-token"; // trufflehog:ignore
 
     vi.mocked(getRuntimeConfig).mockReturnValue({ browser: { profiles: {} } });
 

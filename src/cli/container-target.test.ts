@@ -324,7 +324,7 @@ describe("maybeRunCliInContainer", () => {
         env: {
           OPENCLAW_CONTAINER: "demo",
           OPENCLAW_PROXY_URL:
-            "http://proxy-user:proxy-secret@127.1:3128?token=proxy-query-secret#proxy-fragment-secret",
+            "http://proxy-user:proxy-secret@127.1:3128?token=proxy-query-secret#proxy-fragment-secret", // trufflehog:ignore
         } as NodeJS.ProcessEnv,
         spawnSync,
       });
@@ -332,7 +332,7 @@ describe("maybeRunCliInContainer", () => {
       message = err instanceof Error ? err.message : String(err);
     }
 
-    expect(message).toContain("OPENCLAW_PROXY_URL=http://redacted:redacted@127.0.0.1:3128/");
+    expect(message).toContain("OPENCLAW_PROXY_URL=http://redacted:redacted@127.0.0.1:3128/"); // trufflehog:ignore
     expect(message).not.toContain("proxy-user");
     expect(message).not.toContain("proxy-secret");
     expect(message).not.toContain("proxy-query-secret");

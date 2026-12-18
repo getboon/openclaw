@@ -1460,9 +1460,9 @@ describe("normalizeBaseUrl edge cases", () => {
   });
 
   it("rejects base URLs with credentials", async () => {
-    await expect(containerCheck("http://user:pass@localhost:8080")).rejects.toThrow(
-      "Signal base URL must not include credentials",
-    );
+    await expect(
+      containerCheck("http://user:pass@localhost:8080"), // trufflehog:ignore
+    ).rejects.toThrow("Signal base URL must not include credentials");
   });
 });
 

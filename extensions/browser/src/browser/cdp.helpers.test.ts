@@ -290,7 +290,7 @@ describe("cdp helpers", () => {
     });
 
     await expect(
-      fetchOk("http://openclaw:relay-token@127.0.0.1:9222/json/version", 250),
+      fetchOk("http://openclaw:relay-token@127.0.0.1:9222/json/version", 250), // trufflehog:ignore
     ).resolves.toBeUndefined();
 
     const request = requireGuardedFetchRequest();
@@ -403,7 +403,7 @@ describe("cdp helpers", () => {
     });
 
     await expect(
-      fetchOk("http://alice:p%40ss%20word@127.0.0.1:9222/json/version", 250),
+      fetchOk("http://alice:p%40ss%20word@127.0.0.1:9222/json/version", 250), // trufflehog:ignore
     ).resolves.toBeUndefined();
 
     const request = requireGuardedFetchRequest();

@@ -242,7 +242,7 @@ describe("ollama doctor contract", () => {
       models: {
         providers: {
           "ollama-cloud": {
-            baseUrl: "https://user:password@ai.ollama.com/?token=secret",
+            baseUrl: "https://user:password@ai.ollama.com/?token=secret", // trufflehog:ignore
             api: "ollama",
             models: [],
           },

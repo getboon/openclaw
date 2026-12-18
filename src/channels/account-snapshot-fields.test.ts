@@ -90,7 +90,7 @@ describe("projectSafeChannelAccountSnapshotFields", () => {
 
   it("strips embedded credentials from baseUrl fields", () => {
     const snapshot = projectSafeChannelAccountSnapshotFields({
-      baseUrl: "https://bob:secret@chat.example.test",
+      baseUrl: "https://bob:secret@chat.example.test", // trufflehog:ignore
     });
 
     expect(snapshot).toEqual({

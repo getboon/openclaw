@@ -149,7 +149,7 @@ describe("signalRpcRequest", () => {
   it("rejects credentialed base URLs", async () => {
     await expect(
       signalRpcRequest("version", undefined, {
-        baseUrl: "http://user:pass@127.0.0.1:8080",
+        baseUrl: "http://user:pass@127.0.0.1:8080", // trufflehog:ignore
       }),
     ).rejects.toThrow("Signal base URL must not include credentials");
   });

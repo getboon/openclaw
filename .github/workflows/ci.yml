@@ -1687,11 +1687,12 @@ jobs:
           base: ${{ steps.diff_base.outputs.sha }}
           head: ${{ github.sha }}
           version: "3.97.0@sha256:ff4c95e9df7d645daf2140e3ca1039031c63106268d5fbb25feb43ceca1bcc33"
-          # .github/trufflehog-exclude-paths.txt lists files confirmed to be
-          # secret-shaped test fixtures, docs examples, or comments (not real
-          # credentials) — verified individually before being added, not a
-          # blanket test-path bypass. New additions need the same per-file proof.
-          extra_args: --results=verified,unknown --fail-on-scan-errors --exclude-paths .github/trufflehog-exclude-paths.txt
+          # Known-safe fixture/doc/comment matches (verified individually, not
+          # real credentials) are suppressed per-line via an inline
+          # `trufflehog:ignore` comment at the exact matched line, not a
+          # file-level bypass — a real secret added anywhere else in these
+          # files still fails the scan.
+          extra_args: --results=verified,unknown --fail-on-scan-errors
 
       - name: Prepare trusted pre-commit config
         if: github.event_name == 'pull_request'

@@ -1012,7 +1012,7 @@ describe("cdp", () => {
   it("rewrites wildcard bind addresses to secure remote CDP hosts without clobbering websocket params", () => {
     const normalized = normalizeCdpWsUrl(
       "ws://0.0.0.0:3000/devtools/browser/ABC?session=1&token=ws-token",
-      "https://user:pass@example.com:9443?token=cdp-token&apiKey=abc",
+      "https://user:pass@example.com:9443?token=cdp-token&apiKey=abc", // trufflehog:ignore
     );
     expect(normalized).toBe(
       "wss://user:pass@example.com:9443/devtools/browser/ABC?session=1&token=ws-token&apiKey=abc",

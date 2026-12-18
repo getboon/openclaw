@@ -16,7 +16,7 @@ describe("plugin-sdk browser subpaths", () => {
   });
 
   it("parses and redacts CDP urls on the dedicated CDP subpath", () => {
-    const parsed = parseBrowserHttpUrl("http://user:pass@127.0.0.1:9222/", "browser.cdpUrl");
+    const parsed = parseBrowserHttpUrl("http://user:pass@127.0.0.1:9222/", "browser.cdpUrl"); // trufflehog:ignore
     expect(parsed.port).toBe(9222);
     expect(redactCdpUrl(parsed.normalized)).toBe("http://127.0.0.1:9222");
     expect(redactCdpUrl("wss://browser.example/cdp?token=browser-token&view=full")).toBe(

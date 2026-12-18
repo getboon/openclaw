@@ -756,7 +756,7 @@ describe("mcp.apps.enabled", () => {
     for (const sandboxOrigin of [
       "https://mcp-apps.example.com/path",
       "https://mcp-apps.example.com?query=1",
-      "https://user:pass@mcp-apps.example.com",
+      "https://user:pass@mcp-apps.example.com", // trufflehog:ignore
       "data:text/html,hello",
     ]) {
       expect(OpenClawSchema.safeParse({ mcp: { apps: { sandboxOrigin } } }).success).toBe(false);

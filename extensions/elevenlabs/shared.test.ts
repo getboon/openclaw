@@ -38,7 +38,7 @@ describe("normalizeElevenLabsBaseUrl", () => {
   it("does not leak URL credentials or sensitive query values in validation errors", () => {
     // Rejection errors may reach logs/diagnostics; they must not echo userinfo
     // or credential-bearing query parameters from the configured baseUrl.
-    const nonHttp = "ftp://user:sup3r-secret@files.example.com/x?api_key=leak-me";
+    const nonHttp = "ftp://user:sup3r-secret@files.example.com/x?api_key=leak-me"; // trufflehog:ignore
     expect(() => normalizeElevenLabsBaseUrl(nonHttp)).toThrow(/unsupported scheme/);
     try {
       normalizeElevenLabsBaseUrl(nonHttp);

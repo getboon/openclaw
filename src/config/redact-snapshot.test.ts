@@ -182,7 +182,7 @@ describe("redactConfigSnapshot", () => {
   models: {
     providers: {
       openai: {
-        baseUrl: "https://alice:secret@example.test/v1",
+        baseUrl: "https://alice:secret@example.test/v1",  // trufflehog:ignore
       },
     },
   },
@@ -301,7 +301,7 @@ describe("redactConfigSnapshot", () => {
           },
           proxy: {
             mode: "explicit-proxy",
-            url: "http://alice:secret@proxy.example.internal:8080",
+            url: "http://alice:secret@proxy.example.internal:8080",  // trufflehog:ignore
           },
         },
       },
@@ -1418,7 +1418,7 @@ describe("redactConfigSnapshot", () => {
         cdpUrl: "https://chrome.staging.example.com?token=staging-secret",
       },
       prod: {
-        cdpUrl: "https://alice:secret@chrome.prod.example.com",
+        cdpUrl: "https://alice:secret@chrome.prod.example.com",  // trufflehog:ignore
       },
       local: {
         cdpUrl: "ws://localhost:9222",

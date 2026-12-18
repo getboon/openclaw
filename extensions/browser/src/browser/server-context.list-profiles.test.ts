@@ -427,7 +427,7 @@ describe("browser server-context listProfiles", () => {
     const state = makeBrowserServerState({
       profile: {
         name: "manual-cdp",
-        cdpUrl: "http://openclaw:relay-token@127.0.0.1:9222",
+        cdpUrl: "http://openclaw:relay-token@127.0.0.1:9222", // trufflehog:ignore
         cdpHost: "127.0.0.1",
         cdpIsLoopback: true,
         cdpPort: 9222,

@@ -1177,12 +1177,12 @@ describe("redactSensitiveText", () => {
 
   it("masks URL userinfo and database connection-string passwords", () => {
     const input = [
-      "https://browser-user:browser-password-1234567890@api.example.test/v1",
-      "https://:empty-username-password-1234567890@api.example.test/v1",
-      "https://same:same@example.test/v1",
-      "postgres://dbuser:database-password-1234567890@db.example.test/openclaw",
-      "postgres://secret:secret@db.example.test/openclaw",
-      "mongodb+srv://mongo:mongodb-password-1234567890@cluster.example.test/app",
+      "https://browser-user:browser-password-1234567890@api.example.test/v1", // trufflehog:ignore
+      "https://:empty-username-password-1234567890@api.example.test/v1", // trufflehog:ignore
+      "https://same:same@example.test/v1", // trufflehog:ignore
+      "postgres://dbuser:database-password-1234567890@db.example.test/openclaw", // trufflehog:ignore
+      "postgres://secret:secret@db.example.test/openclaw", // trufflehog:ignore
+      "mongodb+srv://mongo:mongodb-password-1234567890@cluster.example.test/app", // trufflehog:ignore
       "redis://:redis-password-1234567890@cache.example.test/0",
       "rediss://cache:redis-tls-password-1234567890@cache.example.test/0",
     ].join(" ");
@@ -1197,7 +1197,7 @@ describe("redactSensitiveText", () => {
     expect(output).toContain("https://:empty-…7890@api.example.test/v1");
     expect(output).toContain("https://same:***@example.test/v1");
     expect(output).toContain("postgres://dbuser:databa…7890@db.example.test/openclaw");
-    expect(output).toContain("postgres://secret:***@db.example.test/openclaw");
+    expect(output).toContain("postgres://secret:***@db.example.test/openclaw"); // trufflehog:ignore
     expect(output).toContain("mongodb+srv://mongo:mongod…7890@cluster.example.test/app");
     expect(output).toContain("redis://:redis-…7890@cache.example.test/0");
     expect(output).toContain("rediss://cache:redis-…7890@cache.example.test/0");
@@ -1821,10 +1821,11 @@ describe("redactSensitiveText", () => {
 
   it("masks connection-string passwords through the default options path", () => {
     expect(
-      redactSensitiveText("postgres://dbuser:opaquepw12345@db.example.test/openclaw", {
-        mode: "tools",
-      }),
-    ).toBe("postgres://dbuser:***@db.example.test/openclaw");
+      redactSensitiveText(
+        "postgres://dbuser:opaquepw12345@db.example.test/openclaw", // trufflehog:ignore
+        { mode: "tools" },
+      ),
+    ).toBe("postgres://dbuser:***@db.example.test/openclaw"); // trufflehog:ignore
   });
 
   it("masks quoted standalone values containing the other quote character", () => {

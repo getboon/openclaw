@@ -576,7 +576,7 @@ describe("basic browser routes", () => {
     const response = await callBasicRouteWithState({
       query: { profile: "openclaw" },
       state: createManagedProfileState({
-        cdpUrl: "http://openclaw:relay-token@127.0.0.1:18800",
+        cdpUrl: "http://openclaw:relay-token@127.0.0.1:18800", // trufflehog:ignore
       }),
     });
 

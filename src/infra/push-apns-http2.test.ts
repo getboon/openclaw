@@ -249,7 +249,7 @@ describe("connectApnsHttp2Session", () => {
 
   it("uses an HTTP CONNECT tunnel when managed proxy is active", async () => {
     const registration = registerActiveManagedProxyUrl(
-      new URL("https://user:pass@proxy.example:8443"),
+      new URL("https://user:pass@proxy.example:8443"), // trufflehog:ignore
       {
         loopbackMode: "gateway-only",
         proxyTls: { ca: "active-proxy-ca" },

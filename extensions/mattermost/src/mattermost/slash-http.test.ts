@@ -569,7 +569,7 @@ describe("slash-http", () => {
     const command = createCurrentCommand();
     const client = createCommandLookupClient({
       commandLookupError: new Error(
-        "primary\ntoken=secret-token https://user:pass@chat.example.com/api?access_token=secret-access&client_secret=secret-client",
+        "primary\ntoken=secret-token https://user:pass@chat.example.com/api?access_token=secret-access&client_secret=secret-client", // trufflehog:ignore
       ),
       listCommands: [command],
     });
@@ -587,7 +587,7 @@ describe("slash-http", () => {
     expect(message).not.toMatch(/[\r\n\t]/u);
     expect(message).toContain("/oc_status");
     expect(message).toContain("primary token=[redacted]");
-    expect(message).toContain("https://redacted:redacted@chat.example.com/api");
+    expect(message).toContain("https://redacted:redacted@chat.example.com/api"); // trufflehog:ignore
     expect(message).not.toContain("secret-token");
     expect(message).not.toContain("secret-access");
     expect(message).not.toContain("secret-client");
@@ -599,7 +599,7 @@ describe("slash-http", () => {
     const client = createCommandLookupClient({
       commandLookupError: new Error('primary\ntoken=secret-token refresh_token="secret-refresh"'),
       listLookupError: new Error(
-        "fallback\r\nsecond-line botToken: secret-bot https://user:pass@chat.example.com/hooks?token=secret-query",
+        "fallback\r\nsecond-line botToken: secret-bot https://user:pass@chat.example.com/hooks?token=secret-query", // trufflehog:ignore
       ),
     });
     const log = vi.fn();
@@ -611,7 +611,7 @@ describe("slash-http", () => {
     expect(message).not.toMatch(/[\r\n\t]/u);
     expect(message).toContain("fallback  second-line");
     expect(message).toContain("botToken: [redacted]");
-    expect(message).toContain("https://redacted:redacted@chat.example.com/hooks");
+    expect(message).toContain("https://redacted:redacted@chat.example.com/hooks"); // trufflehog:ignore
     expect(message).toContain("primary token=[redacted]");
     expect(message).not.toContain("secret-token");
     expect(message).not.toContain("secret-refresh");

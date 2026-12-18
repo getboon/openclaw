@@ -98,7 +98,7 @@ describe("cdp.helpers", () => {
     const url = normalizeCdpHttpBaseForJsonEndpoints(
       "wss://user:pass@127.0.0.1:9222/devtools/browser/ABC?token=abc",
     );
-    expect(url).toBe("https://user:pass@127.0.0.1:9222/?token=abc");
+    expect(url).toBe("https://user:pass@127.0.0.1:9222/?token=abc"); // trufflehog:ignore
   });
 
   it("strips a trailing /cdp suffix when normalizing HTTP bases", () => {

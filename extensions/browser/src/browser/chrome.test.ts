@@ -275,7 +275,7 @@ describe("browser chrome helpers", () => {
 
     try {
       const addr = server.address() as AddressInfo;
-      const credentialedUrl = `http://browser-user:browser-password@127.0.0.1:${addr.port}`;
+      const credentialedUrl = `http://browser-user:browser-password@127.0.0.1:${addr.port}`; // trufflehog:ignore
       await expect(isChromeReachable(credentialedUrl, 1000)).resolves.toBe(true);
       expect(requests).toEqual([
         { authorization, url: "/json/version" },
@@ -401,7 +401,7 @@ describe("browser chrome helpers", () => {
     const formatted = formatChromeCdpDiagnostic({
       ok: false,
       code: "websocket_handshake_failed",
-      cdpUrl: "https://user:pass@browserless.example.com?token=supersecret123",
+      cdpUrl: "https://user:pass@browserless.example.com?token=supersecret123", // trufflehog:ignore
       wsUrl: "wss://user:pass@browserless.example.com/devtools/browser/1?token=supersecret123",
       message: "connect ECONNREFUSED browserless.example.com",
       elapsedMs: 12,

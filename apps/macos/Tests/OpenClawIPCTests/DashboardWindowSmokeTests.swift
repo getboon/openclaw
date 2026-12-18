@@ -270,7 +270,7 @@ struct DashboardWindowSmokeTests {
         let thread = try #require(URL(string: "http://127.0.0.1:18890/embed/thread/T01/M01"))
         let hostnameAlias = try #require(URL(string: "http://localhost:18890/embed/channel/T01/C01"))
         let ipv6Alias = try #require(URL(string: "http://[::1]:18890/embed/thread/T01/M01"))
-        let credentialedFrame = try #require(URL(string: "http://user:pass@localhost:18890/embed/channel/T01/C01"))
+        let credentialedFrame = try #require(URL(string: "http://user:pass@localhost:18890/embed/channel/T01/C01"))  // trufflehog:ignore
         let unrelatedPath = try #require(URL(string: "http://127.0.0.1:18890/admin"))
         let externalFrame = try #require(URL(string: "https://clickclack.example/embed/channel/T01/C01"))
         let externalHTTPFrame = try #require(URL(string: "http://clickclack.example/embed/thread/T01/M01"))

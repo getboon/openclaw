@@ -193,7 +193,7 @@ describe("cdp.helpers internal", () => {
       });
 
       const { release: guardedRelease } = await fetchCdpChecked(
-        "http://openclaw:secret@127.0.0.1:9222/json/version",
+        "http://openclaw:secret@127.0.0.1:9222/json/version", // trufflehog:ignore
         250,
         undefined,
         { dangerouslyAllowPrivateNetwork: false, allowedHostnames: ["127.0.0.1"] },

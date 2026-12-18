@@ -282,7 +282,7 @@ describe("resolveCopilotProvider", () => {
       "file://public.example/v1",
       "ftp://public.example/v1",
       "http://proxy.example/v1",
-      "https://user:pass@proxy.example/v1",
+      "https://user:pass@proxy.example/v1", // trufflehog:ignore
       "https://proxy.example/v1?api_key=secret",
       "https://proxy.example/v1?x-api-key=secret",
       "https://proxy.example/v1?x-auth-token=secret",
@@ -351,7 +351,7 @@ describe("resolveCopilotProvider", () => {
     expect(
       supportsCopilotByokProviderShape({
         api: "openai-responses",
-        baseUrl: "https://user:pass@proxy.example/v1",
+        baseUrl: "https://user:pass@proxy.example/v1", // trufflehog:ignore
       }),
     ).toBe(false);
     expect(

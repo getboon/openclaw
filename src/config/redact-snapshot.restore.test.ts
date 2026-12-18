@@ -23,7 +23,7 @@ describe("restoreRedactedValues", () => {
     const original = {
       models: {
         providers: {
-          openai: { baseUrl: "https://alice:secret@example.test/v1" },
+          openai: { baseUrl: "https://alice:secret@example.test/v1" }, // trufflehog:ignore
         },
       },
     };
