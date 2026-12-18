@@ -169,8 +169,13 @@ export function classifyHeartbeatAgentOutcome(params: {
   responsePrefix: string | undefined;
   ackMaxChars: number;
 }) {
-  const { agentRunFailed, heartbeatToolResponse, heartbeatTerminalToolFailure, replyPayload } =
-    params.agentRun;
+  const {
+    agentRunFailed,
+    heartbeatToolResponse,
+    heartbeatTerminalToolFailure,
+    replyPayload,
+    sourceReplyPayloads,
+  } = params.agentRun;
   const replyMetadata = replyPayload ? getReplyPayloadMetadata(replyPayload) : undefined;
   const hasExplicitFailure = Boolean(heartbeatTerminalToolFailure || agentRunFailed);
   const shouldSuppressSourceReply =
@@ -221,12 +226,14 @@ export function classifyHeartbeatAgentOutcome(params: {
               hasMedia: false,
               isInternalPlaceholderOnly: false,
             };
-  // The model should be responding with exec results, not ack tokens. When
-  // ack-stripping left normalized.text empty but this run must still relay an
-  // exec completion (staged source-reply delivery didn't cover it, see
-  // deliverHeartbeatStagedSourceReplies), fall back to the original reply text
-  // so the exec result is never silently dropped behind a bare ack token.
+  // A staged source reply (message-tool exec relay) that this run produced but
+  // could not deliver (see deliverHeartbeatStagedSourceReplies) must not also
+  // vanish behind the main reply's own ack-stripping: fall back to the raw
+  // main text so the turn still surfaces *something* instead of total silence.
+  // A run with no staged reply at all has no such exec content to protect --
+  // its own bare ack token (e.g. plain "HEARTBEAT_OK") must stay silent.
   const execFallbackText =
+    sourceReplyPayloads.length > 0 &&
     !heartbeatToolResponse &&
     params.hasRelayableExecCompletion &&
     !normalized.text.trim() &&
