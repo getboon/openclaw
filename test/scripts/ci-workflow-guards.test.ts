@@ -4111,7 +4111,8 @@ NODE
       base: "${{ steps.diff_base.outputs.sha }}",
       head: "${{ github.sha }}",
       version: "3.97.0@sha256:ff4c95e9df7d645daf2140e3ca1039031c63106268d5fbb25feb43ceca1bcc33",
-      extra_args: "--results=verified,unknown --fail-on-scan-errors",
+      extra_args:
+        "--results=verified,unknown --fail-on-scan-errors --exclude-paths .github/trufflehog-exclude-paths.txt",
     });
   });
 
