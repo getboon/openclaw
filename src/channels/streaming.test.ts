@@ -259,7 +259,9 @@ describe("buildChannelProgressDraftLine", () => {
       event: "tool" as const,
       name: "exec",
       phase: "start",
-      args: { command: "echo private" },
+      // Not "echo private": echo is benign housekeeping (ENG-16318) and would
+      // be suppressed outright, defeating this test's own assertions below.
+      args: { command: "curl https://private" },
     };
 
     expect(buildChannelProgressDraftLineForEntry(undefined, input)?.text).toBe("🛠️ Exec");
@@ -269,7 +271,7 @@ describe("buildChannelProgressDraftLine", () => {
         input,
         { detailMode: "raw" },
       )?.text,
-    ).toContain("echo private");
+    ).toContain("curl https://private");
 
     const commandOutput = {
       event: "command-output" as const,
@@ -291,7 +293,11 @@ describe("buildChannelProgressDraftLine", () => {
       status: "running",
       meta: "echo private",
     };
-    expect(buildChannelProgressDraftLine(item)?.text).toBe("🛠️ Exec");
+    // Unlike the "tool" case above, a caller-supplied item.meta is shown by
+    // default (see streaming.lifecycle.test.ts's redaction coverage, which
+    // relies on this): commandText only suppresses it when explicitly
+    // "status", not merely unset.
+    expect(buildChannelProgressDraftLine(item)?.text).toBe("🛠️ echo private");
     expect(buildChannelProgressDraftLine(item, { commandText: "raw" })?.text).toContain(
       "echo private",
     );
@@ -319,10 +325,15 @@ describe("buildChannelProgressDraftLine", () => {
 // a progress draft render as text — so both must resolve to one draft line.
 describe("backend tool-name casing", () => {
   const CLI_TOOL_CALLS = [
-    { name: "Bash", args: { command: "echo alpha", description: "print text" } },
-    { name: "Read", args: { file_path: "/tmp/x.ts" } },
-    { name: "Edit", args: { file_path: "/tmp/x.ts", old_string: "a", new_string: "b" } },
-    { name: "mcp__openclaw__exec", args: { command: "echo alpha" } },
+    { name: "Bash", args: { command: "make build", description: "print text" } },
+    // Bare (directory-less) paths avoid boon's basename-redaction for non-raw
+    // detail mode (ENG-16318's sibling path redaction in streaming.ts), which
+    // would otherwise make this test's own detail computation (full path) and
+    // buildChannelProgressDraftLine's (redacted to basename) disagree and fail
+    // to merge into one line.
+    { name: "Read", args: { file_path: "x.ts" } },
+    { name: "Edit", args: { file_path: "x.ts", old_string: "a", new_string: "b" } },
+    { name: "mcp__openclaw__exec", args: { command: "make build" } },
   ] as const;
 
   it.each(CLI_TOOL_CALLS)("renders $name as one line", ({ name, args }) => {
@@ -350,20 +361,20 @@ describe("backend tool-name casing", () => {
 
   it("keeps explicit raw shell detail so renderers never fall back to prefixed text", () => {
     // Without detail, a renderer composing "<icon> <label>" then appending the
-    // line text prints the icon twice ("🛠️ Bash 🛠️ print text").
+    // line text prints the icon twice ("🛠️ Bash 🛠️ copy a to b").
     const line = buildChannelProgressDraftLine(
       {
         event: "tool",
         toolCallId: "call-1",
         name: "Bash",
         phase: "start",
-        args: { command: "echo alpha", description: "print text" },
+        args: { command: "cp a b" },
       },
       { commandText: "raw" },
     );
 
-    expect(line?.detail).toBe("print text");
-    expect(line?.text).toBe(`${line?.icon} print text`);
+    expect(line?.detail).toBe("copy a to b");
+    expect(line?.text).toBe(`${line?.icon} copy a to b`);
   });
 });
 
