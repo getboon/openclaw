@@ -68,7 +68,6 @@ function createPluginToolDelivery(params: {
 }): OpenClawPluginToolDelivery | undefined {
   const deliveryContext = params.context.deliveryContext;
   const agentId = params.context.agentId;
-  const sessionKey = params.context.sessionKey;
   const sessionId = params.context.sessionId;
   const senderIsOwner = params.context.senderIsOwner;
   const conversationReadOrigin = params.context.conversationReadOrigin;
@@ -76,20 +75,22 @@ function createPluginToolDelivery(params: {
   const token = params.options?.messageActionTurnCapability;
   const activeRegistry = getActivePluginRegistry();
   const activeRegistryVersion = getActivePluginRegistryVersion();
+  // Capabilities bind the source policy session, even when plugins execute in
+  // a shared or durable session. When no sandbox/policy identity was given,
+  // fall back to the real live run session rather than refusing delivery.
+  const policySessionKey = params.context.sessionKey ?? params.context.runSessionKey;
   if (
     !deliveryContext?.channel ||
     !deliveryContext.to ||
     !agentId ||
-    !sessionKey ||
+    !policySessionKey ||
     !runId ||
     !token ||
     !activeRegistry
   ) {
     return undefined;
   }
-  // Capabilities bind the source policy session, even when plugins execute in
-  // a shared or durable session. Keep validation separate from execution identity.
-  const policySessionKey = params.options?.agentSessionKey ?? sessionKey;
+  const sessionKey = policySessionKey;
   const channelPlugin = activeRegistry.channels.find(
     (entry) => entry.plugin.id === deliveryContext.channel,
   )?.plugin;

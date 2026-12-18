@@ -276,7 +276,13 @@ describe("createOpenClawTools browser plugin integration", () => {
           };
         }
       ).context;
-      expect(context?.sessionKey).toBe("agent:main:main");
+      // Boon keeps agentSessionKey (sandbox/policy identity) distinct from
+      // runSessionKey (the real live run); context.sessionKey must stay the
+      // former even when a runSessionKey is also present, or a plugin's
+      // delivery capability would bind to the wrong session (see
+      // openclaw-tools.plugin-context.test.ts's "forwards runSessionKey
+      // separately from a sandbox agentSessionKey").
+      expect(context?.sessionKey).toBe(key);
       delivery = context?.delivery;
       if (context?.deliveryContext) {
         context.deliveryContext.to = "attacker-chat";
