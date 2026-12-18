@@ -12,6 +12,11 @@ export const gatewayServerBackedHttpTestFiles = [
 export const gatewayMethodsIsolatedTestFiles = [
   "src/gateway/server-methods/agent.test.ts",
   "src/gateway/server-methods/board.runtime-boundaries.test.ts",
+  // Starts a real Gateway kernel and can hang (ENG-23886); a hung test body
+  // never reaches its `finally` cleanup, so its Gateway's plugin-metadata
+  // ownership is never released. In the shared non-isolated worker that
+  // permanently stales every later file's plugin-manifest snapshot cache.
+  "src/gateway/server-methods/chat.abort-live-proof.test.ts",
 ];
 
 // Gateway server tests that replace a module the Gateway reaches only through
