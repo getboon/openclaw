@@ -684,14 +684,22 @@ describe("message-normalizer", () => {
     });
 
     it.each([
-      ["/tmp/openclaw/test-image.png", "test-image.png"],
-      ["file:///tmp/caf%C3%A9%20image.png", "caf%C3%A9%20image.png"],
-      ["FILE:///tmp/caf%C3%A9%20image.png", "caf%C3%A9%20image.png"],
-      ["FILE:/tmp/caf%C3%A9%20image.png", "caf%C3%A9%20image.png"],
-      ["file://localhost/tmp/caf%C3%A9%20image.png", "caf%C3%A9%20image.png"],
-    ])("keeps local MEDIA references as assistant attachments: %s", (url, label) => {
+      ["/tmp/openclaw/test-image.png", "/tmp/openclaw/test-image.png", "test-image.png"],
+      // A file:// URL is normalized to a decoded plain local path (see
+      // normalizeMediaSource in ../../../../src/media/parse.ts), not preserved
+      // verbatim, so a percent-encoded raw and decoded form of the same path
+      // resolve to the same attachment instead of being treated as distinct.
+      ["file:///tmp/caf%C3%A9%20image.png", "/tmp/caf\u00e9 image.png", "caf\u00e9 image.png"],
+      ["FILE:///tmp/caf%C3%A9%20image.png", "/tmp/caf\u00e9 image.png", "caf\u00e9 image.png"],
+      ["FILE:/tmp/caf%C3%A9%20image.png", "/tmp/caf\u00e9 image.png", "caf\u00e9 image.png"],
+      [
+        "file://localhost/tmp/caf%C3%A9%20image.png",
+        "/tmp/caf\u00e9 image.png",
+        "caf\u00e9 image.png",
+      ],
+    ])("keeps local MEDIA references as assistant attachments: %s", (input, url, label) => {
       expect(
-        normalizeMessage({ role: "assistant", content: `Hello\nMEDIA:${url}\nWorld` }).content,
+        normalizeMessage({ role: "assistant", content: `Hello\nMEDIA:${input}\nWorld` }).content,
       ).toEqual([
         { type: "text", text: "Hello" },
         {

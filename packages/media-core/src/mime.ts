@@ -1,5 +1,4 @@
 // Media Core module implements mime behavior.
-import path from "node:path";
 import { type MediaKind, mediaKindFromMime } from "./constants.js";
 import { extnameFromAnyPath } from "./file-name.js";
 
@@ -227,7 +226,7 @@ export function getFileExtension(filePath?: string | null): string | undefined {
       } catch {
         // Preserve the raw filename when its own percent encoding is malformed.
       }
-      return path.posix.extname(filename).toLowerCase() || undefined;
+      return extnameFromAnyPath(filename).toLowerCase() || undefined;
     }
   } catch {
     // fall back to plain path parsing
