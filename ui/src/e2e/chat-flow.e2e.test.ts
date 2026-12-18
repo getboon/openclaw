@@ -251,14 +251,16 @@ describeControlUiE2e("Control UI mocked Gateway E2E", () => {
 
       const sendRequest = await gateway.waitForRequest("chat.send");
       const params = requireRecord(sendRequest.params);
-      expect(params.sessionKey).toBe("main");
+      expect(params.sessionKey).toBe("agent:main:main");
       expect(params.message).toBe(prompt);
       expect(params.deliver).toBe(false);
 
       const runId = requireString(params.idempotencyKey, "chat send idempotency key");
       await gateway.emitChatFinal({ runId, text: "Harness verified." });
 
-      await page.getByText("Harness verified.").waitFor({ timeout: 10_000 });
+      // .last(): the sr-only transcript live-region announcement also matches
+      // this text; the rendered message bubble is always the later DOM node.
+      await page.getByText("Harness verified.").last().waitFor({ timeout: 10_000 });
 
       const spacedPairCommand = "/ pair qr";
       await page.locator(".agent-chat__composer-combobox textarea").fill(spacedPairCommand);
@@ -295,7 +297,9 @@ describeControlUiE2e("Control UI mocked Gateway E2E", () => {
         runId: requireString(defaultParams.idempotencyKey, "default send idempotency key"),
         text: "Default shortcut received.",
       });
-      await page.getByText("Default shortcut received.").waitFor({ timeout: 10_000 });
+      // .last(): the sr-only transcript live-region announcement also matches
+      // this text; the rendered message bubble is always the later DOM node.
+      await page.getByText("Default shortcut received.").last().waitFor({ timeout: 10_000 });
 
       await page.getByRole("button", { name: "Chat settings" }).click();
       const shortcutSelect = page.getByLabel("Send shortcut");
@@ -368,7 +372,7 @@ describeControlUiE2e("Control UI mocked Gateway E2E", () => {
 
       const steerRequest = await gateway.waitForRequest("chat.send");
       const params = requireRecord(steerRequest.params);
-      expect(params.sessionKey).toBe("main");
+      expect(params.sessionKey).toBe("agent:main:main");
       expect(params.message).toBe("use the smaller fix");
       expect(params.deliver).toBe(false);
 
@@ -733,19 +737,26 @@ describeControlUiE2e("Control UI mocked Gateway E2E", () => {
 
       const sendRequest = await gateway.waitForRequest("chat.send");
       const params = requireRecord(sendRequest.params);
-      expect(params).toMatchObject({ sessionKey: "main", message: prompt, deliver: false });
+      expect(params).toMatchObject({
+        sessionKey: "agent:main:main",
+        message: prompt,
+        deliver: false,
+      });
       const runId = requireString(params.idempotencyKey, "chat send idempotency key");
 
       await gateway.emitChatFinal({
         runId,
         text: "Visible progress from the targetless message tool.",
       });
+      // .last(): the sr-only transcript live-region announcement also matches
+      // this text; the rendered message bubble is always the later DOM node.
       await page
         .getByText("Visible progress from the targetless message tool.")
+        .last()
         .waitFor({ timeout: 10_000 });
 
       await gateway.emitChatFinal({ runId, text: "Visible automatic final reply." });
-      await page.getByText("Visible automatic final reply.").waitFor({ timeout: 10_000 });
+      await page.getByText("Visible automatic final reply.").last().waitFor({ timeout: 10_000 });
       const bubbleTexts = await page.locator(".chat-thread .chat-bubble").allTextContents();
       for (const expectedText of [
         prompt,
@@ -1272,7 +1283,9 @@ describeControlUiE2e("Control UI mocked Gateway E2E", () => {
         sessionKey: "global",
         state: "delta",
       });
-      await page.getByText("First token visible.").waitFor({ timeout: 10_000 });
+      // .last(): the sr-only transcript live-region announcement also matches
+      // this text; the rendered message bubble is always the later DOM node.
+      await page.getByText("First token visible.").last().waitFor({ timeout: 10_000 });
       await gateway.resolveDeferred("chat.startup", {
         agentsList: {
           agents: [{ id: "ops", name: "OpenClaw" }],
@@ -1288,13 +1301,17 @@ describeControlUiE2e("Control UI mocked Gateway E2E", () => {
         thinkingLevel: null,
       });
       await page.locator(".chat-thread").getByText(prompt).waitFor({ timeout: 10_000 });
-      await page.getByText("First token visible.").waitFor({ timeout: 10_000 });
+      // .last(): the sr-only transcript live-region announcement also matches
+      // this text; the rendered message bubble is always the later DOM node.
+      await page.getByText("First token visible.").last().waitFor({ timeout: 10_000 });
       await gateway.waitForRequest("chat.metadata");
       expect(await gateway.getRequests("chat.metadata")).toHaveLength(1);
       expect(await gateway.getRequests("models.list")).toHaveLength(0);
       expect(await gateway.getRequests("commands.list")).toHaveLength(0);
       await gateway.emitChatFinal({ runId, text: "History race stayed visible." });
-      await page.getByText("History race stayed visible.").waitFor({ timeout: 10_000 });
+      // .last(): the sr-only transcript live-region announcement also matches
+      // this text; the rendered message bubble is always the later DOM node.
+      await page.getByText("History race stayed visible.").last().waitFor({ timeout: 10_000 });
       await page.locator(".agent-chat__composer-combobox textarea").fill("/");
       expect(await gateway.getRequests("commands.list")).toHaveLength(0);
       expect(await gateway.getRequests("agents.list")).toHaveLength(0);
@@ -1334,7 +1351,9 @@ describeControlUiE2e("Control UI mocked Gateway E2E", () => {
         sessionKey: "main",
         state: "delta",
       });
-      await page.getByText(partialText).waitFor({ timeout: 10_000 });
+      // .last(): the sr-only transcript live-region announcement also matches
+      // this text; the rendered message bubble is always the later DOM node.
+      await page.getByText(partialText).last().waitFor({ timeout: 10_000 });
 
       await gateway.emitGatewayEvent("chat", {
         errorMessage: "gateway disconnected",
@@ -1343,7 +1362,7 @@ describeControlUiE2e("Control UI mocked Gateway E2E", () => {
         state: "error",
       });
 
-      await page.getByText(partialText).waitFor({ timeout: 10_000 });
+      await page.getByText(partialText).last().waitFor({ timeout: 10_000 });
       await page.getByText("Error: gateway disconnected").waitFor({ timeout: 10_000 });
     } finally {
       await closeBrowserContext(context);
@@ -1398,7 +1417,9 @@ describeControlUiE2e("Control UI mocked Gateway E2E", () => {
         state: "delta",
       });
 
-      await page.getByText(response).waitFor({ timeout: 10_000 });
+      // .last(): the sr-only transcript live-region announcement also matches
+      // this text; the rendered message bubble is always the later DOM node.
+      await page.getByText(response).last().waitFor({ timeout: 10_000 });
       await page.locator(".chat-reading-indicator").waitFor({ state: "detached", timeout: 10_000 });
     } finally {
       await closeBrowserContext(context);
@@ -2106,7 +2127,9 @@ describeControlUiE2e("Control UI mocked Gateway E2E", () => {
 
       await gateway.closeLatest(1006, "lost during tool call");
 
-      await page.getByText("Recovered from refreshed history.").waitFor({ timeout: 15_000 });
+      // .last(): the sr-only transcript live-region announcement also matches
+      // this text; the rendered message bubble is always the later DOM node.
+      await page.getByText("Recovered from refreshed history.").last().waitFor({ timeout: 15_000 });
       expect(await page.locator(".chat-queue").count()).toBe(0);
     } finally {
       await closeBrowserContext(context);
@@ -2144,7 +2167,9 @@ describeControlUiE2e("Control UI mocked Gateway E2E", () => {
         sessionKey: "main",
         state: "delta",
       });
-      await page.getByText("I will inspect the file.").waitFor({ timeout: 10_000 });
+      // .last(): the sr-only transcript live-region announcement also matches
+      // this text; the rendered message bubble is always the later DOM node.
+      await page.getByText("I will inspect the file.").last().waitFor({ timeout: 10_000 });
 
       await gateway.emitGatewayEvent("agent", {
         data: {
