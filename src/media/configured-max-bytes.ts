@@ -44,3 +44,23 @@ export function resolveChannelAccountMediaMaxMb(params: {
       : undefined;
   return (typeof accountMediaMax === "number" ? accountMediaMax : undefined) ?? channelMediaMax;
 }
+
+/**
+ * Resolves a per-turn media byte cap: the channel/account's own configured
+ * `mediaMaxMb` first, then the global `agents.defaults.mediaMaxMb`, then
+ * `fallbackBytes`. Shared by reply-media normalization and sandbox staging so
+ * a channel's larger admitted cap is never silently narrowed by a hardcoded
+ * fallback downstream.
+ */
+export function resolveChannelAccountMediaMaxBytes(params: {
+  cfg: OpenClawConfig;
+  channel?: string | null;
+  accountId?: string | null;
+  fallbackBytes: number;
+}): number {
+  const limitMb =
+    resolveChannelAccountMediaMaxMb(params) ?? params.cfg.agents?.defaults?.mediaMaxMb;
+  return typeof limitMb === "number" && Number.isFinite(limitMb) && limitMb > 0
+    ? Math.floor(limitMb * MB)
+    : params.fallbackBytes;
+}
