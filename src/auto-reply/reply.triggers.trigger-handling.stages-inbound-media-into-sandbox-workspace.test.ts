@@ -429,6 +429,39 @@ describe("stageSandboxMedia", () => {
     });
   });
 
+  it("stages media above the 5MB default when only the account's configured mediaMaxMb allows it", async () => {
+    await withSandboxMediaTempHome("openclaw-triggers-", async (home) => {
+      const { cfg, workspaceDir, sandboxDir } = await setupSandboxWorkspace(home);
+      // No agents.defaults.mediaMaxMb or channel-level override — only this account's.
+      cfg.channels!.whatsapp = {
+        ...cfg.channels!.whatsapp,
+        accounts: { acct1: { mediaMaxMb: 10 } },
+      };
+
+      const mediaPath = await writeInboundMedia(
+        home,
+        "medium.bin",
+        Buffer.alloc(MEDIA_MAX_BYTES + 1, 0x41), // > 5MB default, < account's 10MB cap.
+      );
+
+      const { ctx, sessionCtx } = createSandboxMediaContexts(mediaPath);
+      ctx.AccountId = "acct1";
+      await stageSandboxMedia({
+        ctx,
+        sessionCtx,
+        cfg,
+        sessionKey: "agent:main:main",
+        workspaceDir,
+      });
+
+      const stagedPath = `media/inbound/${basename(mediaPath)}`;
+      expect(ctx.MediaPath).toBe(stagedPath);
+      expect(ctx.MediaFailures).toBeUndefined();
+      const stagedStats = await fs.stat(join(sandboxDir, "media", "inbound", basename(mediaPath)));
+      expect(stagedStats.isFile()).toBe(true);
+    });
+  });
+
   it("records a staging failure for each of two different oversized files that share a basename", async () => {
     await withSandboxMediaTempHome("openclaw-triggers-", async (home) => {
       const { cfg, workspaceDir } = await setupSandboxWorkspace(home);
