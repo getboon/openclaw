@@ -12,11 +12,6 @@ import {
 } from "openclaw/plugin-sdk/string-coerce-runtime";
 import { formatSlackFileReference } from "../file-reference.js";
 import type { SlackAttachment, SlackFile } from "../types.js";
-export {
-  MAX_SLACK_MEDIA_FILES,
-  type SlackMediaFailure,
-  type SlackMediaResult,
-} from "./media-types.js";
 import {
   MAX_SLACK_MEDIA_FILES,
   type SlackMediaFailure,
@@ -31,6 +26,11 @@ import {
 } from "./media.runtime.js";
 import { isGovSlackClient } from "./slack-client-kind.js";
 import { logVerbose } from "./thread.runtime.js";
+export {
+  MAX_SLACK_MEDIA_FILES,
+  type SlackMediaFailure,
+  type SlackMediaResult,
+} from "./media-types.js";
 
 function isSlackHostname(hostname: string, govSlack: boolean): boolean {
   const normalized = normalizeHostname(hostname);

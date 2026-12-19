@@ -1,5 +1,6 @@
 // Qqbot type declarations define plugin contracts.
 import type { OpenClawConfig } from "openclaw/plugin-sdk/core";
+import type { EngineAdapters } from "../adapter/index.js";
 import type { EngineLogger, GatewayAccount as _GatewayAccount } from "../types.js";
 export type { EngineLogger };
 export type GatewayAccount = _GatewayAccount;
@@ -156,8 +157,6 @@ export interface GroupMessageEvent {
 }
 
 // ============ Gateway Context ============
-
-import type { EngineAdapters } from "../adapter/index.js";
 
 /**
  * Group-chat behaviour options.
