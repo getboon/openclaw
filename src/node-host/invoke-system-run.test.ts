@@ -1432,7 +1432,11 @@ describe("handleSystemRunInvoke mac app exec host routing", () => {
   it("reports final cwd drift as denied rather than completed execution", async () => {
     const { runCommand, sendInvokeResult, sendExecFinishedEvent } = await runSystemInvoke({
       preferMacAppExecHost: false,
-      command: [process.execPath, "--version"],
+      // A bare interpreter/runtime binary can no longer bind an approval
+      // (SYSTEM_RUN_DENIED: approval cannot safely bind this interpreter/runtime
+      // command), so this must stay a non-interpreter command to exercise the
+      // unrelated cwd-drift path below.
+      command: ["echo", "ok"],
       approved: true,
       security: "full",
       ask: "off",
@@ -2628,11 +2632,15 @@ describe("handleSystemRunInvoke mac app exec host routing", () => {
         approvalSource: "ask-fallback",
       });
 
+      // An approval-bound run also passes a cwd snapshot as a final arg, so the
+      // approval system can detect and deny cwd drift before executing it.
       expect(invoke.runCommand).toHaveBeenCalledWith(
         prepared.plan.argv,
         prepared.plan.cwd,
         undefined,
         undefined,
+        undefined,
+        { cwd: expect.any(String), stat: expect.any(fs.Stats) },
       );
       expectInvokeOk(invoke.sendInvokeResult);
     });
