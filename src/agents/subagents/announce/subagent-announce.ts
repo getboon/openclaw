@@ -5,6 +5,7 @@ import { isRecord } from "@openclaw/normalization-core/record-coerce";
  * Captures child output, applies wait outcomes, routes announcements, and performs cleanup decisions.
  */
 import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
+import { sanitizeForLog } from "../../packages/terminal-core/src/ansi.js";
 import {
   isSilentReplyText,
   SILENT_REPLY_TOKEN,
@@ -612,6 +613,8 @@ export async function runSubagentAnnounceFlow(params: {
       params.onDeliveryResult?.(delivery);
     };
     let delivery: SubagentAnnounceDeliveryResult | undefined;
+    // Do not warn for expected owner skips: no completion message exists, or subagent
+    // completions are internal parent updates; warn only when a route target is missing.
     if (expectsCompletionMessage && !requesterIsSubagent && params.signal?.aborted !== true) {
       const routeTo = ownerOrigin?.to?.trim();
       if (selectedOwnerChannel && params.claimedOwnerChannel && !completionOwner) {
@@ -621,6 +624,16 @@ export async function runSubagentAnnounceFlow(params: {
           ownerChannel: selectedOwnerChannel,
           error: `completion owner unavailable: ${selectedOwnerChannel}`,
         };
+      } else if (completionOwner && !routeTo) {
+        // A registered owner without a route target falls through to core's delivery
+        // path, so warn before the fallback loses the owner audit trail.
+        logWarn(
+          `subagent completion owner bypassed: reason=route_target_missing ` +
+            `channel=${selectedOwnerChannel ?? completionOwner.channel} ` +
+            `claimed=${params.claimedOwnerChannel ? "yes" : "no"} ` +
+            `run=${sanitizeForLog(params.childRunId)} ` +
+            `requester=${sanitizeForLog(targetRequesterSessionKey)}`,
+        );
       } else if (completionOwner && routeTo) {
         const ownerRequest: SubagentCompletionRequest = {
           completionId: announceId,

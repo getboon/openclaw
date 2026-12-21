@@ -973,6 +973,7 @@ describe("subagent announce seam flow", () => {
   });
 
   it("never calls the owner when the requester is a subagent", async () => {
+    const logSpy = vi.spyOn(defaultRuntime, "log").mockImplementation(() => {});
     const accepts = vi.fn(() => true);
     registerSubagentCompletionOwner({
       channel: "telegram",
@@ -984,9 +985,14 @@ describe("subagent announce seam flow", () => {
 
     expect(accepts).not.toHaveBeenCalled();
     expect(deliverSubagentAnnouncementArgsMock).toHaveBeenCalledOnce();
+    // A nested subagent completion is an internal injection to the parent, not
+    // a channel-owner route, so this by-design exclusion must stay silent.
+    expect(logSpy).not.toHaveBeenCalledWith(expect.stringContaining("route_target_missing"));
+    logSpy.mockRestore();
   });
 
   it("never calls the owner when expectsCompletionMessage is false", async () => {
+    const logSpy = vi.spyOn(defaultRuntime, "log").mockImplementation(() => {});
     const accepts = vi.fn(() => true);
     registerSubagentCompletionOwner({
       channel: "telegram",
@@ -998,6 +1004,57 @@ describe("subagent announce seam flow", () => {
 
     expect(accepts).not.toHaveBeenCalled();
     expect(deliverSubagentAnnouncementArgsMock).toHaveBeenCalledOnce();
+    // No completion message exists to route, so this by-design exclusion must
+    // stay silent too.
+    expect(logSpy).not.toHaveBeenCalledWith(expect.stringContaining("route_target_missing"));
+    logSpy.mockRestore();
+  });
+
+  it("warns and falls back to legacy delivery when a registered owner has no route target", async () => {
+    const logSpy = vi.spyOn(defaultRuntime, "log").mockImplementation(() => {});
+    const accepts = vi.fn(() => true);
+    registerSubagentCompletionOwner({
+      channel: "anychat-boon-web",
+      accepts,
+      deliver: vi.fn(async () => ({ status: "delivered" as const })),
+    });
+
+    const didAnnounce = await runCompletionFixture({
+      requesterOrigin: { channel: "anychat-boon-web" },
+    });
+
+    expect(didAnnounce).toBe(true);
+    expect(accepts).not.toHaveBeenCalled();
+    expect(deliverSubagentAnnouncementArgsMock).toHaveBeenCalledOnce();
+    expect(logSpy).toHaveBeenCalledWith(
+      expect.stringContaining(
+        "subagent completion owner bypassed: reason=route_target_missing",
+      ),
+    );
+    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("channel=anychat-boon-web"));
+    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("claimed=no"));
+    logSpy.mockRestore();
+  });
+
+  it("warns claimed=yes when a prior attempt already claimed owner delivery", async () => {
+    const logSpy = vi.spyOn(defaultRuntime, "log").mockImplementation(() => {});
+    const accepts = vi.fn(() => true);
+    registerSubagentCompletionOwner({
+      channel: "anychat-boon-web",
+      accepts,
+      deliver: vi.fn(async () => ({ status: "delivered" as const })),
+    });
+
+    const didAnnounce = await runCompletionFixture({
+      requesterOrigin: { channel: "anychat-boon-web" },
+      claimedOwnerChannel: "anychat-boon-web",
+    });
+
+    expect(didAnnounce).toBe(true);
+    expect(accepts).not.toHaveBeenCalled();
+    expect(deliverSubagentAnnouncementArgsMock).toHaveBeenCalledOnce();
+    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("claimed=yes"));
+    logSpy.mockRestore();
   });
 
   it.each(["slack", "telegram", "msteams", "discord"] as const)(
