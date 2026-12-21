@@ -4211,13 +4211,30 @@ describe("runAgentTurnWithFallback", () => {
 
   it("rolls back persisted fallback selection when result classification rejects a candidate", async () => {
     const followupRun = createFollowupRun();
-    followupRun.run.provider = "anthropic";
-    followupRun.run.model = "claude";
+    // The effective run already targets a recovered override (deepseek):
+    // get-reply.ts substitutes the stored override for the nominal primary
+    // before a primary is ever attempted, and resolves the probe below from
+    // that override's origin matching the nominal primary (anthropic/claude).
+    // Without this established probe, a candidate diverging from the primary
+    // stays turn-local and there is nothing to optimistically persist or roll
+    // back (see "keeps cross-provider fallback selection turn-local").
+    followupRun.run.provider = "deepseek";
+    followupRun.run.model = "deepseek-v4";
+    followupRun.run.autoFallbackPrimaryProbe = {
+      provider: "anthropic",
+      model: "claude",
+      fallbackProvider: "deepseek",
+      fallbackModel: "deepseek-v4",
+    };
     const sessionEntry: SessionEntry = {
       sessionId: "session",
       updatedAt: Date.now(),
       totalTokens: 1,
       compactionCount: 0,
+      providerOverride: "deepseek",
+      modelOverride: "deepseek-v4",
+      modelOverrideFallbackOriginProvider: "anthropic",
+      modelOverrideFallbackOriginModel: "claude",
     };
     const activeSessionStore = { main: sessionEntry };
     state.runEmbeddedAgentMock.mockResolvedValueOnce({ payloads: [], meta: {} });
@@ -4236,15 +4253,15 @@ describe("runAgentTurnWithFallback", () => {
       expectRecordFields(requireRecord(classification, "fallback classification"), {
         code: "empty_result",
       });
-      expect(sessionEntry.providerOverride).toBeUndefined();
-      expect(sessionEntry.modelOverride).toBeUndefined();
+      expect(sessionEntry.providerOverride).toBe("deepseek");
+      expect(sessionEntry.modelOverride).toBe("deepseek-v4");
       return {
         result: {
           result: { payloads: [{ text: "fallback ok" }], meta: {} },
           turnAttempt: undefined,
         },
-        provider: "anthropic",
-        model: "claude",
+        provider: "deepseek",
+        model: "deepseek-v4",
         attempts: [],
       };
     });
@@ -4257,8 +4274,8 @@ describe("runAgentTurnWithFallback", () => {
     });
 
     expect(result.outcome.kind).toBe("settled");
-    expect(sessionEntry.providerOverride).toBeUndefined();
-    expect(sessionEntry.modelOverride).toBeUndefined();
+    expect(sessionEntry.providerOverride).toBe("deepseek");
+    expect(sessionEntry.modelOverride).toBe("deepseek-v4");
   });
 
   it("strips a glued leading NO_REPLY token from streamed tool results", async () => {
@@ -8621,8 +8638,18 @@ describe("runAgentTurnWithFallback", () => {
     });
 
     const followupRun = createFollowupRun();
-    followupRun.run.provider = "anthropic";
-    followupRun.run.model = "claude-opus-4-6";
+    // The effective run already targets the recovered override (bailian):
+    // get-reply.ts substitutes the stored override for the nominal primary
+    // before a primary is ever attempted, and resolves the probe below from
+    // that override's origin matching the nominal primary (minimax).
+    followupRun.run.provider = "bailian";
+    followupRun.run.model = "qwen3.6-plus";
+    followupRun.run.autoFallbackPrimaryProbe = {
+      provider: "minimax",
+      model: "MiniMax-M2.7",
+      fallbackProvider: "bailian",
+      fallbackModel: "qwen3.6-plus",
+    };
 
     const sessionEntry: SessionEntry = {
       sessionId: "session",

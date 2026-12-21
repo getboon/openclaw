@@ -116,18 +116,11 @@ export async function runAgentFallbackCandidates(params: AgentFallbackCycleParam
       );
     }
   };
-  // Optimistically persists a fallback candidate's provider/model onto the
-  // session entry so a subsequent turn targets the same (working) model
-  // instead of re-attempting the known-failing primary. `classifyResult`
-  // (via `onCandidateRejected` below) rolls this back if the candidate is
-  // later rejected and the fallback chain continues to the next one.
-  //
   // Gated on an already-established `autoFallbackPrimaryProbe`: that probe is
-  // what marks the primary as a known-recurring failure worth remembering
-  // (resolved in get-reply.ts from the session's own stored override before
-  // a primary is ever attempted). Without one, this is a first-time/cold
-  // divergence from the run's own requested provider/model, and must stay
-  // turn-local rather than silently retarget the user's next message.
+  // what marks the primary as a known-recurring failure worth remembering.
+  // Without one, this is a first-time/cold divergence from the run's own
+  // requested provider/model, and must stay turn-local rather than silently
+  // retarget the user's next message.
   const persistFallbackCandidateSelection = async (
     provider: string,
     model: string,
