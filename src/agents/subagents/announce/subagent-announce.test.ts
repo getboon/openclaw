@@ -1023,13 +1023,11 @@ describe("subagent announce seam flow", () => {
       requesterOrigin: { channel: "anychat-boon-web" },
     });
 
-    expect(didAnnounce).toBe(true);
+    expect(didAnnounce).toBe("delivered");
     expect(accepts).not.toHaveBeenCalled();
     expect(deliverSubagentAnnouncementArgsMock).toHaveBeenCalledOnce();
     expect(logSpy).toHaveBeenCalledWith(
-      expect.stringContaining(
-        "subagent completion owner bypassed: reason=route_target_missing",
-      ),
+      expect.stringContaining("subagent completion owner bypassed: reason=route_target_missing"),
     );
     expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("channel=anychat-boon-web"));
     expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("claimed=no"));
@@ -1050,7 +1048,7 @@ describe("subagent announce seam flow", () => {
       claimedOwnerChannel: "anychat-boon-web",
     });
 
-    expect(didAnnounce).toBe(true);
+    expect(didAnnounce).toBe("delivered");
     expect(accepts).not.toHaveBeenCalled();
     expect(deliverSubagentAnnouncementArgsMock).toHaveBeenCalledOnce();
     expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("claimed=yes"));

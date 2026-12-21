@@ -5,7 +5,7 @@ import { isRecord } from "@openclaw/normalization-core/record-coerce";
  * Captures child output, applies wait outcomes, routes announcements, and performs cleanup decisions.
  */
 import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
-import { sanitizeForLog } from "../../packages/terminal-core/src/ansi.js";
+import { sanitizeForLog } from "../../../../packages/terminal-core/src/ansi.js";
 import {
   isSilentReplyText,
   SILENT_REPLY_TOKEN,
