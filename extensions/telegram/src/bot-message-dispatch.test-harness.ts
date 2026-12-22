@@ -11,14 +11,19 @@ import { resolveAutoTopicLabelConfig as resolveAutoTopicLabelConfigRuntime } fro
 import type { TelegramBotDeps } from "./bot-deps.js";
 import { withTelegramTestSettledReceipt } from "./bot-message-dispatch-receipt.test-support.js";
 import {
+  findModelInCatalog,
+  loadModelCatalog,
+  modelSupportsVision,
+  resolveAgentDir,
+  resolveDefaultModelForAgent,
+  resolveHumanDelayConfig as resolveHumanDelayConfigMock,
+} from "./bot-message-dispatch.agent-runtime.test-mocks.js";
+import {
   createSequencedTestDraftStream,
   createTestDraftStream,
 } from "./draft-stream.test-helpers.js";
 import { setTelegramRuntime } from "./runtime.js";
-import {
-  clearTelegramRuntimeForTest as clearTelegramRuntime,
-  resetTelegramReplyFenceForTest as resetTelegramReplyFenceForTests,
-} from "./runtime.test-support.js";
+import { clearTelegramRuntimeForTest as clearTelegramRuntime } from "./runtime.test-support.js";
 import type { TelegramRuntime } from "./runtime.types.js";
 
 export type DispatchReplyWithBufferedBlockDispatcherArgs = Parameters<
@@ -103,17 +108,14 @@ const generateTopicLabelHoisted = vi.hoisted(() => vi.fn());
 const describeStickerImageHoisted = vi.hoisted(() =>
   vi.fn(async (): Promise<string | null> => null),
 );
-const loadModelCatalogHoisted = vi.hoisted(() => vi.fn(async () => ({})));
-const findModelInCatalogHoisted = vi.hoisted(() => vi.fn(() => null));
-const modelSupportsVisionHoisted = vi.hoisted(() => vi.fn(() => false));
-const resolveAgentDirHoisted = vi.hoisted(() => vi.fn(() => "/tmp/agent"));
-const resolveAgentWorkspaceDirHoisted = vi.hoisted(() => vi.fn(() => "/tmp/workspace"));
-const resolveDefaultModelForAgentHoisted = vi.hoisted(() =>
-  vi.fn(() => ({ provider: "openai", model: "gpt-test" })),
-);
-const resolveHumanDelayConfigHoisted = vi.hoisted(() => vi.fn());
 const getAgentScopedMediaLocalRootsHoisted = vi.hoisted(() =>
   vi.fn((_cfg: unknown, agentId: string) => [`/tmp/.openclaw/workspace-${agentId}`]),
+);
+const resolveAgentScopedOutboundMediaAccessHoisted = vi.hoisted(() =>
+  vi.fn((params: { agentId?: string }) => ({
+    localRoots: [`/tmp/.openclaw/workspace-${params.agentId}`],
+    workspaceDir: `/tmp/.openclaw/workspace-${params.agentId}`,
+  })),
 );
 const resolveChunkModeHoisted = vi.hoisted(() => vi.fn(() => undefined));
 const resolveMarkdownTableModeHoisted = vi.hoisted(() => vi.fn(() => "preserve"));
@@ -151,13 +153,9 @@ export const readLatestAssistantTextByIdentity = readLatestAssistantTextByIdenti
 const resolveStorePath = resolveStorePathHoisted;
 export const generateTopicLabel = generateTopicLabelHoisted;
 export const describeStickerImage = describeStickerImageHoisted;
-const loadModelCatalog = loadModelCatalogHoisted;
-const findModelInCatalog = findModelInCatalogHoisted;
-const modelSupportsVision = modelSupportsVisionHoisted;
-const resolveAgentDir = resolveAgentDirHoisted;
-const resolveDefaultModelForAgent = resolveDefaultModelForAgentHoisted;
-export const resolveHumanDelayConfig = resolveHumanDelayConfigHoisted;
+export const resolveHumanDelayConfig = resolveHumanDelayConfigMock;
 const getAgentScopedMediaLocalRoots = getAgentScopedMediaLocalRootsHoisted;
+const resolveAgentScopedOutboundMediaAccess = resolveAgentScopedOutboundMediaAccessHoisted;
 const resolveChunkMode = resolveChunkModeHoisted;
 export const resolveMarkdownTableMode = resolveMarkdownTableModeHoisted;
 export const getGlobalHookRunner = getGlobalHookRunnerHoisted;
@@ -292,20 +290,11 @@ vi.mock("./bot-message-dispatch.runtime.js", () => ({
   generateTopicLabel: generateTopicLabelHoisted,
   getSessionEntry: getSessionEntryHoisted,
   getAgentScopedMediaLocalRoots: getAgentScopedMediaLocalRootsHoisted,
+  resolveAgentScopedOutboundMediaAccess: resolveAgentScopedOutboundMediaAccessHoisted,
   resolveAutoTopicLabelConfig: resolveAutoTopicLabelConfigRuntime,
   resolveChunkMode: resolveChunkModeHoisted,
   resolveMarkdownTableMode: resolveMarkdownTableModeHoisted,
   resolveStorePath: resolveStorePathHoisted,
-}));
-
-vi.mock("./bot-message-dispatch.agent.runtime.js", () => ({
-  findModelInCatalog: findModelInCatalogHoisted,
-  loadPreparedModelCatalog: loadModelCatalogHoisted,
-  modelSupportsVision: modelSupportsVisionHoisted,
-  resolveAgentDir: resolveAgentDirHoisted,
-  resolveAgentWorkspaceDir: resolveAgentWorkspaceDirHoisted,
-  resolveDefaultModelForAgent: resolveDefaultModelForAgentHoisted,
-  resolveHumanDelayConfig: resolveHumanDelayConfigHoisted,
 }));
 
 vi.mock("./sticker-cache.js", () => ({
@@ -318,6 +307,7 @@ vi.mock("./sticker-cache.js", () => ({
 }));
 
 export let dispatchTelegramMessage: typeof import("./bot-message-dispatch.js").dispatchTelegramMessage;
+let resetTelegramReplyFenceForTests: typeof import("./bot-message-dispatch.js").resetTelegramReplyFenceForTests;
 
 function installTelegramStateRuntimeForTest(): void {
   setTelegramRuntime({
@@ -370,7 +360,8 @@ export type TelegramMessageContext = Parameters<typeof dispatchTelegramMessage>[
 export const trailingFinalStatusText = "Post-final plugin status";
 
 async function loadTelegramDispatchForTests() {
-  ({ dispatchTelegramMessage } = await import("./bot-message-dispatch.js"));
+  ({ dispatchTelegramMessage, resetTelegramReplyFenceForTests } =
+    await import("./bot-message-dispatch.js"));
 }
 
 function resetTelegramDispatchTestState() {
@@ -407,6 +398,7 @@ function resetTelegramDispatchTestState() {
   resolveStorePath.mockReset();
   generateTopicLabel.mockReset();
   getAgentScopedMediaLocalRoots.mockClear();
+  resolveAgentScopedOutboundMediaAccess.mockClear();
   resolveChunkMode.mockClear();
   resolveMarkdownTableMode.mockClear();
   getGlobalHookRunner.mockReset();
