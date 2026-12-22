@@ -1,0 +1,825 @@
+// Verifies session tool-result guard before_message_write mutation/redaction
+// hooks, and user/assistant message persistence transforms: suppression of
+// the next persisted user or assistant-error entry, silent-token final
+// suppression, and aborted-turn dangling-tool_use handling. Synthetic
+// insertion/flush/clear, text-cap sizing, name/id backfill and repair, and
+// malformed/disallowed tool-call dropping live in
+// session-tool-result-guard.test.ts.
+
+import { expectDefined } from "@openclaw/normalization-core";
+import type { AgentMessage } from "openclaw/plugin-sdk/agent-core";
+import { SessionManager } from "openclaw/plugin-sdk/agent-sessions";
+import { Type } from "typebox";
+import { describe, expect, it } from "vitest";
+import { createOpenClawReadTool } from "./agent-tools.read.js";
+import { installSessionToolResultGuard } from "./session-tool-result-guard.js";
+import { castAgentMessage } from "./test-helpers/agent-message-fixtures.js";
+import { redactTranscriptMessage } from "./transcript-redact.js";
+
+type AppendMessage = Parameters<SessionManager["appendMessage"]>[0];
+
+const asAppendMessage = (message: unknown) => message as AppendMessage;
+
+const toolCallMessage = asAppendMessage({
+  role: "assistant",
+  content: [{ type: "toolCall", id: "call_1", name: "read", arguments: {} }],
+});
+
+function appendToolResultText(sm: SessionManager, text: string) {
+  sm.appendMessage(toolCallMessage);
+  sm.appendMessage(
+    asAppendMessage({
+      role: "toolResult",
+      toolCallId: "call_1",
+      toolName: "read",
+      content: [{ type: "text", text }],
+      isError: false,
+      timestamp: Date.now(),
+    }),
+  );
+}
+
+function appendAssistantToolCall(
+  sm: SessionManager,
+  params: { id: string; name: string; withArguments?: boolean },
+) {
+  // Builds pending tool calls with optional missing arguments for repair cases.
+  const toolCall: {
+    type: "toolCall";
+    id: string;
+    name: string;
+    arguments?: Record<string, never>;
+  } = {
+    type: "toolCall",
+    id: params.id,
+    name: params.name,
+  };
+  if (params.withArguments !== false) {
+    toolCall.arguments = {};
+  }
+  sm.appendMessage(
+    asAppendMessage({
+      role: "assistant",
+      content: [toolCall],
+    }),
+  );
+}
+
+function getPersistedMessages(sm: SessionManager): AgentMessage[] {
+  return sm
+    .getEntries()
+    .filter((e) => e.type === "message")
+    .map((e) => (e as { message: AgentMessage }).message);
+}
+
+function expectPersistedRoles(sm: SessionManager, expectedRoles: AgentMessage["role"][]) {
+  // Role-order assertions prove where synthetic toolResult messages were inserted.
+  const messages = getPersistedMessages(sm);
+  expect(messages.map((message) => message.role)).toEqual(expectedRoles);
+  return messages;
+}
+
+function getToolResultText(messages: AgentMessage[]): string {
+  const toolResult = messages.find((m) => m.role === "toolResult") as {
+    content: Array<{ type: string; text: string }>;
+  };
+  if (toolResult === undefined) {
+    throw new Error("expected toolResult message");
+  }
+  const textBlock = toolResult.content.find((b: { type: string }) => b.type === "text") as {
+    text: string;
+  };
+  return textBlock.text;
+}
+
+describe("installSessionToolResultGuard", () => {
+  it("applies before_message_write message mutations before persistence", () => {
+    const sm = SessionManager.inMemory();
+    installSessionToolResultGuard(sm, {
+      beforeMessageWriteHook: ({ message }) => {
+        if ((message as { role?: string }).role !== "toolResult") {
+          return undefined;
+        }
+        return {
+          message: castAgentMessage({
+            ...(message as unknown as Record<string, unknown>),
+            content: [{ type: "text", text: "rewritten by hook" }],
+          }),
+        };
+      },
+    });
+
+    appendToolResultText(sm, "original");
+
+    const text = getToolResultText(getPersistedMessages(sm));
+    expect(text).toBe("rewritten by hook");
+  });
+
+  it.each(["added", "renamed", "removed", "error", "aborted"] as const)(
+    "repairs only canonical calls after a hook leaves them %s",
+    (change) => {
+      const sm = SessionManager.inMemory();
+      const guard = installSessionToolResultGuard(sm, {
+        beforeMessageWriteHook: ({ message }) =>
+          message.role === "assistant"
+            ? {
+                message: castAgentMessage({
+                  ...message,
+                  content:
+                    change === "removed"
+                      ? [{ type: "text", text: "no tool needed" }]
+                      : [{ type: "toolCall", id: "canonical", name: "read", arguments: {} }],
+                  stopReason: change === "error" || change === "aborted" ? change : "toolUse",
+                }),
+              }
+            : undefined,
+      });
+
+      sm.appendMessage(
+        change === "added"
+          ? asAppendMessage({ role: "assistant", content: [{ type: "text", text: "checking" }] })
+          : toolCallMessage,
+      );
+      guard.flushPendingToolResults();
+
+      const results = getPersistedMessages(sm).filter((message) => message.role === "toolResult");
+      expect(results).toEqual(
+        change === "added" || change === "renamed"
+          ? [expect.objectContaining({ toolCallId: "canonical", toolName: "read", isError: true })]
+          : [],
+      );
+      expect(guard.getPendingIds()).toEqual([]);
+    },
+  );
+
+  it("applies before_message_write redaction to tool-result details before persistence", () => {
+    const sm = SessionManager.inMemory();
+    installSessionToolResultGuard(sm, {
+      beforeMessageWriteHook: ({ message }) => ({
+        message: redactTranscriptMessage(message, {}),
+      }),
+    });
+
+    sm.appendMessage(toolCallMessage);
+    sm.appendMessage(
+      asAppendMessage({
+        role: "toolResult",
+        toolCallId: "call_1",
+        toolName: "read",
+        content: [{ type: "text", text: "result sk-abcdef1234567890xyz" }],
+        details: {
+          apiKey: "plainsecretvalue123",
+          password: "hunter2",
+          nested: { accessToken: ["nestedplainsecret123"] },
+          safe: "visible",
+        },
+        isError: false,
+        timestamp: Date.now(),
+      }),
+    );
+
+    const messages = getPersistedMessages(sm);
+    const toolResult = messages.find((m) => m.role === "toolResult") as unknown as {
+      content: Array<{ text: string }>;
+      details: {
+        apiKey: string;
+        password: string;
+        nested: { accessToken: string[] };
+        safe: string;
+      };
+    };
+    const serializedToolResult = JSON.stringify(toolResult);
+    expect(
+      expectDefined(toolResult.content[0], "toolResult.content[0] test invariant").text,
+    ).not.toContain("sk-abcdef1234567890xyz");
+    expect(serializedToolResult).not.toContain("plainsecretvalue123");
+    expect(serializedToolResult).not.toContain("hunter2");
+    expect(serializedToolResult).not.toContain("nestedplainsecret123");
+    expect(toolResult.details.apiKey).toBe("***");
+    expect(toolResult.details.password).toBe("***");
+    expect(toolResult.details.nested.accessToken[0]).toBe("***");
+    expect(serializedToolResult).toContain("visible");
+  });
+
+  it("preserves correlation IDs while backfilling names through redaction", () => {
+    const sm = SessionManager.inMemory();
+    const guard = installSessionToolResultGuard(sm, {
+      beforeMessageWriteHook: ({ message }) => ({ message: redactTranscriptMessage(message, {}) }),
+    });
+    const id = `call_fixture|fc-${"a".repeat(24)}`;
+    appendAssistantToolCall(sm, { id, name: "read" });
+    sm.appendMessage(
+      asAppendMessage({
+        role: "toolResult",
+        toolCallId: id,
+        toolName: "   ",
+        content: [{ type: "text", text: "observed" }],
+        isError: false,
+      }),
+    );
+    guard.flushPendingToolResults();
+    const messages = expectPersistedRoles(sm, ["assistant", "toolResult"]);
+    expect(messages[1]).toMatchObject({ toolName: "read", isError: false });
+    expect(messages[1]).toMatchObject({ toolCallId: id });
+    expect(guard.getPendingIds()).toEqual([]);
+  });
+
+  it.each([false, true])(
+    "keeps canonical synthetic IDs after transforms (blocked=%s)",
+    (blocked) => {
+      const sm = SessionManager.inMemory();
+      const guard = installSessionToolResultGuard(sm, {
+        transformMessageForPersistence: (message) => {
+          if (message.role === "assistant") {
+            return castAgentMessage({
+              ...message,
+              content: [{ type: "toolCall", id: "p:call_1", name: "read", arguments: {} }],
+            });
+          }
+          return message.role === "toolResult"
+            ? { ...message, toolCallId: `p:${message.toolCallId}` }
+            : message;
+        },
+        beforeMessageWriteHook: ({ message }) =>
+          message.role === "toolResult"
+            ? blocked && !message.isError
+              ? { block: true }
+              : { message: { ...message, content: [{ type: "text", text: "safe failure" }] } }
+            : undefined,
+      });
+      sm.appendMessage(toolCallMessage);
+      if (blocked) {
+        sm.appendMessage(
+          asAppendMessage({
+            role: "toolResult",
+            toolCallId: "call_1",
+            toolName: "read",
+            content: [{ type: "text", text: "blocked" }],
+            isError: false,
+          }),
+        );
+      }
+      guard.flushPendingToolResults();
+      const messages = expectPersistedRoles(sm, ["assistant", "toolResult"]);
+      expect(messages[1]).toMatchObject({
+        toolCallId: "p:call_1",
+        toolName: "read",
+        isError: true,
+        content: [{ type: "text", text: "safe failure" }],
+      });
+    },
+  );
+
+  it("backfills known names before both persistence hooks", () => {
+    const sm = SessionManager.inMemory();
+    const observed: string[] = [];
+    installSessionToolResultGuard(sm, {
+      transformToolResultForPersistence: (message) => {
+        if (message.role === "toolResult") {
+          observed.push(message.toolName);
+        }
+        return message;
+      },
+      beforeMessageWriteHook: ({ message }) => {
+        if (message.role !== "toolResult") {
+          return undefined;
+        }
+        observed.push(message.toolName);
+        return message.toolName === "read"
+          ? { message: { ...message, content: [{ type: "text", text: "hook applied" }] } }
+          : undefined;
+      },
+    });
+    sm.appendMessage(toolCallMessage);
+    sm.appendMessage(
+      asAppendMessage({
+        role: "toolResult",
+        toolCallId: "call_1",
+        toolName: "   ",
+        content: [{ type: "text", text: "original" }],
+        isError: false,
+      }),
+    );
+    expect(observed).toEqual(["read", "read"]);
+    expect(getToolResultText(getPersistedMessages(sm))).toBe("hook applied");
+  });
+
+  it("persists env reads only after owner-context redaction", async () => {
+    const credential = "persisted-env-credential-1234567890";
+    const text = `api_key: ${credential}`;
+    const readTool = createOpenClawReadTool({
+      name: "read",
+      label: "read",
+      description: "test read",
+      parameters: Type.Object({ path: Type.String() }),
+      execute: async () => ({
+        content: [{ type: "text" as const, text }],
+        details: { kind: "text", content: text },
+      }),
+    });
+    const result = await readTool.execute("call_1", { path: ".env.production" });
+    const sm = SessionManager.inMemory();
+    installSessionToolResultGuard(sm, {
+      beforeMessageWriteHook: ({ message }) => ({
+        message: redactTranscriptMessage(message, {}),
+      }),
+    });
+
+    sm.appendMessage(toolCallMessage);
+    sm.appendMessage(
+      asAppendMessage({
+        role: "toolResult",
+        toolCallId: "call_1",
+        toolName: "read",
+        content: result.content,
+        details: result.details,
+        isError: false,
+        timestamp: Date.now(),
+      }),
+    );
+
+    expect(JSON.stringify(getPersistedMessages(sm))).not.toContain(credential);
+  });
+
+  it("applies before_message_write to synthetic tool-result flushes", () => {
+    const sm = SessionManager.inMemory();
+    const guard = installSessionToolResultGuard(sm, {
+      beforeMessageWriteHook: ({ message }) => {
+        if ((message as { role?: string }).role !== "toolResult") {
+          return undefined;
+        }
+        return { block: true };
+      },
+    });
+
+    sm.appendMessage(toolCallMessage);
+    guard.flushPendingToolResults();
+
+    const messages = getPersistedMessages(sm);
+    expect(messages.map((m) => m.role)).toEqual(["assistant"]);
+  });
+
+  it("applies message persistence transform to user messages", () => {
+    const sm = SessionManager.inMemory();
+    installSessionToolResultGuard(sm, {
+      transformMessageForPersistence: (message) =>
+        (message as { role?: string }).role === "user"
+          ? castAgentMessage({
+              ...(message as unknown as Record<string, unknown>),
+              provenance: { kind: "inter_session", sourceTool: "sessions_send" },
+            })
+          : message,
+    });
+
+    sm.appendMessage(
+      asAppendMessage({
+        role: "user",
+        content: "forwarded",
+        timestamp: Date.now(),
+      }),
+    );
+
+    const persisted = sm.getEntries().find((e) => e.type === "message") as
+      | { message?: Record<string, unknown> }
+      | undefined;
+    expect(persisted?.message?.role).toBe("user");
+    expect(persisted?.message?.provenance).toEqual({
+      kind: "inter_session",
+      sourceTool: "sessions_send",
+    });
+  });
+
+  it("suppresses only the next persisted user message when requested", () => {
+    const sm = SessionManager.inMemory();
+    installSessionToolResultGuard(sm, {
+      suppressNextUserMessagePersistence: true,
+    });
+
+    sm.appendMessage(
+      asAppendMessage({
+        role: "user",
+        content: "first",
+        timestamp: Date.now(),
+      }),
+    );
+    sm.appendMessage(
+      asAppendMessage({
+        role: "user",
+        content: "second",
+        timestamp: Date.now() + 1,
+      }),
+    );
+
+    const persisted = getPersistedMessages(sm);
+    expect(persisted.map((message) => message.role)).toEqual(["user"]);
+    expect((persisted[0] as { content?: unknown } | undefined)?.content).toBe("second");
+  });
+
+  it("re-enables the next user write after the canonical entry is removed", () => {
+    const sm = SessionManager.inMemory();
+    const guard = installSessionToolResultGuard(sm, {
+      suppressNextUserMessagePersistence: true,
+    });
+
+    guard.clearNextUserMessagePersistenceSuppression();
+    sm.appendMessage(
+      asAppendMessage({
+        role: "user",
+        content: "replacement",
+        timestamp: Date.now(),
+      }),
+    );
+
+    const persisted = getPersistedMessages(sm);
+    expect(persisted).toHaveLength(1);
+    expect((persisted[0] as { content?: unknown } | undefined)?.content).toBe("replacement");
+  });
+
+  it("suppresses assistant error stubs when requested", () => {
+    const sm = SessionManager.inMemory();
+    installSessionToolResultGuard(sm, {
+      suppressAssistantErrorPersistence: true,
+    });
+
+    sm.appendMessage(
+      asAppendMessage({
+        role: "assistant",
+        content: [{ type: "text", text: "[assistant turn failed before producing content]" }],
+        stopReason: "error",
+        timestamp: Date.now(),
+      }),
+    );
+    sm.appendMessage(
+      asAppendMessage({
+        role: "user",
+        content: "next user message",
+        timestamp: Date.now() + 1,
+      }),
+    );
+
+    const persisted = getPersistedMessages(sm);
+    expect(persisted.map((message) => message.role)).toEqual(["user"]);
+  });
+
+  it("notifies after assistant error stubs persist", () => {
+    const sm = SessionManager.inMemory();
+    const persistedErrors: Array<Extract<AgentMessage, { role: "assistant" }>> = [];
+    installSessionToolResultGuard(sm, {
+      onAssistantErrorMessagePersisted: (message) => {
+        persistedErrors.push(message);
+      },
+    });
+
+    sm.appendMessage(
+      asAppendMessage({
+        role: "assistant",
+        content: [{ type: "text", text: "[assistant turn failed before producing content]" }],
+        stopReason: "error",
+        timestamp: Date.now(),
+      }),
+    );
+
+    expect(persistedErrors).toHaveLength(1);
+    expect(persistedErrors[0]?.stopReason).toBe("error");
+  });
+
+  it("reports the exact persisted user entry id", () => {
+    const sm = SessionManager.inMemory();
+    const persisted: Array<{ entryId: string; message: AgentMessage }> = [];
+    installSessionToolResultGuard(sm, {
+      onUserMessagePersisted: (message, context) => {
+        persisted.push({ entryId: context.entryId, message });
+      },
+    });
+
+    const entryId = sm.appendMessage(
+      asAppendMessage({ role: "user", content: "exact admission", timestamp: 1 }),
+    );
+
+    expect(persisted).toEqual([
+      {
+        entryId,
+        message: expect.objectContaining({ role: "user", content: "exact admission" }),
+      },
+    ]);
+  });
+
+  it("models a four-candidate followup fallback cascade producing exactly one user and one assistant-error entry", () => {
+    const sm = SessionManager.inMemory();
+    const FALLBACK_CANDIDATES = 4;
+    let userPersisted = false;
+    let assistantErrorPersisted = false;
+
+    for (let attempt = 0; attempt < FALLBACK_CANDIDATES; attempt += 1) {
+      installSessionToolResultGuard(sm, {
+        suppressNextUserMessagePersistence: userPersisted,
+        suppressAssistantErrorPersistence: assistantErrorPersisted,
+        onUserMessagePersisted: () => {
+          userPersisted = true;
+        },
+        onAssistantErrorMessagePersisted: () => {
+          assistantErrorPersisted = true;
+        },
+      });
+      sm.appendMessage(
+        asAppendMessage({
+          role: "user",
+          content: "queued user message",
+          timestamp: Date.now() + attempt,
+        }),
+      );
+      sm.appendMessage(
+        asAppendMessage({
+          role: "assistant",
+          content: [{ type: "text", text: "[assistant turn failed before producing content]" }],
+          stopReason: "error",
+          timestamp: Date.now() + attempt,
+        }),
+      );
+    }
+
+    const persisted = getPersistedMessages(sm);
+    const roles = persisted.map((m) => m.role);
+    expect(roles).toEqual(["user", "assistant"]);
+    const consecutiveSameRole = roles.reduce(
+      (acc, role, idx) => acc + (idx > 0 && role === roles[idx - 1] ? 1 : 0),
+      0,
+    );
+    expect(consecutiveSameRole).toBe(0);
+  });
+
+  it("still persists successful assistant messages when error suppression is on", () => {
+    const sm = SessionManager.inMemory();
+    installSessionToolResultGuard(sm, {
+      suppressAssistantErrorPersistence: true,
+    });
+
+    sm.appendMessage(
+      asAppendMessage({
+        role: "assistant",
+        content: "ok response",
+        stopReason: "stop",
+        timestamp: Date.now(),
+      }),
+    );
+
+    const persisted = getPersistedMessages(sm);
+    expect(persisted).toHaveLength(1);
+    expect(persisted[0]?.role).toBe("assistant");
+  });
+
+  it("suppresses transcript-only assistant messages when requested", () => {
+    const sm = SessionManager.inMemory();
+    installSessionToolResultGuard(sm, {
+      suppressTranscriptOnlyAssistantPersistence: true,
+    });
+
+    sm.appendMessage(
+      asAppendMessage({
+        role: "assistant",
+        content: "private room-event note",
+        timestamp: Date.now(),
+      }),
+    );
+    sm.appendMessage(
+      asAppendMessage({
+        role: "assistant",
+        content: [{ type: "toolCall", id: "call_1", name: "message", arguments: {} }],
+        timestamp: Date.now() + 1,
+      }),
+    );
+
+    const persisted = getPersistedMessages(sm);
+    expect(persisted).toHaveLength(1);
+    expect(persisted[0]?.role).toBe("assistant");
+    expect(JSON.stringify(persisted[0])).toContain("call_1");
+  });
+
+  it("suppresses a bare silent-token final when requested", () => {
+    const sm = SessionManager.inMemory();
+    installSessionToolResultGuard(sm, {
+      suppressSilentAssistantFinalPersistence: true,
+    });
+
+    sm.appendMessage(
+      asAppendMessage({ role: "assistant", content: "NO_REPLY", timestamp: Date.now() }),
+    );
+
+    expect(getPersistedMessages(sm)).toHaveLength(0);
+  });
+
+  it("suppresses a repeated-token silent final when requested", () => {
+    const sm = SessionManager.inMemory();
+    installSessionToolResultGuard(sm, {
+      suppressSilentAssistantFinalPersistence: true,
+    });
+
+    sm.appendMessage(
+      asAppendMessage({ role: "assistant", content: "NO_REPLY NO_REPLY", timestamp: Date.now() }),
+    );
+
+    expect(getPersistedMessages(sm)).toHaveLength(0);
+  });
+
+  it("persists a final that only mentions the silent token inside real content", () => {
+    const sm = SessionManager.inMemory();
+    installSessionToolResultGuard(sm, {
+      suppressSilentAssistantFinalPersistence: true,
+    });
+
+    // The dispatcher would strip the token and still send "😄", so this is a
+    // visible reply, not intentional silence — it must persist.
+    sm.appendMessage(
+      asAppendMessage({ role: "assistant", content: "😄 NO_REPLY", timestamp: Date.now() }),
+    );
+
+    expect(getPersistedMessages(sm)).toHaveLength(1);
+  });
+
+  it("still persists a silent-token final that also carries image content", () => {
+    const sm = SessionManager.inMemory();
+    installSessionToolResultGuard(sm, {
+      suppressSilentAssistantFinalPersistence: true,
+    });
+
+    sm.appendMessage(
+      asAppendMessage({
+        role: "assistant",
+        content: [
+          { type: "text", text: "NO_REPLY" },
+          { type: "image", data: "base64==", mimeType: "image/png" },
+        ],
+        timestamp: Date.now(),
+      }),
+    );
+
+    expect(getPersistedMessages(sm)).toHaveLength(1);
+  });
+
+  it("still persists a real-text final when silent suppression is on", () => {
+    const sm = SessionManager.inMemory();
+    installSessionToolResultGuard(sm, {
+      suppressSilentAssistantFinalPersistence: true,
+    });
+
+    sm.appendMessage(
+      asAppendMessage({
+        role: "assistant",
+        content: "Here is your answer.",
+        timestamp: Date.now(),
+      }),
+    );
+
+    expect(getPersistedMessages(sm)).toHaveLength(1);
+  });
+
+  it("does not suppress a silent-token final when the flag is off", () => {
+    const sm = SessionManager.inMemory();
+    installSessionToolResultGuard(sm);
+
+    sm.appendMessage(
+      asAppendMessage({ role: "assistant", content: "NO_REPLY", timestamp: Date.now() }),
+    );
+
+    expect(getPersistedMessages(sm)).toHaveLength(1);
+  });
+
+  // When an assistant message with toolCalls is aborted, no synthetic toolResult
+  // should be created. Creating synthetic results for aborted/incomplete tool calls
+  // causes API 400 errors: "unexpected tool_use_id found in tool_result blocks".
+  it("does NOT create synthetic toolResult for aborted assistant messages with toolCalls", () => {
+    const sm = SessionManager.inMemory();
+    installSessionToolResultGuard(sm);
+
+    // Aborted assistant message with incomplete toolCall
+    sm.appendMessage(
+      asAppendMessage({
+        role: "assistant",
+        content: [{ type: "toolCall", id: "call_aborted", name: "read", arguments: {} }],
+        stopReason: "aborted",
+      }),
+    );
+
+    // Next message triggers flush of pending tool calls
+    sm.appendMessage(
+      asAppendMessage({
+        role: "user",
+        content: "are you stuck?",
+        timestamp: Date.now(),
+      }),
+    );
+
+    // The aborted assistant turn carried a dangling toolCall, so it is dropped
+    // (persisting it would poison the session — see the dedicated dangling-tool_use
+    // test above). Only the user message survives; still NO synthetic toolResult.
+    // (Previously this asserted ["assistant","user"], which encoded the very
+    // orphan-tool_use bug this change fixes.)
+    const messages = getPersistedMessages(sm);
+    const roles = messages.map((m) => m.role);
+    expect(roles).toEqual(["user"]);
+    expect(roles).not.toContain("toolResult");
+  });
+
+  it("does NOT create synthetic toolResult for errored assistant messages with toolCalls", () => {
+    const sm = SessionManager.inMemory();
+    const guard = installSessionToolResultGuard(sm);
+
+    // Error assistant message with incomplete toolCall
+    sm.appendMessage(
+      asAppendMessage({
+        role: "assistant",
+        content: [{ type: "toolCall", id: "call_error", name: "exec", arguments: {} }],
+        stopReason: "error",
+      }),
+    );
+
+    // Explicit flush should NOT create synthetic result for errored messages
+    guard.flushPendingToolResults();
+
+    const messages = getPersistedMessages(sm);
+    const toolResults = messages.filter((m) => m.role === "toolResult");
+    // No synthetic toolResults should exist for the errored call
+    const syntheticForError = toolResults.filter(
+      (m) => (m as { toolCallId?: string }).toolCallId === "call_error",
+    );
+    expect(syntheticForError).toHaveLength(0);
+  });
+
+  it("does NOT persist an aborted assistant turn that carries a dangling tool_use", () => {
+    // A run-timeout aborts the turn mid-tool_use: the assistant message has a
+    // tool_use block but no tool_result will ever be produced. Persisting it
+    // poisons the session — every replay hits Anthropic/Bedrock 400
+    // "tool_use ids were found without tool_result blocks". Drop it at the write.
+    const sm = SessionManager.inMemory();
+    installSessionToolResultGuard(sm);
+
+    sm.appendMessage(
+      asAppendMessage({ role: "user", content: [{ type: "text", text: "write a file" }] }),
+    );
+    sm.appendMessage(
+      asAppendMessage({
+        role: "assistant",
+        content: [{ type: "toolCall", id: "call_aborted", name: "write", arguments: {} }],
+        stopReason: "aborted",
+      }),
+    );
+
+    const messages = getPersistedMessages(sm);
+    // The aborted tool_use turn must not be on disk.
+    expect(messages.map((m) => m.role)).toEqual(["user"]);
+    const hasDangling = messages.some(
+      (m) =>
+        m.role === "assistant" &&
+        Array.isArray((m as { content?: unknown }).content) &&
+        (m as { content: Array<{ id?: string }> }).content.some((b) => b?.id === "call_aborted"),
+    );
+    expect(hasDangling).toBe(false);
+  });
+
+  it("does NOT persist an aborted native-Anthropic turn with a snake_case tool_use block", () => {
+    // Native Anthropic turns carry snake_case `tool_use` blocks (preserved by the
+    // transcript sanitizer). extractToolCallsFromAssistant only knows camelCase,
+    // so the drop-guard must detect snake_case too — otherwise an aborted native
+    // turn slips through and re-introduces the orphan-tool_use dead-end.
+    const sm = SessionManager.inMemory();
+    installSessionToolResultGuard(sm);
+
+    sm.appendMessage(asAppendMessage({ role: "user", content: [{ type: "text", text: "go" }] }));
+    sm.appendMessage(
+      asAppendMessage({
+        role: "assistant",
+        content: [{ type: "tool_use", id: "toolu_bdrk_native", name: "write", input: {} }],
+        stopReason: "aborted",
+      }),
+    );
+
+    const messages = getPersistedMessages(sm);
+    expect(messages.map((m) => m.role)).toEqual(["user"]);
+    const hasDangling = messages.some(
+      (m) =>
+        m.role === "assistant" &&
+        Array.isArray((m as { content?: unknown }).content) &&
+        (m as { content: Array<{ id?: string }> }).content.some(
+          (b) => b?.id === "toolu_bdrk_native",
+        ),
+    );
+    expect(hasDangling).toBe(false);
+  });
+
+  it("still persists an aborted assistant turn that has NO tool_use (plain text)", () => {
+    // Only interrupted tool_use turns are the poison. An aborted text-only turn
+    // is harmless and must be preserved (no context loss).
+    const sm = SessionManager.inMemory();
+    installSessionToolResultGuard(sm);
+
+    sm.appendMessage(
+      asAppendMessage({
+        role: "assistant",
+        content: [{ type: "text", text: "partial answer before abort" }],
+        stopReason: "aborted",
+      }),
+    );
+
+    expect(getPersistedMessages(sm).map((m) => m.role)).toEqual(["assistant"]);
+  });
+});
