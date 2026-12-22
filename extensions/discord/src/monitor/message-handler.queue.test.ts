@@ -26,6 +26,7 @@ import {
   preflightDiscordMessageMock,
   processDiscordMessageMock,
 } from "./message-handler.module-test-helpers.js";
+import type { DiscordMessagePreflightParams } from "./message-handler.preflight.types.js";
 import {
   createDiscordHandlerParams,
   createDiscordPreflightContext,
