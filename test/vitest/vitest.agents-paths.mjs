@@ -25,10 +25,16 @@ const incompleteTurnFiles = [
   `${embeddedRoot}/run.incomplete-turn.delivery-resolution.test.ts`,
   `${embeddedRoot}/run.incomplete-turn.error-recovery.test.ts`,
   `${embeddedRoot}/run.incomplete-turn.payload-resolution.test.ts`,
-  // Boon's fork retains run.incomplete-turn.test.ts itself (upstream fully
-  // migrated its content into the four split files above and deleted it);
-  // keep it on the same dedicated serial CI shard boundary as its siblings.
-  `${embeddedRoot}/run.incomplete-turn.test.ts`,
+  // Boon's fork carried its own run.incomplete-turn.test.ts forward instead of
+  // following upstream's migration into the four split files above. Its tests
+  // were either exact duplicates of ones already covered by those siblings
+  // (deleted) or Boon-specific coverage, now finished migrating into these
+  // five files on the same dedicated serial CI shard boundary as the rest.
+  `${embeddedRoot}/run.incomplete-turn.payload-safety.test.ts`,
+  `${embeddedRoot}/run.incomplete-turn.reasoning-continuation.test.ts`,
+  `${embeddedRoot}/run.incomplete-turn.empty-response-continuation.test.ts`,
+  `${embeddedRoot}/run.incomplete-turn.replay-invalidity.test.ts`,
+  `${embeddedRoot}/run.incomplete-turn.silent-replies.test.ts`,
 ];
 const overflowCompactionFiles = [
   `${embeddedRoot}/run.overflow-compaction.test.ts`,
