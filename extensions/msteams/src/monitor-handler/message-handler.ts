@@ -787,7 +787,7 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
         const graphToken = await tokenProvider.getAccessToken("https://graph.microsoft.com");
         const fullText = await fetchChatMessageText(
           graphToken,
-          conversationId,
+          graphConversationId,
           quoteInfo.id,
           createMSTeamsInboundDeadline(),
         );
