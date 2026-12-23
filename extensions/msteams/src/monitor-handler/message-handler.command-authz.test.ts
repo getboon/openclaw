@@ -88,12 +88,9 @@ vi.mock("../graph-thread.js", () => {
     fetchChannelMessage: graphThreadMockState.fetchChannelMessage,
     fetchThreadReplies: graphThreadMockState.fetchThreadReplies,
     fetchChatMessageText: graphThreadMockState.fetchChatMessageText,
+    resolveTeamGroupId: graphThreadMockState.resolveTeamGroupId,
   };
 });
-
-vi.mock("../team-identity.js", () => ({
-  resolveTeamGroupId: graphThreadMockState.resolveTeamGroupId,
-}));
 
 describe("msteams monitor handler authz", () => {
   function createDeps(
