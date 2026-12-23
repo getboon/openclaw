@@ -144,6 +144,7 @@ describe("createAgentSession tool defaults", () => {
           max: 32_768,
         },
       }),
+      authStorage: AuthStorage.inMemory(),
       modelRegistry: ModelRegistry.inMemory(AuthStorage.inMemory()),
     });
 
@@ -176,6 +177,7 @@ describe("createAgentSession tool defaults", () => {
       resourceLoader: createEmptyResourceLoader(),
       sessionManager: SessionManager.inMemory(),
       settingsManager: SettingsManager.inMemory(),
+      authStorage: AuthStorage.inMemory(),
       modelRegistry: ModelRegistry.inMemory(AuthStorage.inMemory()),
     });
 
@@ -207,6 +209,7 @@ describe("createAgentSession tool defaults", () => {
       resourceLoader: createEmptyResourceLoader(),
       sessionManager: SessionManager.inMemory(),
       settingsManager: SettingsManager.inMemory(),
+      authStorage: AuthStorage.inMemory(),
       modelRegistry: ModelRegistry.inMemory(AuthStorage.inMemory()),
     });
 
@@ -239,6 +242,7 @@ describe("createAgentSession tool defaults", () => {
       resourceLoader: createEmptyResourceLoader(),
       sessionManager: SessionManager.inMemory(),
       settingsManager: SettingsManager.inMemory(),
+      authStorage: AuthStorage.inMemory(),
       modelRegistry: ModelRegistry.inMemory(AuthStorage.inMemory()),
     });
     const systemPrompt = "You are a personal assistant running inside OpenClaw.";
@@ -275,6 +279,7 @@ describe("createAgentSession tool defaults", () => {
       resourceLoader: createEmptyResourceLoader(),
       sessionManager,
       settingsManager: SettingsManager.inMemory(),
+      authStorage: AuthStorage.inMemory(),
       modelRegistry: ModelRegistry.inMemory(AuthStorage.inMemory()),
       withSessionWriteSettlement: async (run) => {
         events.push("settlement:start");
@@ -322,6 +327,7 @@ describe("createAgentSession tool defaults", () => {
       resourceLoader: createResourceLoaderWithHandlers(handlers),
       sessionManager: SessionManager.inMemory(),
       settingsManager: SettingsManager.inMemory(),
+      authStorage: AuthStorage.inMemory(),
       modelRegistry: ModelRegistry.inMemory(AuthStorage.inMemory()),
       withSessionWriteSettlement: async (run) => {
         events.push("settlement:start");
@@ -357,6 +363,7 @@ describe("createAgentSession tool defaults", () => {
       resourceLoader: createResourceLoaderWithHandlers(handlers),
       sessionManager: SessionManager.inMemory(),
       settingsManager: SettingsManager.inMemory(),
+      authStorage: AuthStorage.inMemory(),
       modelRegistry: ModelRegistry.inMemory(AuthStorage.inMemory()),
       withSessionWriteSettlement: async (run) => {
         events.push("settlement:start");
@@ -407,6 +414,7 @@ describe("createAgentSession tool defaults", () => {
       resourceLoader: createEmptyResourceLoader(),
       sessionManager: SessionManager.inMemory(),
       settingsManager: SettingsManager.inMemory(),
+      authStorage: AuthStorage.inMemory(),
       modelRegistry: ModelRegistry.inMemory(AuthStorage.inMemory()),
       withSessionWriteSettlement: async (run) => {
         events.push("settlement:start");
@@ -470,6 +478,7 @@ describe("createAgentSession thinking level defaults", () => {
       resourceLoader: createEmptyResourceLoader(),
       sessionManager: SessionManager.inMemory(),
       settingsManager: SettingsManager.inMemory(),
+      authStorage: AuthStorage.inMemory(),
       modelRegistry: ModelRegistry.inMemory(AuthStorage.inMemory()),
     });
 
@@ -498,6 +507,7 @@ describe("createAgentSession thinking level defaults", () => {
       resourceLoader: createEmptyResourceLoader(),
       sessionManager: SessionManager.inMemory(),
       settingsManager: SettingsManager.inMemory({ defaultThinkingLevel: "low" }),
+      authStorage: AuthStorage.inMemory(),
       modelRegistry: ModelRegistry.inMemory(AuthStorage.inMemory()),
     });
 
@@ -519,6 +529,7 @@ describe("createAgentSession thinking level defaults", () => {
       resourceLoader: createEmptyResourceLoader(),
       sessionManager: SessionManager.inMemory(),
       settingsManager: SettingsManager.inMemory(),
+      authStorage: AuthStorage.inMemory(),
       modelRegistry: ModelRegistry.inMemory(AuthStorage.inMemory()),
     });
 
@@ -548,6 +559,7 @@ describe("createAgentSession thinking level defaults", () => {
         resourceLoader: createEmptyResourceLoader(),
         sessionManager: SessionManager.inMemory(),
         settingsManager: SettingsManager.inMemory(),
+        authStorage: AuthStorage.inMemory(),
         modelRegistry: ModelRegistry.inMemory(AuthStorage.inMemory()),
       });
 
@@ -572,6 +584,7 @@ describe("createAgentSession thinking level defaults", () => {
       resourceLoader: createEmptyResourceLoader(),
       sessionManager,
       settingsManager: SettingsManager.inMemory(),
+      authStorage: AuthStorage.inMemory(),
       modelRegistry: ModelRegistry.inMemory(AuthStorage.inMemory()),
     });
 
@@ -591,6 +604,7 @@ describe("AgentSession retry behavior", () => {
         retry: retry ?? { baseDelayMs: 0, maxRetries: 1 },
       }),
       modelRegistry: createTestModelRegistry(authStorage),
+      authStorage,
     });
   }
 
