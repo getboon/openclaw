@@ -1,8 +1,6 @@
-// Msteams tests cover message handler.authz plugin behavior: DM/group
-// allowlist and pairing-store access control, conversation-reference
-// capture (tenantId/aadObjectId/serviceUrl), and drop-reason logging.
-// Command authorization, system-event bodies, HTML-attachment extraction,
-// and thread/quote context live in message-handler.command-authz.test.ts.
+// Msteams message handler: DM/group allowlist, pairing-store access
+// control, conversation-reference capture, and drop-reason logging.
+// Command/thread/quote coverage lives in message-handler.command-authz.test.ts.
 import { describe, expect, it, vi } from "vitest";
 import type { OpenClawConfig, PluginRuntime } from "../../runtime-api.js";
 import type { GraphThreadMessage } from "../graph-thread.js";

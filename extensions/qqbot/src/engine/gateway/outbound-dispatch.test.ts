@@ -1,9 +1,6 @@
-// Qqbot tests cover outbound dispatch plugin behavior: scoped outbound media
-// root resolution/uploads, agent-workspace media path threading for block,
-// route-default, sandbox-escape, QQBOT_PAYLOAD, and streaming media
-// replies, and slow-provider timeout waiting. Voice-only/audioAsVoice
-// synthesis, partial-streaming tool-progress delivery, tool-media
-// fallback/flush timing, and silent-final handling live in
+// Qqbot outbound dispatch: scoped media root resolution/uploads,
+// agent-workspace media path threading, and slow-provider timeout waiting.
+// Voice/streaming/tool-media fallback coverage lives in
 // outbound-dispatch.tool-fallback.test.ts.
 import fs from "node:fs/promises";
 import os from "node:os";

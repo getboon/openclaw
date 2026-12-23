@@ -1,10 +1,5 @@
 // Discord message processing coverage split by cohesive behavior.
-// Draft streaming: raw-detail tool progress delivered through onItemEvent. The progress-label
-// truncation and apply_patch summary tests here were confirmed exact duplicates (once corrected
-// to the current bare-label-on-success behavior) of message-handler.process.draft-progress.test.ts's
-// "keeps one configured summary through multiple tool calls" and
-// message-handler.process.draft-reasoning.test.ts's "starts a quiet summary for a completed patch
-// without exposing patch details", and were removed.
+// Draft streaming: raw-detail tool progress delivered through onItemEvent.
 import { describe, expect, it } from "vitest";
 import {
   createNoQueuedDispatchResult,

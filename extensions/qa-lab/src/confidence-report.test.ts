@@ -1,8 +1,6 @@
-// Qa Lab tests cover confidence report plugin behavior: strict zero-unknowns
-// and global-pass gating, suite lifecycle/skip/backfill handling, and
-// token-efficiency evidence. Gateway-sentinel classification, corrupt/invalid
-// artifact handling, generic/JSONL/self-test lane evidence requirements, and
-// self-test artifact writing live in confidence-report.verdicts.test.ts.
+// Qa Lab confidence report: strict zero-unknowns/global-pass gating, suite
+// lifecycle/skip/backfill, and token-efficiency evidence. Verdict-lane
+// coverage lives in confidence-report.verdicts.test.ts.
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";

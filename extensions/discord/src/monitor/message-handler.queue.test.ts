@@ -1,9 +1,6 @@
-// Discord tests cover message handler queue behavior: busy-counter state,
-// debounced ingress claim fan-out/cancellation, admission/preflight gating,
-// and dead-lettering exhausted Discord claims. Durable-job retry-fact
-// preservation, concurrent-run status publishing, lifecycle abort listener
-// cleanup, and non-debounced message ordering live in
-// message-handler.queue-lifecycle.test.ts.
+// Discord message handler queue: busy-counter state, debounced claim
+// fan-out/cancellation, admission gating, and dead-lettering. Lifecycle,
+// retry, and ordering coverage lives in message-handler.queue-lifecycle.test.ts.
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";

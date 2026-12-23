@@ -1,10 +1,7 @@
-// Msteams tests cover messenger plugin behavior: renderReplyPayloadsToMessages
-// chunking, and the first half of sendMSTeamsMessages (thread/proactive send
-// context, SharePoint file-link appending, undeliverable-media notices,
-// local-preparation failure marking). The rest of sendMSTeamsMessages
-// (retry/fallback/revocation paths), buildActivity AI metadata/media
-// handling, and buildConversationReference tenant/aad forwarding live in
-// messenger.resilience.test.ts.
+// Msteams messenger: renderReplyPayloadsToMessages chunking, and
+// sendMSTeamsMessages thread/proactive send context and media/failure
+// handling. Retry, revoke-fallback, and buildActivity/buildConversationReference
+// coverage lives in messenger.resilience.test.ts.
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";

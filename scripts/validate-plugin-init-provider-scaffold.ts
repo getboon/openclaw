@@ -3,6 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { runPluginsInitCommand } from "../src/cli/plugins-authoring-command.js";
 
+type InspectorFinding = {
+  code?: unknown;
+  level?: unknown;
+  severity?: unknown;
+};
+
 type InspectorReport = {
   status?: unknown;
   summary?: {
@@ -10,6 +16,10 @@ type InspectorReport = {
     warningCount?: unknown;
     issueCount?: unknown;
   };
+  issues?: unknown;
+  breakages?: unknown;
+  warnings?: unknown;
+  suggestions?: unknown;
 };
 
 const artifactRoot = path.resolve(
@@ -69,26 +79,51 @@ function readInspectorReport(): InspectorReport {
   return JSON.parse(fs.readFileSync(reportPath, "utf8")) as InspectorReport;
 }
 
-// A freshly generated scaffold has no plugin artwork yet, so ClawHub's
-// Plugin Inspector always raises exactly one P3 "Plugin artwork is missing"
-// (package-icon-missing) warning here. Tolerate only that known count; any
-// breakage, or more findings than this, still fails the gate.
-const ACCEPTED_SCAFFOLD_FINDING_COUNT = 1;
+// A freshly generated scaffold never bundles assets/icon.png, so the Plugin
+// Inspector always raises exactly one known "package-icon-missing" finding.
+const ACCEPTED_SCAFFOLD_FINDING_CODE = "package-icon-missing";
+
+function findingsOf(report: InspectorReport): InspectorFinding[] {
+  if (Array.isArray(report.issues)) {
+    return report.issues as InspectorFinding[];
+  }
+  return [
+    ...(Array.isArray(report.breakages) ? (report.breakages as InspectorFinding[]) : []),
+    ...(Array.isArray(report.warnings) ? (report.warnings as InspectorFinding[]) : []),
+    ...(Array.isArray(report.suggestions) ? (report.suggestions as InspectorFinding[]) : []),
+  ];
+}
+
+function isBreakage(finding: InspectorFinding): boolean {
+  return finding.level === "breakage" || finding.level === "error" || finding.severity === "P0";
+}
+
+function toCount(value: unknown): number {
+  return typeof value === "number" && Number.isInteger(value) ? value : Number.NaN;
+}
 
 function assertCleanInspectorReport(report: InspectorReport): void {
-  const breakageCount = Number(report.summary?.breakageCount ?? Number.NaN);
-  const warningCount = Number(report.summary?.warningCount ?? Number.NaN);
-  const issueCount = Number(report.summary?.issueCount ?? Number.NaN);
+  const breakageCount = toCount(report.summary?.breakageCount);
+  const warningCount = toCount(report.summary?.warningCount);
+  const issueCount = toCount(report.summary?.issueCount);
+  const nonBreakingFindings = findingsOf(report).filter((finding) => !isBreakage(finding));
+  const onlyAcceptedFinding =
+    nonBreakingFindings.length === 1 &&
+    nonBreakingFindings[0]?.code === ACCEPTED_SCAFFOLD_FINDING_CODE;
   if (
     report.status !== "pass" ||
+    !Number.isFinite(breakageCount) ||
+    !Number.isFinite(warningCount) ||
+    !Number.isFinite(issueCount) ||
     breakageCount !== 0 ||
-    warningCount > ACCEPTED_SCAFFOLD_FINDING_COUNT ||
-    issueCount > ACCEPTED_SCAFFOLD_FINDING_COUNT
+    !onlyAcceptedFinding
   ) {
     throw new Error(
       `Plugin Inspector was not clean: status=${String(
         report.status,
-      )}, breakages=${breakageCount}, warnings=${warningCount}, issues=${issueCount}`,
+      )}, breakages=${breakageCount}, warnings=${warningCount}, issues=${issueCount}, findings=${JSON.stringify(
+        nonBreakingFindings.map((finding) => finding.code),
+      )}`,
     );
   }
 }
