@@ -706,19 +706,17 @@ describe("msteams monitor handler authz", () => {
       const start = Date.UTC(2026, 0, 1);
       vi.setSystemTime(start);
       graphThreadMockState.fetchChatMessageText.mockResolvedValueOnce("complete quoted message");
-      const { deps } = createDeps({
+      const { deps, getAccessToken } = createDeps({
         channels: { msteams: { dmPolicy: "open", allowFrom: ["*"] } },
       } as OpenClawConfig);
       // Inbound media resolution acquires its own Graph token first (for the
       // always-fetch-Graph-message fallback); only the quote path's own token
       // call — the second — should stall here, for 9 of the 10-second quote
       // budget.
-      deps.tokenProvider.getAccessToken
-        .mockResolvedValueOnce("token")
-        .mockImplementationOnce(async () => {
-          vi.setSystemTime(start + 9_000);
-          return "token";
-        });
+      getAccessToken.mockResolvedValueOnce("token").mockImplementationOnce(async () => {
+        vi.setSystemTime(start + 9_000);
+        return "token";
+      });
       const handler = createMSTeamsMessageHandler(deps);
 
       await handler(
