@@ -18,8 +18,9 @@ import { resolveStoredModelOverride } from "openclaw/plugin-sdk/command-auth-nat
 import { hasControlCommand } from "openclaw/plugin-sdk/command-detection";
 import { isAbortRequestText } from "openclaw/plugin-sdk/command-primitives-runtime";
 import { buildCommandsMessagePaginated } from "openclaw/plugin-sdk/command-status";
-import type { DmPolicy, OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
 import type {
+  DmPolicy,
+  OpenClawConfig,
   TelegramGroupConfig,
   TelegramTopicConfig,
 } from "openclaw/plugin-sdk/config-contracts";
@@ -50,7 +51,6 @@ import {
   readAmbientTranscriptWatermark,
   resolveAmbientTranscriptWatermarkKey,
 } from "openclaw/plugin-sdk/session-store-runtime";
-import { normalizeStringEntries } from "openclaw/plugin-sdk/string-coerce-runtime";
 import { stripInlineDirectiveTagsForDelivery } from "openclaw/plugin-sdk/text-chunking";
 import { expandTelegramAllowFromWithAccessGroups } from "./access-groups.js";
 import {
@@ -86,12 +86,14 @@ import {
 } from "./bot-handlers.media.js";
 import type { TelegramMediaRef } from "./bot-message-context.js";
 import type {
+  TelegramAmbientTranscriptWatermark,
   TelegramMessageContextOptions,
   TelegramPromptContextEntry,
 } from "./bot-message-context.types.js";
-import type { TelegramAmbientTranscriptWatermark } from "./bot-message-context.types.js";
-import { parseTelegramNativeCommandCallbackData } from "./bot-native-commands.js";
-import type { RegisterTelegramHandlerParams } from "./bot-native-commands.js";
+import {
+  parseTelegramNativeCommandCallbackData,
+  type RegisterTelegramHandlerParams,
+} from "./bot-native-commands.js";
 import {
   createTelegramSpooledReplayParticipant,
   createTelegramSpooledReplayDeferredParticipant,
@@ -161,12 +163,12 @@ import {
 } from "./ingress.js";
 import { resolveTelegramInlineButtonsScope } from "./inline-buttons.js";
 import { dispatchTelegramPluginInteractiveHandler } from "./interactive-dispatch.js";
+import { resolveTelegramMessageCacheScope } from "./message-cache-persistence.js";
 import {
   buildTelegramConversationContext,
   buildTelegramReplyChain,
   createTelegramMessageCache,
   isTelegramSessionBoundaryCommandText,
-  resolveTelegramMessageCacheScope,
   type TelegramCachedMessageNode,
   type TelegramReplyChainEntry,
 } from "./message-cache.js";
@@ -175,6 +177,7 @@ import {
   commitTelegramMessageDispatchReplay,
   createTelegramMessageDispatchReplayGuard,
   releaseTelegramMessageDispatchReplay,
+  type TelegramMessageDispatchReplayClaim,
 } from "./message-dispatch-dedupe.js";
 import {
   buildModelsKeyboard,
@@ -205,6 +208,7 @@ import {
   TELEGRAM_STANDARD_FRAGMENT_MAX_PARTS,
   TELEGRAM_STANDARD_FRAGMENT_MAX_WIRE_CHARS,
 } from "./standard-text.js";
+import type { TelegramThreadSpec } from "./thread-spec.js";
 
 type TelegramPromptContextMessageForDedupe = {
   body?: unknown;
@@ -230,6 +234,7 @@ function resolvePromptContextTextDedupeKey(
 export const registerTelegramHandlers = ({
   cfg,
   accountId,
+  ownerAgentId,
   bot,
   opts,
   telegramTransport,
@@ -301,7 +306,7 @@ export const registerTelegramHandlers = ({
     effectiveDmAllow: NormalizedAllowFrom;
     groupConfig?: TelegramGroupConfig;
     topicConfig?: TelegramTopicConfig;
-    dispatchDedupeKeys: string[];
+    dispatchDedupeKeys: TelegramMessageDispatchReplayClaim[];
     spooledReplayParticipants: TelegramSpooledReplayDeferredParticipant[];
     cancelPeerBotAdmission?: () => void;
     peerBotAdmissionCanceled?: boolean;
@@ -312,7 +317,9 @@ export const registerTelegramHandlers = ({
   const mediaGroupBuffer = new Map<string, BufferedMediaGroupEntry>();
   const mediaGroupProcessingQueue = new KeyedAsyncQueue();
   const messageCache = createTelegramMessageCache({
-    scope: resolveTelegramMessageCacheScope(telegramDeps.resolveStorePath(cfg.session?.store)),
+    scope: resolveTelegramMessageCacheScope(
+      telegramDeps.resolveStorePath(cfg.session?.store, { agentId: ownerAgentId }),
+    ),
   });
   const messageDispatchReplayGuard = createTelegramMessageDispatchReplayGuard({
     onDiskError: (error) => {
@@ -330,7 +337,7 @@ export const registerTelegramHandlers = ({
     }>;
     promptContextMinTimestampMs?: number;
     promptContextAmbientWatermark?: TelegramAmbientTranscriptWatermark;
-    dispatchDedupeKeys: string[];
+    dispatchDedupeKeys: TelegramMessageDispatchReplayClaim[];
     spooledReplayParticipants: TelegramSpooledReplayDeferredParticipant[];
     frameBatchId?: string;
     maxGapMs: number;
@@ -384,7 +391,7 @@ export const registerTelegramHandlers = ({
     threadId?: number;
     promptContextMinTimestampMs?: number;
     promptContextAmbientWatermark?: TelegramAmbientTranscriptWatermark;
-    dispatchDedupeKeys: string[];
+    dispatchDedupeKeys: TelegramMessageDispatchReplayClaim[];
     spooledReplayParticipant?: TelegramSpooledReplayDeferredParticipant;
   };
   const resolveTelegramDebounceEntryMs = (entry: TelegramDebounceEntry): number =>
@@ -441,23 +448,25 @@ export const registerTelegramHandlers = ({
   ): TelegramAmbientTranscriptWatermark | undefined => {
     return watermarks.findLast((watermark) => watermark !== undefined);
   };
-  const mergeDispatchDedupeKeys = (...groups: Array<readonly string[] | undefined>) => [
-    ...new Set(normalizeStringEntries(groups.flatMap((group) => group ?? []))),
-  ];
-  const releaseDispatchDedupeKeys = (keys: readonly string[], error?: unknown) => {
+  const mergeDispatchDedupeKeys = (
+    ...groups: Array<readonly TelegramMessageDispatchReplayClaim[] | undefined>
+  ) => [...new Set(groups.flatMap((group) => group ?? []))];
+  const releaseDispatchDedupeKeys = (
+    claims: readonly TelegramMessageDispatchReplayClaim[],
+    error?: unknown,
+  ) => {
     releaseTelegramMessageDispatchReplay({
-      guard: messageDispatchReplayGuard,
-      keys,
+      claims,
       error,
     });
   };
   const commitDispatchDedupeKeys = async (
-    keys: readonly string[],
+    claims: readonly TelegramMessageDispatchReplayClaim[],
     options: { requirePersistent?: boolean } = {},
   ) => {
     await commitTelegramMessageDispatchReplay({
       guard: messageDispatchReplayGuard,
-      keys,
+      claims,
       ...options,
     });
   };
@@ -519,17 +528,24 @@ export const registerTelegramHandlers = ({
     participants.length > 0 ? { spooledReplay: true } : {};
   const claimMessageDispatchDedupe = async (
     msg: Message,
-  ): Promise<{ process: true; keys: string[] } | { process: false }> => {
+    botUserId: number | undefined,
+  ): Promise<
+    { process: true; keys: TelegramMessageDispatchReplayClaim[] } | { process: false }
+  > => {
+    if (botUserId == null) {
+      return { process: false };
+    }
     const claim = await claimTelegramMessageDispatchReplay({
       guard: messageDispatchReplayGuard,
       accountId,
+      botUserId,
       msg,
     });
-    if (claim.kind === "duplicate") {
+    if (claim.kind !== "claimed") {
       logVerbose(`telegram dispatch dedupe: skipped message ${msg.chat.id}:${msg.message_id}`);
       return { process: false };
     }
-    return { process: true, keys: claim.kind === "claimed" ? [claim.key] : [] };
+    return { process: true, keys: [claim.handle] };
   };
   const resolveTelegramDebounceLane = (msg: Message): TelegramDebounceLane => {
     const forwardMeta = msg as {
@@ -717,119 +733,129 @@ export const registerTelegramHandlers = ({
     resolveDebounceMs: resolveTelegramDebounceEntryMs,
     buildKey: (entry) => entry.debounceKey,
     shouldDebounce: shouldDebounceTelegramEntry,
-    onFlush: async (entries) => {
-      const spooledReplayParticipants = entries
-        .map((entry) => entry.spooledReplayParticipant)
-        .filter(
-          (participant): participant is TelegramSpooledReplayDeferredParticipant =>
-            participant !== undefined,
-        );
-      const last = entries.at(-1);
-      if (!last) {
-        return;
-      }
-      try {
-        if (entries.length === 1) {
-          const result = await processMessageWithReplyChain({
-            ctx: last.ctx,
-            msg: last.msg,
-            allMedia: last.allMedia,
-            storeAllowFrom: last.storeAllowFrom,
-            options: {
-              afterAdmissionShouldDrop: last.afterAdmissionShouldDrop,
-              receivedAtMs: last.receivedAtMs,
-              ingressBuffer: "inbound-debounce",
-              ...(last.threadId !== undefined ? { promptContextThreadId: last.threadId } : {}),
-              ...promptContextBoundaryOptions(
-                last.promptContextMinTimestampMs,
-                last.promptContextAmbientWatermark,
+    onFlush: (entries, createFlush) =>
+      // No per-entry admission signal is wired here: Telegram's own deferred-
+      // admission/spooled-replay settlement (below) already owns adoption
+      // semantics, so the generic lifecycle resolves at completion like the
+      // pre-contract `await`-to-completion behavior it replaces.
+      createFlush({
+        dispatch: async () => {
+          const spooledReplayParticipants = entries
+            .map((entry) => entry.spooledReplayParticipant)
+            .filter(
+              (participant): participant is TelegramSpooledReplayDeferredParticipant =>
+                participant !== undefined,
+            );
+          const last = entries.at(-1);
+          if (!last) {
+            return;
+          }
+          try {
+            if (entries.length === 1) {
+              const result = await processMessageWithReplyChain({
+                ctx: last.ctx,
+                msg: last.msg,
+                allMedia: last.allMedia,
+                storeAllowFrom: last.storeAllowFrom,
+                options: {
+                  afterAdmissionShouldDrop: last.afterAdmissionShouldDrop,
+                  receivedAtMs: last.receivedAtMs,
+                  ingressBuffer: "inbound-debounce",
+                  ...(last.threadId !== undefined ? { promptContextThreadId: last.threadId } : {}),
+                  ...promptContextBoundaryOptions(
+                    last.promptContextMinTimestampMs,
+                    last.promptContextAmbientWatermark,
+                  ),
+                  ...spooledReplayOptions(spooledReplayParticipants),
+                },
+                dispatchDedupeKeys: last.dispatchDedupeKeys,
+                spooledReplayParticipants,
+              });
+              settleSpooledReplayParticipants(spooledReplayParticipants, result);
+              return;
+            }
+            const combinedText = entries
+              .map((entry) => getTelegramTextParts(entry.msg).text)
+              .filter(Boolean)
+              .join("\n");
+            const combinedMedia = entries.flatMap((entry) => entry.allMedia);
+            if (!combinedText.trim() && combinedMedia.length === 0) {
+              await Promise.all(
+                entries.flatMap((entry) =>
+                  entry.afterAdmissionShouldDrop ? [entry.afterAdmissionShouldDrop(false)] : [],
+                ),
+              );
+              releaseDispatchDedupeKeys(
+                mergeDispatchDedupeKeys(...entries.map((entry) => entry.dispatchDedupeKeys)),
+              );
+              settleSpooledReplayParticipants(spooledReplayParticipants, { kind: "skipped" });
+              return;
+            }
+            const first = entries[0];
+            if (!first) {
+              return;
+            }
+            const promptContextMinTimestampMs = latestPromptContextMinTimestampMs(
+              ...entries.map((entry) => entry.promptContextMinTimestampMs),
+            );
+            const promptContextAmbientWatermark = latestPromptContextAmbientWatermark(
+              ...entries.map((entry) => entry.promptContextAmbientWatermark),
+            );
+            const baseCtx = first.ctx;
+            const syntheticMessage = buildSyntheticTextMessage({
+              base: first.msg,
+              text: combinedText,
+              date: last.msg.date ?? first.msg.date,
+            });
+            const messageIdOverride = last.msg.message_id ? String(last.msg.message_id) : undefined;
+            const syntheticCtx = buildSyntheticContext(baseCtx, syntheticMessage);
+            const deferredAdmissions = entries
+              .map((entry) => entry.afterAdmissionShouldDrop)
+              .filter(
+                (callback): callback is TelegramDeferredAdmissionCallback => callback !== undefined,
+              );
+            const hasAlreadyAdmittedEntry = entries.some(
+              (entry) => entry.afterAdmissionShouldDrop === undefined,
+            );
+            const result = await processMessageWithReplyChain({
+              ctx: syntheticCtx,
+              msg: syntheticMessage,
+              allMedia: combinedMedia,
+              storeAllowFrom: first.storeAllowFrom,
+              options: {
+                afterAdmissionShouldDrop: combineTelegramDeferredAdmissionCallbacks(
+                  deferredAdmissions,
+                  deferredAdmissions[0],
+                  !hasAlreadyAdmittedEntry,
+                ),
+                ...(messageIdOverride ? { messageIdOverride } : {}),
+                ambientTranscriptBody: formatTelegramAmbientTranscriptBody(
+                  entries.map((entry) => entry.msg),
+                ),
+                receivedAtMs: first.receivedAtMs,
+                ingressBuffer: "inbound-debounce",
+                ...(first.threadId !== undefined ? { promptContextThreadId: first.threadId } : {}),
+                ...promptContextBoundaryOptions(
+                  promptContextMinTimestampMs,
+                  promptContextAmbientWatermark,
+                ),
+                ...spooledReplayOptions(spooledReplayParticipants),
+              },
+              dispatchDedupeKeys: mergeDispatchDedupeKeys(
+                ...entries.map((entry) => entry.dispatchDedupeKeys),
               ),
-              ...spooledReplayOptions(spooledReplayParticipants),
-            },
-            dispatchDedupeKeys: last.dispatchDedupeKeys,
-            spooledReplayParticipants,
-          });
-          settleSpooledReplayParticipants(spooledReplayParticipants, result);
-          return;
-        }
-        const combinedText = entries
-          .map((entry) => getTelegramTextParts(entry.msg).text)
-          .filter(Boolean)
-          .join("\n");
-        const combinedMedia = entries.flatMap((entry) => entry.allMedia);
-        if (!combinedText.trim() && combinedMedia.length === 0) {
-          await Promise.all(
-            entries.flatMap((entry) =>
-              entry.afterAdmissionShouldDrop ? [entry.afterAdmissionShouldDrop(false)] : [],
-            ),
-          );
-          releaseDispatchDedupeKeys(
-            mergeDispatchDedupeKeys(...entries.map((entry) => entry.dispatchDedupeKeys)),
-          );
-          settleSpooledReplayParticipants(spooledReplayParticipants, { kind: "skipped" });
-          return;
-        }
-        const first = entries[0];
-        const promptContextMinTimestampMs = latestPromptContextMinTimestampMs(
-          ...entries.map((entry) => entry.promptContextMinTimestampMs),
-        );
-        const promptContextAmbientWatermark = latestPromptContextAmbientWatermark(
-          ...entries.map((entry) => entry.promptContextAmbientWatermark),
-        );
-        const baseCtx = first.ctx;
-        const syntheticMessage = buildSyntheticTextMessage({
-          base: first.msg,
-          text: combinedText,
-          date: last.msg.date ?? first.msg.date,
-        });
-        const messageIdOverride = last.msg.message_id ? String(last.msg.message_id) : undefined;
-        const syntheticCtx = buildSyntheticContext(baseCtx, syntheticMessage);
-        const deferredAdmissions = entries
-          .map((entry) => entry.afterAdmissionShouldDrop)
-          .filter(
-            (callback): callback is TelegramDeferredAdmissionCallback => callback !== undefined,
-          );
-        const hasAlreadyAdmittedEntry = entries.some(
-          (entry) => entry.afterAdmissionShouldDrop === undefined,
-        );
-        const result = await processMessageWithReplyChain({
-          ctx: syntheticCtx,
-          msg: syntheticMessage,
-          allMedia: combinedMedia,
-          storeAllowFrom: first.storeAllowFrom,
-          options: {
-            afterAdmissionShouldDrop: combineTelegramDeferredAdmissionCallbacks(
-              deferredAdmissions,
-              deferredAdmissions[0],
-              !hasAlreadyAdmittedEntry,
-            ),
-            ...(messageIdOverride ? { messageIdOverride } : {}),
-            ambientTranscriptBody: formatTelegramAmbientTranscriptBody(
-              entries.map((entry) => entry.msg),
-            ),
-            receivedAtMs: first.receivedAtMs,
-            ingressBuffer: "inbound-debounce",
-            ...(first.threadId !== undefined ? { promptContextThreadId: first.threadId } : {}),
-            ...promptContextBoundaryOptions(
-              promptContextMinTimestampMs,
-              promptContextAmbientWatermark,
-            ),
-            ...spooledReplayOptions(spooledReplayParticipants),
-          },
-          dispatchDedupeKeys: mergeDispatchDedupeKeys(
-            ...entries.map((entry) => entry.dispatchDedupeKeys),
-          ),
-          spooledReplayParticipants,
-        });
-        settleSpooledReplayParticipants(spooledReplayParticipants, result);
-      } catch (err) {
-        settleSpooledReplayParticipants(
-          spooledReplayParticipants,
-          buildFailedProcessingResult(err),
-        );
-        throw err;
-      }
-    },
+              spooledReplayParticipants,
+            });
+            settleSpooledReplayParticipants(spooledReplayParticipants, result);
+          } catch (err) {
+            settleSpooledReplayParticipants(
+              spooledReplayParticipants,
+              buildFailedProcessingResult(err),
+            );
+            throw err;
+          }
+        },
+      }),
     onError: (err, items) => {
       const spooledReplayParticipants = items
         .map((item) => item.spooledReplayParticipant)
@@ -927,13 +953,22 @@ export const registerTelegramHandlers = ({
     const dmThreadId = !params.isGroup ? params.messageThreadId : undefined;
     const topicThreadId = resolvedThreadId ?? dmThreadId;
     const { topicConfig } = resolveTelegramGroupConfig(params.chatId, topicThreadId);
+    // Mirrors resolveTelegramThreadSpec's branching but reuses the
+    // already-resolved (possibly caller-overridden) resolvedThreadId/dmThreadId
+    // above instead of re-deriving from raw isForum/messageThreadId inputs.
+    const threadSpec: TelegramThreadSpec = params.isGroup
+      ? resolvedThreadId === undefined
+        ? { scope: "none" }
+        : { id: resolvedThreadId, scope: "forum" }
+      : dmThreadId === undefined
+        ? { scope: "dm" }
+        : { id: dmThreadId, scope: "dm" };
     const { route, bindingMode } = resolveTelegramConversationRoute({
       cfg: runtimeCfg,
       accountId,
       chatId: params.chatId,
       isGroup: params.isGroup,
-      resolvedThreadId,
-      replyThreadId: topicThreadId,
+      threadSpec,
       senderId: params.senderId,
       topicAgentId: topicConfig?.agentId,
     });
@@ -957,9 +992,7 @@ export const registerTelegramHandlers = ({
     });
     const entry = (telegramDeps.getSessionEntry ?? getSessionEntry)({ storePath, sessionKey });
     const store = Object.fromEntries(
-      (telegramDeps.listSessionEntries ?? listSessionEntries)({ storePath }).map(
-        ({ sessionKey: key, entry: value }) => [key, value],
-      ),
+      listSessionEntries({ storePath }).map(({ sessionKey: key, entry: value }) => [key, value]),
     );
     const routeState = { bindingMode, route, runtimeCfg };
     const storedOverride = resolveStoredModelOverride({
@@ -1083,10 +1116,9 @@ export const registerTelegramHandlers = ({
       runtimeCfg,
     });
     const activationOverride = resolveGroupActivation({
-      chatId,
-      messageThreadId: resolvedThreadId,
       sessionKey: sessionState.sessionKey,
       agentId: sessionState.agentId,
+      cfg: runtimeCfg,
     });
     const requireMention = firstDefined(
       topicConfig?.requireMention,
@@ -1285,6 +1317,7 @@ export const registerTelegramHandlers = ({
         }
         if (media) {
           allMedia.push({
+            kind: media.kind,
             path: media.path,
             contentType: media.contentType,
             stickerMetadata: media.stickerMetadata,
@@ -1580,6 +1613,7 @@ export const registerTelegramHandlers = ({
     return {
       ...entryWithoutProviderMediaRef,
       mediaPath: media.path,
+      mediaKind: media.kind,
       ...(media?.contentType ? { mediaType: media.contentType } : {}),
     };
   };
@@ -1767,6 +1801,7 @@ export const registerTelegramHandlers = ({
           });
           mediaRef = media
             ? {
+                kind: media.kind,
                 path: media.path,
                 ...(media.contentType ? { contentType: media.contentType } : {}),
                 ...(media.stickerMetadata ? { stickerMetadata: media.stickerMetadata } : {}),
@@ -1794,7 +1829,7 @@ export const registerTelegramHandlers = ({
     promptContextMessageSelection?: PromptContextMessageSelection;
     storeAllowFrom: string[];
     options?: TelegramMessageContextOptions;
-    dispatchDedupeKeys?: string[];
+    dispatchDedupeKeys?: TelegramMessageDispatchReplayClaim[];
     spooledReplayParticipants?: readonly TelegramSpooledReplayDeferredParticipant[];
     spooledReplayAbortSignal?: AbortSignal;
   }): Promise<TelegramMessageProcessingResult> => {
@@ -1964,8 +1999,9 @@ export const registerTelegramHandlers = ({
         const promptMediaPath = entry.mediaPath
           ? resolveTelegramPromptMediaPath(entry.mediaPath)
           : undefined;
-        if (entry.messageId && entry.mediaPath && promptMediaPath) {
+        if (entry.messageId && entry.mediaPath && promptMediaPath && entry.mediaKind) {
           promptContextMediaByMessageId.set(entry.messageId, {
+            kind: entry.mediaKind,
             path: promptMediaPath,
             ...(entry.mediaType ? { contentType: entry.mediaType } : {}),
           });
@@ -2088,7 +2124,6 @@ export const registerTelegramHandlers = ({
       senderUsername,
       resolveGroupPolicy,
       enforcePolicy: true,
-      useTopicAndGroupOverrides: true,
       enforceAllowlistAuthorization: true,
       allowEmptyAllowlistEntries: false,
       requireSenderForAllowlistAuthorization: true,
@@ -2398,7 +2433,7 @@ export const registerTelegramHandlers = ({
         accountId,
         chatId,
         isGroup,
-        resolvedThreadId: context.resolvedThreadId,
+        threadSpec: context.threadSpec,
         senderId,
         senderUsername,
       }).isAuthorizedSender;
@@ -2585,7 +2620,7 @@ export const registerTelegramHandlers = ({
     mentionAdmissionAccepted?: boolean;
     promptContextMinTimestampMs?: number;
     promptContextAmbientWatermark?: TelegramAmbientTranscriptWatermark;
-    dispatchDedupeKeys: string[];
+    dispatchDedupeKeys: TelegramMessageDispatchReplayClaim[];
     spooledReplayParticipant?: TelegramSpooledReplayDeferredParticipant;
   }) => {
     const {
@@ -3060,15 +3095,23 @@ export const registerTelegramHandlers = ({
     const allMedia = media
       ? [
           {
+            kind: media.kind,
             path: media.path,
             contentType: media.contentType,
             stickerMetadata: media.stickerMetadata,
           },
         ]
       : [];
+    const inboundThreadSpec: TelegramThreadSpec = isGroup
+      ? resolvedThreadId === undefined
+        ? { scope: "none" }
+        : { id: resolvedThreadId, scope: "forum" }
+      : dmThreadId === undefined
+        ? { scope: "dm" }
+        : { id: dmThreadId, scope: "dm" };
     const conversationKey = buildTelegramInboundDebounceConversationKey({
       chatId,
-      threadId: resolvedThreadId ?? dmThreadId,
+      threadSpec: inboundThreadSpec,
     });
     const debounceLane = resolveTelegramDebounceLane(msg);
     const debounceKey = senderId
@@ -3499,7 +3542,7 @@ export const registerTelegramHandlers = ({
         try {
           // Resolve approval callbacks directly so Telegram approvers are not forced through
           // the generic chat-command authorization path.
-          await (telegramDeps.resolveExecApproval ?? resolveTelegramExecApproval)({
+          await resolveTelegramExecApproval({
             cfg: runtimeCfg,
             approvalId: approvalCallback.approvalId,
             decision: approvalCallback.decision,
@@ -4123,7 +4166,7 @@ export const registerTelegramHandlers = ({
   };
 
   const handleInboundMessageLike = async (event: InboundTelegramEvent) => {
-    let dispatchDedupeKeys: string[] = [];
+    let dispatchDedupeKeys: TelegramMessageDispatchReplayClaim[] = [];
     let pendingPeerBotAdmission: TelegramDeferredAdmissionCallback | undefined;
     try {
       if (shouldSkipUpdate(event.ctxForDedupe)) {
@@ -4176,7 +4219,7 @@ export const registerTelegramHandlers = ({
         storePath: sessionState.storePath,
       });
 
-      const dispatchDedupe = await claimMessageDispatchDedupe(event.msg);
+      const dispatchDedupe = await claimMessageDispatchDedupe(event.msg, event.ctx.me?.id);
       if (!dispatchDedupe.process) {
         return;
       }

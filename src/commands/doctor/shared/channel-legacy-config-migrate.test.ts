@@ -1,5 +1,6 @@
-// Channel legacy config migration tests cover doctor repair of old channel config shapes.
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+// Channel legacy config migration tests cover doctor repair of old channel config shapes.
+import type { OpenClawConfig } from "../../../config/types.js";
 
 const { applyPluginDoctorCompatibilityMigrations, collectRelevantDoctorPluginIds } = vi.hoisted(
   () => ({
@@ -11,6 +12,8 @@ const loadBundledChannelDoctorContractApi = vi.hoisted(() => vi.fn());
 const getBootstrapChannelPlugin = vi.hoisted(() => vi.fn());
 
 vi.mock("../../../plugins/doctor-contract-registry.js", () => ({
+  collectDoctorConfigRepairPluginIds: (...args: unknown[]) =>
+    collectRelevantDoctorPluginIds(...args),
   applyPluginDoctorCompatibilityMigrations: (...args: unknown[]) =>
     applyPluginDoctorCompatibilityMigrations(...args),
   collectRelevantDoctorPluginIds: (...args: unknown[]) => collectRelevantDoctorPluginIds(...args),
@@ -26,6 +29,7 @@ vi.mock("../../../channels/plugins/bootstrap-registry.js", () => ({
 }));
 
 let applyChannelDoctorCompatibilityMigrations: typeof import("./channel-legacy-config-migrate.js").applyChannelDoctorCompatibilityMigrations;
+let normalizeCompatibilityConfigValues: typeof import("./legacy-config-core-migrate.js").normalizeCompatibilityConfigValues;
 
 beforeAll(async () => {
   // Commands runs on the shared non-isolated worker, so reload after installing
@@ -33,6 +37,7 @@ beforeAll(async () => {
   vi.resetModules();
   ({ applyChannelDoctorCompatibilityMigrations } =
     await import("./channel-legacy-config-migrate.js"));
+  ({ normalizeCompatibilityConfigValues } = await import("./legacy-config-core-migrate.js"));
 });
 
 beforeEach(() => {
@@ -47,8 +52,65 @@ function firstMigrationCall() {
 }
 
 describe("bundled channel legacy config migrations", () => {
+  it("does not treat channel metadata or blank ids as channel plugins", () => {
+    collectRelevantDoctorPluginIds.mockReturnValue([]);
+    applyPluginDoctorCompatibilityMigrations.mockReturnValue({ config: {}, changes: [] });
+
+    applyChannelDoctorCompatibilityMigrations({
+      channels: {
+        defaults: {},
+        modelByChannel: { discord: "openai/gpt-5.6-luna" },
+        " ": {},
+      },
+    });
+
+    expect(loadBundledChannelDoctorContractApi).not.toHaveBeenCalled();
+    expect(getBootstrapChannelPlugin).not.toHaveBeenCalled();
+    expect(applyPluginDoctorCompatibilityMigrations).not.toHaveBeenCalled();
+  });
+
+  it("only renames heartbeat blocks that use the common visibility shape", () => {
+    collectRelevantDoctorPluginIds.mockReturnValue([]);
+    loadBundledChannelDoctorContractApi.mockReturnValue({
+      normalizeCompatibilityConfig: ({ cfg }: { cfg: OpenClawConfig }) => ({
+        config: cfg,
+        changes: [],
+      }),
+    });
+
+    const result = applyChannelDoctorCompatibilityMigrations({
+      channels: {
+        feishu: {
+          heartbeat: { visibility: "hidden", intervalMs: 1000 },
+          accounts: {
+            work: { heartbeat: { visibility: "visible" } },
+            empty: { heartbeat: {} },
+          },
+        },
+        slack: {
+          heartbeat: { showOk: true },
+          accounts: {
+            work: { heartbeat: { showAlerts: false } },
+          },
+        },
+      },
+    });
+
+    const channels = result.next.channels as Record<string, Record<string, unknown>>;
+    const feishu = channels.feishu ?? {};
+    const feishuAccounts = feishu.accounts as Record<string, Record<string, unknown>>;
+    expect(feishu.heartbeat).toEqual({ visibility: "hidden", intervalMs: 1000 });
+    expect(feishuAccounts.work?.heartbeat).toEqual({ visibility: "visible" });
+    expect(feishuAccounts.empty?.heartbeat).toEqual({});
+    const slack = channels.slack ?? {};
+    const slackAccounts = slack.accounts as Record<string, Record<string, unknown>>;
+    expect(slack.heartbeat).toBeUndefined();
+    expect(slack.heartbeatVisibility).toEqual({ showOk: true });
+    expect(slackAccounts.work?.heartbeatVisibility).toEqual({ showAlerts: false });
+  });
+
   it("prefers bundled channel doctor contract normalizers before plugin registry fallback", () => {
-    collectRelevantDoctorPluginIds.mockReturnValueOnce([]);
+    collectRelevantDoctorPluginIds.mockReturnValue([]);
     loadBundledChannelDoctorContractApi.mockImplementation((channelId: string) =>
       channelId === "slack"
         ? {
@@ -90,6 +152,26 @@ describe("bundled channel legacy config migrations", () => {
     expect(nextChannels.slack?.streaming).toBe(true);
     expect(nextChannels.slack?.normalizedByBundledContract).toBe(true);
     expect(result.changes).toEqual(["Normalized channels.slack via bundled doctor contract."]);
+  });
+
+  it("preserves config when a bundled channel doctor normalizer throws", () => {
+    collectRelevantDoctorPluginIds.mockReturnValue([]);
+    loadBundledChannelDoctorContractApi.mockReturnValue({
+      normalizeCompatibilityConfig: ({ cfg }: { cfg: Record<string, unknown> }) => {
+        cfg.mutated = true;
+        throw new Error("fixture repair failed");
+      },
+    });
+
+    const config = { channels: { slack: { enabled: true } } };
+    const result = applyChannelDoctorCompatibilityMigrations(config);
+
+    expect(config).toEqual({ channels: { slack: { enabled: true } } });
+    expect(result.next).toEqual(config);
+    expect(result.warnings).toEqual([
+      expect.stringContaining('Plugin "slack" config repair failed: fixture repair failed'),
+    ]);
+    expect(normalizeCompatibilityConfigValues(config).pluginWarnings).toEqual(result.warnings);
   });
 
   it("normalizes legacy private-network aliases exposed through bundled contract surfaces", () => {

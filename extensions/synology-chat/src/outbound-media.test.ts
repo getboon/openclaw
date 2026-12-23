@@ -1,6 +1,5 @@
 // Synology Chat tests cover guarded outbound attachment staging and same-route capability serving.
 import fs from "node:fs";
-import path from "node:path";
 import type { HostedOutboundMediaChunkRecord } from "openclaw/plugin-sdk/outbound-media";
 import type { PluginRuntime } from "openclaw/plugin-sdk/plugin-runtime";
 import type {
@@ -12,6 +11,7 @@ import {
   resetPluginStateStoreForTests,
 } from "openclaw/plugin-sdk/plugin-state-test-runtime";
 import { resolvePreferredOpenClawTmpDir } from "openclaw/plugin-sdk/temp-path";
+import { useAutoCleanupTempDirTracker } from "openclaw/plugin-sdk/test-env";
 import type { loadWebMedia as loadWebMediaType } from "openclaw/plugin-sdk/web-media";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveSynologyHostedMediaRoute } from "./hosted-media-route.js";
@@ -47,14 +47,17 @@ vi.mock("openclaw/plugin-sdk/web-media", () => ({
   loadWebMedia: loadWebMediaMock,
 }));
 
-// Each test gets clean SQLite state; reopen cases retain it within that test.
-const testStateDir = fs.mkdtempSync(
-  path.join(resolvePreferredOpenClawTmpDir(), "openclaw-synology-media-"),
-);
-afterAll(() => {
-  resetPluginStateStoreForTests();
-  fs.rmSync(testStateDir, { recursive: true, force: true });
+const testStateDirs = useAutoCleanupTempDirTracker((cleanup) => {
+  afterAll(() => {
+    resetPluginStateStoreForTests();
+    cleanup();
+  });
 });
+// Each test gets clean SQLite state; reopen cases retain it within that test.
+const testStateDir = testStateDirs.make(
+  "openclaw-synology-media-",
+  resolvePreferredOpenClawTmpDir(),
+);
 const testStateEnv: NodeJS.ProcessEnv = {
   ...process.env,
   OPENCLAW_STATE_DIR: testStateDir,

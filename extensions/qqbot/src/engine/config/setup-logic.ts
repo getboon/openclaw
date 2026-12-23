@@ -6,8 +6,7 @@
  * All functions are framework-agnostic and operate on plain objects.
  */
 
-import { applyAccountConfig } from "./resolve.js";
-import { DEFAULT_ACCOUNT_ID } from "./resolve.js";
+import { applyAccountConfig, DEFAULT_ACCOUNT_ID } from "./resolve.js";
 
 /** Parse an inline "appId:clientSecret" token string. */
 function parseInlineToken(token: string): { appId: string; clientSecret: string } | null {

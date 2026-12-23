@@ -5,7 +5,10 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
+// This zero-install hook runs on Node 22.22.3+, where native TypeScript stripping is enabled.
+import { truncateUtf16Safe } from "../../packages/normalization-core/src/utf16-slice.ts";
 import { readBoundedResponseText as readBoundedResponseTextWithLimit } from "../lib/bounded-response.mjs";
+import { pnpmLockfileDocuments } from "../lib/pnpm-lockfile-documents.mjs";
 
 const DEFAULT_REGISTRY = "https://registry.npmjs.org";
 const BULK_ADVISORY_PATH = "/-/npm/v1/security/advisories/bulk";
@@ -62,30 +65,36 @@ const AUDIT_ADVISORY_VERSION_OVERRIDES = [
   },
   // GHSA-fc5q-39xc-vjpf (picomatch ReDoS via single-branch repeated extglobs,
   // e.g. `+(*a)`) is real and reproduced locally (confirmed exponential
-  // backtracking at n=30 against `'a'.repeat(n) + '!'`), unlike the two
-  // overrides above. picomatch has shipped no fix as of 2026-11-18
-  // (first_patched_version is null on the advisory; the one linked PR,
-  // micromatch/picomatch#194, is unmerged and its own author says it does
-  // not fix this shape -- "`+(*a)` ... still takes ~53s ... untouched here
-  // and out of scope"). picomatch@4.0.7 and @4.0.4 (the only two resolved
-  // versions reaching production here, via vite/vitest/tinyglobby under
-  // extensions/qa-lab's @copilotkit/aimock) are patched in-tree instead
-  // (patches/picomatch@4.0.7.patch, patches/picomatch@4.0.4.patch): a branch
-  // with a bare top-level `*` alongside other content is now treated as
-  // risky and literalized, the same safety/correctness trade-off picomatch's
-  // own prior ReDoS mitigations (#182) already make. Verified against
-  // picomatch's own upstream test suites at both versions: 1981/1983 and
-  // 1973/1975 passing, with the only two newly-failing assertions
-  // (`*(a*|b)` matching "ax", `*/*(W*, *)*` matching a benign short string)
-  // independently reproduced as themselves exponential against an
-  // adversarial input on the unpatched code -- i.e. two more instances of
-  // the same unfixed upstream bug the existing suite never exercised
-  // adversarially, not false positives in this patch. Remove this override
-  // once picomatch ships a real fix and the floor is bumped past it.
+  // backtracking at n=28-30 against inputs like `'a'.repeat(n) + '!'`).
+  // picomatch has shipped no fix as of 2026-11-25 (latest published is
+  // 4.0.7, unchanged in this regard since 4.0.4; first_patched_version is
+  // still null on the advisory; the one linked PR, micromatch/picomatch#194,
+  // remains unmerged and its own author says it does not fix this shape).
+  // The 2026.8.35 upstream sync moved the dependency tree (vite/vitest under
+  // tinyglobby and friends) onto a single resolved picomatch@4.0.5, so the
+  // prior per-version patches (patches/picomatch@4.0.7.patch,
+  // patches/picomatch@4.0.4.patch) were ported to patches/picomatch@4.0.5.patch
+  // instead of kept alongside it: 4.0.5's lib/parse.js is otherwise identical
+  // to 4.0.4's at the patched region (confirmed byte-for-byte before
+  // patching), so the same fix -- a branch with a bare top-level `*`
+  // alongside other content is now treated as risky and literalized, the
+  // same safety/correctness trade-off picomatch's own prior ReDoS
+  // mitigations (#182) already make -- applies unchanged. Re-verified
+  // directly against 4.0.5: `+(*a)` hangs unpatched (n=30, no return within
+  // 8s) and resolves instantly once patched; picomatch's own upstream test
+  // suite (cloned at the 4.0.5 tag) goes from 1977/1977 passing unpatched to
+  // 1975/1977 patched, the same two assertions regressing as under
+  // 4.0.4/4.0.7 (`*(a*|b)` matching "ax", `*/*(W*, *)*` matching a benign
+  // short string); `*(a*|b)` was independently reproduced as itself
+  // exponential against an adversarial near-miss input (`'a'.repeat(28) +
+  // '/'`, ~5.7s) on the unpatched 4.0.5 code, confirming it is another
+  // instance of the same unfixed upstream bug class, not a false positive in
+  // this patch. Remove this override once picomatch ships a real fix and the
+  // floor is bumped past it.
   {
     packageName: "picomatch",
     advisoryIds: new Set(["1247710", "GHSA-fc5q-39xc-vjpf"]),
-    unaffectedVersions: new Set(["4.0.7", "4.0.4"]),
+    unaffectedVersions: new Set(["4.0.5"]),
   },
 ];
 
@@ -102,6 +111,16 @@ const AUDIT_ADVISORY_VERSION_OVERRIDES = [
  * for this package.
  */
 export const BULK_ADVISORY_EXCLUDED_PACKAGES = new Set(["@a2ui/web_core"]);
+
+/** @typedef {{ write: (chunk: string) => boolean }} AuditOutput */
+/**
+ * @typedef {object} PnpmAuditOptions
+ * @property {string} [rootDir]
+ * @property {typeof fetch} [fetchImpl]
+ * @property {AuditOutput} [stdout]
+ * @property {AuditOutput} [stderr]
+ * @property {string} [minSeverity]
+ */
 
 export function normalizeAuditLevel(level) {
   const normalized = String(level ?? "").toLowerCase();
@@ -424,7 +443,7 @@ function parsePnpmLockfileSections(lockfileText) {
   let hasImportersSection = false;
   let hasSnapshotsSection = false;
 
-  for (let index = 0; index < lines.length; ) {
+  for (let index = 0; index < lines.length;) {
     const line = lines[index];
     const trimmed = line.trim();
     const indentation = countIndentation(line);
@@ -562,7 +581,7 @@ function resolveSnapshot({ dependencyName, reference, snapshots }) {
 }
 
 export function collectProdResolvedPackagesFromLockfile(lockfileText) {
-  const lockfile = parsePnpmLockfileSections(lockfileText);
+  const lockfile = parsePnpmLockfileSections(pnpmLockfileDocuments(lockfileText).dependencies);
   if (!lockfile.hasImportersSection) {
     throw new Error("pnpm-lock.yaml is missing the importers section.");
   }
@@ -622,25 +641,34 @@ export function collectProdResolvedPackagesFromLockfile(lockfileText) {
 }
 
 export function collectAllResolvedPackagesFromLockfile(lockfileText) {
-  const lockfile = parsePnpmLockfileSections(lockfileText);
-  if (!lockfile.hasSnapshotsSection) {
-    throw new Error("pnpm-lock.yaml is missing the snapshots section.");
-  }
-
   const versionsByPackage = new Map();
-  for (const snapshotKey of Object.keys(lockfile.snapshots)) {
-    const resolved = parseSnapshotKey(snapshotKey);
-    let versions = versionsByPackage.get(resolved.packageName);
-    if (!versions) {
-      versions = new Set();
-      versionsByPackage.set(resolved.packageName, versions);
+  for (const document of Object.values(pnpmLockfileDocuments(lockfileText))) {
+    if (document === null) {
+      continue;
     }
-    versions.add(resolved.version);
+    const lockfile = parsePnpmLockfileSections(document);
+    if (!lockfile.hasSnapshotsSection) {
+      throw new Error("pnpm-lock.yaml is missing the snapshots section.");
+    }
+
+    for (const snapshotKey of Object.keys(lockfile.snapshots)) {
+      const resolved = parseSnapshotKey(snapshotKey);
+      let versions = versionsByPackage.get(resolved.packageName);
+      if (!versions) {
+        versions = new Set();
+        versionsByPackage.set(resolved.packageName, versions);
+      }
+      versions.add(resolved.version);
+    }
   }
 
   return versionsByPackage;
 }
 
+/**
+ * @param {Map<string, Set<string>>} versionsByPackage
+ * @returns {Record<string, string[]>}
+ */
 export function createBulkAdvisoryPayload(versionsByPackage) {
   return Object.fromEntries(
     [...versionsByPackage.entries()]
@@ -736,7 +764,7 @@ function chunkEntries(entries, size) {
   return chunks;
 }
 
-function resolveRegistryBaseUrl() {
+export function resolveRegistryBaseUrl() {
   const configured =
     process.env.npm_config_registry ??
     process.env.NPM_CONFIG_REGISTRY ??
@@ -758,7 +786,7 @@ function parsePositiveIntegerEnv(name, fallback) {
 }
 
 function resolveBulkAdvisoryRequestTimeoutMs() {
-  return clampTimerTimeoutMs(
+  return clampBulkAdvisoryTimeoutMs(
     parsePositiveIntegerEnv(
       "OPENCLAW_PNPM_AUDIT_BULK_TIMEOUT_MS",
       BULK_ADVISORY_REQUEST_TIMEOUT_MS,
@@ -773,15 +801,21 @@ function resolveBulkAdvisoryResponseBodyMaxBytes() {
   );
 }
 
-function clampTimerTimeoutMs(valueMs) {
+function clampBulkAdvisoryTimeoutMs(valueMs) {
   const value = Number.isFinite(valueMs) ? valueMs : BULK_ADVISORY_REQUEST_TIMEOUT_MS;
   return Math.min(Math.max(Math.floor(value), 1), MAX_TIMER_TIMEOUT_MS);
 }
 
-async function withBulkAdvisoryTimeout({ label, timeoutMs, run }) {
-  const resolvedTimeoutMs = clampTimerTimeoutMs(timeoutMs);
+/**
+ * @template T
+ * @param {{ label: string, timeoutMs: number, run: (options: { signal: AbortSignal, timeoutPromise: Promise<never> }) => Promise<T> }} options
+ * @returns {Promise<T>}
+ */
+export async function withAdvisoryRequestTimeout({ label, timeoutMs, run }) {
+  const resolvedTimeoutMs = clampBulkAdvisoryTimeoutMs(timeoutMs);
   const controller = new AbortController();
   let timeout;
+  /** @type {Promise<never>} */
   const timeoutPromise = new Promise((_resolve, reject) => {
     timeout = setTimeout(() => {
       const error = new Error(`${label} exceeded timeout of ${resolvedTimeoutMs}ms`);
@@ -845,7 +879,7 @@ export async function readBoundedBulkAdvisoryErrorText(
 
       text += decoder.decode(value, { stream: true });
       if (text.length > maxChars) {
-        text = text.slice(0, maxChars);
+        text = truncateUtf16Safe(text, maxChars);
         truncated = true;
         break;
       }
@@ -884,7 +918,7 @@ async function fetchBulkAdvisoriesOnce({
   timeoutMs,
 }) {
   const url = `${registryBaseUrl}${BULK_ADVISORY_PATH}`;
-  return await withBulkAdvisoryTimeout({
+  return await withAdvisoryRequestTimeout({
     label: "Bulk advisory request",
     timeoutMs,
     run: async ({ signal, timeoutPromise }) => {
@@ -981,6 +1015,7 @@ export async function fetchBulkAdvisories({
   throw lastError;
 }
 
+/** @param {PnpmAuditOptions} [options] */
 export async function runPnpmAuditProd({
   rootDir = process.cwd(),
   fetchImpl = fetch,
@@ -1039,13 +1074,15 @@ export async function runPnpmAuditProd({
   );
   if (findings.length === 0) {
     stdout.write(
-      `No ${normalizedMinSeverity} or higher advisories found for production dependencies.\n`,
+      `No matching ${normalizedMinSeverity} or higher advisories returned by npm bulk for production dependencies. ` +
+        "Upstream repository advisories were not checked; this is not comprehensive vulnerability clearance.\n",
     );
     return 0;
   }
 
   stderr.write(
-    `Found ${findings.length} ${normalizedMinSeverity} or higher advisories in production dependencies:\n`,
+    `Found ${findings.length} ${normalizedMinSeverity} or higher advisories from npm bulk in production dependencies ` +
+      "(upstream repository advisories not checked):\n",
   );
   for (const finding of findings.slice(0, 25)) {
     const details = [
@@ -1111,4 +1148,7 @@ async function main() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   await main();
+  if (process.exitCode) {
+    process.stderr.write(`[pnpm-audit-prod] FAILED (exit ${process.exitCode})\n`);
+  }
 }

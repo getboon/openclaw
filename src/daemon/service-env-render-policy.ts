@@ -1,6 +1,7 @@
 /** Applies platform render policy for managed daemon service environment values. */
-import { normalizeServiceEnvPlanKey, type MutableServiceEnvPlan } from "./service-env-plan.js";
+import type { MutableServiceEnvPlan } from "./service-env-plan.js";
 import {
+  normalizeServiceEnvKey,
   readManagedServiceEnvKeysFromEnvironment,
   writeManagedServiceEnvKeysToEnvironment,
 } from "./service-managed-env.js";
@@ -26,7 +27,7 @@ function addManagedServiceEnvEntries(params: {
     if (typeof value !== "string" || !value.trim()) {
       continue;
     }
-    const key = normalizeServiceEnvPlanKey(rawKey);
+    const key = normalizeServiceEnvKey(rawKey);
     if (!key || !params.managedKeys.has(key)) {
       continue;
     }
@@ -40,7 +41,7 @@ export function applyManagedServiceEnvRenderPolicy(params: {
   managedServiceEnvKeys: string | undefined;
   serviceEnvironment: Record<string, string | undefined>;
   platform: NodeJS.Platform;
-  existingEnvironmentFileEnvironment: Record<string, string | undefined>;
+  existingSecretRefEnvironment: Record<string, string | undefined>;
   stateDirDotEnvEnvironment: Record<string, string | undefined>;
   configSecretRefEnvironment: Record<string, string | undefined>;
 }): void {
@@ -55,13 +56,17 @@ export function applyManagedServiceEnvRenderPolicy(params: {
   if (managedKeys.size === 0) {
     return;
   }
-  if (launchAgent) {
+  // Preserve installed values for active SecretRefs, migrating legacy inline values
+  // into the supervisor's owner-only env file before the service is rewritten.
+  if (launchAgent || params.platform === "linux") {
     addManagedServiceEnvEntries({
       plan: params.plan,
-      entries: params.existingEnvironmentFileEnvironment,
+      entries: params.existingSecretRefEnvironment,
       managedKeys,
       valueSource: "file",
     });
+  }
+  if (launchAgent) {
     addManagedServiceEnvEntries({
       plan: params.plan,
       entries: params.stateDirDotEnvEnvironment,

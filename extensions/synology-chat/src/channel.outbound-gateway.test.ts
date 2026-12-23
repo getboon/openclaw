@@ -1,0 +1,660 @@
+// Synology Chat tests cover channel plugin behavior: target-normalization
+// messaging helpers, directory stubs, agent-prompt hints, outbound
+// send/sanitize behavior, and gateway start/stop account lifecycle. Target
+// classification, meta, session-route messaging, capabilities, lifecycle
+// status, config, security, and pairing tests live in channel.test.ts.
+import { verifyChannelMessageAdapterCapabilityProofs } from "openclaw/plugin-sdk/channel-outbound";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const { preparedCapabilityUrl, prepareSynologyHostedMediaMock } = vi.hoisted(() => ({
+  preparedCapabilityUrl:
+    "https://gateway.example.com/w?__openclaw_synology_media_token_aaaaaaaaaaaaaaaaaaaaaaaa=secret",
+  prepareSynologyHostedMediaMock: vi.fn(),
+}));
+
+vi.mock("./outbound-media.js", () => ({
+  prepareSynologyHostedMedia: prepareSynologyHostedMediaMock,
+  resolveSynologyHostedMediaRoute: vi.fn(() => ({
+    localRoutePath: "/w/",
+    publicBaseUrl: "https://gateway.example.com",
+    publicRoutePath: "/w",
+    publicSearch: "",
+  })),
+  tryHandleSynologyHostedMediaRequest: vi.fn(async () => false),
+}));
+
+function expectIncludesSubstring(values: unknown[], text: string, severity?: string): void {
+  expect(JSON.stringify(values)).toContain(text);
+  if (severity) {
+    expect(values).toContainEqual(expect.objectContaining({ severity }));
+  }
+}
+
+function mockStringMessages(mock: { mock: { calls: unknown[][] } }): string[] {
+  return mock.mock.calls.map((call) => {
+    const message = call[0];
+    return typeof message === "string" ? message : "";
+  });
+}
+
+const clientModule = await import("./client.js");
+const gatewayRuntimeModule = await import("./gateway-runtime.js");
+const mockSendMessage = vi.spyOn(clientModule, "sendMessage").mockResolvedValue(true);
+const mockSendHostedFileUrl = vi
+  .spyOn(clientModule, "sendHostedFileUrl")
+  .mockResolvedValue({ status: "accepted" });
+const registerSynologyWebhookRouteMock = vi
+  .spyOn(gatewayRuntimeModule, "registerSynologyWebhookRoute")
+  .mockImplementation(async () => vi.fn(async () => undefined));
+
+vi.mock("./webhook-handler.js", () => ({
+  createWebhookHandler: vi.fn(() => vi.fn()),
+}));
+
+const { synologyChatPlugin } = await import("./channel.js");
+
+describe("createSynologyChatPlugin", () => {
+  beforeEach(() => {
+    vi.stubEnv("SYNOLOGY_CHAT_TOKEN", "");
+    vi.stubEnv("SYNOLOGY_CHAT_INCOMING_URL", "");
+    mockSendMessage.mockClear();
+    mockSendHostedFileUrl.mockClear();
+    prepareSynologyHostedMediaMock.mockReset();
+    registerSynologyWebhookRouteMock.mockClear();
+    mockSendMessage.mockResolvedValue(true);
+    mockSendHostedFileUrl.mockResolvedValue({ status: "accepted" });
+    prepareSynologyHostedMediaMock.mockImplementation(async ({ account }) => {
+      if (!account.webhookUrl) {
+        throw new Error("Synology Chat attachments require webhookUrl");
+      }
+      return { url: preparedCapabilityUrl, cleanup: vi.fn(async () => undefined) };
+    });
+    registerSynologyWebhookRouteMock.mockImplementation(async () => vi.fn(async () => undefined));
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  describe("messaging", () => {
+    it("normalizeTarget strips prefix and trims", () => {
+      const plugin = synologyChatPlugin;
+      expect(plugin.messaging.normalizeTarget("synology-chat:123")).toBe("123");
+      expect(plugin.messaging.normalizeTarget("synology_chat:123")).toBe("123");
+      expect(plugin.messaging.normalizeTarget("synology:123")).toBe("123");
+      expect(plugin.messaging.normalizeTarget("  456  ")).toBe("456");
+      expect(plugin.messaging.normalizeTarget("")).toBeUndefined();
+    });
+
+    it("targetResolver.looksLikeId matches numeric IDs", () => {
+      const plugin = synologyChatPlugin;
+      expect(plugin.messaging.targetResolver.looksLikeId("12345")).toBe(true);
+      expect(plugin.messaging.targetResolver.looksLikeId("synology-chat:99")).toBe(true);
+      expect(plugin.messaging.targetResolver.looksLikeId("synology_chat:99")).toBe(true);
+      expect(plugin.messaging.targetResolver.looksLikeId("synology:99")).toBe(true);
+      expect(plugin.messaging.targetResolver.looksLikeId("notanumber")).toBe(false);
+      expect(plugin.messaging.targetResolver.looksLikeId("")).toBe(false);
+    });
+  });
+
+  describe("directory", () => {
+    it("returns empty stubs", async () => {
+      const plugin = synologyChatPlugin;
+      const params = { cfg: {}, runtime: {} as never };
+      expect(await plugin.directory.self?.(params)).toBeNull();
+      expect(await plugin.directory.listPeers?.(params)).toStrictEqual([]);
+      expect(await plugin.directory.listGroups?.(params)).toStrictEqual([]);
+    });
+  });
+
+  describe("agentPrompt", () => {
+    it("returns formatting hints", () => {
+      const plugin = synologyChatPlugin;
+      const hints = plugin.agentPrompt.messageToolHints();
+      expect(hints).toContain("### Synology Chat Formatting");
+      expect(hints).toContain("**Links**: Use `<URL|display text>` to create clickable links.");
+      expect(hints).toContain("- No buttons, cards, or interactive elements");
+    });
+  });
+
+  describe("outbound", () => {
+    it("declares bounded Markdown chunking for gateway text delivery", () => {
+      const plugin = synologyChatPlugin;
+      expect(plugin.outbound.chunkerMode).toBe("markdown");
+      expect(plugin.outbound.textChunkLimit).toBe(2_000);
+      expect(plugin.outbound.chunker("x".repeat(2_001), 2_000)).toEqual(["x".repeat(2_000), "x"]);
+    });
+
+    it("declares message adapter durable text and media with receipt proofs", async () => {
+      const plugin = synologyChatPlugin;
+      const cfg = {
+        channels: {
+          "synology-chat": {
+            enabled: true,
+            token: "t",
+            incomingUrl: "https://nas/incoming",
+            webhookUrl: "https://gateway.example.com/w",
+            allowInsecureSsl: true,
+          },
+        },
+      };
+
+      const results = await verifyChannelMessageAdapterCapabilityProofs({
+        adapterName: "synology-chat",
+        adapter: plugin.message,
+        proofs: {
+          text: async () => {
+            const result = await plugin.message.send?.text?.({
+              cfg,
+              text: "hello",
+              to: "user1",
+            });
+            expect(result?.messageId).toBe("");
+            expect(result?.receipt.platformMessageIds).toHaveLength(0);
+            expect(result?.receipt.parts).toHaveLength(0);
+          },
+          media: async () => {
+            const result = await plugin.message.send?.media?.({
+              cfg,
+              text: "image",
+              mediaUrl: "https://example.com/img.png",
+              to: "user1",
+            });
+            expect(result?.messageId).toBe("");
+            expect(result?.receipt.platformMessageIds).toHaveLength(0);
+            expect(result?.receipt.parts).toHaveLength(0);
+          },
+          messageSendingHooks: () => {
+            expect(plugin.message.durableFinal?.capabilities?.messageSendingHooks).toBe(true);
+          },
+        },
+      });
+
+      const statusByCapability = new Map(
+        results.map(({ capability, status }) => [capability, status]),
+      );
+      expect(statusByCapability.get("text")).toBe("verified");
+      expect(statusByCapability.get("media")).toBe("verified");
+      expect(statusByCapability.get("messageSendingHooks")).toBe("verified");
+    });
+
+    it("sendText throws when no incomingUrl", async () => {
+      const plugin = synologyChatPlugin;
+      await expect(
+        plugin.outbound.sendText({
+          cfg: {
+            channels: {
+              "synology-chat": { enabled: true, token: "t", incomingUrl: "" },
+            },
+          },
+          text: "hello",
+          to: "user1",
+        }),
+      ).rejects.toThrow("not configured");
+    });
+
+    it("sendText returns an honest empty-id result on success", async () => {
+      const plugin = synologyChatPlugin;
+      const malformedLink = `[${"\\".repeat(32)}`;
+      const result = await plugin.outbound.sendText({
+        cfg: {
+          channels: {
+            "synology-chat": {
+              enabled: true,
+              token: "t",
+              incomingUrl: "https://nas/incoming",
+              webhookUrl: "https://gateway.example.com/w",
+              allowInsecureSsl: true,
+            },
+          },
+        },
+        text: `**Read** [the docs](https://example.com/a_(b)) [titled](https://example.com "Documentation") \`[literal](https://example.com)\` \\[escaped](https://example.com) [x > y](https://example.com) [bad](<https://example.com) [bad title](https://example.com "oops') ![logo](https://example.com/logo.png) ${malformedLink}`,
+        to: "user1",
+      });
+      expect(result.channel).toBe("synology-chat");
+      expect(result.target).toEqual({ kind: "chat", id: "user1" });
+      expect(result.messageId).toBe("");
+      expect(result.receipt.primaryPlatformMessageId).toBeUndefined();
+      expect(result.receipt.platformMessageIds).toHaveLength(0);
+      expect(result.receipt.parts).toHaveLength(0);
+      expect(result.receipt.threadId).toBe("user1");
+      expect(mockSendMessage).toHaveBeenLastCalledWith(
+        "https://nas/incoming",
+        `**Read** <https://example.com/a_(b)|the docs> <https://example.com|titled> \`[literal](https://example.com)\` \\[escaped](https://example.com) [x > y](https://example.com) [bad](<https://example.com) [bad title](https://example.com "oops') ![logo](https://example.com/logo.png) ${malformedLink}`,
+        "user1",
+        true,
+      );
+    });
+
+    it("sendMedia returns an honest empty-id result on success", async () => {
+      const plugin = synologyChatPlugin;
+      const result = await plugin.outbound.sendMedia({
+        cfg: {
+          channels: {
+            "synology-chat": {
+              enabled: true,
+              token: "t",
+              incomingUrl: "https://nas/incoming",
+              webhookUrl: "https://gateway.example.com/w",
+              allowInsecureSsl: true,
+            },
+          },
+        },
+        mediaUrl: "https://example.com/img.png",
+        to: "user1",
+      });
+
+      expect(result.channel).toBe("synology-chat");
+      expect(result.target).toEqual({ kind: "chat", id: "user1" });
+      expect(result.messageId).toBe("");
+      expect(result.receipt.primaryPlatformMessageId).toBeUndefined();
+      expect(result.receipt.platformMessageIds).toHaveLength(0);
+      expect(result.receipt.parts).toHaveLength(0);
+      expect(result.receipt.threadId).toBe("user1");
+      expect(mockSendHostedFileUrl).toHaveBeenLastCalledWith(
+        "https://nas/incoming",
+        preparedCapabilityUrl,
+        "user1",
+        true,
+      );
+      expect(prepareSynologyHostedMediaMock).toHaveBeenCalledWith(
+        expect.objectContaining({ mediaUrl: "https://example.com/img.png" }),
+      );
+    });
+
+    it("sendMedia throws when missing incomingUrl", async () => {
+      const plugin = synologyChatPlugin;
+      await expect(
+        plugin.outbound.sendMedia({
+          cfg: {
+            channels: {
+              "synology-chat": { enabled: true, token: "t", incomingUrl: "" },
+            },
+          },
+          mediaUrl: "https://example.com/img.png",
+          to: "user1",
+        }),
+      ).rejects.toThrow("not configured");
+    });
+
+    it("sendMedia reports an actionable attachment-only setup failure without webhookUrl", async () => {
+      await expect(
+        synologyChatPlugin.outbound.sendMedia({
+          cfg: {
+            channels: {
+              "synology-chat": {
+                enabled: true,
+                token: "t",
+                incomingUrl: "https://nas/incoming",
+              },
+            },
+          },
+          mediaUrl: "https://example.com/img.png",
+          to: "user1",
+        }),
+      ).rejects.toThrow("attachments require webhookUrl");
+      expect(mockSendHostedFileUrl).not.toHaveBeenCalled();
+    });
+
+    it("sendMedia retains staged bytes when webhook acceptance is indeterminate", async () => {
+      const cleanup = vi.fn(async () => undefined);
+      prepareSynologyHostedMediaMock.mockResolvedValueOnce({
+        url: preparedCapabilityUrl,
+        cleanup,
+      });
+      mockSendHostedFileUrl.mockResolvedValueOnce({ status: "indeterminate" });
+      await expect(
+        synologyChatPlugin.outbound.sendMedia({
+          cfg: {
+            channels: {
+              "synology-chat": {
+                enabled: true,
+                token: "t",
+                incomingUrl: "https://nas/incoming",
+                webhookUrl: "https://gateway.example.com/w",
+              },
+            },
+          },
+          mediaUrl: "https://example.com/img.png",
+          to: "user1",
+        }),
+      ).rejects.toThrow("acceptance could not be confirmed");
+      expect(cleanup).not.toHaveBeenCalled();
+    });
+
+    it("sendMedia cleans up staged bytes when the webhook request never starts", async () => {
+      const cleanup = vi.fn(async () => undefined);
+      prepareSynologyHostedMediaMock.mockResolvedValueOnce({
+        url: preparedCapabilityUrl,
+        cleanup,
+      });
+      mockSendHostedFileUrl.mockResolvedValueOnce({ status: "not-dispatched" });
+
+      await expect(
+        synologyChatPlugin.outbound.sendMedia({
+          cfg: {
+            channels: {
+              "synology-chat": {
+                enabled: true,
+                token: "t",
+                incomingUrl: "https://nas/incoming",
+                webhookUrl: "https://gateway.example.com/w",
+              },
+            },
+          },
+          mediaUrl: "https://example.com/img.png",
+          to: "user1",
+        }),
+      ).rejects.toThrow("request did not start");
+      expect(cleanup).toHaveBeenCalledOnce();
+    });
+
+    it("sendMedia cleans up staged bytes after a definitive webhook rejection", async () => {
+      const cleanup = vi.fn(async () => undefined);
+      prepareSynologyHostedMediaMock.mockResolvedValueOnce({
+        url: preparedCapabilityUrl,
+        cleanup,
+      });
+      mockSendHostedFileUrl.mockResolvedValueOnce({ status: "rejected" });
+
+      await expect(
+        synologyChatPlugin.outbound.sendMedia({
+          cfg: {
+            channels: {
+              "synology-chat": {
+                enabled: true,
+                token: "t",
+                incomingUrl: "https://nas/incoming",
+                webhookUrl: "https://gateway.example.com/w",
+              },
+            },
+          },
+          mediaUrl: "https://example.com/img.png",
+          to: "user1",
+        }),
+      ).rejects.toThrow("rejected the attachment request");
+      expect(cleanup).toHaveBeenCalledOnce();
+    });
+
+    it("sanitizeText strips internal tool-trace banners from outbound text", () => {
+      const text = "Done.\n⚠️ 🛠️ `search repos (agent)` failed";
+      const sanitizeText = synologyChatPlugin.outbound.sanitizeText;
+      expect(sanitizeText({ text, payload: { text } })).toBe("Done.");
+
+      const prose = "The pipeline has 3 open deals.";
+      expect(sanitizeText({ text: prose, payload: { text: prose } })).toBe(prose);
+    });
+
+    it("sanitizeText returns empty string for trace-only replies", () => {
+      const traceOnly = "⚠️ 🛠️ `search repos (agent)` failed";
+      expect(
+        synologyChatPlugin.outbound.sanitizeText({
+          text: traceOnly,
+          payload: { text: traceOnly },
+        }),
+      ).toBe("");
+    });
+  });
+
+  describe("gateway", () => {
+    function makeStartAccountCtx(
+      accountConfig: Record<string, unknown>,
+      abortController = new AbortController(),
+    ) {
+      return {
+        abortController,
+        ctx: {
+          cfg: {
+            channels: { "synology-chat": accountConfig },
+          },
+          accountId: "default",
+          log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+          abortSignal: abortController.signal,
+          setStatus: vi.fn(),
+        },
+      };
+    }
+
+    function makeNamedStartAccountCtx(
+      accountOverrides: Record<string, unknown>,
+      abortController = new AbortController(),
+    ) {
+      return {
+        abortController,
+        ctx: {
+          cfg: {
+            channels: {
+              "synology-chat": {
+                enabled: true,
+                token: "default-token",
+                incomingUrl: "https://nas/default",
+                webhookPath: "/webhook/synology-shared",
+                webhookUrl: "https://gateway.example.com/webhook/synology-default",
+                dmPolicy: "allowlist",
+                allowedUserIds: ["123"],
+                accounts: {
+                  alerts: {
+                    enabled: true,
+                    token: "alerts-token",
+                    incomingUrl: "https://nas/alerts",
+                    ...accountOverrides,
+                  },
+                },
+              },
+            },
+          },
+          accountId: "alerts",
+          log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+          abortSignal: abortController.signal,
+          setStatus: vi.fn(),
+        },
+      };
+    }
+
+    async function expectPendingStartAccountPromise(
+      result: Promise<unknown>,
+      abortController: AbortController,
+    ) {
+      expect(result).toBeInstanceOf(Promise);
+      let settled = false;
+      void result.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        },
+      );
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      abortController.abort();
+      await result;
+    }
+
+    async function expectPendingStartAccount(accountConfig: Record<string, unknown>) {
+      const plugin = synologyChatPlugin;
+      const { ctx, abortController } = makeStartAccountCtx(accountConfig);
+      const result = plugin.gateway.startAccount(ctx);
+      await expectPendingStartAccountPromise(result, abortController);
+    }
+
+    it("startAccount returns pending promise for disabled account", async () => {
+      const { ctx, abortController } = makeStartAccountCtx({ enabled: false });
+      const result = synologyChatPlugin.gateway.startAccount(ctx);
+      await Promise.resolve();
+      expect(ctx.setStatus).toHaveBeenCalledWith({
+        accountId: "default",
+        running: true,
+        lifecycle: "blocked",
+        terminalDisconnect: true,
+        lastError: "Synology Chat account failed startup validation",
+      });
+      await expectPendingStartAccountPromise(result, abortController);
+    });
+
+    it("publishes ready after route registration and stopped after abort cleanup", async () => {
+      const cleanup = vi.fn(async () => undefined);
+      registerSynologyWebhookRouteMock.mockResolvedValueOnce(cleanup);
+      const { ctx, abortController } = makeStartAccountCtx({
+        enabled: true,
+        token: "t",
+        incomingUrl: "https://nas/incoming",
+        dmPolicy: "allowlist",
+        allowedUserIds: ["123"],
+      });
+
+      const result = synologyChatPlugin.gateway.startAccount(ctx);
+      await vi.waitFor(() => expect(registerSynologyWebhookRouteMock).toHaveBeenCalledOnce());
+      expect(ctx.setStatus).toHaveBeenCalledWith({
+        accountId: "default",
+        running: true,
+        connected: true,
+        lifecycle: "ready",
+        lastConnectedAt: expect.any(Number),
+        lastError: null,
+        terminalDisconnect: undefined,
+      });
+
+      abortController.abort();
+      await result;
+      expect(cleanup).toHaveBeenCalledOnce();
+      expect(ctx.setStatus).toHaveBeenLastCalledWith({
+        accountId: "default",
+        running: false,
+        connected: false,
+        lifecycle: "stopped",
+      });
+    });
+
+    it("startAccount returns pending promise for account without token", async () => {
+      await expectPendingStartAccount({ enabled: true });
+    });
+
+    it("startAccount refuses allowlist accounts with empty allowedUserIds", async () => {
+      const registerMock = registerSynologyWebhookRouteMock;
+      registerMock.mockClear();
+      const plugin = synologyChatPlugin;
+      const { ctx, abortController } = makeStartAccountCtx({
+        enabled: true,
+        token: "t",
+        incomingUrl: "https://nas/incoming",
+        webhookUrl: "https://gateway.example.com/w",
+        dmPolicy: "allowlist",
+        allowedUserIds: [],
+      });
+
+      const result = plugin.gateway.startAccount(ctx);
+      await expectPendingStartAccountPromise(result, abortController);
+      expectIncludesSubstring(mockStringMessages(ctx.log.warn), "empty allowedUserIds");
+      expect(registerMock).not.toHaveBeenCalled();
+    });
+
+    it("startAccount refuses open accounts with empty allowedUserIds", async () => {
+      const registerMock = registerSynologyWebhookRouteMock;
+      registerMock.mockClear();
+      const plugin = synologyChatPlugin;
+      const { ctx, abortController } = makeStartAccountCtx({
+        enabled: true,
+        token: "t",
+        incomingUrl: "https://nas/incoming",
+        webhookUrl: "https://gateway.example.com/w",
+        dmPolicy: "open",
+        allowedUserIds: [],
+      });
+
+      const result = plugin.gateway.startAccount(ctx);
+      await expectPendingStartAccountPromise(result, abortController);
+      expectIncludesSubstring(
+        mockStringMessages(ctx.log.warn),
+        "dmPolicy=open but empty allowedUserIds",
+      );
+      expect(registerMock).not.toHaveBeenCalled();
+    });
+
+    it("startAccount refuses named accounts without explicit webhookPath in multi-account setups", async () => {
+      const registerMock = registerSynologyWebhookRouteMock;
+      const plugin = synologyChatPlugin;
+      const { ctx, abortController } = makeNamedStartAccountCtx({
+        dmPolicy: "allowlist",
+        allowedUserIds: ["123"],
+      });
+
+      const result = plugin.gateway.startAccount(ctx);
+      await expectPendingStartAccountPromise(result, abortController);
+      expectIncludesSubstring(mockStringMessages(ctx.log.warn), "must set an explicit webhookPath");
+      expect(registerMock).not.toHaveBeenCalled();
+    });
+
+    it("startAccount refuses duplicate exact webhook paths across accounts", async () => {
+      const registerMock = registerSynologyWebhookRouteMock;
+      const plugin = synologyChatPlugin;
+      const { ctx, abortController } = makeNamedStartAccountCtx({
+        webhookPath: "/webhook/synology-shared",
+        dmPolicy: "open",
+        allowedUserIds: ["*"],
+      });
+
+      const result = plugin.gateway.startAccount(ctx);
+      await expectPendingStartAccountPromise(result, abortController);
+      expectIncludesSubstring(mockStringMessages(ctx.log.warn), "conflicts on webhookPath");
+      expect(registerMock).not.toHaveBeenCalled();
+    });
+
+    it("startAccount refuses duplicate public webhook URLs across accounts", async () => {
+      const registerMock = registerSynologyWebhookRouteMock;
+      const plugin = synologyChatPlugin;
+      const { ctx, abortController } = makeNamedStartAccountCtx({
+        webhookPath: "/webhook/synology-alerts",
+        webhookUrl: "https://gateway.example.com/synology",
+        dmPolicy: "open",
+        allowedUserIds: ["*"],
+      });
+      ctx.cfg.channels["synology-chat"].webhookUrl = "https://gateway.example.com/synology";
+
+      const result = plugin.gateway.startAccount(ctx);
+      await expectPendingStartAccountPromise(result, abortController);
+      expectIncludesSubstring(mockStringMessages(ctx.log.warn), "conflicts on webhookUrl");
+      expect(registerMock).not.toHaveBeenCalled();
+    });
+
+    it("re-registers same account/path through the route registrar", async () => {
+      const unregisterFirst = vi.fn(async () => undefined);
+      const unregisterSecond = vi.fn(async () => undefined);
+      const registerMock = registerSynologyWebhookRouteMock;
+      registerMock.mockResolvedValueOnce(unregisterFirst).mockResolvedValueOnce(unregisterSecond);
+
+      const plugin = synologyChatPlugin;
+      const abortFirst = new AbortController();
+      const abortSecond = new AbortController();
+      const makeCtx = (abortCtrl: AbortController) => ({
+        cfg: {
+          channels: {
+            "synology-chat": {
+              enabled: true,
+              token: "t",
+              incomingUrl: "https://nas/incoming",
+              webhookUrl: "https://gateway.example.com/w",
+              webhookPath: "/webhook/synology",
+              dmPolicy: "allowlist",
+              allowedUserIds: ["123"],
+            },
+          },
+        },
+        accountId: "default",
+        log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+        abortSignal: abortCtrl.signal,
+      });
+
+      const firstPromise = plugin.gateway.startAccount(makeCtx(abortFirst));
+      const secondPromise = plugin.gateway.startAccount(makeCtx(abortSecond));
+
+      expect(registerMock).toHaveBeenCalledTimes(2);
+      expect(unregisterFirst).not.toHaveBeenCalled();
+      expect(unregisterSecond).not.toHaveBeenCalled();
+
+      abortFirst.abort();
+      abortSecond.abort();
+      await Promise.allSettled([firstPromise, secondPromise]);
+    });
+  });
+});

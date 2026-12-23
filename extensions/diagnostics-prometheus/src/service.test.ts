@@ -1,23 +1,86 @@
+import { createServer } from "node:http";
+import { expectDefined } from "@openclaw/normalization-core";
 // Diagnostics Prometheus tests cover service plugin behavior.
 import type { DiagnosticEventPrivateData } from "openclaw/plugin-sdk/diagnostic-runtime";
 // Diagnostics Prometheus tests cover service plugin behavior.
 import { describe, expect, it, vi } from "vitest";
-import type { DiagnosticEventMetadata, DiagnosticEventPayload } from "../api.js";
-import { createDiagnosticsPrometheusExporter, testApi } from "./service.js";
+import type {
+  DiagnosticEventMetadata,
+  DiagnosticEventPayload,
+  OpenClawPluginServiceContext,
+} from "../api.js";
+import { createDiagnosticsPrometheusExporter } from "./service.js";
 
 const trusted: DiagnosticEventMetadata = Object.freeze({ trusted: true });
 const untrusted: DiagnosticEventMetadata = Object.freeze({ trusted: false });
+type ExporterHealthReport = {
+  signal: "metrics";
+  transport: "prometheus-scrape";
+  status: "started" | "dropped";
+  reason?: "configured";
+};
+type TrustedExporterInternalDiagnostics = NonNullable<
+  OpenClawPluginServiceContext["internalDiagnostics"]
+> & {
+  reportExporterHealth?: (update: ExporterHealthReport) => void;
+};
 
 function baseEvent(): Pick<DiagnosticEventPayload, "seq" | "ts"> {
   return { seq: 1, ts: 1700000000000 };
 }
 
+function createMetricsHarness() {
+  const exporter = createDiagnosticsPrometheusExporter();
+  let listener:
+    | ((
+        event: DiagnosticEventPayload,
+        metadata: DiagnosticEventMetadata,
+        privateData: DiagnosticEventPrivateData,
+      ) => void)
+    | undefined;
+  exporter.service.start({
+    config: {} as never,
+    stateDir: "/tmp/openclaw-prometheus-test",
+    logger: {
+      info() {},
+      warn() {},
+      error() {},
+      debug() {},
+    },
+    internalDiagnostics: {
+      emit() {},
+      onEvent(nextListener) {
+        listener = nextListener;
+        return () => {
+          listener = undefined;
+        };
+      },
+      reportExporterHealth() {},
+    } as TrustedExporterInternalDiagnostics,
+  });
+  return {
+    handler: exporter.handler,
+    record(event: DiagnosticEventPayload, metadata: DiagnosticEventMetadata) {
+      expectDefined(listener, "Prometheus diagnostics listener")(event, metadata, {});
+    },
+    render: exporter.render,
+    stop: () => exporter.service.stop?.(),
+  };
+}
+
+// HTTP scrapes here exercise an authorized operator; the exporter's scope guard is covered by
+// service.http-scope.test.ts.
+vi.mock("openclaw/plugin-sdk/plugin-runtime", () => ({
+  getPluginRuntimeGatewayRequestScope: () => ({
+    client: { connect: { scopes: ["operator.read"] } },
+  }),
+}));
+
 describe("diagnostics-prometheus service", () => {
   it("records trusted run metrics without raw diagnostic identifiers", () => {
-    const store = testApi.createPrometheusMetricStore();
+    const metrics = createMetricsHarness();
 
-    testApi.recordDiagnosticEvent(
-      store,
+    metrics.record(
       {
         ...baseEvent(),
         type: "run.completed",
@@ -33,7 +96,7 @@ describe("diagnostics-prometheus service", () => {
       trusted,
     );
 
-    const rendered = testApi.renderPrometheusMetrics(store);
+    const rendered = metrics.render();
 
     expect(rendered).toContain("# TYPE openclaw_run_completed_total counter");
     expect(rendered).toContain(
@@ -47,10 +110,9 @@ describe("diagnostics-prometheus service", () => {
   });
 
   it("records hook-blocked run metrics with safe blocker originator only", () => {
-    const store = testApi.createPrometheusMetricStore();
+    const metrics = createMetricsHarness();
 
-    testApi.recordDiagnosticEvent(
-      store,
+    metrics.record(
       {
         ...baseEvent(),
         type: "run.completed",
@@ -67,7 +129,7 @@ describe("diagnostics-prometheus service", () => {
       trusted,
     );
 
-    const rendered = testApi.renderPrometheusMetrics(store);
+    const rendered = metrics.render();
 
     expect(rendered).toContain(
       'openclaw_run_completed_total{blocked_by="policy-plugin",channel="slack",model="gpt-5.4",outcome="blocked",provider="openai",trigger="message"} 1',
@@ -78,10 +140,9 @@ describe("diagnostics-prometheus service", () => {
   });
 
   it("drops untrusted plugin-emitted diagnostic events", () => {
-    const store = testApi.createPrometheusMetricStore();
+    const metrics = createMetricsHarness();
 
-    testApi.recordDiagnosticEvent(
-      store,
+    metrics.record(
       {
         ...baseEvent(),
         type: "model.call.completed",
@@ -94,11 +155,53 @@ describe("diagnostics-prometheus service", () => {
       untrusted,
     );
 
-    expect(testApi.renderPrometheusMetrics(store)).toBe("");
+    expect(metrics.render()).toBe("");
+  });
+
+  it("separates request and turn model-call metrics by observation unit", () => {
+    const metrics = createMetricsHarness();
+
+    metrics.record(
+      {
+        ...baseEvent(),
+        type: "model.call.completed",
+        runId: "run-1",
+        callId: "call-1",
+        provider: "openai",
+        model: "gpt-5.4",
+        api: "openai-responses",
+        transport: "http",
+        durationMs: 250,
+      },
+      trusted,
+    );
+    metrics.record(
+      {
+        ...baseEvent(),
+        type: "model.call.completed",
+        runId: "run-1",
+        callId: "call-2",
+        provider: "anthropic",
+        model: "claude-opus-4-7",
+        api: "claude-code",
+        transport: "stdio-live",
+        observationUnit: "turn",
+        durationMs: 2500,
+      },
+      trusted,
+    );
+
+    const rendered = metrics.render();
+    expect(rendered).toContain(
+      'openclaw_model_call_total{api="openai-responses",error_category="none",model="gpt-5.4",observation_unit="request",outcome="completed",provider="openai",transport="http"} 1',
+    );
+    expect(rendered).toContain(
+      'openclaw_model_call_duration_seconds_sum{api="claude-code",error_category="none",model="claude-opus-4-7",observation_unit="turn",outcome="completed",provider="anthropic",transport="stdio-live"} 2.5',
+    );
   });
 
   it("drops untrusted plugin-emitted diagnostic events that spoof gateway stability signals", () => {
-    const store = testApi.createPrometheusMetricStore();
+    const metrics = createMetricsHarness();
 
     for (const event of [
       {
@@ -122,17 +225,16 @@ describe("diagnostics-prometheus service", () => {
         classification: "stale_session_state",
       },
     ] satisfies DiagnosticEventPayload[]) {
-      testApi.recordDiagnosticEvent(store, event, untrusted);
+      metrics.record(event, untrusted);
     }
 
-    expect(testApi.renderPrometheusMetrics(store)).toBe("");
+    expect(metrics.render()).toBe("");
   });
 
   it("records sanitized async diagnostic queue drop summaries from core diagnostics", () => {
-    const store = testApi.createPrometheusMetricStore();
+    const metrics = createMetricsHarness();
 
-    testApi.recordDiagnosticEvent(
-      store,
+    metrics.record(
       {
         ...baseEvent(),
         type: "diagnostic.async_queue.dropped",
@@ -146,7 +248,7 @@ describe("diagnostics-prometheus service", () => {
       trusted,
     );
 
-    const rendered = testApi.renderPrometheusMetrics(store);
+    const rendered = metrics.render();
 
     expect(rendered).toContain(
       'openclaw_diagnostic_async_queue_dropped_total{drop_class="total"} 3',
@@ -160,11 +262,34 @@ describe("diagnostics-prometheus service", () => {
     expect(rendered).toContain("openclaw_diagnostic_async_queue_length 0");
   });
 
-  it("redacts and bounds label values", () => {
-    const store = testApi.createPrometheusMetricStore();
+  it("records one metric for one signal-level exporter lifecycle fact", () => {
+    const metrics = createMetricsHarness();
 
-    testApi.recordDiagnosticEvent(
-      store,
+    metrics.record(
+      {
+        ...baseEvent(),
+        type: "telemetry.exporter",
+        exporter: "diagnostics-otel",
+        signal: "logs",
+        status: "started",
+        reason: "configured",
+      },
+      trusted,
+    );
+
+    const rendered = metrics.render();
+    expect(rendered).toContain(
+      'openclaw_telemetry_exporter_total{exporter="diagnostics-otel",reason="configured",signal="logs",status="started"} 1',
+    );
+    expect(rendered).not.toContain(
+      'openclaw_telemetry_exporter_total{exporter="diagnostics-otel",reason="configured",signal="logs",status="started"} 2',
+    );
+  });
+
+  it("redacts and bounds label values", () => {
+    const metrics = createMetricsHarness();
+
+    metrics.record(
       {
         ...baseEvent(),
         type: "tool.execution.error",
@@ -175,7 +300,7 @@ describe("diagnostics-prometheus service", () => {
       trusted,
     );
 
-    const rendered = testApi.renderPrometheusMetrics(store);
+    const rendered = metrics.render();
 
     expect(rendered).toContain(
       'openclaw_tool_execution_total{error_category="other",outcome="error",params_kind="unknown",tool="tool",tool_owner="none",tool_source="core"} 1',
@@ -185,7 +310,7 @@ describe("diagnostics-prometheus service", () => {
   });
 
   it("records operator-critical diagnostic signals missing from generic run metrics", () => {
-    const store = testApi.createPrometheusMetricStore();
+    const metrics = createMetricsHarness();
 
     for (const event of [
       {
@@ -212,7 +337,7 @@ describe("diagnostics-prometheus service", () => {
         suspended: true,
       },
     ] satisfies DiagnosticEventPayload[]) {
-      testApi.recordDiagnosticEvent(store, event, trusted);
+      metrics.record(event, trusted);
     }
     for (const event of [
       {
@@ -237,10 +362,10 @@ describe("diagnostics-prometheus service", () => {
         reason: "body-too-large",
       },
     ] satisfies DiagnosticEventPayload[]) {
-      testApi.recordDiagnosticEvent(store, event, trusted);
+      metrics.record(event, trusted);
     }
 
-    const rendered = testApi.renderPrometheusMetrics(store);
+    const rendered = metrics.render();
 
     expect(rendered).toContain(
       'openclaw_tool_execution_blocked_total{denied_reason="tools.deny",params_kind="object",tool="browser",tool_owner="browser-tools",tool_source="mcp"} 1',
@@ -266,10 +391,9 @@ describe("diagnostics-prometheus service", () => {
   });
 
   it("records webhook ingress and liveness warning metrics", () => {
-    const store = testApi.createPrometheusMetricStore();
+    const metrics = createMetricsHarness();
 
-    testApi.recordDiagnosticEvent(
-      store,
+    metrics.record(
       {
         ...baseEvent(),
         type: "webhook.received",
@@ -279,8 +403,7 @@ describe("diagnostics-prometheus service", () => {
       },
       trusted,
     );
-    testApi.recordDiagnosticEvent(
-      store,
+    metrics.record(
       {
         ...baseEvent(),
         type: "webhook.processed",
@@ -291,8 +414,7 @@ describe("diagnostics-prometheus service", () => {
       },
       trusted,
     );
-    testApi.recordDiagnosticEvent(
-      store,
+    metrics.record(
       {
         ...baseEvent(),
         type: "webhook.error",
@@ -303,8 +425,7 @@ describe("diagnostics-prometheus service", () => {
       },
       trusted,
     );
-    testApi.recordDiagnosticEvent(
-      store,
+    metrics.record(
       {
         ...baseEvent(),
         type: "diagnostic.liveness.warning",
@@ -321,7 +442,7 @@ describe("diagnostics-prometheus service", () => {
       trusted,
     );
 
-    const rendered = testApi.renderPrometheusMetrics(store);
+    const rendered = metrics.render();
 
     expect(rendered).toContain(
       'openclaw_webhook_received_total{channel="telegram",webhook="message"} 1',
@@ -345,10 +466,9 @@ describe("diagnostics-prometheus service", () => {
   });
 
   it("drops session-shaped agent labels", () => {
-    const store = testApi.createPrometheusMetricStore();
+    const metrics = createMetricsHarness();
 
-    testApi.recordDiagnosticEvent(
-      store,
+    metrics.record(
       {
         ...baseEvent(),
         type: "model.usage",
@@ -360,7 +480,7 @@ describe("diagnostics-prometheus service", () => {
       trusted,
     );
 
-    const rendered = testApi.renderPrometheusMetrics(store);
+    const rendered = metrics.render();
 
     expect(rendered).toContain(
       'openclaw_model_tokens_total{agent="unknown",channel="unknown",model="gpt-5.4",provider="openai",token_type="input"} 12',
@@ -368,11 +488,40 @@ describe("diagnostics-prometheus service", () => {
     expect(rendered).not.toContain("Agent:qa:otel-trace-smoke");
   });
 
-  it("drops session-shaped queue lane labels", () => {
-    const store = testApi.createPrometheusMetricStore();
+  it("aggregates plugin usage without adding a plugin label", () => {
+    const metrics = createMetricsHarness();
+    const record = (input: number) =>
+      metrics.record(
+        {
+          ...baseEvent(),
+          type: "model.usage",
+          agentId: "main",
+          provider: "openai",
+          model: "gpt-5.4",
+          usage: { input, total: input },
+        },
+        Object.freeze({ trusted: true, internal: true }),
+      );
 
-    testApi.recordDiagnosticEvent(
-      store,
+    record(12);
+    record(8);
+    const rendered = metrics.render();
+
+    expect(rendered).toContain(
+      'openclaw_model_tokens_total{agent="main",channel="unknown",model="gpt-5.4",provider="openai",token_type="input"} 20',
+    );
+    expect(rendered).toContain(
+      'openclaw_model_tokens_total{agent="main",channel="unknown",model="gpt-5.4",provider="openai",token_type="total"} 20',
+    );
+    expect(rendered).not.toContain("plugin=");
+    expect(rendered).not.toContain("llm-task");
+    expect(rendered).not.toContain("another-plugin");
+  });
+
+  it("drops session-shaped queue lane labels", () => {
+    const metrics = createMetricsHarness();
+
+    metrics.record(
       {
         ...baseEvent(),
         type: "queue.lane.enqueue",
@@ -382,17 +531,16 @@ describe("diagnostics-prometheus service", () => {
       trusted,
     );
 
-    const rendered = testApi.renderPrometheusMetrics(store);
+    const rendered = metrics.render();
 
     expect(rendered).toContain('openclaw_queue_lane_size{lane="session"} 2');
     expect(rendered).not.toContain("Agent:qa:otel-trace-smoke");
   });
 
   it("keeps only the bounded prefix from scoped queue lane labels", () => {
-    const store = testApi.createPrometheusMetricStore();
+    const metrics = createMetricsHarness();
 
-    testApi.recordDiagnosticEvent(
-      store,
+    metrics.record(
       {
         ...baseEvent(),
         type: "queue.lane.enqueue",
@@ -402,17 +550,16 @@ describe("diagnostics-prometheus service", () => {
       trusted,
     );
 
-    const rendered = testApi.renderPrometheusMetrics(store);
+    const rendered = metrics.render();
 
     expect(rendered).toContain('openclaw_queue_lane_size{lane="dreaming-narrative"} 2');
     expect(rendered).not.toContain("session-main");
   });
 
   it("records skill usage metrics without raw paths or session identifiers", () => {
-    const store = testApi.createPrometheusMetricStore();
+    const metrics = createMetricsHarness();
 
-    testApi.recordDiagnosticEvent(
-      store,
+    metrics.record(
       {
         ...baseEvent(),
         type: "skill.used",
@@ -427,7 +574,7 @@ describe("diagnostics-prometheus service", () => {
       trusted,
     );
 
-    const rendered = testApi.renderPrometheusMetrics(store);
+    const rendered = metrics.render();
 
     expect(rendered).toContain("# TYPE openclaw_skill_used_total counter");
     expect(rendered).toContain(
@@ -439,10 +586,9 @@ describe("diagnostics-prometheus service", () => {
   });
 
   it("bounds messaging labels without exporting raw chat identifiers", () => {
-    const store = testApi.createPrometheusMetricStore();
+    const metrics = createMetricsHarness();
 
-    testApi.recordDiagnosticEvent(
-      store,
+    metrics.record(
       {
         ...baseEvent(),
         type: "message.delivery.started",
@@ -452,8 +598,7 @@ describe("diagnostics-prometheus service", () => {
       },
       trusted,
     );
-    testApi.recordDiagnosticEvent(
-      store,
+    metrics.record(
       {
         ...baseEvent(),
         type: "message.processed",
@@ -466,8 +611,7 @@ describe("diagnostics-prometheus service", () => {
       },
       trusted,
     );
-    testApi.recordDiagnosticEvent(
-      store,
+    metrics.record(
       {
         ...baseEvent(),
         type: "message.delivery.error",
@@ -479,7 +623,7 @@ describe("diagnostics-prometheus service", () => {
       trusted,
     );
 
-    const rendered = testApi.renderPrometheusMetrics(store);
+    const rendered = metrics.render();
 
     expect(rendered).toContain(
       'openclaw_message_delivery_started_total{channel="matrix",delivery_kind="text"} 1',
@@ -497,10 +641,9 @@ describe("diagnostics-prometheus service", () => {
   });
 
   it("records inbound dispatch and session turn telemetry", () => {
-    const store = testApi.createPrometheusMetricStore();
+    const metrics = createMetricsHarness();
 
-    testApi.recordDiagnosticEvent(
-      store,
+    metrics.record(
       {
         ...baseEvent(),
         type: "message.received",
@@ -509,8 +652,7 @@ describe("diagnostics-prometheus service", () => {
       },
       trusted,
     );
-    testApi.recordDiagnosticEvent(
-      store,
+    metrics.record(
       {
         ...baseEvent(),
         type: "message.dispatch.started",
@@ -519,8 +661,7 @@ describe("diagnostics-prometheus service", () => {
       },
       trusted,
     );
-    testApi.recordDiagnosticEvent(
-      store,
+    metrics.record(
       {
         ...baseEvent(),
         type: "message.dispatch.completed",
@@ -531,8 +672,7 @@ describe("diagnostics-prometheus service", () => {
       },
       trusted,
     );
-    testApi.recordDiagnosticEvent(
-      store,
+    metrics.record(
       {
         ...baseEvent(),
         type: "message.dispatch.completed",
@@ -544,8 +684,7 @@ describe("diagnostics-prometheus service", () => {
       },
       trusted,
     );
-    testApi.recordDiagnosticEvent(
-      store,
+    metrics.record(
       {
         ...baseEvent(),
         type: "session.turn.created",
@@ -557,7 +696,7 @@ describe("diagnostics-prometheus service", () => {
       trusted,
     );
 
-    const rendered = testApi.renderPrometheusMetrics(store);
+    const rendered = metrics.render();
 
     expect(rendered).toContain(
       'openclaw_message_received_total{channel="telegram",source="webhook"} 1',
@@ -584,10 +723,9 @@ describe("diagnostics-prometheus service", () => {
   });
 
   it("records session recovery and talk metrics without exporting raw ids or content", () => {
-    const store = testApi.createPrometheusMetricStore();
+    const metrics = createMetricsHarness();
 
-    testApi.recordDiagnosticEvent(
-      store,
+    metrics.record(
       {
         ...baseEvent(),
         type: "session.recovery.completed",
@@ -605,8 +743,7 @@ describe("diagnostics-prometheus service", () => {
       },
       trusted,
     );
-    testApi.recordDiagnosticEvent(
-      store,
+    metrics.record(
       {
         ...baseEvent(),
         type: "talk.event",
@@ -622,7 +759,7 @@ describe("diagnostics-prometheus service", () => {
       trusted,
     );
 
-    const rendered = testApi.renderPrometheusMetrics(store);
+    const rendered = metrics.render();
 
     expect(rendered).toContain(
       'openclaw_session_recovery_total{action="abort-active-run",active_work_kind="tool_call",state="processing",status="released"} 1',
@@ -643,11 +780,10 @@ describe("diagnostics-prometheus service", () => {
   });
 
   it("caps metric series growth and reports dropped series", () => {
-    const store = testApi.createPrometheusMetricStore();
+    const metrics = createMetricsHarness();
 
     for (let index = 0; index < 2100; index += 1) {
-      testApi.recordDiagnosticEvent(
-        store,
+      metrics.record(
         {
           ...baseEvent(),
           type: "model.call.completed",
@@ -661,7 +797,7 @@ describe("diagnostics-prometheus service", () => {
       );
     }
 
-    const rendered = testApi.renderPrometheusMetrics(store);
+    const rendered = metrics.render();
 
     expect(rendered).toContain("# TYPE openclaw_prometheus_series_dropped_total counter");
     expect(rendered).toContain("openclaw_prometheus_series_dropped_total ");
@@ -676,6 +812,8 @@ describe("diagnostics-prometheus service", () => {
       ) => void
     > = [];
     const emitted: unknown[] = [];
+    const healthReports: ExporterHealthReport[] = [];
+    const error = vi.fn();
     const exporter = createDiagnosticsPrometheusExporter();
     const unsubscribe = vi.fn();
 
@@ -685,7 +823,7 @@ describe("diagnostics-prometheus service", () => {
       logger: {
         info: vi.fn(),
         warn: vi.fn(),
-        error: vi.fn(),
+        error,
         debug: vi.fn(),
       },
       internalDiagnostics: {
@@ -694,11 +832,15 @@ describe("diagnostics-prometheus service", () => {
           listeners.push(listener);
           return unsubscribe;
         },
-      },
+        reportExporterHealth: (update) => {
+          healthReports.push(update);
+          throw new Error("private exporter health callback failure");
+        },
+      } as TrustedExporterInternalDiagnostics,
     });
 
     expect(listeners).toHaveLength(1);
-    listeners[0](
+    expectDefined(listeners[0], "Prometheus diagnostics listener")(
       {
         ...baseEvent(),
         type: "model.usage",
@@ -719,13 +861,104 @@ describe("diagnostics-prometheus service", () => {
         reason: "configured",
       },
     ]);
+    expect(healthReports).toStrictEqual([
+      {
+        signal: "metrics",
+        transport: "prometheus-scrape",
+        status: "started",
+        reason: "configured",
+      },
+    ]);
     expect(exporter.render()).toContain(
       'openclaw_model_tokens_total{agent="unknown",channel="unknown",model="gpt-5.4",provider="openai",token_type="input"} 12',
+    );
+
+    const prefix = "x".repeat(499);
+    const usage = {} as Extract<DiagnosticEventPayload, { type: "model.usage" }>["usage"];
+    Object.defineProperty(usage, "input", {
+      get() {
+        throw new Error(`${prefix}😀`);
+      },
+    });
+    expectDefined(listeners[0], "Prometheus diagnostics listener")(
+      {
+        ...baseEvent(),
+        type: "model.usage",
+        provider: "openai",
+        model: "gpt-5.4",
+        usage,
+      },
+      trusted,
+      {},
+    );
+    expect(error).toHaveBeenCalledWith(
+      `diagnostics-prometheus: event handler failed (model.usage): ${prefix}`,
     );
 
     exporter.service.stop?.();
 
     expect(unsubscribe).toHaveBeenCalledOnce();
+    expect(emitted.at(-1)).toStrictEqual({
+      type: "telemetry.exporter",
+      exporter: "diagnostics-prometheus",
+      signal: "metrics",
+      status: "dropped",
+    });
+    expect(healthReports.at(-1)).toStrictEqual({
+      signal: "metrics",
+      transport: "prometheus-scrape",
+      status: "dropped",
+    });
     expect(exporter.render()).toBe("");
+  });
+});
+
+describe("metrics HTTP handler", () => {
+  it("sends byte-accurate representation metadata on HEAD", async () => {
+    const metrics = createMetricsHarness();
+    metrics.record(
+      {
+        ...baseEvent(),
+        type: "run.completed",
+        runId: "run-1",
+        sessionKey: "session-1",
+        provider: "openai",
+        model: "gpt-5.4",
+        channel: "discord",
+        trigger: "message",
+        durationMs: 1500,
+        outcome: "completed",
+      },
+      trusted,
+    );
+    const server = createServer((req, res) => {
+      void metrics.handler(req, res);
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string") {
+      throw new Error("expected TCP server address");
+    }
+    try {
+      const base = `http://127.0.0.1:${address.port}/api/diagnostics/prometheus`;
+      const get = await fetch(base);
+      const getBody = await get.text();
+      const head = await fetch(base, { method: "HEAD" });
+      const headBody = await head.arrayBuffer();
+      const getBodyBytes = Buffer.byteLength(getBody);
+      expect(get.status).toBe(200);
+      expect(getBodyBytes).toBeGreaterThan(0);
+      expect(get.headers.get("content-length")).toBe(String(getBodyBytes));
+      expect(head.status).toBe(200);
+      expect(head.headers.get("content-length")).toBe(String(getBodyBytes));
+      expect(headBody.byteLength).toBe(0);
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      });
+      metrics.stop();
+    }
   });
 });

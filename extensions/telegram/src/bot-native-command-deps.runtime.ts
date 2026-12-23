@@ -1,3 +1,4 @@
+import { dispatchChannelInboundTurn } from "openclaw/plugin-sdk/channel-inbound";
 import { readChannelAllowFromStore } from "openclaw/plugin-sdk/conversation-runtime";
 import { getPluginCommandSpecs } from "openclaw/plugin-sdk/plugin-runtime";
 // Telegram plugin module implements bot native command deps behavior.
@@ -21,16 +22,23 @@ export type TelegramNativeCommandDeps = Pick<
   | "readChannelAllowFromStore"
   | "syncTelegramMenuCommands"
 > & {
+  dispatchChannelInboundTurn?: typeof dispatchChannelInboundTurn;
   getPluginCommandSpecs?: typeof getPluginCommandSpecs;
   runModelsAuthLoginFlow?: (opts: ModelsAuthLoginFlowOptions) => Promise<ModelsAuthLoginFlowResult>;
+  sendMessageTelegram: typeof import("./send.js").sendMessageTelegram;
 };
 
-export const defaultTelegramNativeCommandDeps: TelegramNativeCommandDeps = {
+export const defaultTelegramNativeCommandDeps: TelegramNativeCommandDeps & {
+  dispatchChannelInboundTurn: typeof dispatchChannelInboundTurn;
+} = {
   get getRuntimeConfig() {
     return getRuntimeConfig;
   },
   get readChannelAllowFromStore() {
     return readChannelAllowFromStore;
+  },
+  get dispatchChannelInboundTurn() {
+    return dispatchChannelInboundTurn;
   },
   get dispatchReplyWithBufferedBlockDispatcher() {
     return dispatchReplyWithBufferedBlockDispatcher;
@@ -52,5 +60,9 @@ export const defaultTelegramNativeCommandDeps: TelegramNativeCommandDeps = {
   async editMessageTelegram(...args) {
     const { editMessageTelegram } = await loadTelegramSendModule();
     return await editMessageTelegram(...args);
+  },
+  async sendMessageTelegram(...args) {
+    const { sendMessageTelegram } = await loadTelegramSendModule();
+    return await sendMessageTelegram(...args);
   },
 };

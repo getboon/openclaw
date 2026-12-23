@@ -7,9 +7,9 @@ import {
   createReplyOperation,
   onReplyRunTerminal,
   resolveActiveReplyRunStartedAt,
-  testing,
   type ReplyRunTerminalEvent,
 } from "./reply-run-registry.js";
+import { testing } from "./reply-run-registry.test-support.js";
 
 describe("reply-run-registry progress-nudge hooks", () => {
   afterEach(() => {
@@ -27,7 +27,7 @@ describe("reply-run-registry progress-nudge hooks", () => {
       sessionId: "s1",
       resetTriggered: false,
     });
-    expect(op.startedAt).toBe(1_000);
+    expect(op.startedAtMs).toBe(1_000);
     expect(resolveActiveReplyRunStartedAt("agent:main:main")).toBe(1_000);
     op.complete();
     // Once cleared, there's no active run for the key.
@@ -44,8 +44,8 @@ describe("reply-run-registry progress-nudge hooks", () => {
     });
     op.complete();
     expect(events).toHaveLength(1);
-    expect(events[0].sessionKey).toBe("agent:main:main");
-    expect(events[0].result).toEqual({ kind: "completed" });
+    expect(events[0]!.sessionKey).toBe("agent:main:main");
+    expect(events[0]!.result).toEqual({ kind: "completed" });
     off();
   });
 
@@ -61,7 +61,7 @@ describe("reply-run-registry progress-nudge hooks", () => {
     // complete() after a fail() should not re-fire (state already cleared).
     op.complete();
     expect(events).toHaveLength(1);
-    expect(events[0].result).toMatchObject({ kind: "failed", code: "run_failed" });
+    expect(events[0]!.result).toMatchObject({ kind: "failed", code: "run_failed" });
     off();
   });
 
@@ -76,8 +76,8 @@ describe("reply-run-registry progress-nudge hooks", () => {
     });
     op.fail("run_failed");
     expect(events).toHaveLength(1);
-    expect(events[0].routeThreadId).toBe("thread-42");
-    expect(events[0].startedAt).toBe(op.startedAt);
+    expect(events[0]!.routeThreadId).toBe("thread-42");
+    expect(events[0]!.startedAtMs).toBe(op.startedAtMs);
     off();
   });
 

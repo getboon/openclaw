@@ -19,10 +19,12 @@ type CatalogEntry = Partial<Record<"version" | "description" | "source" | "kind"
   name: string;
   openclaw: {
     plugin?: Record<string, unknown>;
+    setupFeatures?: Record<string, unknown>;
     catalog?: Record<string, unknown>;
     contracts?: Record<string, string[] | undefined>;
     channel: Record<string, unknown>;
     channelHostConfig?: Record<string, unknown>;
+    channelSecrets?: Record<string, unknown>;
     channelConfigs?: Record<string, { schema?: unknown; label?: string }>;
     providerEndpoints?: Array<Record<string, unknown>>;
     install: CatalogInstall;
@@ -182,6 +184,12 @@ function buildCatalogEntry(packageJson: unknown, pluginManifest: unknown): Catal
   if (!install) {
     return null;
   }
+  const channelHostConfig =
+    manifest && isRecord(manifest.channelHostConfig) ? manifest.channelHostConfig : null;
+  const channelSecrets =
+    manifest && isRecord(manifest.channelSecrets) ? manifest.channelSecrets : null;
+  const setupFeatures =
+    manifest && isRecord(manifest.setupFeatures) ? manifest.setupFeatures : null;
   const version = trimString(packageJson.version);
   const description = trimString(packageJson.description);
   return {
@@ -192,7 +200,10 @@ function buildCatalogEntry(packageJson: unknown, pluginManifest: unknown): Catal
     kind: "channel",
     openclaw: {
       ...toCatalogManifestFields(pluginManifest),
+      ...(setupFeatures ? { setupFeatures } : {}),
       channel,
+      ...(channelHostConfig ? { channelHostConfig } : {}),
+      ...(channelSecrets ? { channelSecrets } : {}),
       install,
     },
   };

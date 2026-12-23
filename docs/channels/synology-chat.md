@@ -36,9 +36,8 @@ Details: [Plugins](/tools/plugin)
    - Record that exact externally reachable HTTPS URL as `channels.synology-chat.webhookUrl` so the NAS can retrieve hosted attachments.
 4. Finish setup in OpenClaw. Synology Chat appears in the same channel setup list in both flows:
    - Guided: `openclaw onboard` or `openclaw channels add`
-   - Direct: `openclaw channels add --channel synology-chat --token <token> --url <incoming-webhook-url>`
-5. Set `channels.synology-chat.webhookUrl` in your config to the exact public outgoing-webhook URL recorded above.
-6. Restart the Gateway and send a DM to the Synology Chat bot.
+   - Direct: `openclaw channels add --channel synology-chat --token <token> --url <incoming-webhook-url> --webhook-url <public-outgoing-webhook-url>`
+5. Restart the Gateway and send a DM to the Synology Chat bot.
 
 Webhook auth details:
 
@@ -51,6 +50,12 @@ Webhook auth details:
   - `Authorization: Bearer <token>`
 - Empty or missing tokens fail closed.
 - Payloads may be `application/x-www-form-urlencoded` or `application/json`; `token`, `user_id`, and `text` are required.
+
+## Inbound durability
+
+After token, sender-policy, and rate-limit checks pass, OpenClaw removes the webhook token from the stored envelope and durably queues the event before acknowledging it. The route returns `204` only after that append succeeds; a persistence failure returns `503` so Synology Chat can retry instead of silently losing the message. The durable `204` carries `x-openclaw-delivery-accepted: durable`; authentication, validation, and storage-error responses omit the marker, so reverse proxies can require it to distinguish durable acceptance from a generic response.
+
+Pending or retryable events survive a Gateway restart. Synology's stable `post_id` suppresses duplicate queue entries while the corresponding active or retained completion record exists. Delivery remains at least once across the queue-to-agent handoff, so a crash at that boundary can still replay a turn.
 
 Minimal config:
 

@@ -3,13 +3,11 @@ import "./fs-safe-defaults.js";
 
 // Advanced fs-safe helpers for symlink, hardlink, and sibling-temp protections.
 export {
-  assertNoHardlinkedFinalPath,
   assertNoSymlinkParents,
   assertNoSymlinkParentsSync,
+  readFileHandleBounded,
+  type FileIdentityStat,
   sameFileIdentity,
   sanitizeUntrustedFileName,
-  writeViaSiblingTempPath,
-  type AssertNoSymlinkParentsOptions,
-  type FileIdentityStat,
 } from "@openclaw/fs-safe/advanced";
-export { writeSiblingTempFile } from "./sibling-temp-file.js";
+export { readSecretFile } from "@openclaw/fs-safe/secret";

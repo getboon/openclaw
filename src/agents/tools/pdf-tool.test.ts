@@ -1,5 +1,8 @@
-// PDF tool tests cover model discovery, input validation, managed inbound refs,
-// native document providers, extraction fallback, and model-facing schema.
+// PDF tool tests cover model discovery/input validation, PDF reference
+// resolution (schemes, media:// refs, file:// refs, producer-staged handles),
+// and remote-fetch SSRF/timeout policy. Extraction fallback, native-provider
+// credential handling, schema, and abort behavior live in
+// pdf-tool.extraction-fallback-and-abort.test.ts.
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -8,13 +11,17 @@ import type { OpenClawConfig } from "../../config/config.js";
 import * as pdfExtractModule from "../../media/pdf-extract.js";
 import * as webMedia from "../../media/web-media.js";
 import { withEnvAsync } from "../../test-utils/env.js";
-import * as modelDiscovery from "../agent-model-discovery.js";
 import type { AuthProfileStore } from "../auth-profiles/types.js";
 import * as modelAuth from "../model-auth.js";
-import * as modelsConfig from "../models-config.js";
+import { createContainerWorkspaceSandboxFsBridge } from "../test-helpers/host-sandbox-fs-bridge.js";
 import * as pdfNativeProviders from "./pdf-native-providers.js";
 import * as pdfModelConfigModule from "./pdf-tool.model-config.js";
-import { resetPdfToolAuthEnv, withTempPdfAgentDir } from "./pdf-tool.test-support.js";
+import {
+  createPdfToolInfraStub,
+  FAKE_PDF_MEDIA,
+  resetPdfToolAuthEnv,
+  withTempPdfAgentDir,
+} from "./pdf-tool.test-support.js";
 
 const completeMock = vi.hoisted(() => vi.fn());
 const registerProviderStreamForModelMock = vi.hoisted(() => vi.fn());
@@ -31,26 +38,19 @@ vi.mock("../provider-stream.js", () => ({
   registerProviderStreamForModel: registerProviderStreamForModelMock,
 }));
 
+const { stubPdfToolInfra } = createPdfToolInfraStub(completeMock);
+
 type PdfToolModule = typeof import("./pdf-tool.js");
 let createPdfTool: PdfToolModule["createPdfTool"];
-let PdfToolSchema: PdfToolModule["PdfToolSchema"];
 
 async function loadCreatePdfTool() {
-  if (!createPdfTool || !PdfToolSchema) {
-    ({ createPdfTool, PdfToolSchema } = await import("./pdf-tool.js"));
+  if (!createPdfTool) {
+    ({ createPdfTool } = await import("./pdf-tool.js"));
   }
   return createPdfTool;
 }
 
 const ANTHROPIC_PDF_MODEL = "anthropic/claude-opus-4-6";
-const OPENAI_PDF_MODEL = "openai/gpt-5.4-mini";
-const CODEX_PDF_MODEL = "openai/gpt-5.4";
-const FAKE_PDF_MEDIA = {
-  kind: "document",
-  buffer: Buffer.from("%PDF-1.4 fake"),
-  contentType: "application/pdf",
-  fileName: "doc.pdf",
-} as const;
 
 function requirePdfTool(
   tool: Awaited<ReturnType<typeof loadCreatePdfTool>> extends (...args: any[]) => infer R
@@ -106,62 +106,6 @@ function firstMockCall(mock: { mock: { calls: unknown[][] } }, label: string): u
   return call;
 }
 
-function firstCompletionContext(): { systemPrompt?: string } | undefined {
-  const [, context] = firstMockCall(completeMock, "complete") as [
-    unknown,
-    { systemPrompt?: string } | undefined,
-  ];
-  return context;
-}
-
-async function stubPdfToolInfra(
-  agentDir: string,
-  params?: {
-    mockLoad?: boolean;
-    provider?: string;
-    input?: string[];
-    api?: string;
-    modelFound?: boolean;
-  },
-) {
-  // Keep PDF tool tests focused on orchestration; provider discovery, auth, and
-  // remote media loading are replaced with narrow spies at the module boundary.
-  const loadSpy = vi.spyOn(webMedia, "loadWebMediaRaw");
-  if (params?.mockLoad !== false) {
-    loadSpy.mockResolvedValue(FAKE_PDF_MEDIA as never);
-  }
-
-  const setRuntimeApiKey = vi.fn();
-  vi.spyOn(modelDiscovery, "discoverAuthStorage").mockReturnValue({ setRuntimeApiKey } as never);
-  const find =
-    params?.modelFound === false
-      ? () => null
-      : () =>
-          ({
-            provider: params?.provider ?? "anthropic",
-            api:
-              params?.api ??
-              (params?.provider === "openai"
-                ? "openai-chatgpt-responses"
-                : params?.provider === "openai"
-                  ? "openai-responses"
-                  : "anthropic-messages"),
-            maxTokens: 8192,
-            input: params?.input ?? ["text", "document"],
-          }) as never;
-  vi.spyOn(modelDiscovery, "discoverModels").mockReturnValue({ find } as never);
-
-  vi.spyOn(modelsConfig, "ensureOpenClawModelsJson").mockResolvedValue({
-    agentDir,
-    wrote: false,
-  });
-
-  vi.spyOn(modelAuth, "getApiKeyForModel").mockResolvedValue({ apiKey: "test-key" } as never);
-  vi.spyOn(modelAuth, "requireApiKey").mockReturnValue("test-key");
-
-  return { loadSpy, setRuntimeApiKey };
-}
-
 async function withManagedInboundPdf(
   run: (params: { stateDir: string; mediaId: string; mediaPath: string }) => Promise<void>,
 ) {
@@ -210,7 +154,7 @@ describe("createPdfTool", () => {
     await withConfiguredPdfTool(async (tool) => {
       expect(tool.name).toBe("pdf");
       expect(tool.label).toBe("PDF");
-      expect(tool.description).toContain("Analyze PDFs");
+      expect(tool.description).toContain("Analyze PDF(s)");
     });
   });
 
@@ -268,7 +212,7 @@ describe("createPdfTool", () => {
         "anthropic:default": {
           type: "api_key",
           provider: "anthropic",
-          key: "test-key",
+          key: "fixture",
         },
       },
     } satisfies AuthProfileStore;
@@ -377,19 +321,19 @@ describe("createPdfTool", () => {
 
       const [, loadOptions] = firstMockCall(loadSpy, "loadWebMediaRaw");
       expectFields(loadOptions, { maxBytes: 524_288 });
-      expect(modelAuth.getApiKeyForModel).toHaveBeenCalledWith(
+      expect(modelAuth.getApiKeyForModelCore).toHaveBeenCalledWith(
         expect.objectContaining({ secretSentinels: true }),
       );
     });
   });
 
-  it("clamps a configured pdfMaxBytesMb down to the engine ceiling", async () => {
+  it("clamps a configured pdfMaxMb down to the engine ceiling", async () => {
     // The fleet configures 1024MB, which PDFium's 2GiB WASM heap cannot honor.
     await withTempPdfAgentDir(async (agentDir) => {
       const { loadSpy } = await stubPdfToolInfra(agentDir, { provider: "anthropic" });
       vi.spyOn(pdfNativeProviders, "anthropicAnalyzePdf").mockResolvedValue("native summary");
       const cfg = {
-        agents: { defaults: { pdfModel: { primary: ANTHROPIC_PDF_MODEL }, pdfMaxBytesMb: 1024 } },
+        agents: { defaults: { pdfModel: { primary: ANTHROPIC_PDF_MODEL }, pdfMaxMb: 1024 } },
       } as OpenClawConfig;
       const tool = requirePdfTool((await loadCreatePdfTool())({ config: cfg, agentDir }));
 
@@ -427,7 +371,7 @@ describe("createPdfTool", () => {
 
       const cfg = {
         agents: {
-          defaults: { pdfModel: { primary: ANTHROPIC_PDF_MODEL }, pdfMaxBytesMb: 512 },
+          defaults: { pdfModel: { primary: ANTHROPIC_PDF_MODEL }, pdfMaxMb: 512 },
         },
       } as OpenClawConfig;
       const tool = requirePdfTool((await loadCreatePdfTool())({ config: cfg, agentDir }));
@@ -489,6 +433,41 @@ describe("createPdfTool", () => {
       expectFields(result.details, { native: false });
       expect(nativeSpy).not.toHaveBeenCalled();
       expect(extractSpy).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  it("loads workspace-relative PDFs from workspaceDir", async () => {
+    await withTempPdfAgentDir(async (agentDir) => {
+      const workspaceDir = path.join(agentDir, "workspace");
+      const relativePdf = path.join("docs", "guide.pdf");
+      const workspaceBytes = Buffer.from("%PDF-1.4 workspace payload", "utf8");
+      await fs.mkdir(path.join(workspaceDir, "docs"), { recursive: true });
+      await fs.writeFile(path.join(workspaceDir, relativePdf), workspaceBytes);
+      await stubPdfToolInfra(agentDir, {
+        mockLoad: false,
+        provider: "anthropic",
+        input: ["text", "document"],
+      });
+      const nativeSpy = vi
+        .spyOn(pdfNativeProviders, "anthropicAnalyzePdf")
+        .mockResolvedValue("native summary");
+      const tool = requirePdfTool(
+        (await loadCreatePdfTool())({
+          config: withPdfModel(ANTHROPIC_PDF_MODEL),
+          agentDir,
+          workspaceDir,
+          fsPolicy: { workspaceOnly: true },
+        }),
+      );
+
+      const result = await tool.execute("t1", {
+        prompt: "summarize",
+        pdf: relativePdf,
+      });
+
+      const analyzed = nativeSpy.mock.calls[0]?.[0];
+      expect(analyzed?.pdfs[0]?.base64).toBe(workspaceBytes.toString("base64"));
+      expect(result.content).toEqual([{ type: "text", text: "native summary" }]);
     });
   });
 
@@ -640,924 +619,38 @@ describe("createPdfTool", () => {
     });
   });
 
-  it("passes web_fetch SSRF policy when loading remote PDFs", async () => {
-    await withTempPdfAgentDir(async (agentDir) => {
-      const { loadSpy } = await stubPdfToolInfra(agentDir, {
-        provider: "anthropic",
-        input: ["text", "document"],
-      });
-      vi.spyOn(pdfNativeProviders, "anthropicAnalyzePdf").mockResolvedValue("native summary");
-      const cfg: OpenClawConfig = {
-        ...withPdfModel(ANTHROPIC_PDF_MODEL),
-        tools: {
-          web: {
-            fetch: {
-              ssrfPolicy: { allowRfc2544BenchmarkRange: true },
-            },
-          },
-        },
-      };
-      const tool = requirePdfTool((await loadCreatePdfTool())({ config: cfg, agentDir }));
-
-      await tool.execute("t1", {
-        prompt: "summarize",
-        pdf: "http://198.18.0.153/doc.pdf",
-      });
-
-      const [loadRef, loadOptions] = firstMockCall(loadSpy, "loadWebMediaRaw");
-      expect(loadRef).toBe("http://198.18.0.153/doc.pdf");
-      expectFields(loadOptions, {
-        readIdleTimeoutMs: 120_000,
-        ssrfPolicy: { allowRfc2544BenchmarkRange: true },
-      });
-    });
-  });
-
-  it("passes the shared remote read idle timeout when loading remote PDFs", async () => {
-    await withTempPdfAgentDir(async (agentDir) => {
-      const { loadSpy } = await stubPdfToolInfra(agentDir, {
-        provider: "anthropic",
-        input: ["text", "document"],
-      });
-      vi.spyOn(pdfNativeProviders, "anthropicAnalyzePdf").mockResolvedValue("native summary");
-      const cfg = withPdfModel(ANTHROPIC_PDF_MODEL);
-      const tool = requirePdfTool((await loadCreatePdfTool())({ config: cfg, agentDir }));
-
-      await tool.execute("t1", {
-        prompt: "summarize",
-        pdf: "https://example.com/stalled.pdf",
-      });
-
-      const [loadRef, loadOptions] = firstMockCall(loadSpy, "loadWebMediaRaw");
-      expect(loadRef).toBe("https://example.com/stalled.pdf");
-      expectFields(loadOptions, {
-        readIdleTimeoutMs: 120_000,
-      });
-    });
-  });
-
-  it("allows managed inbound absolute PDF paths when workspaceOnly is enabled", async () => {
-    await withManagedInboundPdf(async ({ mediaPath }) => {
+  it.each(["file:///workspace/doc.pdf", "FILE:/workspace/doc.pdf"])(
+    "reads a mounted PDF from %s",
+    async (pdf) => {
       await withTempPdfAgentDir(async (agentDir) => {
-        const { loadSpy } = await stubPdfToolInfra(agentDir, {
-          mockLoad: false,
-          provider: "anthropic",
-          input: ["text", "document"],
-        });
-        vi.spyOn(pdfNativeProviders, "anthropicAnalyzePdf").mockResolvedValue("native summary");
-        const cfg = withPdfModel(ANTHROPIC_PDF_MODEL);
-        const tool = requirePdfTool(
-          (await loadCreatePdfTool())({
-            config: cfg,
-            agentDir,
-            fsPolicy: { workspaceOnly: true },
-          }),
-        );
+        const workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-pdf-sandbox-"));
+        try {
+          await fs.writeFile(path.join(workspaceDir, "doc.pdf"), FAKE_PDF_MEDIA.buffer);
+          await stubPdfToolInfra(agentDir, {
+            mockLoad: false,
+            provider: "anthropic",
+            input: ["text", "document"],
+          });
+          vi.spyOn(pdfNativeProviders, "anthropicAnalyzePdf").mockResolvedValue("native summary");
+          const tool = requirePdfTool(
+            (await loadCreatePdfTool())({
+              config: withPdfModel(ANTHROPIC_PDF_MODEL),
+              agentDir,
+              workspaceDir,
+              sandbox: {
+                root: workspaceDir,
+                bridge: createContainerWorkspaceSandboxFsBridge(workspaceDir),
+              },
+              fsPolicy: { workspaceOnly: true },
+            }),
+          );
 
-        await tool.execute("t1", {
-          prompt: "summarize",
-          pdf: mediaPath,
-        });
-
-        const [loadRef, loadOptions] = firstMockCall(loadSpy, "loadWebMediaRaw");
-        expect(loadRef).toBe(mediaPath);
-        expect(loadOptions).toBeTypeOf("object");
-      });
-    });
-  });
-
-  it("uses native PDF path without eager extraction", async () => {
-    // Document-capable providers receive the PDF bytes directly; extraction is
-    // reserved for text-only model paths.
-    await withTempPdfAgentDir(async (agentDir) => {
-      const workspaceDir = path.join(agentDir, "workspace");
-      await stubPdfToolInfra(agentDir, { provider: "anthropic", input: ["text", "document"] });
-      vi.spyOn(pdfNativeProviders, "anthropicAnalyzePdf").mockResolvedValue("native summary");
-      const extractSpy = vi.spyOn(pdfExtractModule, "extractPdfContent");
-      const cfg = withPdfModel(ANTHROPIC_PDF_MODEL);
-      const tool = requirePdfTool(
-        (await loadCreatePdfTool())({ config: cfg, agentDir, workspaceDir }),
-      );
-
-      const result = await tool.execute("t1", {
-        prompt: "summarize",
-        pdf: "/tmp/doc.pdf",
-      });
-
-      const ensureModelsJsonMock = vi.mocked(modelsConfig.ensureOpenClawModelsJson);
-      const [modelsConfigArg, modelsAgentDir, modelsOptions] = firstMockCall(
-        ensureModelsJsonMock,
-        "ensureOpenClawModelsJson",
-      );
-      expectFields(
-        (modelsConfigArg as { agents?: { defaults?: unknown } } | undefined)?.agents?.defaults,
-        {
-          pdfModel: { primary: ANTHROPIC_PDF_MODEL },
-        },
-      );
-      expect(modelsAgentDir).toBe(agentDir);
-      expect(modelsOptions).toEqual({ workspaceDir });
-      expect(modelDiscovery.discoverModels).toHaveBeenCalledWith(expect.anything(), agentDir, {
-        workspaceDir,
-      });
-      expect(extractSpy).not.toHaveBeenCalled();
-      expect(result.content).toEqual([{ type: "text", text: "native summary" }]);
-      expectFields(result.details, {
-        native: true,
-        model: ANTHROPIC_PDF_MODEL,
-      });
-    });
-  });
-
-  it("rejects pages parameter for native PDF providers", async () => {
-    await withTempPdfAgentDir(async (agentDir) => {
-      await stubPdfToolInfra(agentDir, { provider: "anthropic", input: ["text", "document"] });
-      const cfg = withPdfModel(ANTHROPIC_PDF_MODEL);
-      const tool = requirePdfTool((await loadCreatePdfTool())({ config: cfg, agentDir }));
-
-      await expect(
-        tool.execute("t1", {
-          prompt: "summarize",
-          pdf: "/tmp/doc.pdf",
-          pages: "1-2",
-        }),
-      ).rejects.toThrow("pages is not supported with native PDF providers");
-    });
-  });
-
-  it("rejects explicit page ranges that resolve to no pages before native PDF analysis", async () => {
-    await withTempPdfAgentDir(async (agentDir) => {
-      await stubPdfToolInfra(agentDir, { provider: "anthropic", input: ["text", "document"] });
-      const nativeSpy = vi
-        .spyOn(pdfNativeProviders, "anthropicAnalyzePdf")
-        .mockResolvedValue("native summary");
-      const cfg = withPdfModel(ANTHROPIC_PDF_MODEL);
-      const tool = requirePdfTool((await loadCreatePdfTool())({ config: cfg, agentDir }));
-
-      await expect(
-        tool.execute("t1", {
-          prompt: "summarize",
-          pdf: "/tmp/doc.pdf",
-          pages: "999",
-        }),
-      ).rejects.toThrow('No PDF pages matched requested range "999"');
-      expect(nativeSpy).not.toHaveBeenCalled();
-    });
-  });
-
-  it.each([
-    ["1.5", "1.5"],
-    ["1,2.5", "2.5"],
-    [`1,${String(Number.MAX_SAFE_INTEGER + 1)}`, String(Number.MAX_SAFE_INTEGER + 1)],
-  ])(
-    "rejects invalid page selection %s before loading or fallback extraction",
-    async (pages, invalidPage) => {
-      await withTempPdfAgentDir(async (agentDir) => {
-        const { loadSpy } = await stubPdfToolInfra(agentDir, {
-          provider: "openai",
-          api: "openai-responses",
-          input: ["text"],
-        });
-        const extractSpy = vi.spyOn(pdfExtractModule, "extractPdfContent").mockResolvedValue({
-          text: "Extracted content",
-          images: [],
-        });
-        const cfg = withPdfModel(OPENAI_PDF_MODEL);
-        const tool = requirePdfTool((await loadCreatePdfTool())({ config: cfg, agentDir }));
-
-        await expect(
-          tool.execute("t1", {
-            prompt: "summarize",
-            pdf: "/tmp/doc.pdf",
-            pages,
-          }),
-        ).rejects.toThrow(`Invalid page number: "${invalidPage}"`);
-        expect(loadSpy).not.toHaveBeenCalled();
-        expect(extractSpy).not.toHaveBeenCalled();
-        expect(completeMock).not.toHaveBeenCalled();
+          const result = await tool.execute("t1", { prompt: "summarize", pdf });
+          expect(result.content).toEqual([{ type: "text", text: "native summary" }]);
+        } finally {
+          await fs.rm(workspaceDir, { recursive: true, force: true });
+        }
       });
     },
   );
-
-  it("rejects password parameter for native PDF providers", async () => {
-    await withTempPdfAgentDir(async (agentDir) => {
-      await stubPdfToolInfra(agentDir, { provider: "anthropic", input: ["text", "document"] });
-      const cfg = withPdfModel(ANTHROPIC_PDF_MODEL);
-      const tool = requirePdfTool((await loadCreatePdfTool())({ config: cfg, agentDir }));
-
-      await expect(
-        tool.execute("t1", {
-          prompt: "summarize",
-          pdf: "/tmp/doc.pdf",
-          password: "secret",
-        }),
-      ).rejects.toThrow("password is not supported with native PDF providers");
-    });
-  });
-
-  it("uses extraction fallback for non-native models", async () => {
-    await withTempPdfAgentDir(async (agentDir) => {
-      await stubPdfToolInfra(agentDir, {
-        provider: "openai",
-        api: "openai-responses",
-        input: ["text"],
-      });
-      const extractSpy = vi.spyOn(pdfExtractModule, "extractPdfContent").mockResolvedValue({
-        text: "Extracted content",
-        images: [],
-      });
-      completeMock.mockResolvedValue({
-        role: "assistant",
-        stopReason: "stop",
-        content: [{ type: "text", text: "fallback summary" }],
-      } as never);
-
-      const cfg = withPdfModel(OPENAI_PDF_MODEL);
-      const tool = requirePdfTool((await loadCreatePdfTool())({ config: cfg, agentDir }));
-
-      const result = await tool.execute("t1", {
-        prompt: "summarize",
-        pdf: "/tmp/doc.pdf",
-      });
-
-      expect(extractSpy).toHaveBeenCalledTimes(1);
-      expect(result.content).toEqual([{ type: "text", text: "fallback summary" }]);
-      expectFields(result.details, {
-        native: false,
-        model: OPENAI_PDF_MODEL,
-      });
-      expect(firstCompletionContext()?.systemPrompt).toBeUndefined();
-    });
-  });
-
-  it("reads a 59-page PDF in bounded batches and reports complete coverage", async () => {
-    await withTempPdfAgentDir(async (agentDir) => {
-      await stubPdfToolInfra(agentDir, {
-        provider: "openai",
-        api: "openai-responses",
-        input: ["text"],
-      });
-      const extractSpy = vi
-        .spyOn(pdfExtractModule, "extractPdfContent")
-        .mockImplementation(async ({ pageNumbers }) => {
-          const requestedPages = pageNumbers ?? [];
-          return {
-            text: `Sheets ${requestedPages.at(0)}-${requestedPages.at(-1)}`,
-            images: [],
-            coverage: {
-              documentPageCount: 59,
-              requestedPages,
-              pagesProcessed: requestedPages,
-              complete: requestedPages.length === 59,
-              textChars: 20,
-              textBytes: 20,
-              maxTextChars: 200_000,
-              truncationReasons: requestedPages.length === 59 ? [] : ["page_limit"],
-            },
-          };
-        });
-      completeMock.mockResolvedValue({
-        role: "assistant",
-        stopReason: "stop",
-        content: [{ type: "text", text: "E4.101 and S-301 are present." }],
-      } as never);
-
-      const cfg = {
-        agents: {
-          defaults: {
-            pdfModel: { primary: OPENAI_PDF_MODEL },
-            pdfMaxPages: 120,
-          },
-        },
-      } as OpenClawConfig;
-      const tool = requirePdfTool((await loadCreatePdfTool())({ config: cfg, agentDir }));
-
-      const result = await tool.execute("t1", {
-        prompt: "List every discipline and sheet.",
-        pdf: "/tmp/merged-set.pdf",
-      });
-
-      expect(extractSpy).toHaveBeenCalledTimes(6);
-      expect(extractSpy.mock.calls.map(([args]) => args.pageNumbers)).toEqual([
-        Array.from({ length: 10 }, (_, index) => index + 1),
-        Array.from({ length: 10 }, (_, index) => index + 11),
-        Array.from({ length: 10 }, (_, index) => index + 21),
-        Array.from({ length: 10 }, (_, index) => index + 31),
-        Array.from({ length: 10 }, (_, index) => index + 41),
-        Array.from({ length: 9 }, (_, index) => index + 51),
-      ]);
-      expect(completeMock).toHaveBeenCalledTimes(7);
-      expect(result.content).toEqual([
-        {
-          type: "text",
-          text: expect.stringContaining("PDF coverage: processed pages 1-59 of 59."),
-        },
-      ]);
-      expectFields(result.details, {
-        native: false,
-        status: "ok",
-        coverage: [
-          expect.objectContaining({
-            documentPageCount: 59,
-            pagesProcessed: Array.from({ length: 59 }, (_, index) => index + 1),
-            complete: true,
-            truncationReasons: [],
-          }),
-        ],
-      });
-    });
-  });
-
-  it("reports progress via onUpdate once per extraction chunk", async () => {
-    await withTempPdfAgentDir(async (agentDir) => {
-      await stubPdfToolInfra(agentDir, {
-        provider: "openai",
-        api: "openai-responses",
-        input: ["text"],
-      });
-      vi.spyOn(pdfExtractModule, "extractPdfContent").mockImplementation(
-        async ({ pageNumbers }) => {
-          const requestedPages = pageNumbers ?? [];
-          return {
-            text: `Sheets ${requestedPages.at(0)}-${requestedPages.at(-1)}`,
-            images: [],
-            coverage: {
-              documentPageCount: 59,
-              requestedPages,
-              pagesProcessed: requestedPages,
-              complete: requestedPages.length === 59,
-              textChars: 20,
-              textBytes: 20,
-              maxTextChars: 200_000,
-              truncationReasons: requestedPages.length === 59 ? [] : ["page_limit"],
-            },
-          };
-        },
-      );
-      completeMock.mockResolvedValue({
-        role: "assistant",
-        stopReason: "stop",
-        content: [{ type: "text", text: "E4.101 and S-301 are present." }],
-      } as never);
-
-      const cfg = {
-        agents: {
-          defaults: {
-            pdfModel: { primary: OPENAI_PDF_MODEL },
-            pdfMaxPages: 120,
-          },
-        },
-      } as OpenClawConfig;
-      const tool = requirePdfTool((await loadCreatePdfTool())({ config: cfg, agentDir }));
-      const onUpdateMock = vi.fn();
-
-      await tool.execute(
-        "t1",
-        { prompt: "List every discipline and sheet.", pdf: "/tmp/merged-set.pdf" },
-        undefined,
-        onUpdateMock,
-      );
-
-      // 6 extraction batches + 6 analysis chunks (59 pages / 10-page
-      // batches) = 12 updates: the extraction-phase updates (one per
-      // extractPdfContent call, status:"extracting") fire first, in full,
-      // before any analysis-phase update (status:"running") — extraction
-      // for every batch completes before the per-chunk analysis loop
-      // starts. The final synthesis call is NOT inside either loop and
-      // must not fire a 13th update.
-      expect(onUpdateMock).toHaveBeenCalledTimes(12);
-
-      const extractionUpdates = onUpdateMock.mock.calls.slice(0, 6).map(([u]) => u);
-      const analysisUpdates = onUpdateMock.mock.calls.slice(6, 12).map(([u]) => u);
-
-      expect(extractionUpdates[0]).toEqual({
-        content: [{ type: "text", text: "Extracted pages 1-10 of 59" }],
-        details: { status: "extracting", documentPageCount: 59 },
-      });
-      expect(extractionUpdates[5]).toEqual({
-        content: [{ type: "text", text: "Extracted pages 51-59 of 59" }],
-        details: { status: "extracting", documentPageCount: 59 },
-      });
-      expect(extractionUpdates.every((u) => u.details.status === "extracting")).toBe(true);
-
-      expect(analysisUpdates[0]).toEqual({
-        content: [{ type: "text", text: "Read pages 1-10 of 59 (chunk 1/6)" }],
-        details: {
-          status: "running",
-          chunkIndex: 1,
-          totalChunks: 6,
-          documentPageCount: 59,
-        },
-      });
-      expect(analysisUpdates[5]).toEqual({
-        content: [{ type: "text", text: "Read pages 51-59 of 59 (chunk 6/6)" }],
-        details: {
-          status: "running",
-          chunkIndex: 6,
-          totalChunks: 6,
-          documentPageCount: 59,
-        },
-      });
-      // chunkIndex must be strictly increasing 1..6, in call order, within
-      // the analysis phase.
-      expect(analysisUpdates.map((u) => u.details.chunkIndex)).toEqual([1, 2, 3, 4, 5, 6]);
-    });
-  });
-
-  it("reports progress during extraction, before extraction as a whole completes", async () => {
-    await withTempPdfAgentDir(async (agentDir) => {
-      await stubPdfToolInfra(agentDir, {
-        provider: "openai",
-        api: "openai-responses",
-        input: ["text"],
-      });
-
-      // One deferred promise per expected extraction batch (59 pages / 10 =
-      // 6 batches). Each extractPdfContent call blocks until its own
-      // deferred is resolved, so the test can assert an onUpdate fired for
-      // batch N before batch N+1 is even allowed to start -- proving
-      // progress arrives DURING extraction (which is what actually resets
-      // the activity watchdog for a slow multi-batch extraction), not only
-      // after every batch has already finished.
-      const deferreds = Array.from({ length: 6 }, () => {
-        let resolve!: () => void;
-        const promise = new Promise<void>((r) => {
-          resolve = r;
-        });
-        return { promise, resolve };
-      });
-      let callIndex = 0;
-
-      vi.spyOn(pdfExtractModule, "extractPdfContent").mockImplementation(
-        async ({ pageNumbers }) => {
-          const thisCall = callIndex++;
-          await deferreds[thisCall].promise;
-          const requestedPages = pageNumbers ?? [];
-          return {
-            text: `Sheets ${requestedPages.at(0)}-${requestedPages.at(-1)}`,
-            images: [],
-            coverage: {
-              documentPageCount: 59,
-              requestedPages,
-              pagesProcessed: requestedPages,
-              complete: requestedPages.length === 59,
-              textChars: 20,
-              textBytes: 20,
-              maxTextChars: 200_000,
-              truncationReasons: requestedPages.length === 59 ? [] : ["page_limit"],
-            },
-          };
-        },
-      );
-      completeMock.mockResolvedValue({
-        role: "assistant",
-        stopReason: "stop",
-        content: [{ type: "text", text: "E4.101 and S-301 are present." }],
-      } as never);
-
-      const cfg = {
-        agents: {
-          defaults: {
-            pdfModel: { primary: OPENAI_PDF_MODEL },
-            pdfMaxPages: 120,
-          },
-        },
-      } as OpenClawConfig;
-      const tool = requirePdfTool((await loadCreatePdfTool())({ config: cfg, agentDir }));
-      const onUpdateMock = vi.fn();
-
-      const executePromise = tool.execute(
-        "t1",
-        { prompt: "List every discipline and sheet.", pdf: "/tmp/merged-set.pdf" },
-        undefined,
-        onUpdateMock,
-      );
-
-      // Batches 0..4: extraction is still strictly sequential (batch N+1's
-      // extractPdfContent doesn't even get called until batch N's resolves),
-      // and the analysis phase can't start until every extraction batch is
-      // done -- so resolving one batch at a time proves progress arrives
-      // incrementally, one update per batch, well before the whole
-      // multi-batch extraction (let alone the analysis phase) finishes.
-      for (let batch = 0; batch < 5; batch++) {
-        expect(onUpdateMock).toHaveBeenCalledTimes(batch);
-        deferreds[batch].resolve();
-        // Don't guess the microtask depth between the deferred resolving
-        // and onUpdate firing -- poll until it happens (or the default
-        // vi.waitFor timeout fails the test).
-        await vi.waitFor(() => {
-          expect(onUpdateMock).toHaveBeenCalledTimes(batch + 1);
-        });
-        expect(onUpdateMock.mock.calls[batch][0]).toMatchObject({
-          details: { status: "extracting" },
-        });
-      }
-
-      // Resolving the last (6th) extraction batch also unblocks the entire
-      // analysis phase in the same tick (nothing else gates it), so there is
-      // no meaningful "exactly 6" moment to catch here -- just let the whole
-      // execute() settle and check the 6th extraction update landed where
-      // expected, at index 5.
-      expect(onUpdateMock).toHaveBeenCalledTimes(5);
-      deferreds[5].resolve();
-      await executePromise;
-      expect(onUpdateMock.mock.calls[5][0]).toMatchObject({
-        details: { status: "extracting" },
-      });
-    });
-  });
-
-  it("splits a dense batch when the extractor hits the text limit", async () => {
-    await withTempPdfAgentDir(async (agentDir) => {
-      await stubPdfToolInfra(agentDir, {
-        provider: "openai",
-        api: "openai-responses",
-        input: ["text"],
-      });
-      const extractSpy = vi
-        .spyOn(pdfExtractModule, "extractPdfContent")
-        .mockImplementation(async ({ pageNumbers }) => {
-          const requestedPages = pageNumbers ?? [];
-          const textLimited = requestedPages.length === 10;
-          return {
-            text: `Sheets ${requestedPages.at(0)}-${requestedPages.at(-1)}`,
-            images: [],
-            coverage: {
-              documentPageCount: 12,
-              requestedPages,
-              pagesProcessed: textLimited ? requestedPages.slice(0, 7) : requestedPages,
-              complete: !textLimited && requestedPages.length === 12,
-              textChars: textLimited ? 200_000 : 20,
-              textBytes: textLimited ? 200_000 : 20,
-              maxTextChars: 200_000,
-              truncationReasons: textLimited ? ["text_limit"] : ["page_limit"],
-            },
-          };
-        });
-      completeMock.mockResolvedValue({
-        role: "assistant",
-        stopReason: "stop",
-        content: [{ type: "text", text: "All requested sheets were reviewed." }],
-      } as never);
-
-      const cfg = {
-        agents: {
-          defaults: {
-            pdfModel: { primary: OPENAI_PDF_MODEL },
-            pdfMaxPages: 120,
-          },
-        },
-      } as OpenClawConfig;
-      const tool = requirePdfTool((await loadCreatePdfTool())({ config: cfg, agentDir }));
-
-      const result = await tool.execute("t1", {
-        prompt: "List every sheet.",
-        pdf: "/tmp/dense-set.pdf",
-      });
-
-      expect(extractSpy.mock.calls.map(([args]) => args.pageNumbers)).toEqual([
-        Array.from({ length: 10 }, (_, index) => index + 1),
-        [1, 2, 3, 4, 5],
-        [6, 7, 8, 9, 10],
-        [11, 12],
-      ]);
-      expectFields(result.details, {
-        status: "ok",
-        coverage: [
-          expect.objectContaining({
-            documentPageCount: 12,
-            pagesProcessed: Array.from({ length: 12 }, (_, index) => index + 1),
-            complete: true,
-            truncationReasons: [],
-          }),
-        ],
-      });
-    });
-  });
-
-  it("surfaces a partial read and forbids document-wide absence claims", async () => {
-    await withTempPdfAgentDir(async (agentDir) => {
-      await stubPdfToolInfra(agentDir, {
-        provider: "openai",
-        api: "openai-responses",
-        input: ["text"],
-      });
-      vi.spyOn(pdfExtractModule, "extractPdfContent").mockImplementation(
-        async ({ pageNumbers }) => {
-          const requestedPages = pageNumbers ?? [];
-          return {
-            text: "A-series sheets only",
-            images: [],
-            coverage: {
-              documentPageCount: 59,
-              requestedPages,
-              pagesProcessed: requestedPages,
-              complete: false,
-              textChars: 20,
-              textBytes: 20,
-              maxTextChars: 200_000,
-              truncationReasons: ["page_limit"],
-            },
-          };
-        },
-      );
-      completeMock.mockResolvedValue({
-        role: "assistant",
-        stopReason: "stop",
-        content: [{ type: "text", text: "I found architectural sheets." }],
-      } as never);
-
-      const cfg = {
-        agents: {
-          defaults: {
-            pdfModel: { primary: OPENAI_PDF_MODEL },
-            pdfMaxPages: 20,
-          },
-        },
-      } as OpenClawConfig;
-      const tool = requirePdfTool((await loadCreatePdfTool())({ config: cfg, agentDir }));
-
-      const result = await tool.execute("t1", {
-        prompt: "Are there any electrical sheets?",
-        pdf: "/tmp/merged-set.pdf",
-      });
-
-      expect(result.content).toEqual([
-        {
-          type: "text",
-          text: expect.stringContaining(
-            "Partial PDF read: processed pages 1-20 of 59. Do not infer that omitted sheets or terms are absent.",
-          ),
-        },
-      ]);
-      expectFields(result.details, {
-        native: false,
-        status: "partial",
-        coverage: [
-          expect.objectContaining({
-            documentPageCount: 59,
-            pagesProcessed: Array.from({ length: 20 }, (_, index) => index + 1),
-            complete: false,
-            truncationReasons: ["page_limit"],
-          }),
-        ],
-      });
-      const finalContext = completeMock.mock.calls.at(-1)?.[1] as
-        | { messages?: Array<{ content?: Array<{ text?: string }> }> }
-        | undefined;
-      expect(JSON.stringify(finalContext)).toContain("must not claim that a sheet");
-    });
-  });
-
-  it("adds the coverage warning to a single partial extraction prompt", async () => {
-    await withTempPdfAgentDir(async (agentDir) => {
-      await stubPdfToolInfra(agentDir, {
-        provider: "openai",
-        api: "openai-responses",
-        input: ["text"],
-      });
-      vi.spyOn(pdfExtractModule, "extractPdfContent").mockImplementation(
-        async ({ pageNumbers }) => {
-          const requestedPages = pageNumbers ?? [];
-          return {
-            text: "A-series sheets only",
-            images: [],
-            coverage: {
-              documentPageCount: 59,
-              requestedPages,
-              pagesProcessed: requestedPages,
-              complete: false,
-              textChars: 20,
-              textBytes: 20,
-              maxTextChars: 200_000,
-              truncationReasons: ["page_limit"],
-            },
-          };
-        },
-      );
-      completeMock.mockResolvedValue({
-        role: "assistant",
-        stopReason: "stop",
-        content: [{ type: "text", text: "I found architectural sheets." }],
-      } as never);
-
-      const cfg = {
-        agents: {
-          defaults: {
-            pdfModel: { primary: OPENAI_PDF_MODEL },
-            pdfMaxPages: 10,
-          },
-        },
-      } as OpenClawConfig;
-      const tool = requirePdfTool((await loadCreatePdfTool())({ config: cfg, agentDir }));
-
-      await tool.execute("t1", {
-        prompt: "Are there any electrical sheets?",
-        pdf: "/tmp/merged-set.pdf",
-      });
-
-      expect(completeMock).toHaveBeenCalledTimes(1);
-      expect(JSON.stringify(completeMock.mock.calls[0]?.[1])).toContain(
-        "must not claim that a sheet",
-      );
-    });
-  });
-
-  it("uses the AWS SDK credential chain for Bedrock PDF models", async () => {
-    await withTempPdfAgentDir(async (agentDir) => {
-      const { setRuntimeApiKey } = await stubPdfToolInfra(agentDir, {
-        provider: "amazon-bedrock",
-        api: "bedrock-converse-stream",
-        input: ["text", "image"],
-      });
-      vi.mocked(modelAuth.getApiKeyForModel).mockResolvedValue({
-        apiKey: "",
-        source: "aws-sdk default chain",
-        mode: "aws-sdk",
-      });
-      vi.mocked(modelAuth.requireApiKey).mockImplementation(() => {
-        throw new Error("Bedrock aws-sdk auth must not require a literal API key");
-      });
-      vi.spyOn(pdfExtractModule, "extractPdfContent").mockResolvedValue({
-        text: "Extracted content",
-        images: [],
-      });
-      completeMock.mockResolvedValue({
-        role: "assistant",
-        stopReason: "stop",
-        content: [{ type: "text", text: "Bedrock summary" }],
-      } as never);
-
-      const bedrockModel = "amazon-bedrock/us.anthropic.claude-sonnet-4-6";
-      const tool = requirePdfTool(
-        (await loadCreatePdfTool())({ config: withPdfModel(bedrockModel), agentDir }),
-      );
-      const result = await tool.execute("t1", {
-        prompt: "summarize",
-        pdf: "/tmp/doc.pdf",
-      });
-
-      expect(result.content).toEqual([{ type: "text", text: "Bedrock summary" }]);
-      expect(modelAuth.requireApiKey).not.toHaveBeenCalled();
-      expect(setRuntimeApiKey).not.toHaveBeenCalled();
-      expect(registerProviderStreamForModelMock).toHaveBeenCalledWith({
-        model: expect.objectContaining({
-          provider: "amazon-bedrock",
-          api: "bedrock-converse-stream",
-        }),
-        cfg: expect.objectContaining({
-          agents: expect.objectContaining({
-            defaults: expect.objectContaining({ pdfModel: { primary: bedrockModel } }),
-          }),
-        }),
-        agentDir,
-      });
-      expect(firstMockCall(completeMock, "complete")[2]).toMatchObject({ apiKey: "" });
-    });
-  });
-
-  it("passes password to PDF extraction fallback", async () => {
-    await withTempPdfAgentDir(async (agentDir) => {
-      await stubPdfToolInfra(agentDir, { provider: "openai", input: ["text"] });
-      const extractSpy = vi.spyOn(pdfExtractModule, "extractPdfContent").mockResolvedValue({
-        text: "Encrypted content",
-        images: [],
-      });
-      completeMock.mockResolvedValue({
-        role: "assistant",
-        stopReason: "stop",
-        content: [{ type: "text", text: "fallback summary" }],
-      } as never);
-
-      const cfg = withPdfModel(OPENAI_PDF_MODEL);
-      const tool = requirePdfTool((await loadCreatePdfTool())({ config: cfg, agentDir }));
-
-      await tool.execute("t1", {
-        prompt: "summarize",
-        pdf: "/tmp/doc.pdf",
-        password: "secret",
-      });
-
-      expect(extractSpy).toHaveBeenCalledWith(expect.objectContaining({ password: "secret" }));
-    });
-  });
-
-  it("preserves PDF password whitespace before extraction fallback", async () => {
-    await withTempPdfAgentDir(async (agentDir) => {
-      await stubPdfToolInfra(agentDir, { provider: "openai", input: ["text"] });
-      const extractSpy = vi.spyOn(pdfExtractModule, "extractPdfContent").mockResolvedValue({
-        text: "Plain content",
-        images: [],
-      });
-      completeMock.mockResolvedValue({
-        role: "assistant",
-        stopReason: "stop",
-        content: [{ type: "text", text: "fallback summary" }],
-      } as never);
-
-      const cfg = withPdfModel(OPENAI_PDF_MODEL);
-      const tool = requirePdfTool((await loadCreatePdfTool())({ config: cfg, agentDir }));
-
-      await tool.execute("t1", {
-        prompt: "summarize",
-        pdf: "/tmp/doc.pdf",
-        password: " secret ",
-      });
-
-      expect(extractSpy).toHaveBeenCalledWith(expect.objectContaining({ password: " secret " }));
-    });
-  });
-
-  it("adds Codex instructions for PDF extraction fallback requests", async () => {
-    await withTempPdfAgentDir(async (agentDir) => {
-      await stubPdfToolInfra(agentDir, {
-        provider: "openai",
-        api: "openai-chatgpt-responses",
-        input: ["text", "image"],
-      });
-
-      vi.spyOn(pdfExtractModule, "extractPdfContent").mockResolvedValue({
-        text: "Extracted content",
-        images: [],
-      });
-
-      completeMock.mockResolvedValue({
-        role: "assistant",
-        stopReason: "stop",
-        content: [{ type: "text", text: "codex summary" }],
-      } as never);
-
-      const cfg = withPdfModel(CODEX_PDF_MODEL);
-      const tool = requirePdfTool((await loadCreatePdfTool())({ config: cfg, agentDir }));
-
-      const result = await tool.execute("t1", {
-        prompt: "summarize",
-        pdf: "/tmp/doc.pdf",
-      });
-
-      expect(result.content).toEqual([{ type: "text", text: "codex summary" }]);
-      expectFields(result.details, {
-        native: false,
-        model: CODEX_PDF_MODEL,
-      });
-      expect(completeMock).toHaveBeenCalledTimes(1);
-      expect(firstCompletionContext()?.systemPrompt).toContain("Analyze the provided PDF content");
-    });
-  });
-
-  it("adds Codex instructions when extraction has images but the model only accepts text", async () => {
-    await withTempPdfAgentDir(async (agentDir) => {
-      await stubPdfToolInfra(agentDir, {
-        provider: "openai",
-        api: "openai-chatgpt-responses",
-        input: ["text"],
-      });
-
-      vi.spyOn(pdfExtractModule, "extractPdfContent").mockResolvedValue({
-        text: "Extracted content",
-        images: [{ type: "image", data: "base64img", mimeType: "image/png" }],
-      });
-
-      completeMock.mockResolvedValue({
-        role: "assistant",
-        stopReason: "stop",
-        content: [{ type: "text", text: "codex summary" }],
-      } as never);
-
-      const cfg = withPdfModel(CODEX_PDF_MODEL);
-      const tool = requirePdfTool((await loadCreatePdfTool())({ config: cfg, agentDir }));
-
-      const result = await tool.execute("t1", {
-        prompt: "summarize",
-        pdf: "/tmp/doc.pdf",
-      });
-
-      expect(result.content).toEqual([{ type: "text", text: "codex summary" }]);
-      expectFields(result.details, {
-        native: false,
-        model: CODEX_PDF_MODEL,
-      });
-      expect(completeMock).toHaveBeenCalledTimes(1);
-      expect(firstCompletionContext()?.systemPrompt).toContain("Analyze the provided PDF content");
-    });
-  });
-
-  it("tool parameters have correct schema shape", async () => {
-    await loadCreatePdfTool();
-    const schema = PdfToolSchema;
-    expect(schema.type).toBe("object");
-    expect(schema).toHaveProperty("properties");
-    const props = schema.properties as Record<string, { type?: string }>;
-    expect(props).toHaveProperty("prompt");
-    expect(props).toHaveProperty("pdf");
-    expect(props).toHaveProperty("pdfs");
-    expect(props).toHaveProperty("pages");
-    expect(props).toHaveProperty("password");
-    expect(props).toHaveProperty("model");
-    expect(props).toHaveProperty("maxBytesMb");
-    expect(PdfToolSchema.properties.maxBytesMb).toMatchObject({
-      type: "number",
-      exclusiveMinimum: 0,
-    });
-  });
 });

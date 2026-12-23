@@ -3,7 +3,8 @@ import {
   createBrowserProfileConfig,
   deleteBrowserProfileConfig,
 } from "./src/browser/config-mutations.js";
-import { resolveBrowserConfig } from "./src/browser/config.js";
+import { getOwnBrowserProfile, resolveBrowserConfig } from "./src/browser/config.js";
+import { getRuntimeConfig, getRuntimeConfigSourceSnapshot } from "./src/config/config.js";
 /**
  * Public surface for registering/removing a remote-CDP browser profile from a
  * sibling plugin. `browser.profiles.*` is core-owned and `.strict()`, and the
@@ -60,5 +61,15 @@ export async function registerRemoteCdpBrowserProfile(params: {
 
 /** Remove a previously registered browser profile by name. */
 export async function unregisterRemoteCdpBrowserProfile(name: string): Promise<void> {
-  await deleteBrowserProfileConfig(name);
+  // Optimistic-concurrency delete needs the exact persisted definition; prefer
+  // the on-disk source snapshot (what a concurrent write would also compare
+  // against) over the resolved runtime copy.
+  const expected =
+    getOwnBrowserProfile(getRuntimeConfigSourceSnapshot()?.browser?.profiles, name) ??
+    getOwnBrowserProfile(getRuntimeConfig().browser?.profiles, name);
+  if (!expected) {
+    // Already gone: unregister is idempotent cleanup, not a lookup.
+    return;
+  }
+  await deleteBrowserProfileConfig({ name, expected });
 }

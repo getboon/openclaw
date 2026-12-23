@@ -3,24 +3,6 @@ import { describe, expect, it } from "vitest";
 import { resolveHeartbeatPromptForSystemPrompt } from "./heartbeat-system-prompt.js";
 
 describe("resolveHeartbeatPromptForSystemPrompt", () => {
-  it("omits the heartbeat section when disabled in defaults", () => {
-    expect(
-      resolveHeartbeatPromptForSystemPrompt({
-        config: {
-          agents: {
-            defaults: {
-              heartbeat: {
-                includeSystemPromptSection: false,
-              },
-            },
-          },
-        },
-        agentId: "main",
-        defaultAgentId: "main",
-      }),
-    ).toBeUndefined();
-  });
-
   it("omits the heartbeat section when the default cadence is disabled", () => {
     expect(
       resolveHeartbeatPromptForSystemPrompt({

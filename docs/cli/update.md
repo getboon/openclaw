@@ -1,8 +1,9 @@
 ---
-summary: "CLI reference for `openclaw update` (safe-ish source update + gateway auto-restart)"
+summary: "CLI reference for `openclaw update` (updates, repair, and recovery cleanup)"
 read_when:
   - You want to update a source checkout safely
   - You are debugging `openclaw update` output or options
+  - You want to inspect or retire migration recovery originals after an update
   - You need to understand `--update` shorthand behavior
 title: "Update"
 ---
@@ -15,22 +16,43 @@ If you installed via **npm/pnpm/bun** (global install, no git metadata),
 updates go through the package-manager flow described in
 [Updating](/install/updating).
 
+Custom npm prefixes such as `~/.npm-global` are recognized from npm's configured
+prefix and the installed OpenClaw launcher. A prefix configured in `~/.npmrc`
+does not need a matching `NPM_CONFIG_PREFIX` environment variable. If no owner
+can be identified, the CLI includes the inspected package, prefix, and launcher
+paths and the package-manager probe results in its guidance.
+
+An older updater that stops before staging cannot use this repair. For a known
+npm installation, supply its configured prefix explicitly for that update:
+`NPM_CONFIG_PREFIX="$(npm prefix -g)" openclaw update`.
+
+An installation without a detected package-manager owner records a **skipped**
+update, exits successfully, and leaves the Gateway running. For Docker/container
+images, pull or build the new image and recreate the container with the same
+state/config mounts. For a standalone or extracted tarball installation, reinstall
+using the original method; Yarn global installations must be updated with Yarn.
+The CLI displays this next action. Existing profiles also record it in update
+history and include it in JSON as `run.origin.nextAction`. With `--json`, a fresh
+profile emits the guidance to stderr and does not create a state database for a
+skipped update. These non-outcomes do not run rollback verification or offer an
+update failure report.
+
 ## Usage
 
 ```bash
 openclaw update
 openclaw update status
 openclaw update repair
+openclaw update cleanup --dry-run
 openclaw update wizard
 openclaw update --channel extended-stable
 openclaw update --channel beta
 openclaw update --channel dev
 openclaw update --tag beta
-openclaw update --tag main
 openclaw update --dry-run
 openclaw update --no-restart
 openclaw update --yes
-openclaw update --acknowledge-clawhub-risk
+openclaw update --accept-capabilities
 openclaw update --json
 openclaw --update
 ```
@@ -40,18 +62,16 @@ launcher scripts).
 
 ## Options
 
-- `--no-restart`: skip restarting the Gateway service after a successful update. Package-manager updates that do restart the Gateway verify the restarted service reports the expected updated version before the command succeeds.
-- `--channel <stable|extended-stable|beta|dev>`: set the update channel and persist it after core update success. Extended-stable is package-only.
-- `--tag <dist-tag|version|spec>`: override the package target for this update only. It cannot be combined with an effective `extended-stable` channel, whose verified exact target is mandatory. For other package installs, `main` maps to `github:openclaw/openclaw#main`; GitHub/git source specs are packed into a temporary tarball before the staged global npm install.
-- `--dry-run`: preview planned update actions (channel/tag/target/restart flow) without writing config, installing, syncing plugins, or restarting.
-- `--json`: print machine-readable `UpdateRunResult` JSON, including
-  `postUpdate.plugins.warnings` when corrupt or unloadable managed plugins need
-  repair after the core update succeeds, beta-channel plugin fallback details
-  when a plugin has no beta release, and `postUpdate.plugins.integrityDrifts`
-  when npm plugin artifact drift is detected during post-update plugin sync.
-- `--timeout <seconds>`: per-step timeout (default is 1800s).
-- `--yes`: skip confirmation prompts (for example downgrade confirmation).
-- `--acknowledge-clawhub-risk`: allow post-update plugin sync to continue past community ClawHub trust warnings without an interactive prompt. Without it, risky community releases are skipped and left unchanged when OpenClaw cannot prompt. Official ClawHub packages and bundled plugin sources bypass this prompt.
+| Flag                                             | Description                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--no-restart`                                   | Skip restarting the Gateway service after a successful update. Package-manager updates that do restart verify the restarted service reports the expected version before the command succeeds.                                                                                                                                                 |
+| `--channel <stable\|extended-stable\|beta\|dev>` | Set the update channel and persist it after core update success. Extended-stable is package-only.                                                                                                                                                                                                                                             |
+| `--tag <dist-tag\|version\|spec>`                | Override the package target for this update only. It cannot be combined with an effective `extended-stable` channel, whose verified exact target is mandatory. Package installs reject the `main` shorthand; use `--channel dev` for the supported checkout and build flow. Other explicit package specs keep their package-manager behavior. |
+| `--dry-run`                                      | Preview planned actions (channel/tag/target/restart flow) without writing config, installing, syncing plugins, or restarting.                                                                                                                                                                                                                 |
+| `--json`                                         | Print machine-readable `UpdateRunResult` JSON. Includes `postUpdate.plugins.warnings` when a managed plugin needs repair, beta-channel plugin fallback details, and `postUpdate.plugins.integrityDrifts` when npm plugin artifact drift is detected during post-update sync.                                                                  |
+| `--timeout <seconds>`                            | Per-step timeout. Default `1800`.                                                                                                                                                                                                                                                                                                             |
+| `--yes`                                          | Skip confirmation prompts (for example downgrade confirmation).                                                                                                                                                                                                                                                                               |
+| `--accept-capabilities`                          | Accept each plugin's reviewed capability changes during post-update sync. This acknowledges the exact staged capability surface; it does not disable capability checks or establish future trust.                                                                                                                                             |
 
 There is no `--verbose` flag. Use `--dry-run` to preview planned actions,
 `--json` for machine-readable results, and `openclaw update status --json`
@@ -59,12 +79,35 @@ for channel/availability only. Gateway console verbosity (`--verbose`) and
 file log level (`logging.level: "debug"`/`"trace"`) are independent knobs; see
 [Gateway logging](/gateway/logging).
 
+Interactive updates show the current step and elapsed time. When output is
+piped or captured in a log, each step prints its progress without animation.
+Failed steps include the final diagnostics from both output streams; timeouts
+are labeled explicitly. The final total includes plugin updates and requested
+Gateway restart checks. `--json` keeps stdout machine-readable and does not
+print progress steps.
+
+`--yes` also skips the optional shell-completion setup prompt. Existing
+completion profiles and caches are still repaired when needed; installing
+completion in a new shell profile remains an interactive choice.
+
+`--tag` changes only this package update. A saved `update.channel` continues to
+govern later foreground and automatic updates, even after a one-off beta
+install. Use `--channel` to change that policy.
+
+For source checkouts, `--dry-run` previews the update flow without fetching Git
+refs or checking working-tree changes. The real update checks for uncommitted
+changes before modifying the checkout. Use `openclaw update status` to inspect
+the current branch, version, and update availability.
+
 <Note>
 In Nix mode (`OPENCLAW_NIX_MODE=1`), mutating `openclaw update` runs are disabled. Update the Nix source or flake input for this install instead; for nix-openclaw, use the agent-first [Quick Start](https://github.com/openclaw/nix-openclaw#quick-start). `openclaw update status` and `openclaw update --dry-run` remain read-only.
 </Note>
 
 <Warning>
 Downgrades require confirmation because older versions can break configuration.
+If the install has already migrated sessions to SQLite, restore archived legacy
+transcript artifacts before starting an older file-backed version. See
+[Doctor: Downgrading after session SQLite migration](/cli/doctor#downgrading-after-session-sqlite-migration).
 </Warning>
 
 ## `update status`
@@ -100,8 +143,8 @@ converge.
 ```bash
 openclaw update repair
 openclaw update repair --channel beta
-openclaw update repair --acknowledge-clawhub-risk
 openclaw update repair --json
+openclaw update repair --accept-capabilities
 ```
 
 | Flag                                             | Description                                                                                                                                                                                                                                                         |
@@ -110,7 +153,7 @@ openclaw update repair --json
 | `--json`                                         | Print machine-readable finalization JSON.                                                                                                                                                                                                                           |
 | `--timeout <seconds>`                            | Timeout for repair steps. Default `1800`.                                                                                                                                                                                                                           |
 | `--yes`                                          | Skip confirmation prompts.                                                                                                                                                                                                                                          |
-| `--acknowledge-clawhub-risk`                     | Same behavior as on `openclaw update`.                                                                                                                                                                                                                              |
+| `--accept-capabilities`                          | Accept each plugin's reviewed capability changes while repairing plugin state.                                                                                                                                                                                      |
 | `--no-restart`                                   | Accepted for parity; repair never restarts the Gateway.                                                                                                                                                                                                             |
 
 `openclaw update repair` runs `openclaw doctor --fix`, reloads the repaired
@@ -119,15 +162,113 @@ updates managed npm plugin installs, repairs missing configured plugin payloads,
 refreshes the plugin registry, and writes the converged install-record metadata.
 It does not install a new core package and does not restart the Gateway.
 
+With `--json`, stdout contains one JSON document. Doctor panels and other
+diagnostics go to stderr, so stdout can be parsed directly. Failed doctor or
+plugin finalization steps still exit non-zero.
+
+Plugin artifacts that require capability consent are not installed without an
+interactive review or explicit `--accept-capabilities`. `--yes` alone does not
+accept capability changes, and JSON mode does not prompt. An unresolved review
+preserves the previous plugin, exits non-zero, and blocks any requested Gateway
+restart.
+
+After plugin convergence, the updater runs Doctor in the updated runtime and
+validates the resulting config before continuing. If a plugin compatibility
+repair hook throws, Doctor preserves the input config and reports that hook as a
+warning. The updater accepts that warning only from Doctor's typed completion
+receipt; a refused config write, required migration, invalid final config, or
+missing or interrupted receipt remains a blocking failure.
+
+If the core package has already changed, run `openclaw update repair` in an
+interactive terminal to review plugin capabilities. After reviewing the changes,
+automation can use `openclaw update repair --accept-capabilities`. Acceptance
+applies to each artifact's recomputed declared surface during this invocation;
+it does not approve future capability additions.
+
+## `update cleanup`
+
+Retire migration recovery originals after you have verified that the upgrade and
+session history work. Start with a preview, which can run while the Gateway is
+active:
+
+```bash
+openclaw update cleanup --dry-run
+openclaw --profile work update cleanup --dry-run --json
+```
+
+Cleanup targets the selected profile and `OPENCLAW_STATE_DIR` / `OPENCLAW_CONFIG_PATH`
+overrides. It displays that state directory and does not redirect to a managed
+service. Confirm the displayed directory is the installation you intend to clean.
+`--dry-run` reads only configuration and recovery metadata, without opening
+databases, taking a maintenance lock, loading plugins, or creating state.
+Candidate bytes still require identity verification; historical artifacts are
+listed separately as requiring verification. Protected and blocked artifacts
+include reason codes.
+
+Before applying, stop the Gateway for that same profile/state directory and wait
+for other SQLite maintenance commands to finish. Cleanup requires exclusive
+offline state ownership and never stops or restarts a service itself.
+
+<Warning>
+Cleanup permanently removes the selected rollback originals, including branches
+and metadata intentionally removed by a verified repair. Doctor restore cannot
+recreate them afterward. Keep them, or preserve an independent backup containing
+them, if you still need that rollback path. Current SQLite history stays in place.
+</Warning>
+
+```bash
+openclaw update cleanup
+openclaw update cleanup --yes --json
+```
+
+Interactive confirmation defaults to **No**. JSON mode never prompts or grants
+consent; unattended deletion requires `--yes`. Consent does not override
+ownership, file identity, or dependency checks. Applicable flags (`--dry-run`,
+`--yes`, and `--json`) work before or after `cleanup`; update-only flags
+`--channel`, `--tag`, `--timeout`, `--no-restart`, and `--accept-capabilities`
+are rejected.
+
+Only owner-recorded recovery artifacts with complete import evidence are
+eligible. Unknown or unimported history, malformed inputs, trajectories,
+forensic corrupt databases, operator backups, and unmanifested artifacts stay
+protected. Old manifests are verified offline where possible; missing evidence
+is a reason to retain an artifact. Cleanup has no automatic expiration policy.
+
+The JSON result contains `stateDir`, `status`, `artifacts`, and `totals`. Each
+artifact reports its path, run ids, logical bytes, outcome, and reason. Totals
+separate candidates, verification-required, protected, blocked, and removed
+bytes. Removal failures exit nonzero. Keep the recovery manifests and rerun
+cleanup to finish recorded interrupted work; a retry does not delete a recreated
+file. Removed logical bytes do not promise
+equivalent physical space reclamation on cloned or snapshotted filesystems.
+When a path cannot be inspected, its logical size comes from recorded artifact
+metadata when available. Cleanup records durable intent before removal and uses
+exclusive no-copy publication. Failures are reported; retries reconcile file
+operations that already completed. Manifest files are synchronized before removal;
+parent directories are synchronized where supported. Windows does not provide the
+same parent-directory durability guarantee.
+
+Doctor restore reports intentionally disposed originals and pending cleanup
+explicitly. Neither update nor cleanup creates an automatic full-state backup;
+these recovery originals are **not a full pre-upgrade backup**. See
+[Before updating: create a verified backup](/install/updating#before-updating-create-a-verified-backup)
+for backup coverage and [Doctor recovery](/cli/doctor#session-sqlite-migration)
+for restoring retained originals.
+
 ## `update wizard`
 
 Interactive flow to pick an update channel and confirm whether to restart the
 Gateway afterward (defaults to restart). Selecting `dev` without a git
 checkout offers to create one.
 
-| Flag                  | Default | Description                   |
-| --------------------- | ------- | ----------------------------- |
-| `--timeout <seconds>` | `1800`  | Timeout for each update step. |
+The channel picker reads the local install identity without checking Git
+freshness or dependencies. Those checks run when you apply the update; use
+`openclaw update status` to inspect availability first.
+
+| Flag                    | Default | Description                                                  |
+| ----------------------- | ------- | ------------------------------------------------------------ |
+| `--timeout <seconds>`   | `1800`  | Timeout for each update step.                                |
+| `--accept-capabilities` | `false` | Accept reviewed plugin capability changes during the update. |
 
 ## What it does
 
@@ -146,9 +287,12 @@ aligned:
 
 ### Restart handoff
 
-The Gateway core auto-updater (when enabled via config) launches the CLI
-update path outside the live Gateway request handler. Control-plane
-`update.run` package-manager updates and supervised git-checkout updates use
+The Gateway core auto-updater requires a managed service restart path. It hands
+the CLI update to a detached helper before the Gateway exits. A foreground
+Gateway keeps update hints but leaves installation and activation to the
+operator: stop it, run `openclaw update`, then launch it again.
+
+Control-plane `update.run` package-manager updates and supervised git-checkout updates use
 the same managed-service handoff instead of replacing the package tree or
 rebuilding `dist/` inside the live Gateway process: the Gateway starts a
 detached helper and exits, and that helper runs `openclaw update --yes --json`
@@ -184,22 +328,65 @@ package-manager and git-checkout updates stop the running service before
 replacing the package tree or mutating the checkout/build output. The updater
 then refreshes service metadata, restarts the service, and verifies the
 restarted Gateway before reporting `Gateway: restarted and verified.`.
+Doctor repair and plugin validation run before restart; a verified restart
+does not run another Doctor from the old updater process.
 Package-manager updates additionally verify the restarted Gateway reports the
 expected package version; git-checkout updates verify gateway health and
 service readiness after the rebuild.
+
+Code updates do not require permission to rewrite the native service definition.
+On Linux, sealed or unverified definition-write authority skips metadata refresh,
+even when metadata is stale. An inspectable service owned by the updated install
+still uses its native manager for restart and health/version verification.
+Activation runs the updated CLI with `gateway restart --preserve-definition` so
+its own version guards apply and automatic repair stays disabled. If the target
+CLI does not support that option, it rejects activation before repair. The code
+update stays installed, but the command exits nonzero with the activation error
+(on stderr in JSON mode). A service stopped for the update may remain stopped.
+Run `openclaw gateway status --deep` and ask the deployment owner to restart it
+through its native manager or repair stale metadata; do not retry without the
+preservation option unless definition repair is intended.
+
+Shell installers do not establish the same service ownership proof. If their
+service refresh is denied, they report code installation success, leave the
+service untouched, and print guidance to inspect ownership and restart manually.
+
+On Linux without a service manager, updates proceed when native inspection proves
+the service is absent and the selected Gateway has no active lock or listener.
+The command reports that there is no Gateway to restart. Existing service files,
+manager runtime state, or failed filesystem inspection still require service access.
+
+If service inspection is unavailable, a restart-enabled code update refuses to
+mutate the checkout or package tree; it does not assume that no service exists.
+Run `openclaw gateway status --deep` and retry when access is restored. Use
+`--no-restart` only after manually stopping the Gateway, then restart it
+manually after the update. Services owned by another install remain untouched.
+
+The published 2026.8.2 CLI also refuses updates on service-less Linux installs.
+Use `openclaw update --no-restart` for that upgrade after confirming that no Gateway
+is running; the new CLI cannot fix the old CLI's pre-update inspection.
+
+Package-manager updates normally keep using the Node binary recorded in the
+managed service. If that Node cannot run the target release, but the current
+CLI Node can and the service is proven to belong to the package being updated,
+a restart-enabled update uses the current Node for finalization and rewrites
+the service metadata to that runtime. `--no-restart` cannot repair service
+metadata, so the same runtime mismatch stops before package mutation.
 
 On macOS, the post-update check also verifies the LaunchAgent is
 loaded/running for the active profile and the configured loopback port is
 healthy. If the plist is installed but launchd is not supervising it, OpenClaw
 re-bootstraps the LaunchAgent automatically and reruns the health/version/
 channel readiness checks (a fresh bootstrap loads the `RunAtLoad` job directly,
-so recovery does not immediately `kickstart -k` the newly spawned Gateway). If
+so recovery does not immediately `kickstart -k` the newly spawned Gateway).
+When preserving a definition, native restart/bootstrap runs without file repair;
+a failed native activation or health check does not trigger a later plist rewrite. If
 the Gateway still does not become healthy, the command exits non-zero and
 prints the restart log path plus restart, reinstall, and package rollback
 instructions.
 
 If restart cannot run, the command prints `Gateway: restart skipped (...)` or
-`Gateway: restart failed: ...` with a manual `openclaw gateway restart` hint.
+`Gateway: restart failed: ...` with guidance to inspect the service and restart manually.
 With `--no-restart`, package replacement or git rebuild still runs, but the
 managed service is not stopped or restarted, so the running Gateway keeps old
 code until you restart it manually.
@@ -257,16 +444,23 @@ returns the latest sentinel.
     Dev only.
   </Step>
   <Step title="Preflight build (dev only)">
-    Runs the TypeScript build in a temp worktree. If the tip fails, walks back up to 10 commits to find the newest buildable commit. Set `OPENCLAW_UPDATE_PREFLIGHT_LINT=1` to also run lint during this preflight; lint runs in constrained serial mode because user update hosts are often smaller than CI runners.
+    Installs dependencies, builds, and validates config in a temporary worktree. On POSIX, staging uses a private directory in the checkout's existing ignored `.artifacts` area. By default, the full workspace stays on the checkout filesystem, not a potentially small system temporary filesystem. An existing `.artifacts` redirect is honored as an operator storage choice, just like the build cache. Existing checkout, parent, and artifact directory permissions are not changed. Windows keeps its short system-drive staging path.
+
+    The updater attempts to remove staging before changing the live checkout; cleanup failures remain visible in the update result. If an interruption leaves staging behind, artifact-area staging does not dirty the checkout or block the next update's clean check.
+
+    If a candidate fails, walks back up to 10 commits to find the newest buildable commit. Confirmed ENOSPC storage failures stop immediately with `preflight-insufficient-space`; free space on the preflight staging and package-manager store filesystems before retrying. Shared package-manager stores are not deleted. Content-addressed declaration outputs from the successful candidate are reused by the final checkout build; rebased source changes automatically invalidate the affected cache groups. Set `OPENCLAW_UPDATE_PREFLIGHT_LINT=1` to also run lint during this preflight; lint runs in constrained serial mode because user update hosts are often smaller than CI runners.
+
+    The updater already running owns staging. Updating to a commit with this repair cannot change an older published updater's first hop; that default path requires a published baseline containing the repair.
+
   </Step>
   <Step title="Rebase">
     Rebases onto the selected commit (dev only).
   </Step>
   <Step title="Install dependencies">
-    Uses the repo package manager. For pnpm checkouts, the updater bootstraps `pnpm` on demand (via `corepack` first, then a temporary `npm install pnpm@11` fallback) instead of running `npm run build` inside a pnpm workspace. If pnpm bootstrap still fails, the updater stops early with a package-manager-specific error instead of trying `npm run build` in the checkout.
+    Uses the repo package manager. For pnpm checkouts, the updater bootstraps `pnpm` on demand (via `corepack` first, then a temporary npm installation of the target checkout’s exact pnpm version) instead of running `npm run build` inside a pnpm workspace. If pnpm bootstrap still fails, the updater stops early with a package-manager-specific error instead of trying `npm run build` in the checkout.
   </Step>
-  <Step title="Build Control UI">
-    Builds the gateway and the Control UI.
+  <Step title="Build checkout">
+    Builds the gateway and Control UI once in the final checkout. The updater runs the standalone Control UI build only when a target build omitted those assets or doctor later removes them.
   </Step>
   <Step title="Run doctor">
     `openclaw doctor` runs as the final safe-update check.
@@ -278,21 +472,28 @@ returns the latest sentinel.
 
 ### Plugin sync details
 
-On the beta channel, tracked npm and ClawHub plugin installs that follow the
-default/latest line try a plugin `@beta` release first. If the plugin has no
-beta release, OpenClaw falls back to the recorded default/latest spec and
-reports a warning. For npm plugins, OpenClaw also falls back when the beta
-package exists but fails install validation. These fallback warnings do not
-fail the core update. Exact versions and explicit tags are never rewritten.
+After a beta core update, eligible official npm plugins with a default/latest
+catalog target try the exact installed core version. This also applies to a
+one-off `--tag <beta-version>` while the configured channel is stable, including
+when plugin synchronization resumes in a fresh process. Other default-line npm
+and ClawHub plugins on the beta channel try their plugin `@beta` tag.
+
+If the selected beta plugin release is unavailable, OpenClaw falls back to the
+default/latest spec and reports a warning naming the requested and used targets.
+For npm plugins, this also applies when the selected beta package fails install
+validation. These fallback warnings do not fail the core update. Ordinary exact
+pins and explicit tags retain their selector; trusted official records can
+refresh from the catalog during bulk synchronization, as with
+[`plugins update --all`](/cli/plugins#update).
 
 <Warning>
 If an exact pinned npm plugin update resolves to an artifact whose integrity differs from the stored install record, `openclaw update` aborts that plugin artifact update instead of installing it. Reinstall or update the plugin explicitly only after verifying you trust the new artifact.
 </Warning>
 
 <Note>
-Post-update plugin sync failures that are scoped to a managed plugin and that the sync path can route around (for example an unreachable npm registry for a non-essential plugin) are reported as warnings after the core update succeeds. The JSON result keeps top-level update `status: "ok"` and reports `postUpdate.plugins.status: "warning"` with `openclaw update repair` and `openclaw plugins inspect <id> --runtime --json` guidance. Unexpected updater or sync exceptions still fail the update result. Fix the plugin install or update error, then rerun `openclaw update repair`.
+Post-update plugin sync failures that are scoped to a managed plugin and that the sync path can route around (for example an unreachable npm registry for a non-essential plugin) are reported as warnings after the core update succeeds. The JSON result keeps top-level update `status: "ok"` and reports `postUpdate.plugins.status: "warning"` with `openclaw update repair` and `openclaw plugins inspect <id> --runtime --json` guidance. Unexpected updater or sync exceptions still fail the update result. Fix the plugin install or update error, then rerun `openclaw update repair`. When a failed update leaves a managed plugin unusable, OpenClaw disables its runtime entry and resets active slots without changing the operator-authored `plugins.allow` or `plugins.deny` policy.
 
-After the per-plugin sync step, `openclaw update` runs a mandatory **post-core convergence** pass before the gateway restarts: it repairs missing configured plugin payloads, validates each _active_ tracked install record on disk, and statically verifies its `package.json` is parseable (and any explicitly declared `main` exists). Failures from this pass, and an invalid config snapshot, return `postUpdate.plugins.status: "error"` and flip the top-level update `status` to `"error"`, so `openclaw update` exits non-zero and the gateway is _not_ restarted with an unverified plugin set. The error includes structured `postUpdate.plugins.warnings[].guidance` lines pointing at `openclaw update repair` and `openclaw plugins inspect <id> --runtime --json`. Disabled plugin entries and records that are not trusted-source-linked official sync targets are skipped here (mirroring the `skipDisabledPlugins` policy used by the missing-payload check), so a stale disabled plugin record cannot block an otherwise valid update.
+After the per-plugin sync step, `openclaw update` runs a mandatory **post-core convergence** pass before the gateway restarts: it repairs missing configured plugin payloads, validates each _active_ tracked install record on disk, and statically verifies its `package.json` is parseable and its declared `openclaw.extensions` entries are loadable. When a package does not declare OpenClaw extensions, the check instead verifies any explicitly declared npm `main`. Failures from this pass, and an invalid config snapshot, return `postUpdate.plugins.status: "error"` and flip the top-level update `status` to `"error"`, so `openclaw update` exits non-zero and the gateway is _not_ restarted with an unverified plugin set. The error includes structured `postUpdate.plugins.warnings[].guidance` lines pointing at `openclaw update repair` and `openclaw plugins inspect <id> --runtime --json`. Disabled plugin entries and records that are not trusted-source-linked official sync targets are skipped here (mirroring the `skipDisabledPlugins` policy used by the missing-payload check), so a stale disabled plugin record cannot block an otherwise valid update.
 
 When the updated Gateway starts, plugin loading is verify-only: startup does not run package managers or mutate dependency trees. Package-manager `update.run` restarts are handed to the CLI managed-service path, so the package swap happens outside the old Gateway process and the service health checks decide whether the update can be reported as complete.
 </Note>
@@ -304,9 +505,23 @@ version. For default/`latest` intent, OpenClaw does not query plugin
 from the installed core. Explicit version pins, explicit non-`latest` tags,
 third-party packages, and non-npm sources keep their existing intent.
 
-## `--update` shorthand
-
-`openclaw --update` rewrites to `openclaw update` (useful for shells and launcher scripts).
+For package-manager installs, `openclaw update` resolves the target package
+version before invoking the package manager. npm global installs use a staged
+install: OpenClaw installs the new package into a temporary npm prefix,
+lets the candidate package validate the host Node version during `preinstall`,
+and verifies the packaged `dist` inventory there. A packed completion guard
+stays outside that inventory until `preinstall` succeeds, so package managers
+that skip lifecycle scripts also stop before activation. On npm 12 and newer,
+the updater approves only the candidate OpenClaw lifecycle; transitive
+dependency scripts remain blocked. OpenClaw then swaps the clean package tree
+into the real global prefix. If verification fails, post-update doctor, plugin
+sync, and restart work do not run from the suspect tree. Even when the
+installed version already matches the target, the command refreshes the
+global package install, then runs plugin sync, a core-command completion
+refresh, and restart work. This keeps packaged sidecars and channel-owned
+plugin records aligned with the installed OpenClaw build, while leaving full
+plugin-command completion rebuilds to explicit
+`openclaw completion --write-state` runs.
 
 ## Related
 

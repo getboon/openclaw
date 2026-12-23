@@ -29,10 +29,10 @@ vi.mock("../infra/system-events.js", () => ({
 let addSession: typeof import("./bash-process-registry.js").addSession;
 let getFinishedSession: typeof import("./bash-process-registry.js").getFinishedSession;
 let markBackgrounded: typeof import("./bash-process-registry.js").markBackgrounded;
-let resetProcessRegistryForTests: typeof import("./bash-process-registry.js").resetProcessRegistryForTests;
+let resetProcessRegistryForTests: typeof import("./bash-process-registry.test-support.js").resetProcessRegistryForTests;
 let createProcessSessionFixture: typeof import("./bash-process-registry.test-helpers.js").createProcessSessionFixture;
 let killExecProcessesForSessions: typeof import("./bash-process-abort.js").killExecProcessesForSessions;
-let resolveProcessToolScopeKey: typeof import("./agent-tools.js").resolveProcessToolScopeKey;
+let resolveProcessToolScopeKey: typeof import("./bash-process-scope.js").resolveProcessToolScopeKey;
 let runExecProcess: typeof import("./bash-tools.exec-runtime.js").runExecProcess;
 
 const parentSessionKey = "agent:main:789:thread-1:thread:1";
@@ -40,11 +40,12 @@ const childSessionKey = "agent:main:subagent:7f3c2a10-5b7e-4f0e-9d0a-2c1f4b8e6a1
 const unrelatedSessionKey = "agent:main:789:thread-2:thread:2";
 
 beforeAll(async () => {
-  ({ addSession, getFinishedSession, markBackgrounded, resetProcessRegistryForTests } =
+  ({ addSession, getFinishedSession, markBackgrounded } =
     await import("./bash-process-registry.js"));
+  ({ resetProcessRegistryForTests } = await import("./bash-process-registry.test-support.js"));
   ({ createProcessSessionFixture } = await import("./bash-process-registry.test-helpers.js"));
   ({ killExecProcessesForSessions } = await import("./bash-process-abort.js"));
-  ({ resolveProcessToolScopeKey } = await import("./agent-tools.js"));
+  ({ resolveProcessToolScopeKey } = await import("./bash-process-scope.js"));
   ({ runExecProcess } = await import("./bash-tools.exec-runtime.js"));
 });
 
@@ -134,7 +135,7 @@ describe("killExecProcessesForSessions", () => {
     expect(supervisorMock.cancel).not.toHaveBeenCalled();
     expect(killProcessTreeMock).toHaveBeenCalledWith(4242);
     expect(session.exitNotified).toBe(true);
-    expect(getFinishedSession("parent-unmanaged")?.status).toBe("killed");
+    expect(getFinishedSession("parent-unmanaged")?.terminalStatus).toBe("killed");
   });
 
   it("does not count or silence a supervisor run that is still starting", () => {

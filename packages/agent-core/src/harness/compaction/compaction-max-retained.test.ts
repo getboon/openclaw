@@ -59,7 +59,7 @@ function retainedTokens(entries: SessionTreeEntry[], cutIndex: number): number {
   let tokens = 0;
   for (let i = cutIndex; i < entries.length; i++) {
     const entry = entries[i];
-    if (entry.type === "message") {
+    if (entry?.type === "message") {
       tokens += estimateTokens(entry.message);
     }
   }

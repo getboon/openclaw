@@ -4,6 +4,7 @@ import type { InboundMediaFailureReason } from "openclaw/plugin-sdk/channel-inbo
 export type SlackMediaResult = {
   path: string;
   contentType?: string;
+  fileName?: string;
   placeholder: string;
 };
 
@@ -16,12 +17,6 @@ export type SlackMediaFailure = {
   name?: string;
   contentType?: string;
   reason: InboundMediaFailureReason;
-};
-
-/** Result of resolving a batch of Slack media: never a bare `null` on failure. */
-export type SlackMediaOutcome = {
-  media: SlackMediaResult[];
-  failures: SlackMediaFailure[];
 };
 
 export const MAX_SLACK_MEDIA_FILES = 8;

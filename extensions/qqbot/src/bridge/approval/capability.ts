@@ -12,7 +12,6 @@
 
 import { createChannelApprovalCapability } from "openclaw/plugin-sdk/approval-delivery-runtime";
 import { createLazyChannelApprovalNativeRuntimeAdapter } from "openclaw/plugin-sdk/approval-handler-adapter-runtime";
-import type { ChannelApprovalNativeRuntimeAdapter } from "openclaw/plugin-sdk/approval-handler-runtime";
 import { resolveApprovalRequestSessionConversation } from "openclaw/plugin-sdk/approval-native-runtime";
 import type { ChannelApprovalCapability } from "openclaw/plugin-sdk/channel-contract";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
@@ -109,8 +108,18 @@ function resolveNativeDeliveryState(params: {
 
 function createQQBotApprovalCapability(): ChannelApprovalCapability {
   return createChannelApprovalCapability({
-    authorizeActorAction: ({ cfg, accountId, senderId, approvalKind }) =>
-      authorizeQQBotApprovalAction({ cfg, accountId, senderId, approvalKind }),
+    authorizeActorAction: ({ cfg, accountId, senderId, approvalKind }) => {
+      // QQBot's native runtime adapter only registers "exec"/"plugin" event
+      // kinds (see nativeRuntime.eventKinds below); system-agent approvals
+      // have no QQBot-native authorization surface, so decline explicitly.
+      if (approvalKind !== "exec" && approvalKind !== "plugin") {
+        return {
+          authorized: false,
+          reason: "QQBot does not support system-agent approvals natively.",
+        };
+      }
+      return authorizeQQBotApprovalAction({ cfg, accountId, senderId, approvalKind });
+    },
 
     getActionAvailabilityState: resolveNativeDeliveryState,
 
@@ -196,8 +205,7 @@ function createQQBotApprovalCapability(): ChannelApprovalCapability {
         // outside the qqbot gateway startAccount context, channel.ts's
         // side-effect `import "./bridge/bootstrap.js"` may not have run yet.
         ensurePlatformAdapter();
-        return (await import("./handler-runtime.js"))
-          .qqbotApprovalNativeRuntime as unknown as ChannelApprovalNativeRuntimeAdapter;
+        return (await import("./handler-runtime.js")).qqbotApprovalNativeRuntime;
       },
     }),
   });

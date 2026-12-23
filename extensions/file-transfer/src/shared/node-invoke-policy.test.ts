@@ -2,10 +2,10 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import { gzipSync } from "node:zlib";
 import type { OpenClawPluginNodeInvokePolicyContext } from "openclaw/plugin-sdk/plugin-entry";
+// File Transfer tests cover node invoke policy plugin behavior.
+import { createRequireRecord } from "openclaw/plugin-sdk/test-fixtures";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { appendFileTransferAudit } from "./audit.js";
-// File Transfer tests cover node invoke policy plugin behavior.
-import { requireRecord } from "./test-helpers.js";
 
 vi.mock("./audit.js", () => ({
   appendFileTransferAudit: vi.fn(async () => undefined),
@@ -139,6 +139,7 @@ function createCtx(overrides: {
   };
 }
 
+const requireRecord = createRequireRecord("object", "label-not-object");
 const EXISTING_BINDING = { kind: "existing", device: "1", inode: "2" } as const;
 const WRITE_BINDING = {
   kind: "write",

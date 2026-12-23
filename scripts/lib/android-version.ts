@@ -104,10 +104,13 @@ export function normalizeAndroidVersionCode(rawVersionCode: number, version: str
     raw.length !== prefix.length + 2 ||
     !Number.isInteger(suffix) ||
     suffix < 1 ||
-    suffix > 99
+    // Phone build numbers reserve 01-49; the matching Wear APK derives its own
+    // versionCode by adding 50 to this pinned value in apps/android/wear/build.gradle.kts,
+    // so this validator (apps/android/VERSIONING.md) never needs to accept 50-99.
+    suffix > 49
   ) {
     throw new Error(
-      `Invalid Android versionCode '${rawVersionCode}'. Expected ${prefix}01 through ${prefix}99 for version ${version}.`,
+      `Invalid Android versionCode '${rawVersionCode}'. Expected ${prefix}01 through ${prefix}49 for version ${version}.`,
     );
   }
 

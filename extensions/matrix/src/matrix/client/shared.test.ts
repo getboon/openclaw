@@ -1,5 +1,7 @@
 // Matrix tests cover shared plugin behavior.
+import { createDeferred } from "openclaw/plugin-sdk/extension-shared";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { authFor, createMockClient } from "./shared.test-support.js";
 import type { MatrixAuth } from "./types.js";
 
 const resolveMatrixAuthMock = vi.hoisted(() => vi.fn());
@@ -20,62 +22,6 @@ vi.mock("./create-client.js", () => ({
 let acquireSharedMatrixClient: typeof import("./shared.js").acquireSharedMatrixClient;
 let stopSharedClientForAccount: typeof import("./shared.js").stopSharedClientForAccount;
 
-function authFor(accountId: string): MatrixAuth {
-  return {
-    accountId,
-    homeserver: "https://matrix.example.org",
-    userId: `@${accountId}:example.org`,
-    accessToken: `token-${accountId}`,
-    password: "secret", // pragma: allowlist secret
-    deviceId: `${accountId.toUpperCase()}-DEVICE`,
-    deviceName: `${accountId} device`,
-    initialSyncLimit: undefined,
-    encryption: false,
-  };
-}
-
-function createDeferred<T = void>() {
-  let resolve: (value: T | PromiseLike<T>) => void = () => {};
-  let reject: (reason?: unknown) => void = () => {};
-  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-  return { promise, reject, resolve };
-}
-
-function createMockClient(name: string, callOrder: string[] = []) {
-  return {
-    name,
-    start: vi.fn(async (_params?: { abortSignal?: AbortSignal }) => {
-      callOrder.push("start");
-    }),
-    quiesceSync: vi.fn(async () => {
-      callOrder.push("quiesce");
-    }),
-    stop: vi.fn(() => {
-      callOrder.push("stop");
-    }),
-    stopAndPersist: vi.fn(async () => {
-      callOrder.push("persist");
-    }),
-    stopWithoutPersist: vi.fn(() => {
-      callOrder.push("discard");
-    }),
-    drainPendingDecryptions: vi.fn(async (reason: string) => {
-      callOrder.push(
-        reason === "matrix monitor sync quiesce"
-          ? "drain-quiesce"
-          : reason === "matrix shared client final shutdown"
-            ? "drain-final"
-            : "drain-poison",
-      );
-    }),
-    getJoinedRooms: vi.fn(async () => [] as string[]),
-    crypto: undefined,
-  };
-}
-
 function createMonitorRetirement(callOrder: string[]) {
   return {
     closeTaskAdmission: vi.fn(() => callOrder.push("close-admission")),
@@ -94,6 +40,13 @@ async function expectMatrixStartupAbort(promise: Promise<unknown>): Promise<void
     name: "AbortError",
     message: "Matrix startup aborted",
   });
+}
+
+async function expectPending(promise: Promise<unknown>): Promise<void> {
+  const settled = vi.fn();
+  void promise.then(settled, settled);
+  await Promise.resolve();
+  expect(settled).not.toHaveBeenCalled();
 }
 
 describe("shared Matrix client generations", () => {
@@ -122,6 +75,50 @@ describe("shared Matrix client generations", () => {
     ]);
     vi.useRealTimers();
     vi.clearAllMocks();
+  });
+
+  it("keeps colliding delimiter-shaped auth tuples isolated", async () => {
+    const firstAuth = {
+      ...authFor("main"),
+      homeserver: "https://matrix.example.org/base|@alice",
+      userId: "@bob:example.org",
+      accessToken: "shared-token",
+      encryption: true,
+    } satisfies MatrixAuth;
+    const secondAuth = {
+      ...authFor("main"),
+      homeserver: "https://matrix.example.org/base",
+      // Historical Matrix user IDs may contain both characters in the localpart.
+      userId: "@alice|@bob:example.org",
+      accessToken: "shared-token",
+      encryption: true,
+    } satisfies MatrixAuth;
+    const firstCrypto = { prepare: vi.fn(async () => undefined) };
+    const secondCrypto = { prepare: vi.fn(async () => undefined) };
+    const firstClient = { ...createMockClient("first"), crypto: firstCrypto };
+    const secondClient = { ...createMockClient("second"), crypto: secondCrypto };
+
+    createMatrixClientMock.mockResolvedValueOnce(firstClient).mockResolvedValueOnce(secondClient);
+
+    const firstLease = await acquireSharedMatrixClient({ auth: firstAuth });
+    const repeatedFirstLease = await acquireSharedMatrixClient({ auth: firstAuth });
+    const secondLease = await acquireSharedMatrixClient({ auth: secondAuth });
+
+    expect(firstLease.client).toBe(firstClient);
+    expect(repeatedFirstLease.client).toBe(firstClient);
+    expect(secondLease.client).toBe(secondClient);
+    expect(createMatrixClientMock).toHaveBeenCalledTimes(2);
+    expect(firstCrypto.prepare).toHaveBeenCalledTimes(1);
+    expect(secondCrypto.prepare).toHaveBeenCalledTimes(1);
+
+    await firstLease.release();
+    expect(firstClient.stopAndPersist).not.toHaveBeenCalled();
+    await repeatedFirstLease.release();
+    expect(firstClient.stopAndPersist).toHaveBeenCalledTimes(1);
+    expect(secondClient.stopAndPersist).not.toHaveBeenCalled();
+
+    await secondLease.release();
+    expect(secondClient.stopAndPersist).toHaveBeenCalledTimes(1);
   });
 
   it("keeps account generations isolated", async () => {
@@ -179,7 +176,7 @@ describe("shared Matrix client generations", () => {
   it("runs registered monitor cleanup during forced account retirement", async () => {
     const auth = authFor("main");
     const client = createMockClient("main");
-    const waitForTasks = createDeferred();
+    const waitForTasks = createDeferred<void>();
     createMatrixClientMock.mockResolvedValue(client);
     const monitor = await acquireSharedMatrixClient({
       auth,
@@ -196,12 +193,7 @@ describe("shared Matrix client generations", () => {
     });
     const lateRelease = monitor.release({ mode: "persist" });
     expect(monitor.release({ mode: "discard" })).toBe(lateRelease);
-    let lateReleaseSettled = false;
-    void lateRelease.then(() => {
-      lateReleaseSettled = true;
-    });
-    await Promise.resolve();
-    expect(lateReleaseSettled).toBe(false);
+    await expectPending(lateRelease);
 
     waitForTasks.resolve();
     await Promise.all([forcedRetirement, lateRelease]);
@@ -353,58 +345,29 @@ describe("shared Matrix client generations", () => {
     expect(client.stopWithoutPersist).not.toHaveBeenCalled();
   });
 
-  it("lets a monitor task release its transient lease without joining retirement", async () => {
-    const client = createMockClient("main");
-    createMatrixClientMock.mockResolvedValue(client);
-    const auth = authFor("main");
-    const monitor = await acquireSharedMatrixClient({ auth, role: "monitor", startClient: false });
-    const transient = await acquireSharedMatrixClient({
-      auth,
-      role: "transient",
-      startClient: false,
-    });
-    const retirement = createMonitorRetirement([]);
-    retirement.waitForTasks.mockImplementation(async () => {
-      await transient.release();
-    });
-    monitor.registerMonitorRetirement(retirement);
-
-    await expect(monitor.release({ mode: "persist" })).resolves.toBeUndefined();
-    expect(client.stopAndPersist).toHaveBeenCalledTimes(1);
-  });
-
-  it("lets a monitor task release its transient lease during forced retirement", async () => {
-    const client = createMockClient("main");
-    createMatrixClientMock.mockResolvedValue(client);
-    const auth = authFor("main");
-    const monitor = await acquireSharedMatrixClient({ auth, role: "monitor", startClient: false });
-    const transient = await acquireSharedMatrixClient({
-      auth,
-      role: "transient",
-      startClient: false,
-    });
-    const retirement = createMonitorRetirement([]);
-    retirement.waitForTasks.mockImplementation(async () => {
-      await transient.release();
-    });
-    monitor.registerMonitorRetirement(retirement);
-
-    await expect(stopSharedClientForAccount(auth)).resolves.toBeUndefined();
-    expect(client.stopAndPersist).toHaveBeenCalledTimes(1);
-  });
-
-  it("bounds non-cooperative transient drain and makes late release harmless", async () => {
+  it("bounds non-cooperative transient drain and replaces after every late release", async () => {
     vi.useFakeTimers();
     const callOrder: string[] = [];
+    const discard = createDeferred<void>();
     const client = createMockClient("main", callOrder);
-    createMatrixClientMock.mockResolvedValue(client);
+    client.stopWithoutPersist.mockImplementation(async () => {
+      callOrder.push("discard");
+      await discard.promise;
+    });
+    const replacementClient = createMockClient("replacement");
+    createMatrixClientMock.mockResolvedValueOnce(client).mockResolvedValueOnce(replacementClient);
     const auth = authFor("main");
     const monitor = await acquireSharedMatrixClient({
       auth,
       role: "monitor",
       startClient: false,
     });
-    const transient = await acquireSharedMatrixClient({
+    const firstTransient = await acquireSharedMatrixClient({
+      auth,
+      role: "transient",
+      startClient: false,
+    });
+    const finalTransient = await acquireSharedMatrixClient({
       auth,
       role: "transient",
       startClient: false,
@@ -420,19 +383,123 @@ describe("shared Matrix client generations", () => {
     expect(client.stopWithoutPersist).not.toHaveBeenCalled();
 
     await vi.advanceTimersByTimeAsync(1);
+    await vi.waitFor(() => {
+      expect(client.stopWithoutPersist).toHaveBeenCalledTimes(1);
+    });
+    await expect(stopSharedClientForAccount(auth)).rejects.toMatchObject({
+      message: "Matrix transient leases did not drain within 5000ms",
+    });
+
+    discard.resolve();
     await expect(retirementError).resolves.toMatchObject({
       message: "Matrix transient leases did not drain within 5000ms",
     });
-    expect(transient.abortSignal.aborted).toBe(true);
+    expect(finalTransient.abortSignal.aborted).toBe(true);
     expect(client.stopWithoutPersist).toHaveBeenCalledTimes(1);
     expect(client.stopAndPersist).not.toHaveBeenCalled();
+    await expect(acquireSharedMatrixClient({ auth })).rejects.toMatchObject({
+      message: "Matrix transient leases did not drain within 5000ms",
+    });
 
-    const firstLateRelease = transient.release({ mode: "persist" });
-    const secondLateRelease = transient.release({ mode: "persist" });
-    expect(secondLateRelease).toBe(firstLateRelease);
+    const firstLateRelease = firstTransient.release({ mode: "persist" });
+    const duplicateLateRelease = firstTransient.release({ mode: "persist" });
+    expect(duplicateLateRelease).toBe(firstLateRelease);
     await firstLateRelease;
+    await expect(acquireSharedMatrixClient({ auth })).rejects.toMatchObject({
+      message: "Matrix transient leases did not drain within 5000ms",
+    });
+    await expect(stopSharedClientForAccount(auth)).rejects.toMatchObject({
+      message: "Matrix transient leases did not drain within 5000ms",
+    });
+
+    const finalLateRelease = finalTransient.release({ mode: "persist" });
+    const finalRepeatedForce = stopSharedClientForAccount(auth);
+    await finalLateRelease;
+    await expect(finalRepeatedForce).rejects.toMatchObject({
+      message: "Matrix transient leases did not drain within 5000ms",
+    });
+
+    const [firstReplacement, secondReplacement] = await Promise.all([
+      acquireSharedMatrixClient({ auth, startClient: false }),
+      acquireSharedMatrixClient({ auth, startClient: false }),
+    ]);
+    expect(firstReplacement.client).toBe(replacementClient);
+    expect(secondReplacement.client).toBe(replacementClient);
+    expect(createMatrixClientMock).toHaveBeenCalledTimes(2);
+    await firstReplacement.release({ mode: "discard" });
+    await secondReplacement.release({ mode: "discard" });
+  });
+
+  it("keeps monitor cleanup poison after every late transient releases", async () => {
+    vi.useFakeTimers();
+    const cause = new Error("monitor cleanup failed");
+    const client = createMockClient("main");
+    createMatrixClientMock.mockResolvedValue(client);
+    const auth = authFor("late-monitor-cleanup");
+    const monitor = await acquireSharedMatrixClient({
+      auth,
+      role: "monitor",
+      startClient: false,
+    });
+    const transient = await acquireSharedMatrixClient({
+      auth,
+      role: "transient",
+      startClient: false,
+    });
+    const monitorRetirement = createMonitorRetirement([]);
+    monitorRetirement.cleanup.mockRejectedValue(cause);
+    monitor.registerMonitorRetirement(monitorRetirement);
+
+    const retirementError = monitor.release({ mode: "persist" }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(retirementError).resolves.toBe(cause);
+    await transient.release();
+
+    await expect(acquireSharedMatrixClient({ auth })).rejects.toBe(cause);
+    expect(createMatrixClientMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps poison when the poisoned decryption drain fails before a late release", async () => {
+    vi.useFakeTimers();
+    const cause = new Error("poisoned decryption drain failed");
+    const client = createMockClient("main");
+    client.drainPendingDecryptions.mockImplementation(async (reason: string) => {
+      if (reason === "matrix poisoned client shutdown") {
+        throw cause;
+      }
+    });
+    createMatrixClientMock.mockResolvedValue(client);
+    const auth = authFor("poisoned-decryption-drain");
+    const monitor = await acquireSharedMatrixClient({
+      auth,
+      role: "monitor",
+      startClient: false,
+    });
+    const transient = await acquireSharedMatrixClient({
+      auth,
+      role: "transient",
+      startClient: false,
+    });
+    monitor.registerMonitorRetirement(createMonitorRetirement([]));
+
+    const retirementError = monitor.release({ mode: "persist" }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(retirementError).resolves.toMatchObject({
+      message: "Matrix transient leases did not drain within 5000ms",
+    });
+    await transient.release();
+
+    await expect(acquireSharedMatrixClient({ auth })).rejects.toMatchObject({
+      message: "Matrix transient leases did not drain within 5000ms",
+    });
     expect(client.stopWithoutPersist).toHaveBeenCalledTimes(1);
-    expect(client.stopAndPersist).not.toHaveBeenCalled();
+    expect(createMatrixClientMock).toHaveBeenCalledTimes(1);
   });
 
   it("quiesces and cleans up the monitor before waiting for an existing transient lease", async () => {
@@ -542,7 +609,7 @@ describe("shared Matrix client generations", () => {
 
   it("memoizes one release promise for duplicate release calls", async () => {
     const client = createMockClient("main");
-    const persist = createDeferred();
+    const persist = createDeferred<void>();
     client.stopAndPersist.mockReturnValue(persist.promise);
     createMatrixClientMock.mockResolvedValue(client);
     const lease = await acquireSharedMatrixClient({
@@ -563,7 +630,7 @@ describe("shared Matrix client generations", () => {
   it("waits abortably instead of admitting a new lease while a generation retires", async () => {
     const firstClient = createMockClient("first");
     const replacementClient = createMockClient("replacement");
-    const persist = createDeferred();
+    const persist = createDeferred<void>();
     firstClient.stopAndPersist.mockReturnValue(persist.promise);
     createMatrixClientMock
       .mockResolvedValueOnce(firstClient)
@@ -591,7 +658,7 @@ describe("shared Matrix client generations", () => {
     await replacement.release();
   });
 
-  it("discards a sync-poisoned generation and lets a later acquisition create a fresh client", async () => {
+  it("discards a timed-out generation and lets a later acquisition create a fresh client", async () => {
     const cause = new Error("Matrix classic sync did not reach STOPPED within 5000ms");
     const callOrder: string[] = [];
     const timedOutClient = createMockClient("timed-out", callOrder);
@@ -641,7 +708,7 @@ describe("shared Matrix client generations", () => {
     const cause = new Error("monitor cleanup failed");
     const client = createMockClient("main");
     createMatrixClientMock.mockResolvedValue(client);
-    const auth = authFor("main");
+    const auth = authFor("monitor-cleanup-failure");
     const monitor = await acquireSharedMatrixClient({
       auth,
       role: "monitor",
@@ -654,12 +721,14 @@ describe("shared Matrix client generations", () => {
     await expect(monitor.release({ mode: "persist" })).rejects.toBe(cause);
     expect(client.stopWithoutPersist).toHaveBeenCalledTimes(1);
     await expect(acquireSharedMatrixClient({ auth })).rejects.toBe(cause);
+    await expect(stopSharedClientForAccount(auth)).rejects.toBe(cause);
+    await expect(acquireSharedMatrixClient({ auth })).rejects.toBe(cause);
     expect(createMatrixClientMock).toHaveBeenCalledTimes(1);
   });
 
   it("preserves an earlier stop requirement when the final lease requests discard", async () => {
     const cause = new Error("best-effort persistence failed");
-    const persist = createDeferred();
+    const persist = createDeferred<void>();
     const firstClient = createMockClient("first");
     const replacementClient = createMockClient("replacement");
     firstClient.stopAndPersist.mockReturnValue(persist.promise);
@@ -702,26 +771,101 @@ describe("shared Matrix client generations", () => {
     expect(client.stopWithoutPersist).toHaveBeenCalledTimes(1);
   });
 
-  it("preserves and propagates an earlier persist requirement when final lease discards", async () => {
-    const cause = new Error("crypto persist failed");
+  it("keeps a discarded generation unavailable until async cleanup settles", async () => {
+    const discard = createDeferred<void>();
+    const client = createMockClient("main");
+    const replacementClient = createMockClient("replacement");
+    client.stopWithoutPersist.mockReturnValue(discard.promise);
+    createMatrixClientMock.mockResolvedValueOnce(client).mockResolvedValueOnce(replacementClient);
+    const auth = authFor("main");
+    const lease = await acquireSharedMatrixClient({ auth, startClient: false });
+
+    const release = lease.release({ mode: "discard" });
+    await vi.waitFor(() => {
+      expect(client.stopWithoutPersist).toHaveBeenCalledTimes(1);
+    });
+    const replacementPromise = acquireSharedMatrixClient({ auth, startClient: false });
+    await Promise.resolve();
+    expect(createMatrixClientMock).toHaveBeenCalledTimes(1);
+
+    discard.resolve();
+    await release;
+    const replacement = await replacementPromise;
+    expect(replacement.client).toBe(replacementClient);
+    expect(createMatrixClientMock).toHaveBeenCalledTimes(2);
+    await replacement.release({ mode: "discard" });
+  });
+
+  it.each([
+    {
+      name: "normal discard",
+      mode: "discard" as const,
+      configure: (client: ReturnType<typeof createMockClient>, failure: Error) => {
+        client.stopWithoutPersist.mockRejectedValue(failure);
+      },
+    },
+    {
+      name: "strict persistence fallback",
+      mode: "persist" as const,
+      configure: (client: ReturnType<typeof createMockClient>, failure: Error) => {
+        client.stopAndPersist.mockRejectedValue(new Error("crypto persist failed"));
+        client.stopWithoutPersist.mockRejectedValue(failure);
+      },
+    },
+    {
+      name: "final-drain discard",
+      mode: "persist" as const,
+      configure: (client: ReturnType<typeof createMockClient>, failure: Error) => {
+        client.drainPendingDecryptions
+          .mockResolvedValueOnce(undefined)
+          .mockRejectedValueOnce(new Error("final decryption drain timed out"));
+        client.stopWithoutPersist.mockRejectedValue(failure);
+      },
+    },
+  ])("retains a generation when $name shutdown fails", async ({ name, mode, configure }) => {
+    const failure = new Error(`${name} shutdown failed`);
+    const client = createMockClient("main");
+    configure(client, failure);
+    createMatrixClientMock.mockResolvedValue(client);
+    const auth = authFor(`${name}-failure`);
+    const lease = await acquireSharedMatrixClient({ auth, startClient: false });
+
+    await expect(lease.release({ mode })).rejects.toBe(failure);
+    await expect(acquireSharedMatrixClient({ auth, startClient: false })).rejects.toBe(failure);
+    expect(createMatrixClientMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("awaits discard fallback before surfacing strict persistence failure", async () => {
+    const persistFailure = new Error("crypto persist failed");
+    const persist = createDeferred<void>();
+    const discard = createDeferred<void>();
     const firstClient = createMockClient("first");
     const replacementClient = createMockClient("replacement");
-    firstClient.stopAndPersist.mockRejectedValue(cause);
+    firstClient.stopAndPersist.mockReturnValue(persist.promise);
+    firstClient.stopWithoutPersist.mockReturnValue(discard.promise);
     createMatrixClientMock
       .mockResolvedValueOnce(firstClient)
       .mockResolvedValueOnce(replacementClient);
-    const auth = authFor("main");
-    const first = await acquireSharedMatrixClient({ auth, startClient: false });
-    const final = await acquireSharedMatrixClient({ auth, startClient: false });
+    const auth = authFor("strict-persist-failure");
+    const lease = await acquireSharedMatrixClient({ auth, startClient: false });
 
-    await first.release({ mode: "persist" });
-    expect(firstClient.stopAndPersist).not.toHaveBeenCalled();
-    await expect(final.release({ mode: "discard" })).rejects.toBe(cause);
-    expect(firstClient.stopWithoutPersist).not.toHaveBeenCalled();
+    const releaseError = expect(lease.release({ mode: "persist" })).rejects.toBe(persistFailure);
+    persist.reject(persistFailure);
+    await vi.waitFor(() => {
+      expect(firstClient.stopWithoutPersist).toHaveBeenCalledTimes(1);
+    });
+    const blockedAcquire = acquireSharedMatrixClient({ auth, startClient: false });
+    await expect(blockedAcquire).rejects.toBe(persistFailure);
+    expect(createMatrixClientMock).toHaveBeenCalledTimes(1);
+    const forcedRetirement = stopSharedClientForAccount(auth);
+    await expectPending(forcedRetirement);
 
+    discard.resolve();
+    await releaseError;
+    await expect(forcedRetirement).resolves.toBeUndefined();
     const replacement = await acquireSharedMatrixClient({ auth, startClient: false });
     expect(replacement.client).toBe(replacementClient);
-    await replacement.release();
+    await replacement.release({ mode: "discard" });
   });
 
   it("discards and replaces a generation when the final decryption drain fails", async () => {
@@ -748,7 +892,7 @@ describe("shared Matrix client generations", () => {
   });
 
   it("joins an in-flight startup during forced retirement", async () => {
-    const start = createDeferred();
+    const start = createDeferred<void>();
     const firstClient = createMockClient("first");
     const replacementClient = createMockClient("replacement");
     let startupSignal: AbortSignal | undefined;
@@ -778,13 +922,9 @@ describe("shared Matrix client generations", () => {
     expect(startupSignal?.aborted).toBe(true);
     expect(owner.abortSignal.aborted).toBe(true);
     expect(waiter.abortSignal.aborted).toBe(true);
+    expect(firstClient.stopAndPersist).not.toHaveBeenCalled();
 
-    let retirementSettled = false;
-    void retirement.finally(() => {
-      retirementSettled = true;
-    });
-    await Promise.resolve();
-    expect(retirementSettled).toBe(false);
+    await expectPending(retirement);
 
     start.resolve();
     await retirement;
@@ -794,12 +934,14 @@ describe("shared Matrix client generations", () => {
     await replacement.release({ mode: "discard" });
   });
 
-  it("fences a timed-out startup until late completion is discarded", async () => {
+  it("bounds forced retirement while startup remains stuck and fences late cleanup", async () => {
     vi.useFakeTimers();
-    const start = createDeferred();
+    const start = createDeferred<void>();
+    const discard = createDeferred<void>();
     const firstClient = createMockClient("first");
     const replacementClient = createMockClient("replacement");
     firstClient.start.mockReturnValue(start.promise);
+    firstClient.stopWithoutPersist.mockReturnValue(discard.promise);
     createMatrixClientMock
       .mockResolvedValueOnce(firstClient)
       .mockResolvedValueOnce(replacementClient);
@@ -825,19 +967,86 @@ describe("shared Matrix client generations", () => {
     await expect(acquireSharedMatrixClient({ auth, startClient: false })).rejects.toMatchObject({
       message: "Matrix client startup did not settle within 5000ms during retirement",
     });
+    expect(createMatrixClientMock).toHaveBeenCalledTimes(1);
 
     start.resolve();
     await vi.waitFor(() => {
       expect(firstClient.stopWithoutPersist).toHaveBeenCalledTimes(1);
     });
-    const replacement = await acquireSharedMatrixClient({ auth, startClient: false });
+    expect(firstClient.stopAndPersist).not.toHaveBeenCalled();
+    await expect(acquireSharedMatrixClient({ auth, startClient: false })).rejects.toMatchObject({
+      message: "Matrix client startup did not settle within 5000ms during retirement",
+    });
+    expect(createMatrixClientMock).toHaveBeenCalledTimes(1);
+
+    discard.resolve();
+    await discard.promise;
+    let replacement: Awaited<ReturnType<typeof acquireSharedMatrixClient>> | undefined;
+    await vi.waitFor(async () => {
+      replacement = await acquireSharedMatrixClient({ auth, startClient: false });
+    });
+    if (!replacement) {
+      throw new Error("expected replacement Matrix client");
+    }
     expect(replacement.client).toBe(replacementClient);
+    expect(createMatrixClientMock).toHaveBeenCalledTimes(2);
     await replacement.release({ mode: "discard" });
+  });
+
+  it("retires monitor ownership when late startup discard fails", async () => {
+    vi.useFakeTimers();
+    const start = createDeferred<void>();
+    const monitorTasks = createDeferred<void>();
+    const discardFailure = new Error("late discard failed");
+    const client = createMockClient("first");
+    client.start.mockReturnValue(start.promise);
+    client.stopWithoutPersist.mockRejectedValue(discardFailure);
+    createMatrixClientMock.mockResolvedValue(client);
+    const auth = authFor("late-discard-failure");
+    const monitor = await acquireSharedMatrixClient({
+      auth,
+      role: "monitor",
+      startClient: false,
+    });
+    const monitorRetirement = createMonitorRetirement([]);
+    monitorRetirement.waitForTasks.mockReturnValue(monitorTasks.promise);
+    monitor.registerMonitorRetirement(monitorRetirement);
+    const startup = monitor.start();
+
+    await vi.waitFor(() => {
+      expect(client.start).toHaveBeenCalledTimes(1);
+    });
+    const retirementError = stopSharedClientForAccount(auth).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    await expectMatrixStartupAbort(startup);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(retirementError).resolves.toMatchObject({
+      message: "Matrix client startup did not settle within 5000ms during retirement",
+    });
+    expect(monitorRetirement.closeTaskAdmission).toHaveBeenCalledTimes(1);
+    expect(monitorRetirement.detachListeners).toHaveBeenCalledTimes(1);
+    expect(monitorRetirement.waitForTasks).toHaveBeenCalledTimes(1);
+
+    start.resolve();
+    await vi.waitFor(() => {
+      expect(client.stopWithoutPersist).toHaveBeenCalledTimes(1);
+    });
+    monitorTasks.resolve();
+    await vi.waitFor(() => {
+      expect(monitorRetirement.cleanup).toHaveBeenCalledTimes(1);
+    });
+
+    await expect(acquireSharedMatrixClient({ auth, startClient: false })).rejects.toBe(
+      discardFailure,
+    );
+    expect(createMatrixClientMock).toHaveBeenCalledTimes(1);
   });
 
   it("does not let one aborted startup waiter remove another lease", async () => {
     const client = createMockClient("main");
-    const start = createDeferred();
+    const start = createDeferred<void>();
     client.start.mockReturnValue(start.promise);
     createMatrixClientMock.mockResolvedValue(client);
     const auth = authFor("main");
@@ -857,31 +1066,6 @@ describe("shared Matrix client generations", () => {
     start.resolve();
     await ownerStart;
     await owner.release();
-    expect(client.start).toHaveBeenCalledTimes(1);
-  });
-
-  it("retains the underlying startup lock after its initiating waiter aborts", async () => {
-    const client = createMockClient("main");
-    const start = createDeferred();
-    client.start.mockReturnValue(start.promise);
-    createMatrixClientMock.mockResolvedValue(client);
-    const auth = authFor("main");
-    const initiator = await acquireSharedMatrixClient({ auth, startClient: false });
-    const retained = await acquireSharedMatrixClient({ auth, startClient: false });
-    const abortController = new AbortController();
-
-    const initiatingStart = initiator.start(abortController.signal);
-    await vi.waitFor(() => expect(client.start).toHaveBeenCalledTimes(1));
-    abortController.abort();
-    await expectMatrixStartupAbort(initiatingStart);
-
-    const retainedStart = retained.start();
-    expect(client.start).toHaveBeenCalledTimes(1);
-    start.resolve();
-    await retainedStart;
-
-    await initiator.release();
-    await retained.release();
     expect(client.start).toHaveBeenCalledTimes(1);
   });
 });

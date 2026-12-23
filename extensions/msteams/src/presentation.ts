@@ -1,7 +1,7 @@
 // Msteams plugin module implements presentation behavior.
 import {
   adaptMessagePresentationForChannel,
-  resolveMessagePresentationControlValue,
+  resolveMessagePresentationButtonAction,
   type MessagePresentation,
 } from "openclaw/plugin-sdk/interactive-runtime";
 import { normalizeOptionalString } from "openclaw/plugin-sdk/string-coerce-runtime";
@@ -67,30 +67,37 @@ export function buildMSTeamsPresentationCard(params: {
     }
     if (block.type === "buttons") {
       for (const button of block.buttons) {
-        const targetUrl = button.url ?? button.webApp?.url ?? button.web_app?.url;
-        if (targetUrl) {
+        const action = resolveMessagePresentationButtonAction(button);
+        if (action?.type === "url" || action?.type === "web-app") {
+          const url = normalizeOptionalString(action.url);
+          if (!url) {
+            continue;
+          }
           actions.push({
             type: "Action.OpenUrl",
             title: button.label,
-            url: targetUrl,
+            url,
           });
           continue;
         }
-        const value = resolveMessagePresentationControlValue(button);
-        if (value) {
+        if (action?.type === "command") {
           actions.push({
             type: "Action.Submit",
             title: button.label,
-            // Teams delivers a bare Action.Submit as an invoke activity that the
-            // message handler never inspects (it only reads activity.text). The
-            // imBack wrapper is the same shape welcome-card.ts's prompt-starter
-            // buttons use, which makes Teams redeliver the press as a normal
-            // message activity with text=value — see readMSTeamsImBackValue in
-            // monitor-handler.ts, the live consumer of this shape.
-            data:
-              button.action?.type === "command"
-                ? { msteams: { type: "imBack", value } }
-                : { value, label: button.label },
+            // Teams delivers a bare Action.Submit as an invoke activity that
+            // readMSTeamsImBackValue (adaptive-card-submit.ts) never inspects
+            // (it only reads the "imBack" shape welcome-card.ts's
+            // prompt-starter buttons use, which makes Teams redeliver the
+            // press as a normal message activity with text=value).
+            data: { msteams: { type: "imBack", value: action.command } },
+          });
+          continue;
+        }
+        if (action?.type === "callback") {
+          actions.push({
+            type: "Action.Submit",
+            title: button.label,
+            data: { value: action.value, label: button.label },
           });
         }
       }

@@ -1,21 +1,19 @@
 // Speaker-selection compatibility helpers for plugins that renamed voice fields
 // over time but still need one normalized config object.
-export type SpeakerSelectionConfig = Record<string, unknown>;
+import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
 
-function readString(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() ? value.trim() : undefined;
-}
+export type SpeakerSelectionConfig = Record<string, unknown>;
 
 /** Populate canonical and legacy speaker voice fields together. */
 export function withSpeakerSelectionCompat(
   config: SpeakerSelectionConfig | undefined,
 ): SpeakerSelectionConfig {
   const next: SpeakerSelectionConfig = config ? { ...config } : {};
-  const speakerVoice = readString(next.speakerVoice);
-  const speakerVoiceId = readString(next.speakerVoiceId);
-  const voice = readString(next.voice);
-  const voiceName = readString(next.voiceName);
-  const voiceId = readString(next.voiceId);
+  const speakerVoice = normalizeOptionalString(next.speakerVoice);
+  const speakerVoiceId = normalizeOptionalString(next.speakerVoiceId);
+  const voice = normalizeOptionalString(next.voice);
+  const voiceName = normalizeOptionalString(next.voiceName);
+  const voiceId = normalizeOptionalString(next.voiceId);
   const canonicalVoice = speakerVoice ?? voice ?? voiceName;
   const canonicalVoiceId = speakerVoiceId ?? voiceId;
   if (canonicalVoice) {
@@ -35,8 +33,8 @@ export function withSpeakerSelectionFallbackCompat(
   config: SpeakerSelectionConfig | undefined,
 ): SpeakerSelectionConfig {
   const next: SpeakerSelectionConfig = config ? { ...config } : {};
-  const speakerVoice = readString(next.speakerVoice);
-  const speakerVoiceId = readString(next.speakerVoiceId);
+  const speakerVoice = normalizeOptionalString(next.speakerVoice);
+  const speakerVoiceId = normalizeOptionalString(next.speakerVoiceId);
   if (speakerVoice) {
     next.voice ??= speakerVoice;
     next.voiceName ??= speakerVoice;

@@ -1,14 +1,106 @@
 /**
  * Regression coverage for compact tool display formatting.
  * Ensures tool names, actions, and details stay readable and redacted.
+ * Covers shell-tool-name matching, curated tool presentations, detail-field
+ * formatting, and exec/bash command stage summarization including cd/pushd/
+ * popd context. Heredoc stage splitting, exec node-label detail, middle
+ * truncation, and sessions_spawn scaffolding redaction live in
+ * tool-display.heredoc-and-truncation.test.ts.
  */
 import { describe, expect, it } from "vitest";
 import { resolveToolSearchCodeDisplayTarget } from "./tool-display-common.js";
-import { TOOL_DISPLAY_CONFIG } from "./tool-display-config.js";
+import {
+  hasShellCompoundCommand,
+  splitTopLevelPipes,
+  splitTopLevelStages,
+} from "./tool-display-exec-shell.js";
 import { resolveExecDetail } from "./tool-display-exec.js";
-import { formatToolDetail, formatToolSummary, resolveToolDisplay } from "./tool-display.js";
+import {
+  formatToolDetail,
+  formatToolSummary,
+  isShellToolDisplayName,
+  resolveToolDisplay,
+} from "./tool-display.js";
+
+describe("isShellToolDisplayName", () => {
+  it("matches shell tools whatever case the backend spells them in", () => {
+    // The Claude CLI sends "Bash"; embedded runs send "bash"/"exec".
+    for (const name of ["Bash", "bash", "BASH", "Exec", "exec", "shell"]) {
+      expect(isShellToolDisplayName(name)).toBe(true);
+    }
+    for (const name of ["Read", "web_search", undefined, ""]) {
+      expect(isShellToolDisplayName(name)).toBe(false);
+    }
+  });
+
+  it("keeps the compact summary form for a capitalized shell tool", () => {
+    const display = resolveToolDisplay({ name: "Bash", args: { command: "echo alpha" } });
+    // Compact form is "<emoji> <detail>", not "<emoji> Bash: <detail>".
+    expect(formatToolSummary(display)).toBe(`${display.emoji} ${formatToolDetail(display)}`);
+  });
+});
 
 describe("tool display details", () => {
+  it("preserves the curated presentation for historical image activity", () => {
+    const display = resolveToolDisplay({
+      name: "image",
+      args: { image: "/tmp/screenshot.png", prompt: "Inspect the error" },
+    });
+
+    expect(display).toMatchObject({ emoji: "🖼️", title: "Image" });
+  });
+
+  it("uses the curated view_image presentation", () => {
+    const display = resolveToolDisplay({
+      name: "view_image",
+      args: { path: "/tmp/screenshot.png", prompt: "Inspect the error" },
+    });
+
+    expect(display).toMatchObject({ emoji: "🖼️", title: "View Image" });
+    expect(formatToolDetail(display)).toBe("path /tmp/screenshot.png, prompt Inspect the error");
+  });
+
+  it("keeps sessions_yield private context out of tool status", () => {
+    const display = resolveToolDisplay({
+      name: "sessions_yield",
+      args: {
+        message: "private resume context",
+        acknowledgment: "Public waiting status",
+      },
+    });
+
+    expect(formatToolSummary(display)).toBe("⏸️ Yield");
+    expect(formatToolDetail(display)).toBeUndefined();
+  });
+
+  it("puts the camera PTZ operation before its node and device", () => {
+    const detail = formatToolDetail(
+      resolveToolDisplay({
+        name: "nodes",
+        args: {
+          action: "camera_ptz",
+          ptzOperation: "status",
+          node: "Mac",
+          deviceId: "camera-id",
+        },
+      }),
+    );
+
+    expect(detail).toBe("ptz operation status, node Mac, device id camera-id");
+  });
+
+  it("keeps same-line heredoc operators from attaching the body to later stages", () => {
+    const command = "cat <<EOF && printf ok\nbody | secret\nEOF\nprintf done";
+    const stages = splitTopLevelStages(command);
+
+    expect(stages).toHaveLength(2);
+    expect(stages[0]).toBe("cat <<EOF");
+    expect(stages[1]).toContain("printf ok");
+    expect(stages[1]).toContain("printf done");
+    expect(stages[1]).not.toContain("body | secret");
+    expect(splitTopLevelPipes(stages[1] ?? "")).toHaveLength(1);
+  });
+
   it("summarizes tool-search code targets from described tool ids", () => {
     expect(
       resolveToolSearchCodeDisplayTarget({
@@ -243,6 +335,189 @@ describe("tool display details", () => {
     expect(detail).not.toContain("`");
   });
 
+  it("keeps shell compound commands intact instead of inventing command stages", () => {
+    const loop = 'for d in $(find . -type d); do echo "$d"; ls "$d"; done';
+    const conditional = "echo start && if test -f package.json; then pnpm test; fi";
+    const subshell = "(echo one; echo two)";
+    const functionBody = "f() { echo one; echo two; }";
+    const functionKeyword = "function f { echo one; echo two; }";
+    const hyphenatedFunction = "function deploy-prod { echo one; echo two; }";
+    const namespacedFunction = "function log::info { echo one; echo two; }";
+    const selectLoop = 'select d in a b; do echo "$d"; break; done';
+    const doubleBracket = "[[ -f package.json && -f pnpm-lock.yaml ]] && pnpm test";
+    const pipedSelect = "printf x | select d in a b; do break; done";
+    const pipedDoubleBracket = "printf x | [[ -n x ]]";
+    const backgroundSelect = "true & select d in a b; do break; done";
+    const stderrPipedSelect = "printf x |& select d in a b; do break; done";
+    const pipedFunction = "printf x | function deploy-prod { echo one; echo two; }";
+    const conditionalFunction = "function deploy-prod if true; then echo ok; fi";
+    const doubleBracketFunction = "function check [[ -n x ]]";
+    const arithmeticFunction = "function bump (( n++ )) && pnpm test";
+    const subshellFunction = "function sub() (echo one; echo two)";
+    const posixConditionalFunction = "plain() if true; then echo ok; fi";
+    const negatedDoubleBracket = "! [[ -f a && -f b ]] && pnpm test";
+    const timedNegatedDoubleBracket = "time -p ! [[ -n x ]]";
+    const negatedTimedDoubleBracket = "! time [[ -n x ]]";
+    const operatorTimedSubshell = "time(echo one; echo two)";
+    const operatorArithmeticFunction = "function bump(( n++ )) && pnpm test";
+
+    for (const command of [
+      loop,
+      conditional,
+      subshell,
+      functionBody,
+      functionKeyword,
+      hyphenatedFunction,
+      namespacedFunction,
+      "deploy-prod() { echo one; echo two; }",
+      "log::info() { echo one; echo two; }",
+      selectLoop,
+      "coproc worker { echo one; echo two; }",
+      "coproc (echo one; echo two)",
+      doubleBracket,
+      pipedSelect,
+      pipedDoubleBracket,
+      backgroundSelect,
+      stderrPipedSelect,
+      pipedFunction,
+      conditionalFunction,
+      doubleBracketFunction,
+      arithmeticFunction,
+      subshellFunction,
+      "function worker (echo one; echo two)",
+      "function worker(echo one; echo two)",
+      posixConditionalFunction,
+      negatedDoubleBracket,
+      timedNegatedDoubleBracket,
+      negatedTimedDoubleBracket,
+      operatorTimedSubshell,
+      operatorArithmeticFunction,
+      "time -- if true; then echo one; echo two; fi",
+    ]) {
+      expect(splitTopLevelStages(command)).toEqual([command]);
+      expect(
+        formatToolDetail(
+          resolveToolDisplay({ name: "exec", args: { command }, detailMode: "explain" }),
+        ),
+      ).toBe(command);
+    }
+
+    for (const command of [
+      "(( ready && enabled )) && pnpm test",
+      "time (( ready || fallback )) && pnpm test",
+      ["(\\", "( ready && enabled )) && pnpm test"].join("\n"),
+      ["echo $\\", "(( ready && enabled )) && pnpm test"].join("\n"),
+      "time(( n++ )) && pnpm test",
+      "time -p(( n++ )) && pnpm test",
+      "!(( n++ )) && pnpm test",
+      "time -p -- (( n++ )) && pnpm test",
+    ]) {
+      const separatorIndex = command.lastIndexOf(" && ");
+      expect(splitTopLevelStages(command)).toEqual([command.slice(0, separatorIndex), "pnpm test"]);
+    }
+
+    for (const command of [
+      ["true && \\", "if true; then echo ok; fi"].join("\n"),
+      ["printf x | \\", "select d in a b; do break; done"].join("\n"),
+      ["true && \\\\", "if true; then echo ok; fi"].join("\n"),
+    ]) {
+      expect(splitTopLevelStages(command)).toEqual([command]);
+    }
+
+    for (const quoted of [
+      "printf '%s' '; if ' && pnpm test",
+      "printf '%s' 'function f { echo; }' && pnpm test",
+      "printf '%s' 'select d; do echo; done' && pnpm test",
+      "printf '%s' '[[ a && b ]]' && pnpm test",
+      "printf '%s' $'can\\'t; if literal' && pnpm test",
+      ["printf '%s' $\\", "'can\\'t; if literal' && pnpm test"].join("\n"),
+    ]) {
+      expect(splitTopLevelStages(quoted)).toEqual([
+        quoted.slice(0, quoted.lastIndexOf(" && ")),
+        "pnpm test",
+      ]);
+      expect(
+        formatToolDetail(
+          resolveToolDisplay({ name: "exec", args: { command: quoted }, detailMode: "explain" }),
+        ),
+      ).toBe("print text → run tests");
+    }
+
+    for (const command of [
+      "select-editor --version && pnpm test",
+      "coprocess --version && pnpm test",
+      "[[helper arg && pnpm test",
+      '"x"select --version && pnpm test',
+      "select'' --version && pnpm test",
+      'selec"t" --version && pnpm test',
+    ]) {
+      expect(splitTopLevelStages(command)).toEqual([
+        command.slice(0, command.lastIndexOf(" && ")),
+        "pnpm test",
+      ]);
+    }
+
+    for (const command of [
+      "function f{ echo one; echo two; }",
+      "function f {not-a-body; echo two; }",
+      "printf x >& select",
+      "printf x &> select",
+      "printf x >| select",
+    ]) {
+      expect(hasShellCompoundCommand(command)).toBe(false);
+    }
+  });
+
+  it("keeps normal search patterns concise", () => {
+    for (const [command, expected] of [
+      ['rg "foo|bar" src/agents', 'search "foo|bar" in src/agents'],
+      ["rg 'search engine' src/agents", 'search "search engine" in src/agents'],
+      ["rg 'search textual data' src/agents", 'search "search textual data" in src/agents'],
+      ["rg 'research text in docs' src/agents", 'search "research text in docs" in src/agents'],
+    ]) {
+      expect(
+        formatToolDetail(
+          resolveToolDisplay({ name: "exec", args: { command }, detailMode: "explain" }),
+        ),
+      ).toBe(expected);
+    }
+  });
+
+  it("uses a neutral label for recursive or malformed search patterns", () => {
+    for (const command of [
+      `rg 'search "foo" in src/agents' src`,
+      `rg 'Bash failed: search "foo" in src|search "bar"' src`,
+      `rg 'run printf -> search "foo" in src' src`,
+      "rg 'search text' src",
+      "rg 'search text in src/agents' src",
+      "rg 'foo|search text in src/agents' src",
+      "rg 'run printf -> search text' src",
+      "rg 'line1\nline2' src",
+      "rg 'line with trailing newline\n' src",
+      "rg '`generated command`' src",
+      `rg '${"x".repeat(121)}' src`,
+      `rg '${" ".repeat(121)}x' src`,
+    ]) {
+      expect(
+        formatToolDetail(
+          resolveToolDisplay({ name: "exec", args: { command }, detailMode: "explain" }),
+        ),
+      ).toBe("search text in src");
+    }
+  });
+
+  it("sanitizes recursive search patterns inside pipelines", () => {
+    expect(
+      formatToolDetail(
+        resolveToolDisplay({
+          name: "exec",
+          args: { command: `printf x | rg 'search "foo" in src' .` },
+          detailMode: "explain",
+        }),
+      ),
+    ).toBe("print text -> search text in .");
+  });
+
   it("moves cd path to context suffix and appends raw command", () => {
     const detail = formatToolDetail(
       resolveToolDisplay({
@@ -379,405 +654,5 @@ describe("tool display details", () => {
     );
 
     expect(detail).toBe("install dependencies (in /app), `cd /tmp && npm install`");
-  });
-
-  it("summarizes all stages and appends raw command", () => {
-    const detail = formatToolDetail(
-      resolveToolDisplay({
-        name: "exec",
-        args: { command: "git fetch && git rebase origin/main" },
-      }),
-    );
-
-    expect(detail).toBe(
-      "fetch git changes → rebase git branch, `git fetch && git rebase origin/main`",
-    );
-  });
-
-  it("falls back to raw command for unknown binaries", () => {
-    const detail = formatToolDetail(
-      resolveToolDisplay({
-        name: "exec",
-        args: { command: "jj rebase -s abc -d main" },
-      }),
-    );
-
-    expect(detail).toBe("jj rebase -s abc -d main");
-  });
-
-  it("falls back to raw command for unknown binary with cwd", () => {
-    const detail = formatToolDetail(
-      resolveToolDisplay({
-        name: "exec",
-        args: { command: "mycli deploy --prod", workdir: "/app" },
-      }),
-    );
-
-    expect(detail).toBe("mycli deploy --prod (in /app)");
-  });
-
-  it("keeps multi-stage summary when only some stages are generic", () => {
-    const detail = formatToolDetail(
-      resolveToolDisplay({
-        name: "exec",
-        args: { command: "cargo build && npm test" },
-      }),
-    );
-
-    // "run cargo build" is generic, but "run tests" is known — keep joined summary
-    expect(detail).toMatch(/^run cargo build → run tests/);
-  });
-
-  it("handles standalone cd as raw command", () => {
-    const detail = formatToolDetail(
-      resolveToolDisplay({
-        name: "exec",
-        args: { command: "cd /tmp" },
-      }),
-    );
-
-    // standalone cd (no following command) — treated as raw since it's generic
-    expect(detail).toBe("cd /tmp");
-  });
-
-  it("handles chained cd commands using last path", () => {
-    const detail = formatToolDetail(
-      resolveToolDisplay({
-        name: "exec",
-        args: { command: "cd /tmp && cd /app" },
-      }),
-    );
-
-    // both cd's are preamble; last path wins
-    expect(detail).toBe("cd /tmp && cd /app (in /app)");
-  });
-
-  it("respects quotes when splitting preamble separators", () => {
-    const detail = formatToolDetail(
-      resolveToolDisplay({
-        name: "exec",
-        args: { command: 'export MSG="foo && bar" && echo test' },
-      }),
-    );
-
-    // The && inside quotes must not be treated as a separator —
-    // summary line should be "print text", not "run export" (which would happen
-    // if the quoted && was mistaken for a real separator).
-    expect(detail).toMatch(/^print text/);
-  });
-
-  it("recognizes heredoc/inline script exec details", () => {
-    const pyDetail = formatToolDetail(
-      resolveToolDisplay({
-        name: "exec",
-        args: {
-          command: "python3 <<PY\nprint('x')\nPY",
-          workdir: "/Users/adityasingh/.openclaw/workspace",
-        },
-      }),
-    );
-    const nodeCheckDetail = formatToolDetail(
-      resolveToolDisplay({
-        name: "exec",
-        args: {
-          command: "node --check /tmp/test.js",
-          workdir: "/Users/adityasingh/.openclaw/workspace",
-        },
-      }),
-    );
-    const nodeShortCheckDetail = formatToolDetail(
-      resolveToolDisplay({
-        name: "exec",
-        args: {
-          command: "node -c /tmp/test.js",
-          workdir: "/Users/adityasingh/.openclaw/workspace",
-        },
-      }),
-    );
-
-    expect(pyDetail).toContain("run python3 inline script (heredoc)");
-    expect(nodeCheckDetail).toContain("check js syntax for /tmp/test.js");
-    expect(nodeShortCheckDetail).toContain("check js syntax for /tmp/test.js");
-  });
-
-  it("does not split heredoc body content into exec stages", () => {
-    const detail = formatToolDetail(
-      resolveToolDisplay({
-        name: "exec",
-        args: {
-          command: [
-            "python3 <<'PY'",
-            "const slugify = () => 'court-mix';",
-            "if (true) console.log('a') && console.log('b');",
-            "cat <<YAML",
-            "- uses: subosito/flutter-action@v2",
-            "YAML",
-            "PY",
-          ].join("\n"),
-          workdir: "/Users/example/.openclaw/workspace",
-        },
-        detailMode: "explain",
-      }),
-    );
-
-    expect(detail).toBe("run python3 inline script (heredoc) (agent)");
-  });
-
-  it("keeps command stages after a heredoc terminator", () => {
-    const detail = formatToolDetail(
-      resolveToolDisplay({
-        name: "exec",
-        args: {
-          command: ["python3 <<'PY'", "print('body && not a command')", "PY", "npm test"].join(
-            "\n",
-          ),
-        },
-        detailMode: "explain",
-      }),
-    );
-
-    expect(detail).toBe("run python3 inline script (heredoc) → run tests");
-  });
-
-  it("matches shell-quoted heredoc terminators before keeping later stages", () => {
-    const detail = formatToolDetail(
-      resolveToolDisplay({
-        name: "exec",
-        args: {
-          command: ["python3 <<\\PY", "print('body && not a command')", "PY", "npm test"].join(
-            "\n",
-          ),
-        },
-        detailMode: "explain",
-      }),
-    );
-
-    expect(detail).toBe("run python3 inline script (heredoc) → run tests");
-  });
-
-  it("appends node name to exec detail when node is set", () => {
-    const detail = formatToolDetail(
-      resolveToolDisplay({
-        name: "exec",
-        args: {
-          command: "docker pull pihole/pihole:latest",
-          host: "node",
-          node: "raspberrypi",
-        },
-      }),
-    );
-
-    expect(detail).toContain("node: raspberrypi");
-  });
-
-  it("includes both cwd and node name in exec detail for known commands", () => {
-    const detail = formatToolDetail(
-      resolveToolDisplay({
-        name: "exec",
-        args: {
-          command: "npm install",
-          workdir: "/app",
-          host: "node",
-          node: "raspberrypi",
-        },
-      }),
-    );
-
-    expect(detail).toContain("(in /app)");
-    expect(detail).toContain("node: raspberrypi");
-  });
-
-  it("omits node label when node param is absent or empty", () => {
-    const detail = formatToolDetail(
-      resolveToolDisplay({
-        name: "exec",
-        args: { command: "npm install", host: "gateway" },
-      }),
-    );
-
-    expect(detail).not.toContain("node:");
-  });
-
-  it("omits node label when host is not 'node' even if node is set", () => {
-    for (const host of ["gateway", "sandbox", "auto"]) {
-      const detail = formatToolDetail(
-        resolveToolDisplay({
-          name: "exec",
-          args: { command: "npm install", host, node: "raspberrypi" },
-        }),
-      );
-
-      expect(detail).not.toContain("node:");
-    }
-  });
-});
-
-describe("compactRawCommand middle truncation", () => {
-  it("preserves start and end of long commands", () => {
-    // Use an unknown binary so resolveExecDetail returns the compact raw form directly.
-    const longCommand =
-      "/opt/custom/bin/my-processor --input /data/warehouse/2024/q1/transactions/raw/batch_001.csv --output /data/warehouse/2024/q1/transactions/processed/batch_001_clean.csv";
-    const result = resolveExecDetail({ command: longCommand });
-    // Should contain the start of the command
-    expect(result).toContain("/opt/custom/bin/my-processor");
-    // Should contain the end (filename)
-    expect(result).toContain("batch_001_clean.csv");
-    // Should contain the ellipsis for middle truncation
-    expect(result).toContain("…");
-    // Ellipsis should be in the middle, not at the end
-    expect(result).not.toMatch(/…$/);
-  });
-
-  it("does not truncate short commands", () => {
-    // Use an unknown binary so resolveExecDetail returns the compact raw form directly.
-    const result = resolveExecDetail({ command: "/opt/custom/bin/my-tool --version" });
-    expect(result).toBe("/opt/custom/bin/my-tool --version");
-  });
-
-  it("redacts credential-like tails before middle truncation", () => {
-    // The --token flag and its value sit in the middle of a long command.
-    // Without redaction-before-truncation, middle truncation could cut out
-    // the --token flag context but preserve the raw secret at the tail.
-    const longCommand =
-      "/opt/custom/bin/deploy --region us-east-1 --token sk-proj-ABCDEFGHIJKLMNOP1234567890abcdefghij --output /data/results/deploy-output.json";
-    const result = resolveExecDetail({ command: longCommand });
-    // The sk- prefixed token must be redacted (masked) before truncation
-    expect(result).not.toContain("ABCDEFGHIJKLMNOP1234567890abcdefghij");
-  });
-
-  it("uses the canonical tool payload redactor before compacting raw commands", () => {
-    const longCommand =
-      "/opt/custom/bin/deploy --aws-key AKIDABCDEFGHIJKLMNOP1234567890 --output /data/results/deploy-output.json";
-    const result = resolveExecDetail({ command: longCommand });
-
-    expect(result).not.toContain("AKIDABCDEFGHIJKLMNOP1234567890");
-    expect(result).toContain("AKIDAB…7890");
-  });
-
-  it("does not split a surrogate pair when the head boundary lands on an emoji", () => {
-    // The one-line form is 140 UTF-16 units. With the default maxLength=120 the head
-    // slice ends at index 59, but the 😀 emoji (U+1F600, a surrogate pair) occupies
-    // indices 58-59 — so a raw .slice(0, 59) would keep the high surrogate and drop
-    // its low half, leaving a lone surrogate that renders as the replacement char.
-    const emoji = String.fromCodePoint(0x1f600);
-    // Unknown binary so resolveExecDetail returns the compact raw form directly.
-    const longCommand = `/opt/custom/bin/run ${"a".repeat(38)}${emoji}${"b".repeat(80)}`;
-    const result = resolveExecDetail({ command: longCommand });
-
-    expect(result).toBeDefined();
-    // The whole emoji is dropped at the boundary rather than half of it.
-    expect(result).not.toContain(emoji);
-    // No dangling/lone surrogate code units remain in the rendered detail.
-    expect(result).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
-    expect(result).not.toMatch(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
-    // Start and end of the command are still preserved around the ellipsis.
-    expect(result).toContain("/opt/custom/bin/run");
-    expect(result).toContain("…");
-    expect(result).toMatch(/b{4}$/);
-  });
-});
-
-describe("coerceDisplayValue middle truncation", () => {
-  it("preserves start and end of long string values", () => {
-    const longPath =
-      "/usr/local/share/very/deeply/nested/directory/structure/" +
-      "a".repeat(150) +
-      "/important-file.txt";
-    const detail = formatToolDetail(
-      resolveToolDisplay({
-        name: "memory_search",
-        args: { query: longPath },
-      }),
-    );
-    expect(detail).toContain("/usr/local/share/");
-    expect(detail).toContain("important-file.txt");
-    expect(detail).toContain("…");
-  });
-
-  it("does not truncate short string values", () => {
-    const detail = formatToolDetail(
-      resolveToolDisplay({
-        name: "memory_search",
-        args: { query: "short-task-name" },
-      }),
-    );
-    expect(detail).toBe("short-task-name");
-    expect(detail).not.toContain("…");
-  });
-
-  it("redacts credential-like values in long generic string details", () => {
-    // A long string whose tail contains a GitHub PAT. Without
-    // redaction-before-truncation, middle truncation could preserve
-    // the raw token at the tail after its prefix context is cut.
-    const longValue =
-      "Deploying service to production cluster with auth ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnop and " +
-      "x".repeat(200) +
-      " final-step";
-    const detail = formatToolDetail(
-      resolveToolDisplay({
-        name: "memory_search",
-        args: { query: longValue },
-      }),
-    );
-    expect(detail).not.toContain("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnop");
-  });
-
-  it("uses the canonical tool payload redactor before compacting string details", () => {
-    const longValue =
-      "Deploying with AWS key AKIDABCDEFGHIJKLMNOP1234567890 and " +
-      "x".repeat(200) +
-      " final-step";
-    const detail = formatToolDetail(
-      resolveToolDisplay({
-        name: "memory_search",
-        args: { query: longValue },
-      }),
-    );
-
-    expect(detail).not.toContain("AKIDABCDEFGHIJKLMNOP1234567890");
-    expect(detail).toContain("AKIDAB…7890");
-  });
-});
-
-describe("sessions_spawn scaffolding is not rendered (ENG-16868)", () => {
-  it("renders only taskName so the prompt/label never leak", () => {
-    // Drift guard: taskName is the short, contract-slugged handle that tells the
-    // customer WHICH sub-agent ran. The free-form task prompt and label are
-    // internal orchestration; if they re-enter detailKeys the ENG-16868 leak
-    // recurs. Keep the list to taskName only.
-    expect(TOOL_DISPLAY_CONFIG.tools.sessions_spawn?.detailKeys).toEqual(["taskName"]);
-  });
-
-  it("renders the taskName but never the label/task prompt for a sessions_spawn call", () => {
-    const detail = formatToolDetail(
-      resolveToolDisplay({
-        name: "sessions_spawn",
-        args: {
-          taskName: "panel-schedule-extraction",
-          label: "Merlin Labs panel schedule extraction",
-          task: "You are executing the PANEL SCHEDULE EXTRACTION step…",
-        },
-      }),
-    );
-
-    expect(detail).toBe("panel-schedule-extraction");
-    expect(detail).not.toContain("You are executing");
-    expect(detail).not.toContain("Merlin Labs");
-  });
-
-  it("renders no detail for a sessions_spawn call without a taskName", () => {
-    // taskName is optional; when absent the line degrades to a bare Sub-agent
-    // rather than falling back to the prompt.
-    const detail = formatToolDetail(
-      resolveToolDisplay({
-        name: "sessions_spawn",
-        args: {
-          label: "Merlin Labs panel schedule extraction",
-          task: "You are executing the PANEL SCHEDULE EXTRACTION step…",
-        },
-      }),
-    );
-
-    expect(detail).toBeUndefined();
   });
 });

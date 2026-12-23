@@ -28,6 +28,7 @@ import {
   normalizeContentType,
   resolveMediaSsrfPolicy,
   resolveAttachmentFetchPolicy,
+  resolveMSTeamsMediaKind,
   resolveRequestUrl,
   safeFetchWithPolicy,
 } from "./shared.js";
@@ -267,6 +268,7 @@ async function downloadGraphHostedContent(params: {
           out.push({
             path: saved.path,
             contentType: saved.contentType,
+            kind: resolveMSTeamsMediaKind({ contentType: saved.contentType }),
             placeholder: inferPlaceholder({ contentType: saved.contentType }),
           });
         } finally {
@@ -308,6 +310,7 @@ async function downloadGraphHostedContent(params: {
       out.push({
         path: saved.path,
         contentType: saved.contentType,
+        kind: resolveMSTeamsMediaKind({ contentType: saved.contentType }),
         placeholder: inferPlaceholder({ contentType: saved.contentType }),
       });
     } catch (err) {

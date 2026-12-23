@@ -7,6 +7,8 @@
  * remain abortable by authorized requesters after chat.send terminalizes.
  */
 import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
+import { createAgentRunRestartAbortError } from "../agents/run-termination.js";
+import { chatRunBelongsToAgent } from "./chat-run-owner.js";
 
 export type QueuedChatTurnEntry = {
   controller: AbortController;
@@ -21,7 +23,7 @@ export type QueuedChatTurnEntry = {
 
 export type QueuedChatTurnMap = Map<string, QueuedChatTurnEntry>;
 
-export type RegisterQueuedChatTurnParams = {
+type RegisterQueuedChatTurnParams = {
   chatQueuedTurns: QueuedChatTurnMap;
   runId: string;
   controller: AbortController;
@@ -36,6 +38,27 @@ function resolveExactRunId(runId: string): string | undefined {
   // chat.send idempotency keys are exact protocol identities. Trimming here
   // would diverge from the active-run and dedupe registries.
   return runId.length > 0 ? runId : undefined;
+}
+
+function createQueuedChatAbortSignalReason(stopReason: string | undefined): Error | undefined {
+  // Queued turns can outlive active registrations; their signal owns restart disposition.
+  if (stopReason === "restart") {
+    return createAgentRunRestartAbortError();
+  }
+  return stopReason ? new Error(`queued turn aborted: ${stopReason}`) : undefined;
+}
+
+// Queue callbacks can outlive their map entry, and protocol run IDs may be reused.
+// Mutate only the exact entry captured by the callback or abort operation.
+function deleteQueuedChatTurnEntry(
+  chatQueuedTurns: QueuedChatTurnMap,
+  runId: string,
+  entry: QueuedChatTurnEntry,
+): boolean {
+  if (chatQueuedTurns.get(runId) !== entry) {
+    return false;
+  }
+  return chatQueuedTurns.delete(runId);
 }
 
 export function registerQueuedChatTurn(params: RegisterQueuedChatTurnParams): boolean {
@@ -63,15 +86,33 @@ export function registerQueuedChatTurn(params: RegisterQueuedChatTurnParams): bo
     ownerDeviceId: normalizeOptionalString(params.ownerDeviceId),
   };
   params.chatQueuedTurns.set(runId, entry);
+  params.controller.signal.addEventListener(
+    "abort",
+    () => {
+      // Queued entries can outlive active-run cleanup. Retired collect entries
+      // stay as idempotency guards until aggregate completion removes them.
+      if (entry.abortable !== false) {
+        deleteQueuedChatTurnEntry(params.chatQueuedTurns, runId, entry);
+      }
+    },
+    { once: true },
+  );
   return true;
 }
 
-export function completeQueuedChatTurn(chatQueuedTurns: QueuedChatTurnMap, runId: string): boolean {
+export function completeQueuedChatTurn(
+  chatQueuedTurns: QueuedChatTurnMap,
+  runId: string,
+  controller: AbortController,
+): boolean {
   const key = resolveExactRunId(runId);
   if (!key) {
     return false;
   }
-  return chatQueuedTurns.delete(key);
+  const entry = chatQueuedTurns.get(key);
+  return entry?.controller === controller
+    ? deleteQueuedChatTurnEntry(chatQueuedTurns, key, entry)
+    : false;
 }
 
 /**
@@ -81,16 +122,17 @@ export function completeQueuedChatTurn(chatQueuedTurns: QueuedChatTurnMap, runId
 export function retireQueuedChatTurnCancellation(
   chatQueuedTurns: QueuedChatTurnMap,
   runId: string,
+  controller: AbortController,
 ): boolean {
   const entry = getQueuedChatTurn(chatQueuedTurns, runId);
-  if (!entry) {
+  if (!entry || entry.controller !== controller) {
     return false;
   }
   entry.abortable = false;
   return true;
 }
 
-export function getQueuedChatTurn(
+function getQueuedChatTurn(
   chatQueuedTurns: QueuedChatTurnMap,
   runId: string,
 ): QueuedChatTurnEntry | undefined {
@@ -128,15 +170,13 @@ export function abortQueuedChatTurnById(
     return { aborted: false };
   }
   if (!entry.controller.signal.aborted) {
-    entry.controller.abort(
-      params.stopReason ? new Error(`queued turn aborted: ${params.stopReason}`) : undefined,
-    );
+    entry.controller.abort(createQueuedChatAbortSignalReason(params.stopReason));
   }
-  chatQueuedTurns.delete(runId);
+  deleteQueuedChatTurnEntry(chatQueuedTurns, runId, entry);
   return { aborted: true };
 }
 
-export type QueuedChatTurnMatch = {
+type QueuedChatTurnMatch = {
   runId: string;
   entry: QueuedChatTurnEntry;
 };
@@ -172,11 +212,18 @@ export function listQueuedChatTurnsForSession(params: {
     if (!sessionKeys.has(entry.sessionKey) && !sessionIds.has(entry.sessionId)) {
       continue;
     }
-    if (agentId && entry.sessionKey === "global") {
-      const entryAgent = (entry.agentId ?? defaultAgentId)?.toLowerCase();
-      if (entryAgent !== agentId) {
-        continue;
-      }
+    if (
+      agentId &&
+      !chatRunBelongsToAgent(
+        {
+          agentId: entry.agentId,
+          sessionKey: entry.sessionKey,
+          defaultAgentId,
+        },
+        agentId,
+      )
+    ) {
+      continue;
     }
     matches.push({ runId, entry });
   }
@@ -194,15 +241,13 @@ export function abortQueuedChatTurns(
 ): string[] {
   const runIds: string[] = [];
   for (const { runId, entry } of matches) {
-    if (!chatQueuedTurns.has(runId)) {
+    if (chatQueuedTurns.get(runId) !== entry) {
       continue;
     }
     if (!entry.controller.signal.aborted) {
-      entry.controller.abort(
-        stopReason ? new Error(`queued turn aborted: ${stopReason}`) : undefined,
-      );
+      entry.controller.abort(createQueuedChatAbortSignalReason(stopReason));
     }
-    chatQueuedTurns.delete(runId);
+    deleteQueuedChatTurnEntry(chatQueuedTurns, runId, entry);
     runIds.push(runId);
   }
   return runIds;

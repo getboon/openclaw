@@ -129,8 +129,10 @@ function parseWebpSize(buffer: Buffer): ImageSize | null {
   if (chunkType === "VP8X") {
     if (buffer.length >= 30) {
       // Width and height live at 24..26 and 27..29 as 24-bit little-endian values.
-      const width = (buffer[24] | (buffer[25] << 8) | (buffer[26] << 16)) + 1;
-      const height = (buffer[27] | (buffer[28] << 8) | (buffer[29] << 16)) + 1;
+      const width =
+        (buffer.readUInt8(24) | (buffer.readUInt8(25) << 8) | (buffer.readUInt8(26) << 16)) + 1;
+      const height =
+        (buffer.readUInt8(27) | (buffer.readUInt8(28) << 8) | (buffer.readUInt8(29) << 16)) + 1;
       return { width, height };
     }
   }
@@ -208,6 +210,9 @@ function getImageSizeFromDataUrl(dataUrl: string): ImageSize | null {
     }
 
     const base64Data = matches[1];
+    if (!base64Data) {
+      return null;
+    }
     const buffer = Buffer.from(base64Data, "base64");
 
     const size = parseImageSize(buffer);

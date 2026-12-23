@@ -1,10 +1,20 @@
-// Daemon install tests cover service install command behavior and plan handling.
+// Daemon install tests cover install preflight gating (token SecretRef,
+// external-supervisor, sudo-to-root, inaccessible definitions, non-default
+// identity), config/env persistence (gateway mode, token minting, service
+// environment sources), LAN auth binding safety, and runtime/probe handling.
+// Managed-service Node version repair, TLS/CA trust preservation, and
+// forced-reinstall env reuse live in install.service-node-repair.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GatewayServiceCommandConfig } from "../../daemon/service.js";
+import { mockSystemAccountHome } from "../../daemon/service.test-helpers.js";
 import type { ResolvedGatewayAuth } from "../../gateway/auth.js";
 import { captureFullEnv } from "../../test-utils/env.js";
 import { createCliRuntimeCapture } from "../test-runtime-capture.js";
-import type { DaemonActionResponse } from "./response.js";
+import type { createDaemonInstallActionContext } from "./shared.js";
+
+type DaemonActionResponse = Parameters<
+  ReturnType<typeof createDaemonInstallActionContext>["emit"]
+>[0];
 
 const resolveNodeStartupTlsEnvironmentMock = vi.hoisted(() => vi.fn());
 const loadConfigMock = vi.hoisted(() => vi.fn());
@@ -31,6 +41,7 @@ const resolveGatewayAuthMock = vi.hoisted(() =>
     allowTailscale: false,
   })),
 );
+const resolveGatewayBindHostMock = vi.hoisted(() => vi.fn(async () => "127.0.0.1"));
 const resolveSecretRefValuesMock = vi.hoisted(() => vi.fn());
 const randomTokenMock = vi.hoisted(() => vi.fn(() => "generated-token"));
 const createInstallPlanFixture = vi.hoisted(() => {
@@ -79,6 +90,7 @@ const service = vi.hoisted(() => ({
   uninstall: vi.fn(async () => {}),
   restart: vi.fn(async () => {}),
   stop: vi.fn(async () => {}),
+  readDefinitionMutationCapability: vi.fn(async () => ({ kind: "writable" as const })),
   readCommand: vi.fn<() => Promise<GatewayServiceCommandConfig | null>>(async () => null),
   readRuntime: vi.fn(async () => ({ status: "stopped" as const })),
 }));
@@ -99,28 +111,34 @@ vi.mock("../../config/mutate.js", () => ({
   replaceConfigFile: replaceConfigFileMock,
 }));
 
-vi.mock("../../config/paths.js", () => ({
+vi.mock("../../config/paths.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../config/paths.js")>()),
   resolveGatewayPort: resolveGatewayPortMock,
   resolveIsNixMode: resolveIsNixModeMock,
 }));
 
-vi.mock("../../commands/gateway-install-token.persist.runtime.js", () => ({
-  readConfigFileSnapshot: readConfigFileSnapshotMock,
-  readConfigFileSnapshotForWrite: vi.fn(async () => ({
-    snapshot: await readConfigFileSnapshotMock(),
-    writeOptions: { expectedConfigPath: "/tmp/openclaw.json" },
-  })),
-  replaceConfigFile: replaceConfigFileMock,
-}));
-
-vi.mock("../../config/types.secrets.js", () => ({
-  hasConfiguredSecretInput: hasConfiguredSecretInputMock,
-  resolveSecretInputRef: resolveSecretInputRefMock,
-}));
+vi.mock("../../config/types.secrets.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../config/types.secrets.js")>();
+  return {
+    ...actual,
+    coerceSecretRef: (value: unknown, defaults?: unknown) =>
+      resolveSecretInputRefMock({ value, defaults })?.ref ?? null,
+    hasConfiguredSecretInput: hasConfiguredSecretInputMock,
+    resolveSecretInputRef: resolveSecretInputRefMock,
+  };
+});
 
 vi.mock("../../gateway/auth.js", () => ({
   resolveGatewayAuth: resolveGatewayAuthMock,
 }));
+
+vi.mock("../../gateway/net.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../gateway/net.js")>();
+  return {
+    ...actual,
+    resolveGatewayBindHost: resolveGatewayBindHostMock,
+  };
+});
 
 vi.mock("../../secrets/resolve.js", () => ({
   resolveSecretRefValues: resolveSecretRefValuesMock,
@@ -137,6 +155,11 @@ vi.mock("../../commands/daemon-install-helpers.js", () => ({
 vi.mock("../../daemon/program-args.js", () => ({
   OPENCLAW_WRAPPER_ENV_KEY: "OPENCLAW_WRAPPER",
   resolveOpenClawWrapperPath: async (value: string | undefined) => value?.trim() || undefined,
+}));
+
+vi.mock("../../daemon/runtime-paths.js", () => ({
+  resolveNodeRuntimeInfo: resolveNodeRuntimeInfoMock,
+  resolvePreferredNodePath: resolvePreferredNodePathMock,
 }));
 
 vi.mock("./shared.js", () => ({
@@ -220,18 +243,6 @@ function readFirstConfigWriteParams(): {
   return params as { nextConfig?: { gateway?: { mode?: string; auth?: { token?: string } } } };
 }
 
-function readFirstNodeStartupTlsEnvironmentArg(): Record<string, unknown> {
-  const [params] = resolveNodeStartupTlsEnvironmentMock.mock.calls[0] ?? [];
-  if (!params || typeof params !== "object") {
-    throw new Error("expected node startup TLS environment params");
-  }
-  return params as Record<string, unknown>;
-}
-
-function expectLastEmittedResult(result: string): void {
-  expectFields(actionState.emitted.at(-1), { result });
-}
-
 function mockResolvedGatewayTokenSecretRef() {
   resolveSecretInputRefMock.mockReturnValue({
     ref: { source: "env", provider: "default", id: "OPENCLAW_GATEWAY_TOKEN" },
@@ -241,29 +252,8 @@ function mockResolvedGatewayTokenSecretRef() {
   );
 }
 
-const { mergeInstallInvocationEnv, runDaemonInstall } = await import("./install.js");
+const { runDaemonInstall } = await import("./install.js");
 const envSnapshot = captureFullEnv();
-
-describe("mergeInstallInvocationEnv", () => {
-  it("canonicalizes Windows install env keys while filtering dangerous loader env", () => {
-    const env = mergeInstallInvocationEnv({
-      env: {
-        Path: "C:\\Windows\\System32",
-        openai_api_key: "service-openai-key",
-        NODE_OPTIONS: "--require C:\\temp\\untrusted.js",
-      },
-      platform: "win32",
-    });
-
-    expectFields(env, {
-      PATH: "C:\\Windows\\System32",
-      OPENAI_API_KEY: "service-openai-key",
-    });
-    expect(env.Path).toBeUndefined();
-    expect(env.openai_api_key).toBeUndefined();
-    expect(env.NODE_OPTIONS).toBeUndefined();
-  });
-});
 
 describe("runDaemonInstall", () => {
   beforeEach(() => {
@@ -271,10 +261,12 @@ describe("runDaemonInstall", () => {
     resolveNodeStartupTlsEnvironmentMock.mockReset();
     readConfigFileSnapshotMock.mockReset();
     resolveGatewayPortMock.mockClear();
+    mockSystemAccountHome();
     replaceConfigFileMock.mockReset();
     resolveIsNixModeMock.mockReset();
     resolveSecretInputRefMock.mockReset();
     resolveGatewayAuthMock.mockReset();
+    resolveGatewayBindHostMock.mockReset();
     resolveSecretRefValuesMock.mockReset();
     randomTokenMock.mockReset();
     buildGatewayInstallPlanMock.mockReset();
@@ -286,6 +278,7 @@ describe("runDaemonInstall", () => {
     service.isLoaded.mockReset();
     service.stage.mockReset();
     service.install.mockReset();
+    service.readDefinitionMutationCapability.mockReset();
     service.readCommand.mockReset();
     resetRuntimeCapture();
     actionState.warnings.length = 0;
@@ -308,6 +301,7 @@ describe("runDaemonInstall", () => {
       password: undefined,
       allowTailscale: false,
     });
+    resolveGatewayBindHostMock.mockResolvedValue("127.0.0.1");
     resolveSecretRefValuesMock.mockResolvedValue(new Map());
     randomTokenMock.mockReturnValue("generated-token");
     buildGatewayInstallPlanMock.mockImplementation(createInstallPlanFixture);
@@ -315,14 +309,16 @@ describe("runDaemonInstall", () => {
     isGatewayDaemonRuntimeMock.mockReturnValue(true);
     installDaemonServiceAndEmitMock.mockResolvedValue(undefined);
     resolveNodeRuntimeInfoMock.mockResolvedValue({
-      nodeVersion: null,
-      sqliteVersion: null,
-      supported: false,
+      status: "supported",
+      version: "24.15.0",
+      sqliteVersion: "3.51.3",
+      nodeSharedSqlite: false,
     });
     resolvePreferredNodePathMock.mockResolvedValue("/supported/node");
     service.isLoaded.mockResolvedValue(false);
     service.stage.mockResolvedValue(undefined);
     service.install.mockResolvedValue(undefined);
+    service.readDefinitionMutationCapability.mockResolvedValue({ kind: "writable" });
     service.readCommand.mockResolvedValue(null);
     resolveNodeStartupTlsEnvironmentMock.mockReturnValue({
       NODE_EXTRA_CA_CERTS: undefined,
@@ -332,6 +328,7 @@ describe("runDaemonInstall", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     envSnapshot.restore();
   });
 
@@ -346,6 +343,65 @@ describe("runDaemonInstall", () => {
     expect(actionState.failed[0]?.message).toContain("gateway.auth.token SecretRef is configured");
     expect(actionState.failed[0]?.message).toContain("unresolved");
     expect(buildGatewayInstallPlanMock).not.toHaveBeenCalled();
+    expect(installDaemonServiceAndEmitMock).not.toHaveBeenCalled();
+  });
+
+  it("blocks external-supervisor installs before reading or mutating config", async () => {
+    process.env.OPENCLAW_SUPERVISOR_MODE = "external";
+
+    await runDaemonInstall({ json: true });
+
+    expect(actionState.failed[0]?.message).toContain(
+      "gateway lifecycle is managed by an external supervisor",
+    );
+    expect(readConfigFileSnapshotMock).not.toHaveBeenCalled();
+    expect(replaceConfigFileMock).not.toHaveBeenCalled();
+    expect(service.isLoaded).not.toHaveBeenCalled();
+    expect(installDaemonServiceAndEmitMock).not.toHaveBeenCalled();
+  });
+
+  it("blocks sudo-to-root systemd installs before persistent mutation", async () => {
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    vi.spyOn(process, "geteuid").mockReturnValue(0);
+    process.env.HOME = "/root";
+    process.env.USER = "root";
+    process.env.LOGNAME = "root";
+    process.env.SUDO_USER = "operator";
+    delete process.env.XDG_RUNTIME_DIR;
+    delete process.env.DBUS_SESSION_BUS_ADDRESS;
+
+    await runDaemonInstall({ json: true });
+
+    expect(actionState.failed[0]?.message).toContain("Rerun the same command without sudo");
+    expect(actionState.failed[0]?.message).toContain("chmod go-w <path>");
+    expect(actionState.failed[0]?.message).toContain(
+      "https://docs.openclaw.ai/cli/gateway#install-identity",
+    );
+    expect(replaceConfigFileMock).not.toHaveBeenCalled();
+    expect(randomTokenMock).not.toHaveBeenCalled();
+    expect(installDaemonServiceAndEmitMock).not.toHaveBeenCalled();
+  });
+
+  it("blocks inaccessible definitions before config reads or credential generation", async () => {
+    service.readDefinitionMutationCapability.mockRejectedValueOnce(new Error("secret-canary"));
+    await runDaemonInstall({ json: true, force: true });
+    expect(actionState.failed[0]?.message).toContain("SERVICE_DEFINITION_UNKNOWN");
+    expect(readConfigFileSnapshotMock).not.toHaveBeenCalled();
+    expect(randomTokenMock).not.toHaveBeenCalled();
+    expect(service.readCommand).toHaveBeenCalledOnce();
+  });
+
+  it("blocks non-default install identities before inspecting host services", async () => {
+    process.env.OPENCLAW_STATE_DIR = "/tmp/openclaw-non-default-service-state";
+
+    await runDaemonInstall({ json: true });
+
+    expect(actionState.failed[0]?.message).toContain(
+      "service management skipped: non-default state dir or config path",
+    );
+    expect(readConfigFileSnapshotMock).not.toHaveBeenCalled();
+    expect(service.isLoaded).not.toHaveBeenCalled();
+    expect(service.readCommand).not.toHaveBeenCalled();
     expect(installDaemonServiceAndEmitMock).not.toHaveBeenCalled();
   });
 
@@ -497,6 +553,144 @@ describe("runDaemonInstall", () => {
     });
   });
 
+  it("blocks managed install when explicit no-auth would bind to LAN", async () => {
+    const config = {
+      gateway: {
+        mode: "local",
+        bind: "lan",
+        auth: {
+          mode: "none",
+          token: "test-token",
+        },
+      },
+    };
+    readConfigFileSnapshotMock.mockResolvedValue({
+      exists: true,
+      valid: true,
+      config,
+      sourceConfig: config,
+    });
+    resolveGatewayAuthMock.mockReturnValue({
+      mode: "none",
+      token: "test-token",
+      password: undefined,
+      allowTailscale: false,
+    });
+    resolveGatewayBindHostMock.mockResolvedValue("0.0.0.0");
+
+    await runDaemonInstall({ json: true });
+
+    expect(actionState.failed[0]?.message).toContain("Gateway install blocked");
+    expect(actionState.failed[0]?.message).toContain("gateway.bind=lan");
+    expect(actionState.failed[0]?.message).toContain("gateway.auth.mode=none");
+    expect(actionState.failed[0]?.message).toContain("openclaw config set gateway.auth.mode token");
+    expect(buildGatewayInstallPlanMock).not.toHaveBeenCalled();
+    expect(installDaemonServiceAndEmitMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      name: "custom bind resolving to a network interface",
+      bind: "custom" as const,
+      customBindHost: "192.168.1.20",
+      resolvedHost: "192.168.1.20",
+      blocked: true,
+      message: undefined,
+    },
+    {
+      name: "tailnet bind resolving to a tailnet interface",
+      bind: "tailnet" as const,
+      customBindHost: undefined,
+      resolvedHost: "100.64.0.20",
+      blocked: true,
+      message: undefined,
+    },
+    {
+      name: "tailnet bind falling back to loopback",
+      bind: "tailnet" as const,
+      customBindHost: undefined,
+      resolvedHost: "127.0.0.1",
+      blocked: true,
+      message: "can later resolve to a Tailnet interface",
+    },
+    {
+      name: "loopback bind",
+      bind: "loopback" as const,
+      customBindHost: undefined,
+      resolvedHost: "127.0.0.1",
+      blocked: false,
+      message: undefined,
+    },
+  ])("handles explicit no-auth for $name", async (testCase) => {
+    const config = {
+      gateway: {
+        mode: "local" as const,
+        bind: testCase.bind,
+        customBindHost: testCase.customBindHost,
+        auth: { mode: "none" as const },
+      },
+    };
+    readConfigFileSnapshotMock.mockResolvedValue({
+      exists: true,
+      valid: true,
+      config,
+      sourceConfig: config,
+    });
+    resolveGatewayAuthMock.mockReturnValue({
+      mode: "none",
+      token: undefined,
+      password: undefined,
+      allowTailscale: false,
+    });
+    resolveGatewayBindHostMock.mockResolvedValue(testCase.resolvedHost);
+
+    await runDaemonInstall({ json: true });
+
+    expect(resolveGatewayBindHostMock).toHaveBeenCalledWith(testCase.bind, testCase.customBindHost);
+    if (testCase.blocked) {
+      expect(actionState.failed[0]?.message).toContain(`gateway.bind=${testCase.bind}`);
+      if (testCase.message) {
+        expect(actionState.failed[0]?.message).toContain(testCase.message);
+      }
+      expect(buildGatewayInstallPlanMock).not.toHaveBeenCalled();
+      expect(installDaemonServiceAndEmitMock).not.toHaveBeenCalled();
+    } else {
+      expect(actionState.failed).toStrictEqual([]);
+      expect(buildGatewayInstallPlanMock).toHaveBeenCalledTimes(1);
+      expect(installDaemonServiceAndEmitMock).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("allows a managed LAN install with trusted-proxy auth", async () => {
+    const config = {
+      gateway: {
+        mode: "local" as const,
+        bind: "lan" as const,
+        trustedProxies: ["127.0.0.1"],
+        auth: { mode: "trusted-proxy" as const },
+      },
+    };
+    readConfigFileSnapshotMock.mockResolvedValue({
+      exists: true,
+      valid: true,
+      config,
+      sourceConfig: config,
+    });
+    resolveGatewayAuthMock.mockReturnValue({
+      mode: "trusted-proxy",
+      token: undefined,
+      password: undefined,
+      allowTailscale: false,
+    });
+    resolveGatewayBindHostMock.mockResolvedValue("0.0.0.0");
+
+    await runDaemonInstall({ json: true });
+
+    expect(actionState.failed).toStrictEqual([]);
+    expect(buildGatewayInstallPlanMock).toHaveBeenCalledTimes(1);
+    expect(installDaemonServiceAndEmitMock).toHaveBeenCalledTimes(1);
+  });
+
   it("does not persist gateway mode when runtime validation fails", async () => {
     readConfigFileSnapshotMock.mockResolvedValue({
       exists: true,
@@ -511,6 +705,13 @@ describe("runDaemonInstall", () => {
     expect(actionState.failed[0]?.message).toContain("Invalid --runtime");
     expect(replaceConfigFileMock).not.toHaveBeenCalled();
     expect(installDaemonServiceAndEmitMock).not.toHaveBeenCalled();
+  });
+
+  it("forwards Bun as the explicit managed-service runtime", async () => {
+    await runDaemonInstall({ json: true, runtime: "bun" });
+
+    expect(readFirstInstallPlanArg().runtime).toBe("bun");
+    expect(actionState.failed).toStrictEqual([]);
   });
 
   it("continues Linux install when service probe hits a non-fatal systemd bus failure", async () => {
@@ -534,344 +735,5 @@ describe("runDaemonInstall", () => {
     expect(actionState.failed[0]?.message).toContain("Gateway service check failed");
     expect(actionState.failed[0]?.message).toContain("read-only file system");
     expect(installDaemonServiceAndEmitMock).not.toHaveBeenCalled();
-  });
-
-  it("blocks install from an older binary when config was written by a newer one", async () => {
-    readConfigFileSnapshotMock.mockResolvedValue({
-      exists: true,
-      valid: true,
-      config: { meta: { lastTouchedVersion: "9999.1.1" } },
-      sourceConfig: { meta: { lastTouchedVersion: "9999.1.1" } },
-    });
-
-    await runDaemonInstall({ json: true, force: true });
-
-    expect(actionState.failed[0]?.message).toContain(
-      "Refusing to install or rewrite the gateway service",
-    );
-    expect(buildGatewayInstallPlanMock).not.toHaveBeenCalled();
-    expect(installDaemonServiceAndEmitMock).not.toHaveBeenCalled();
-  });
-
-  it("returns already-installed when the service already has the expected TLS env", async () => {
-    service.isLoaded.mockResolvedValue(true);
-    resolveNodeStartupTlsEnvironmentMock.mockReturnValue({
-      NODE_EXTRA_CA_CERTS: "/etc/ssl/certs/ca-certificates.crt",
-      NODE_USE_SYSTEM_CA: undefined,
-    });
-    service.readCommand.mockResolvedValue({
-      programArguments: ["openclaw", "gateway", "run"],
-      environment: {
-        NODE_EXTRA_CA_CERTS: "/etc/ssl/certs/ca-certificates.crt",
-      },
-    } as never);
-
-    await runDaemonInstall({ json: true });
-
-    expect(installDaemonServiceAndEmitMock).not.toHaveBeenCalled();
-    expectLastEmittedResult("already-installed");
-  });
-
-  it("replaces an unsupported Node recorded in the managed service", async () => {
-    service.isLoaded.mockResolvedValue(true);
-    service.readCommand.mockResolvedValue({
-      programArguments: ["/obsolete/node", "openclaw.mjs", "gateway", "run"],
-      environment: {},
-    });
-    resolveNodeRuntimeInfoMock.mockResolvedValue({
-      nodeVersion: "22.19.0",
-      sqliteVersion: "3.50.0",
-      supported: false,
-    });
-    resolvePreferredNodePathMock.mockResolvedValue("/supported/node");
-
-    await runDaemonInstall({ json: true });
-
-    expect(buildGatewayInstallPlanMock).toHaveBeenCalledWith(
-      expect.objectContaining({ nodePath: "/supported/node" }),
-    );
-    expect(actionState.warnings).toContain(
-      "Replacing unsupported Gateway service Node 22.19.0 (/obsolete/node) with /supported/node; refreshing the install.",
-    );
-    expect(actionState.emitted).toEqual([]);
-  });
-
-  it("replaces an unsupported service Node during forced installation", async () => {
-    service.isLoaded.mockResolvedValue(true);
-    service.readCommand.mockResolvedValue({
-      programArguments: ["/obsolete/node", "openclaw.mjs", "gateway", "run"],
-      environment: { OPENCLAW_SERVICE_MARKER: "preserved" },
-    });
-    resolveNodeRuntimeInfoMock.mockResolvedValue({
-      nodeVersion: "22.19.0",
-      sqliteVersion: "3.50.0",
-      supported: false,
-    });
-    resolvePreferredNodePathMock.mockResolvedValue("/usr/local/bin/node24");
-
-    await runDaemonInstall({ json: true, force: true });
-
-    expect(buildGatewayInstallPlanMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        nodePath: "/usr/local/bin/node24",
-        existingEnvironment: { OPENCLAW_SERVICE_MARKER: "preserved" },
-      }),
-    );
-    expect(actionState.failed).toEqual([]);
-    expect(actionState.emitted).toEqual([]);
-  });
-
-  it("rejects an unsupported service Node before mutating the service when no replacement exists", async () => {
-    service.isLoaded.mockResolvedValue(true);
-    service.readCommand.mockResolvedValue({
-      programArguments: ["/obsolete/node", "openclaw.mjs", "gateway", "run"],
-      environment: { OPENCLAW_SERVICE_MARKER: "preserved" },
-    });
-    resolveNodeRuntimeInfoMock.mockResolvedValue({
-      nodeVersion: "22.19.0",
-      sqliteVersion: "3.50.0",
-      supported: false,
-    });
-    resolvePreferredNodePathMock.mockResolvedValue(undefined);
-
-    await runDaemonInstall({ json: true, force: true });
-
-    expect(actionState.failed[0]?.message).toContain("No supported Node runtime is available");
-    expect(buildGatewayInstallPlanMock).not.toHaveBeenCalled();
-    expect(service.install).not.toHaveBeenCalled();
-    expect(installDaemonServiceAndEmitMock).not.toHaveBeenCalled();
-  });
-
-  it("reinstalls when the loaded service still embeds OPENCLAW_GATEWAY_TOKEN", async () => {
-    service.isLoaded.mockResolvedValue(true);
-    service.readCommand.mockResolvedValue({
-      programArguments: ["openclaw", "gateway", "run"],
-      environment: {
-        OPENCLAW_GATEWAY_TOKEN: "stale-service-token",
-      },
-    } as never);
-
-    await runDaemonInstall({ json: true });
-
-    expect(installDaemonServiceAndEmitMock).toHaveBeenCalledTimes(1);
-    expect(actionState.warnings).toContain(
-      "Gateway service OPENCLAW_GATEWAY_TOKEN differs from the current install plan; refreshing the install.",
-    );
-  });
-
-  it("returns already-installed when the embedded gateway token matches the install plan", async () => {
-    service.isLoaded.mockResolvedValue(true);
-    service.readCommand.mockResolvedValue({
-      programArguments: ["openclaw", "gateway", "run"],
-      environment: {
-        OPENCLAW_GATEWAY_TOKEN: "durable-token",
-      },
-    } as never);
-    buildGatewayInstallPlanMock.mockResolvedValueOnce({
-      programArguments: ["openclaw", "gateway", "run"],
-      workingDirectory: "/tmp",
-      environment: {
-        OPENCLAW_GATEWAY_TOKEN: "durable-token",
-      },
-    });
-
-    await runDaemonInstall({ json: true });
-
-    expect(buildGatewayInstallPlanMock).toHaveBeenCalledTimes(1);
-    expect(replaceConfigFileMock).not.toHaveBeenCalled();
-    expect(installDaemonServiceAndEmitMock).not.toHaveBeenCalled();
-    expectLastEmittedResult("already-installed");
-  });
-
-  it("preserves wrapper env from an installed but unloaded service during forced reinstall", async () => {
-    service.isLoaded.mockResolvedValue(false);
-    service.readCommand.mockResolvedValue({
-      programArguments: ["/usr/local/bin/openclaw-doppler", "gateway", "run"],
-      environment: {
-        OPENCLAW_WRAPPER: "/usr/local/bin/openclaw-doppler",
-      },
-    } as never);
-
-    await runDaemonInstall({ json: true, force: true });
-
-    expect(service.readCommand).toHaveBeenCalledTimes(1);
-    const installPlanArg = readFirstInstallPlanArg();
-    expectFields(installPlanArg, { wrapperPath: "/usr/local/bin/openclaw-doppler" });
-    expectFields(installPlanArg.existingEnvironment, {
-      OPENCLAW_WRAPPER: "/usr/local/bin/openclaw-doppler",
-    });
-    expectFields(installPlanArg.env, {
-      OPENCLAW_WRAPPER: "/usr/local/bin/openclaw-doppler",
-    });
-    expect(installDaemonServiceAndEmitMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("reinstalls when wrapper command matches but wrapper env is missing", async () => {
-    service.isLoaded.mockResolvedValue(true);
-    service.readCommand.mockResolvedValue({
-      programArguments: ["/usr/local/bin/openclaw-doppler", "gateway", "run"],
-      environment: {},
-    } as never);
-
-    await runDaemonInstall({
-      json: true,
-      wrapper: "/usr/local/bin/openclaw-doppler",
-    });
-
-    expect(installDaemonServiceAndEmitMock).toHaveBeenCalledTimes(1);
-    expect(actionState.warnings).toContain(
-      "Gateway service OPENCLAW_WRAPPER differs from the current wrapper install plan; refreshing the install.",
-    );
-  });
-
-  it("reinstalls when the embedded gateway token differs from the install plan", async () => {
-    service.isLoaded.mockResolvedValue(true);
-    service.readCommand.mockResolvedValue({
-      programArguments: ["openclaw", "gateway", "run"],
-      environment: {
-        OPENCLAW_GATEWAY_TOKEN: "stale-service-token",
-      },
-    } as never);
-    buildGatewayInstallPlanMock.mockResolvedValueOnce({
-      programArguments: ["openclaw", "gateway", "run"],
-      workingDirectory: "/tmp",
-      environment: {
-        OPENCLAW_GATEWAY_TOKEN: "fresh-token",
-      },
-    });
-
-    await runDaemonInstall({ json: true });
-
-    expect(installDaemonServiceAndEmitMock).toHaveBeenCalledTimes(1);
-    expect(actionState.warnings).toContain(
-      "Gateway service OPENCLAW_GATEWAY_TOKEN differs from the current install plan; refreshing the install.",
-    );
-  });
-
-  it("does not reinstall when OPENCLAW_GATEWAY_TOKEN comes from an env file", async () => {
-    service.isLoaded.mockResolvedValue(true);
-    service.readCommand.mockResolvedValue({
-      programArguments: ["openclaw", "gateway", "run"],
-      environment: {
-        OPENCLAW_GATEWAY_TOKEN: "env-file-token",
-      },
-      environmentValueSources: {
-        OPENCLAW_GATEWAY_TOKEN: "file",
-      },
-    } as never);
-
-    await runDaemonInstall({ json: true });
-
-    expect(installDaemonServiceAndEmitMock).not.toHaveBeenCalled();
-    expectLastEmittedResult("already-installed");
-  });
-
-  it("reinstalls when an existing service is missing the nvm TLS CA bundle", async () => {
-    service.isLoaded.mockResolvedValue(true);
-    resolveNodeStartupTlsEnvironmentMock.mockReturnValue({
-      NODE_EXTRA_CA_CERTS: "/etc/ssl/certs/ca-certificates.crt",
-      NODE_USE_SYSTEM_CA: undefined,
-    });
-    service.readCommand.mockResolvedValue({
-      programArguments: ["openclaw", "gateway", "run"],
-      environment: {},
-    } as never);
-
-    await runDaemonInstall({ json: true });
-
-    expect(installDaemonServiceAndEmitMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("reinstalls when the installed service still runs from nvm even if the installer runtime does not", async () => {
-    service.isLoaded.mockResolvedValue(true);
-    resolveNodeStartupTlsEnvironmentMock.mockImplementation(({ execPath }) => ({
-      NODE_EXTRA_CA_CERTS:
-        typeof execPath === "string" && execPath.includes("/.nvm/")
-          ? "/etc/ssl/certs/ca-certificates.crt"
-          : undefined,
-      NODE_USE_SYSTEM_CA: undefined,
-    }));
-    service.readCommand.mockResolvedValue({
-      programArguments: ["/home/test/.nvm/versions/node/v22.19.0/bin/node", "dist/entry.js"],
-      environment: {},
-    } as never);
-
-    await runDaemonInstall({ json: true });
-
-    expect(installDaemonServiceAndEmitMock).toHaveBeenCalledTimes(1);
-    expectFields(readFirstNodeStartupTlsEnvironmentArg(), {
-      execPath: "/home/test/.nvm/versions/node/v22.19.0/bin/node",
-    });
-  });
-
-  it("reuses env-backed service secrets during forced reinstall when the current shell is missing them", async () => {
-    service.isLoaded.mockResolvedValue(true);
-    service.readCommand.mockResolvedValue({
-      programArguments: ["openclaw", "gateway", "run"],
-      environment: {
-        OPENAI_API_KEY: "service-openai-key",
-      },
-    } as never);
-    const previous = process.env.OPENAI_API_KEY;
-    const previousNodeOptions = process.env.NODE_OPTIONS;
-    delete process.env.OPENAI_API_KEY;
-    process.env.NODE_OPTIONS = "--require /tmp/untrusted.js";
-    try {
-      await runDaemonInstall({ json: true, force: true });
-
-      expectFields(readFirstInstallPlanArg().env, {
-        OPENAI_API_KEY: "service-openai-key",
-      });
-      expect(installDaemonServiceAndEmitMock).toHaveBeenCalledTimes(1);
-    } finally {
-      if (previous === undefined) {
-        delete process.env.OPENAI_API_KEY;
-      } else {
-        process.env.OPENAI_API_KEY = previous;
-      }
-      if (previousNodeOptions === undefined) {
-        delete process.env.NODE_OPTIONS;
-      } else {
-        process.env.NODE_OPTIONS = previousNodeOptions;
-      }
-    }
-  });
-
-  it("does not reuse stale service control env during forced reinstall", async () => {
-    service.isLoaded.mockResolvedValue(true);
-    service.readCommand.mockResolvedValue({
-      programArguments: ["openclaw", "gateway", "run"],
-      environment: {
-        OPENCLAW_STATE_DIR: "/tmp/openclaw-doctor-manual",
-        OPENCLAW_CONFIG_PATH: "/tmp/openclaw-doctor-manual/openclaw.json",
-        OPENCLAW_GATEWAY_TOKEN: "stale-service-token",
-        PATH: "/tmp/doctor-bin:/usr/bin",
-        NODE_OPTIONS: "--require /tmp/evil.js",
-        OPENAI_API_KEY: "service-openai-key",
-      },
-    } as never);
-
-    const previous = process.env.OPENAI_API_KEY;
-    delete process.env.OPENAI_API_KEY;
-    try {
-      await runDaemonInstall({ json: true, force: true });
-
-      expectFields(readFirstInstallPlanArg().env, {
-        OPENAI_API_KEY: "service-openai-key",
-      });
-      const env = readFirstInstallPlanArg().env as Record<string, string | undefined>;
-      expect(env.OPENCLAW_STATE_DIR).toBeUndefined();
-      expect(env.OPENCLAW_CONFIG_PATH).toBeUndefined();
-      expect(env.OPENCLAW_GATEWAY_TOKEN).toBeUndefined();
-      expect(env.NODE_OPTIONS).toBeUndefined();
-      expect(env.PATH).not.toContain("/tmp/doctor-bin");
-      expect(installDaemonServiceAndEmitMock).toHaveBeenCalledTimes(1);
-    } finally {
-      if (previous === undefined) {
-        delete process.env.OPENAI_API_KEY;
-      } else {
-        process.env.OPENAI_API_KEY = previous;
-      }
-    }
   });
 });

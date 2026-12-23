@@ -5,17 +5,19 @@ packages:
   - extensions/*
   - examples/*
 
-# 5 days, the same supply-chain wait as the Dependabot cooldown in
+# 7 days, the same supply-chain wait as the Dependabot cooldown in
 # .github/dependabot.yml: hijacked npm releases (chalk/debug,
 # Shai-Hulud, 2025) were usually pulled within that window.
 # Security fixes: Dependabot does not read this setting, so a security PR for
-# a release younger than 5 days fails CI's frozen install
+# a release younger than 7 days fails CI's frozen install
 # (ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION). Push a commit to that PR adding
 # the exact "name@version" to minimumReleaseAgeExclude below, with the GHSA
 # id and a remove-after date. Any change here routes the PR to a human
 # (scripts/dependabot/dependabot-merge-decision), so it gets reviewed.
-minimumReleaseAge: 7200
+minimumReleaseAge: 10080
+minimumReleaseAgeStrict: true
 
+# Trusted Codex runtimes are outside the dependency cooldown.
 minimumReleaseAgeExclude:
   - "@openclaw/crabline@0.1.9"
   # GHSA-vp8m-p9jh-q5pm / GHSA-w293-vg96-wgc3 security fix; remove after 2026-09-12.
@@ -36,7 +38,6 @@ minimumReleaseAgeExclude:
   - "nanoid@3.3.18"
   - "openclaw"
   - "protobufjs"
-  - "proxy-addr@2.0.8"
   - "vite"
   - "@cloudflare/workers-types"
   - "@hono/node-server"
@@ -61,60 +62,54 @@ minimumReleaseAgeExclude:
   - "@microsoft/teams.graph@2.0.12"
   - "@openai/codex"
   - "@openai/codex-*"
-  - "@pierre/diffs@1.2.3"
-  - "@smithy/shared-ini-file-loader@4.5.4"
-  - "@typescript/native-preview*"
-  - "@types/node"
-  - "@rolldown/*"
-  - "@oxlint/*"
-  - "@oxfmt/*"
-  - "@oxc-project/types"
-  - "oxfmt"
-  - "axios@1.15.0"
-  - "discord-api-types"
-  - "esbuild@0.28.1"
-  - "@esbuild/aix-ppc64@0.28.1"
-  - "@esbuild/android-arm@0.28.1"
-  - "@esbuild/android-arm64@0.28.1"
-  - "@esbuild/android-x64@0.28.1"
-  - "@esbuild/darwin-arm64@0.28.1"
-  - "@esbuild/darwin-x64@0.28.1"
-  - "@esbuild/freebsd-arm64@0.28.1"
-  - "@esbuild/freebsd-x64@0.28.1"
-  - "@esbuild/linux-arm@0.28.1"
-  - "@esbuild/linux-arm64@0.28.1"
-  - "@esbuild/linux-ia32@0.28.1"
-  - "@esbuild/linux-loong64@0.28.1"
-  - "@esbuild/linux-mips64el@0.28.1"
-  - "@esbuild/linux-ppc64@0.28.1"
-  - "@esbuild/linux-riscv64@0.28.1"
-  - "@esbuild/linux-s390x@0.28.1"
-  - "@esbuild/linux-x64@0.28.1"
-  - "@esbuild/netbsd-arm64@0.28.1"
-  - "@esbuild/netbsd-x64@0.28.1"
-  - "@esbuild/openbsd-arm64@0.28.1"
-  - "@esbuild/openbsd-x64@0.28.1"
-  - "@esbuild/openharmony-arm64@0.28.1"
-  - "@esbuild/sunos-x64@0.28.1"
-  - "@esbuild/win32-arm64@0.28.1"
-  - "@esbuild/win32-ia32@0.28.1"
-  - "@esbuild/win32-x64@0.28.1"
-  - "rolldown"
-  - "sqlite-vec"
-  - "sqlite-vec-*"
-  - "rastermill"
-  - "clawpdf"
+  # GHSA-jqcg-44mw-7w3h trust-subnet fix; remove after 2026-09-22 06:13 UTC.
+  - "proxy-addr@2.0.8"
+  # Bot API 10.3 types replace OpenClaw's temporary rich-message bridge.
+  - "@grammyjs/types@5.0.0"
+  - "grammy@1.46.0"
+  # Exact Sharp security-fix artifacts; normal seven-day cooldown resumes for later versions.
+  - "@img/sharp-darwin-arm64@0.35.4"
+  - "@img/sharp-darwin-x64@0.35.4"
+  - "@img/sharp-freebsd-wasm32@0.35.4"
+  - "@img/sharp-libvips-darwin-arm64@1.3.3"
+  - "@img/sharp-libvips-darwin-x64@1.3.3"
+  - "@img/sharp-libvips-linux-arm64@1.3.3"
+  - "@img/sharp-libvips-linux-arm@1.3.3"
+  - "@img/sharp-libvips-linux-ppc64@1.3.3"
+  - "@img/sharp-libvips-linux-riscv64@1.3.3"
+  - "@img/sharp-libvips-linux-s390x@1.3.3"
+  - "@img/sharp-libvips-linux-x64@1.3.3"
+  - "@img/sharp-libvips-linuxmusl-arm64@1.3.3"
+  - "@img/sharp-libvips-linuxmusl-x64@1.3.3"
+  - "@img/sharp-linux-arm64@0.35.4"
+  - "@img/sharp-linux-arm@0.35.4"
+  - "@img/sharp-linux-ppc64@0.35.4"
+  - "@img/sharp-linux-riscv64@0.35.4"
+  - "@img/sharp-linux-s390x@0.35.4"
+  - "@img/sharp-linux-x64@0.35.4"
+  - "@img/sharp-linuxmusl-arm64@0.35.4"
+  - "@img/sharp-linuxmusl-x64@0.35.4"
+  - "@img/sharp-wasm32@0.35.4"
+  - "@img/sharp-webcontainers-wasm32@0.35.4"
+  - "@img/sharp-win32-arm64@0.35.4"
+  - "@img/sharp-win32-ia32@0.35.4"
+  - "@img/sharp-win32-x64@0.35.4"
+  - "sharp@0.35.4"
 
 nodeLinker: hoisted
+# GWTs share node_modules; script commands must not reconcile that shared install.
+verifyDepsBeforeRun: false
 blockExoticSubdeps: true
 
 overrides:
-  "@anthropic-ai/sdk": 0.109.1
-  "@opentelemetry/core": 2.9.0
+  "@agentclientprotocol/codex-acp@1.6.2>@openai/codex": 0.156.1
+  "@codemirror/commands@6.11.0>@codemirror/view": 6.43.9
+  "@anthropic-ai/sdk": 0.120.0
+  "@opentelemetry/core": 2.10.0
   "@opentelemetry/propagator-jaeger": 2.10.0
-  "@aws-sdk/core": 3.974.27
-  "@aws-sdk/credential-provider-node": 3.972.61
-  "@aws-sdk/xml-builder": 3.972.33
+  "@aws-sdk/core": 3.977.9
+  "@aws-sdk/credential-provider-node": 3.972.81
+  "@aws-sdk/xml-builder": 3.972.40
   # GHSA-ghv9-86vm-4v8m (Critical) / GHSA-m6qr-m48x-3xhh / GHSA-w3gc-668g-rf8f:
   # cross-spawn <7.1.1 — Windows-only command/argument injection via batch
   # files, backslash-before-quote argument smuggling, and non-plain-path
@@ -137,6 +132,19 @@ overrides:
   # data: URL parser and proxy-bypass host normalization, prototype pollution
   # via toFormData, and two HTTP/2-adapter DoS/bypass issues.
   axios: 1.20.0
+  request: "npm:@cypress/request@4.0.1"
+  request-promise: "npm:@cypress/request-promise@5.0.0"
+  basic-ftp: 6.2.0
+  "werift-ice@0.2.2>ip": "npm:neoip@3.1.0"
+  # Keep the cooled HTML converter security fix while Mailparser is rolled back.
+  "mailparser@3.9.15>html-to-text": 10.0.1
+  "mailauth@5.0.2>nodemailer": 10.0.8
+  "mailauth@5.0.2>joi": 18.2.9
+  "mailauth@5.0.2>undici": 8.10.2
+  "mailparser@3.9.15>nodemailer": 10.0.8
+  "tsdown>rolldown-plugin-dts": 0.28.2
+  yauzl: 3.4.0
+  sharp: 0.35.4
   # GHSA-5jgf-p345-68v8 / GHSA-f65p-4m7j-42xc / GHSA-fph4-wmhf-6fwf /
   # GHSA-jqff-g426-hqxp: fast-uri <4.1.3 has host-confusion/SSRF bugs in IDN,
   # IPv6, and percent-decoding normalization. Fixed at 4.1.3.
@@ -153,10 +161,10 @@ overrides:
   # redirect (array-form headers, sensitiveHeaders regex escaping, cross-realm
   # sensitiveHeaders arrays). Fixed at 1.16.2.
   follow-redirects: 1.16.2
-  defu: 6.1.5
-  fast-xml-parser: 5.7.0
-  file-type: 22.0.1
-  form-data: 2.5.6
+  defu: 6.1.7
+  fast-xml-parser: 5.11.0
+  file-type: 22.0.2
+  form-data: 4.0.6
   # CVE-2026-111997: ip-address <10.7.4 (Medium, Amazon Inspector on the
   # boon-agent-signup-container image). Fixed at 10.7.4.
   ip-address: 10.7.5
@@ -169,16 +177,17 @@ overrides:
   # patterns (regression in 11.0.0's mergeRows), range >=11.0.0 <=11.0.6.
   # Fixed at 11.0.7.
   minimatch: 11.0.8
-  path-to-regexp: 8.4.0
+  path-to-regexp: 8.4.2
   # CVE-2026-82417: qs <6.16.0 (High, Amazon Inspector on the
   # boon-agent-signup-container image, ENG-21880). Fixed at 6.16.0.
   qs: 6.16.1
   node-domexception: "npm:@nolyfill/domexception@1.0.28"
-  typebox: 1.3.3
+  typebox: 1.3.17
   tar: 7.5.22
-  tough-cookie: 4.1.3
-  protobufjs: 7.6.5
-  uuid: 14.0.0
+  tough-cookie: 6.0.2
+  "zca-js@2.1.2>tough-cookie": 5.1.2
+  protobufjs: 8.7.2
+  uuid: 14.0.2
   # Security-audit bumps (security-fast / pnpm-audit-prod): force transitive
   # deps off versions with high/critical advisories. Conservative in-range
   # targets where possible (no major bumps). See PR for advisory list.
@@ -308,14 +317,16 @@ allowBuilds:
   "@discordjs/opus": false
   esbuild: true
   koffi: false
-  node-llama-cpp: false
+  onnxruntime-node: false
   protobufjs: true
+  sharp: true
   tree-sitter-bash: false
   openclaw: true
   "@openclaw/proxyline": true
   clawpdf: true
   "@openclaw/crabline": true
   rastermill: true
+  node-pty: true
 
 packageExtensions:
   baileys:
@@ -324,5 +335,7 @@ packageExtensions:
         optional: true
 
 patchedDependencies:
-  picomatch@4.0.4: patches/picomatch@4.0.4.patch
-  picomatch@4.0.7: patches/picomatch@4.0.7.patch
+  "@vitest/runner@4.1.11": patches/@vitest__runner@4.1.11.patch
+  "vitest@4.1.11": patches/vitest@4.1.11.patch
+  "matrix-js-sdk@42.2.0": patches/matrix-js-sdk@42.2.0.patch
+  picomatch@4.0.5: patches/picomatch@4.0.5.patch

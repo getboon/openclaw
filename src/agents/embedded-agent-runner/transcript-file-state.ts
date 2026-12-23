@@ -51,6 +51,7 @@ const sessionEntryTypes = new Set<string>([
   "label",
   "message",
   "model_change",
+  "reset",
   "session_info",
   "thinking_level_change",
 ] satisfies SessionEntry["type"][]);
@@ -276,6 +277,14 @@ function isSessionEntry(entry: FileEntry): entry is SessionEntry {
       const candidate = entry as { modelId?: unknown; provider?: unknown };
       return isString(candidate.provider) && isString(candidate.modelId);
     }
+    case "reset": {
+      // SAFETY: both fields are validated with isString() immediately below.
+      const candidate = entry as { firstKeptEntryId?: unknown; reason?: unknown };
+      return (
+        isString(candidate.reason) &&
+        (candidate.firstKeptEntryId === undefined || isString(candidate.firstKeptEntryId))
+      );
+    }
     case "session_info": {
       const candidate = entry as { name?: unknown };
       return candidate.name === undefined || typeof candidate.name === "string";
@@ -451,6 +460,9 @@ function readableSessionState(fileEntries: FileEntry[]): ReadableSessionState {
     if (!isRecord(rawEntry)) {
       continue;
     }
+    // Raw disk JSONL may carry legacy/control entries (e.g. "leaf") outside
+    // the current FileEntry union, so this view stays erased rather than
+    // trusting the FileEntry discriminant literals.
     const rawRecord = rawEntry as unknown as Record<string, unknown>;
     const entry = rawEntry as FileEntry;
     const id = rawRecord.id;

@@ -9,7 +9,7 @@ import type {
   MigrationProviderContext,
   MigrationProviderPlugin,
   MigrationSummary,
-} from "../plugins/types.js";
+} from "./plugin-entry.js";
 
 export type {
   MigrationDetection,
@@ -229,6 +229,7 @@ export function createMigrationConfigPatchItem(params: {
   conflict?: boolean;
   reason?: string;
   source?: string;
+  sensitive?: boolean;
   details?: Record<string, unknown>;
 }): MigrationItem {
   return createMigrationItem({
@@ -240,6 +241,7 @@ export function createMigrationConfigPatchItem(params: {
     status: params.conflict ? "conflict" : "planned",
     reason: params.conflict ? (params.reason ?? MIGRATION_REASON_TARGET_EXISTS) : undefined,
     message: params.message,
+    sensitive: params.sensitive,
     details: { ...params.details, path: params.path, value: params.value },
   });
 }
@@ -276,6 +278,11 @@ export function readMigrationConfigPatchDetails(
   return { path, value: item.details?.value };
 }
 
+/** Resolves the host-owned config mutation target for migration apply. */
+export function resolveMigrationConfigRuntime(ctx: MigrationProviderContext) {
+  return ctx.configRuntime ?? ctx.runtime?.config;
+}
+
 /** Applies one planned config patch through the runtime config writer and returns its final status. */
 export async function applyMigrationConfigPatchItem(
   ctx: MigrationProviderContext,
@@ -291,7 +298,7 @@ export async function applyMigrationConfigPatchItem(
   if (!isSafeMigrationConfigPath(details.path)) {
     return markMigrationItemError(item, MIGRATION_REASON_UNSAFE_CONFIG_PATCH_PATH);
   }
-  const configApi = ctx.runtime?.config;
+  const configApi = resolveMigrationConfigRuntime(ctx);
   if (!configApi?.current || !configApi.mutateConfigFile) {
     return markMigrationItemError(item, "config runtime unavailable");
   }
@@ -360,8 +367,18 @@ function redactMigrationValueInternal(value: unknown, seen: WeakSet<object>): un
     return REDACTED_MIGRATION_VALUE;
   }
   seen.add(value);
+  const record = value as Record<string, unknown>;
   const next: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(value)) {
+  const redactSensitiveDetailsValue =
+    record.sensitive === true && isRecord(record.details) && Object.hasOwn(record.details, "value");
+  for (const [key, entry] of Object.entries(record)) {
+    if (key === "details" && redactSensitiveDetailsValue && isRecord(entry)) {
+      const details = redactMigrationValueInternal(entry, seen);
+      next[key] = isRecord(details)
+        ? { ...details, value: REDACTED_MIGRATION_VALUE }
+        : REDACTED_MIGRATION_VALUE;
+      continue;
+    }
     if (isSecretKey(key) && !isSecretReferenceLike(entry)) {
       next[key] = REDACTED_MIGRATION_VALUE;
       continue;

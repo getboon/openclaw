@@ -1,6 +1,7 @@
 import { render } from "lit";
 import { describe, expect, it, vi } from "vitest";
 import type { SkillWorkshopProposal } from "../../lib/skill-workshop/index.ts";
+import { createSkillWorkshopHistoryScanState } from "./state.ts";
 import { renderSkillWorkshop } from "./view.ts";
 
 type SkillWorkshopProps = Parameters<typeof renderSkillWorkshop>[0];
@@ -27,12 +28,15 @@ Review every unread thread before proposing actions.
 function proposal(): SkillWorkshopProposal {
   return {
     key: "proposal-1",
+    kind: "create",
     slug: "inbox-cleaner",
     name: "Inbox Cleaner",
     oneLine: "Clean inbox triage",
     body: TLDR_BODY,
+    bodyLoaded: true,
     status: "pending",
     version: 1,
+    revisionHash: null,
     createdAt: Date.now(),
     recencyGroup: "today",
     ageLabel: "now",
@@ -44,11 +48,19 @@ function proposal(): SkillWorkshopProposal {
 function props(): SkillWorkshopProps {
   const noop = vi.fn<() => void>();
   return {
+    access: {
+      canEvaluate: true,
+      canApply: true,
+      canRevise: true,
+      canReject: true,
+      canScanHistory: true,
+    },
     loading: false,
     error: null,
     inspectingKey: null,
     proposals: [proposal()],
     selectedKey: "proposal-1",
+    appliedDiffMode: "changes",
     statusFilter: "all",
     query: "",
     filePreviewKey: null,
@@ -59,8 +71,11 @@ function props(): SkillWorkshopProps {
     actionNotice: null,
     revisionKey: null,
     revisionDraft: "",
+    revisionRecoveryActive: false,
     assistantName: "Boon",
     workshopAgentName: "",
+    selfLearning: null,
+    historyScan: createSkillWorkshopHistoryScanState(),
     counts: {
       all: 1,
       pending: 1,
@@ -70,14 +85,17 @@ function props(): SkillWorkshopProps {
       stale: 0,
     },
     onStatusFilterChange: noop,
+    onRetry: noop,
     onQueryChange: noop,
     onFilePreviewQueryChange: noop,
     onQueueWidthChange: noop,
     onModeChange: noop,
     onSelect: noop,
+    onAppliedDiffModeChange: noop,
     onPrev: noop,
     onNext: noop,
     onApply: noop,
+    onEvaluate: noop,
     onRevise: noop,
     onReject: noop,
     onRevisionDraftChange: noop,
@@ -85,6 +103,8 @@ function props(): SkillWorkshopProps {
     onRevisionSubmit: noop,
     onPreviewFile: noop,
     onClosePreview: noop,
+    onSelfLearningToggle: noop,
+    onHistoryScan: noop,
   };
 }
 

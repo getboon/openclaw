@@ -3,6 +3,7 @@
  * controls.
  */
 import { jsonResult, readStringParam, type AnyAgentTool } from "openclaw/plugin-sdk/core";
+import { asNonArrayRecord } from "openclaw/plugin-sdk/string-coerce-runtime";
 import { Type } from "typebox";
 import {
   redactCodexSupervisorEndpoint,
@@ -63,12 +64,6 @@ export type CodexSupervisorToolOptions = {
   supervisor: CodexSupervisor;
   policy: CodexSupervisorToolPolicy;
 };
-
-function asRecord(params: unknown): Record<string, unknown> {
-  return params && typeof params === "object" && !Array.isArray(params)
-    ? (params as Record<string, unknown>)
-    : {};
-}
 
 function readBooleanParam(params: Record<string, unknown>, key: string): boolean {
   return params[key] === true;
@@ -144,7 +139,7 @@ export function createCodexSupervisorTools({
       description: "List Codex sessions visible to the OpenClaw supervisor.",
       parameters: SessionsListParamsSchema,
       execute: async (_toolCallId, rawParams) => {
-        const params = asRecord(rawParams);
+        const params = asNonArrayRecord(rawParams);
         const result = await supervisor.listSessionSnapshot({
           includeStored: readBooleanParam(params, "include_stored"),
           maxStoredSessions: readIntegerParam(params, "max_stored_sessions"),
@@ -164,7 +159,7 @@ export function createCodexSupervisorTools({
         // Raw transcript access is opt-in because app-server sessions can hold
         // secrets, private files, and user-authenticated browser context.
         requireRawTranscriptAccess(policy);
-        const params = asRecord(rawParams);
+        const params = asNonArrayRecord(rawParams);
         const threadId = readStringParam(params, "thread_id", { required: true });
         const response = await supervisor.readSession({
           endpointId: readStringParam(params, "endpoint_id"),
@@ -187,7 +182,7 @@ export function createCodexSupervisorTools({
         // Session write controls can steer or interrupt a human-visible Codex
         // turn, so they remain behind an explicit plugin policy gate.
         requireWriteAccess(policy);
-        const params = asRecord(rawParams);
+        const params = asNonArrayRecord(rawParams);
         const result = await supervisor.sendToSession({
           endpointId: readStringParam(params, "endpoint_id"),
           threadId: readStringParam(params, "thread_id", { required: true }),
@@ -207,7 +202,7 @@ export function createCodexSupervisorTools({
       parameters: SessionInterruptParamsSchema,
       execute: async (_toolCallId, rawParams) => {
         requireWriteAccess(policy);
-        const params = asRecord(rawParams);
+        const params = asNonArrayRecord(rawParams);
         const result = await supervisor.interruptSession({
           endpointId: readStringParam(params, "endpoint_id"),
           threadId: readStringParam(params, "thread_id", { required: true }),

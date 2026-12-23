@@ -79,7 +79,10 @@ export function setCachedFileInfo(
     if (cache.size >= MAX_CACHE_SIZE) {
       const keys = Array.from(cache.keys());
       for (let i = 0; i < keys.length / 2; i++) {
-        cache.delete(keys[i]);
+        const key = keys[i];
+        if (key) {
+          cache.delete(key);
+        }
       }
     }
   }

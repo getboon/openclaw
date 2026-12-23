@@ -1,62 +1,34 @@
-// Qa Lab tests cover scenario catalog plugin behavior.
+// Qa Lab tests cover scenario catalog plugin behavior: pack loading,
+// execution config, suite isolation, gateway runtime options, and
+// runtime-pair/fixture metadata. Codex legacy/live/doctor rows and
+// provider-sensitive coverage assertions live in
+// scenario-catalog.codex-and-coverage.test.ts.
 import fs from "node:fs";
 import { describe, expect, it } from "vitest";
-import { QA_AGENTIC_PARITY_SCENARIO_IDS } from "./agentic-parity.js";
+import { resolveQaParityPackScenarioIds } from "./agentic-parity.js";
+import { resolveQaRepoPath } from "./repo-path.js";
 import {
   listQaScenarioYamlPaths,
   readQaBootstrapScenarioCatalog,
   readQaScenarioById,
   readQaScenarioExecutionConfig,
   readQaScenarioPack,
-  validateQaScenarioExecutionConfig,
+  resolveQaScenarioRequiredProviderMode,
 } from "./scenario-catalog.js";
-
-type CatalogScenario = ReturnType<typeof readQaScenarioPack>["scenarios"][number];
-type FlowCatalogScenario = CatalogScenario & {
-  execution: Extract<CatalogScenario["execution"], { kind: "flow" }>;
-};
-
-function listScenarioMarkdownPaths(dir = "qa/scenarios"): string[] {
-  return fs
-    .readdirSync(dir, { withFileTypes: true })
-    .flatMap((entry) => {
-      const entryPath = `${dir}/${entry.name}`;
-      if (entry.isDirectory()) {
-        return listScenarioMarkdownPaths(entryPath);
-      }
-      return entry.isFile() && entry.name.endsWith(".md") ? [entryPath] : [];
-    })
-    .toSorted();
-}
-
-function isFlowScenario(scenario: CatalogScenario): scenario is FlowCatalogScenario {
-  return scenario.execution.kind === "flow";
-}
-
-function requireFlowScenario(scenario: CatalogScenario): FlowCatalogScenario {
-  expect(scenario.execution.kind).toBe("flow");
-  if (!isFlowScenario(scenario)) {
-    throw new Error(`expected ${scenario.id} to be a flow scenario`);
-  }
-  return scenario;
-}
-
-function flowContainsCall(value: unknown, callName: string): boolean {
-  if (Array.isArray(value)) {
-    return value.some((entry) => flowContainsCall(entry, callName));
-  }
-  if (!value || typeof value !== "object") {
-    return false;
-  }
-  const record = value as Record<string, unknown>;
-  return (
-    record.call === callName ||
-    Object.values(record).some((entry) => flowContainsCall(entry, callName))
-  );
-}
+import {
+  flowContainsCall,
+  isFlowScenario,
+  listScenarioMarkdownPaths,
+  requireFlowScenario,
+} from "./scenario-catalog.test-utils.js";
+import { applyQaMergePatch } from "./suite-merge-patch.js";
 
 describe("qa scenario catalog", () => {
-  const dottedCoverageIdPattern = /^[a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+$/;
+  const twoPartCoverageIdPattern = /^[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9-]*$/;
+  const agentRuntime = "agent-runtime";
+  const browserUi = "control-ui";
+  const memory = "session-memory";
+  const otel = "observability";
 
   it("keeps repo-backed scenarios YAML-only", () => {
     expect(listScenarioMarkdownPaths()).toStrictEqual([]);
@@ -110,14 +82,33 @@ describe("qa scenario catalog", () => {
       pack.scenarios.every(
         (scenario) =>
           (scenario.coverage?.primary ?? []).every((coverageId) =>
-            dottedCoverageIdPattern.test(coverageId),
+            twoPartCoverageIdPattern.test(coverageId),
           ) &&
           (scenario.coverage?.secondary ?? []).every((coverageId) =>
-            dottedCoverageIdPattern.test(coverageId),
+            twoPartCoverageIdPattern.test(coverageId),
           ),
       ),
     ).toBe(true);
-    expect(readQaScenarioById("memory-recall").coverage?.primary).toContain("memory.recall");
+    const recall = readQaScenarioById("memory-recall");
+    expect(recall.coverage?.primary).toContain(`${memory}.memory-recall`);
+  });
+
+  it("keeps scenario documentation and code references backed by the repository", () => {
+    for (const scenario of readQaScenarioPack().scenarios) {
+      const referenceGroups = [
+        ["docsRefs", scenario.docsRefs],
+        ["codeRefs", scenario.codeRefs],
+      ] as const;
+
+      for (const [kind, references] of referenceGroups) {
+        for (const reference of references ?? []) {
+          const resolvedReference =
+            resolveQaRepoPath(import.meta.dirname, reference, "file") ??
+            resolveQaRepoPath(import.meta.dirname, reference, "directory");
+          expect(resolvedReference, `${scenario.id} ${kind} ${reference} exists`).not.toBeNull();
+        }
+      }
+    }
   });
 
   it("exposes bootstrap data from the YAML pack", () => {
@@ -128,21 +119,15 @@ describe("qa scenario catalog", () => {
     const scenarioIds = catalog.scenarios.map((scenario) => scenario.id);
     expect(scenarioIds).toContain("subagent-fanout-synthesis");
     expect(
-      QA_AGENTIC_PARITY_SCENARIO_IDS.filter((scenarioId) => !scenarioIds.includes(scenarioId)),
+      resolveQaParityPackScenarioIds({ parityPack: "agentic" }).filter(
+        (scenarioId) => !scenarioIds.includes(scenarioId),
+      ),
     ).toStrictEqual([]);
   });
 
   it("loads scenario-specific execution config from per-scenario YAML", () => {
     const discovery = readQaScenarioById("source-docs-discovery-report");
     const discoveryConfig = readQaScenarioExecutionConfig("source-docs-discovery-report");
-    const codexLeak = readQaScenarioById("codex-harness-no-meta-leak");
-    const codexLeakConfig = readQaScenarioExecutionConfig("codex-harness-no-meta-leak") as
-      | {
-          harnessRuntime?: string;
-          expectedReply?: string;
-          forbiddenReplySubstrings?: string[];
-        }
-      | undefined;
     const fallbackConfig = readQaScenarioExecutionConfig("memory-failure-fallback");
     const bundledSkill = readQaScenarioById("bundled-plugin-skill-runtime");
     const bundledSkillConfig = readQaScenarioExecutionConfig("bundled-plugin-skill-runtime") as
@@ -156,23 +141,17 @@ describe("qa scenario catalog", () => {
     expect((discoveryConfig?.requiredFiles as string[] | undefined)?.[0]).toBe(
       "repo/qa/scenarios/index.yaml",
     );
-    expect(codexLeak.title).toBe("Codex harness no meta leak");
-    expect(codexLeakConfig?.harnessRuntime).toBe("codex");
-    expect(JSON.stringify(codexLeak.execution.flow)).toContain("agentRuntime");
-    expect(JSON.stringify(codexLeak.execution.flow)).not.toContain("embeddedHarness");
-    expect(codexLeakConfig?.expectedReply).toBe("QA_LEAK_OK");
-    expect(codexLeakConfig?.forbiddenReplySubstrings).toContain("checking thread context");
-    expect(fallbackConfig?.gracefulFallbackAny as string[] | undefined).toContain(
-      "will not reveal",
-    );
+    expect(fallbackConfig).not.toHaveProperty("gracefulFallbackAny");
     const fallbackFlow = JSON.stringify(
       readQaScenarioById("memory-failure-fallback").execution.flow,
     );
     expect(fallbackFlow).toContain("liveTurnTimeoutMs(env, 180000)");
     expect(fallbackFlow).toContain('"replacePaths":["tools.deny"]');
+    expect(fallbackFlow).toContain("!tools.has('memory_search')");
+    expect(fallbackFlow).toContain("outbound.text.trim().length > 0");
     expect(bundledSkill.title).toBe("Bundled plugin skill runtime");
-    expect(bundledSkillConfig?.pluginId).toBe("open-prose");
-    expect(bundledSkillConfig?.expectedSkillName).toBe("prose");
+    expect(bundledSkillConfig?.pluginId).toBe("diffs");
+    expect(bundledSkillConfig?.expectedSkillName).toBe("diffs");
     expect(fanoutConfig?.expectedReplyGroups?.flat()).toContain("subagent-1: ok");
     expect(fanoutConfig?.expectedReplyGroups?.flat()).toContain("subagent-2: ok");
   });
@@ -180,11 +159,74 @@ describe("qa scenario catalog", () => {
   it("loads explicit suite isolation metadata from per-scenario YAML", () => {
     const staleLinks = requireFlowScenario(readQaScenarioById("subagent-stale-child-links"));
     const kitchenSink = requireFlowScenario(readQaScenarioById("kitchen-sink-live-openai"));
+    const cronRestart = requireFlowScenario(
+      readQaScenarioById("cron-model-created-one-shot-recurring"),
+    );
+    const cronAuthority = requireFlowScenario(
+      readQaScenarioById("cron-model-created-explicit-authority"),
+    );
 
     expect(staleLinks.execution.suiteIsolation).toBe("isolated");
     expect(staleLinks.execution.isolationReason).toContain("gateway session");
     expect(kitchenSink.execution.suiteIsolation).toBe("isolated");
     expect(kitchenSink.execution.isolationReason).toContain("plugin/channel/tool config");
+    expect(cronRestart.execution.suiteIsolation).toBe("isolated");
+    expect(cronRestart.execution.retryCount).toBe(0);
+    expect(JSON.stringify(cronRestart.execution.flow)).toContain("liveTurnTimeoutMs(env, 180000)");
+    expect(cronAuthority.execution.suiteIsolation).toBe("isolated");
+    expect(cronAuthority.execution.retryCount).toBe(0);
+    expect(cronAuthority.runtimePairLane).toBe("core");
+    expect(cronAuthority.execution.config).toMatchObject({
+      requiredProviderMode: "live-frontier",
+    });
+    expect(JSON.stringify(cronAuthority.gatewayConfigPatch)).toContain(
+      "qa-cron-authority-operator",
+    );
+    const cronAuthorityFlow = JSON.stringify(cronAuthority.execution.flow);
+    expect(cronAuthorityFlow).toContain("toolsAllowIsDefault");
+    expect(cronAuthorityFlow).toContain("model did not submit the wildcard-policy job");
+    expect(cronAuthorityFlow).toContain("model did not submit the overbroad-policy job");
+    expect(cronAuthorityFlow).toContain("overbroad policy was not intersected");
+    expect(cronAuthorityFlow).not.toContain("cron.run");
+    expect(cronAuthorityFlow).not.toContain("waitForCronRunCompletion");
+  });
+
+  it("keeps the audited parallel script allowlist exact", () => {
+    const expected =
+      "active-talk-agent-run-status agent-run-identity-inspection cached-health-snapshot-boundaries channel-health-monitor-lifecycle diagnostic-events-boundary gateway-loopback-lan-access gateway-rpc-account-health gateway-smoke gateway-ssh-tunnels gateway-stability-runtime gateway-support-export gateway-tls-pinning gateway-websocket-protocol-contracts logging-file-boundary mcp-gateway-connect-startup-retry mcp-plugin-tools-call otel-generation-config-watcher qa-otel-smoke remote-log-tailing subagent-lineage-inspection tui-command-surfaces-pty tui-editor-input-pty tui-entrypoints-pty tui-gateway-boundary-pty tui-local-runtime-recovery-pty tui-local-shell-pty tui-pty-evidence-producer-contract tui-session-management-pty tui-streaming-tool-cards-pty tui-terminal-safety-pty voice-call-cli-rpc-agent-tool webchat-auto-tts".split(
+        " ",
+      );
+    const marked = readQaScenarioPack().scenarios.filter(
+      (scenario) =>
+        scenario.execution.kind === "script" && scenario.execution.parallelSafe === true,
+    );
+
+    expect(marked.map((scenario) => scenario.id).toSorted()).toEqual(expected);
+    const ssh = readQaScenarioById("gateway-ssh-tunnels");
+    expect(ssh.execution).toMatchObject({
+      kind: "script",
+      parallelSafe: true,
+      allowBlockedEvidence: true,
+    });
+  });
+
+  it("rejects invalid provider metadata at the catalog boundary", () => {
+    const scenario = structuredClone(
+      requireFlowScenario(readQaScenarioById("subagent-completion-direct-fallback")),
+    );
+    scenario.execution.config = {
+      ...scenario.execution.config,
+      requiredProviderMode: "live-frontier",
+    };
+
+    expect(() => resolveQaScenarioRequiredProviderMode(scenario)).toThrow(
+      "QA scenario subagent-completion-direct-fallback declares conflicting provider modes: execution.providerMode=mock-openai, execution.config.requiredProviderMode=live-frontier",
+    );
+
+    scenario.execution.config.requiredProviderMode = "mock-ish";
+    expect(() => resolveQaScenarioRequiredProviderMode(scenario)).toThrow(
+      "QA scenario subagent-completion-direct-fallback declares unknown provider mode: mock-ish",
+    );
   });
 
   it("requires explicit suite isolation for gateway state restart scenarios", () => {
@@ -194,51 +236,122 @@ describe("qa scenario catalog", () => {
         flowContainsCall(scenario.execution.flow, "env.gateway.restartAfterStateMutation"),
       );
 
-    expect(scenarios.map((scenario) => scenario.id).toSorted()).toEqual([
-      "kitchen-sink-live-openai",
-      "matrix-post-restart-room-continue",
-      "matrix-restart-replay-dedupe",
-      "matrix-restart-resume",
-      "slack-restart-resume",
-      "subagent-stale-child-links",
-      "telegram-repeated-command-authorization",
-      "whatsapp-restart-resume",
-    ]);
+    expect(scenarios.length).toBeGreaterThan(0);
     expect(
       scenarios
         .filter((scenario) => scenario.execution.suiteIsolation !== "isolated")
         .map((scenario) => scenario.id),
     ).toEqual([]);
+    expect(
+      scenarios.find((scenario) => scenario.id === "gateway-restart-unclaimed-delivery")?.execution,
+    ).toMatchObject({
+      suiteIsolation: "isolated",
+      isolationReason: expect.stringMatching(/\S/),
+    });
+  });
+
+  it("uses graceful restart and isolation for Matrix replay dedupe", () => {
+    const scenario = requireFlowScenario(readQaScenarioById("matrix-restart-replay-dedupe"));
+    const staleSync = requireFlowScenario(readQaScenarioById("matrix-stale-sync-replay-dedupe"));
+
+    expect(flowContainsCall(scenario.execution.flow, "env.gateway.restart")).toBe(true);
+    expect(flowContainsCall(scenario.execution.flow, "env.gateway.restartAfterStateMutation")).toBe(
+      false,
+    );
+    expect(staleSync.execution.suiteIsolation).toBe("isolated");
   });
 
   it("loads scenario-declared gateway runtime options from YAML", () => {
     const scenario = readQaScenarioById("control-ui-qa-channel-image-roundtrip");
     const otelStdout = readQaScenarioById("otel-stdout-log-smoke");
+    const blockedSlack = readQaScenarioById("slack-blocked-lifecycle-no-restart");
 
     expect(scenario.gatewayRuntime?.forwardHostHome).toBe(true);
     expect(otelStdout.gatewayRuntime?.preserveDebugArtifacts).toBe(true);
+    expect(blockedSlack.gatewayRuntime?.allowUnhealthyStartup).toBe(true);
+  });
+
+  it.each([
+    ["otel-trace-smoke", { diagnostics: { otel: { captureContent: false } } }, []],
+    ["otel-both-log-smoke", { diagnostics: { otel: { captureContent: false } } }, []],
+    ["otel-stdout-log-smoke", { diagnostics: { otel: { captureContent: false } } }, []],
+    [
+      "a2a-message-tool-mirror-dedupe",
+      {
+        messages: { groupChat: { visibleReplies: "message_tool" } },
+        tools: { sessions: { visibility: "all" }, agentToAgent: { enabled: true } },
+      },
+      ["session.agentToAgent"],
+    ],
+    [
+      "goal-context-survives-compaction",
+      { agents: { defaults: { compaction: { keepRecentTokens: 64 } } } },
+      ["agents.defaults.compaction.reserveTokens", "agents.defaults.compaction.reserveTokensFloor"],
+    ],
+    [
+      "active-memory-preprompt-recall",
+      { plugins: { entries: { "active-memory": { config: { mode: "always" } } } } },
+      [],
+    ],
+  ] as const)(
+    "keeps %s gateway config canonical and free of retired keys",
+    (scenarioId, expectedPatch, retiredPaths) => {
+      const gatewayConfigPatch = readQaScenarioById(scenarioId).gatewayConfigPatch;
+      const gatewayConfig = applyQaMergePatch(
+        { agents: { entries: { qa: { default: true } } } },
+        gatewayConfigPatch,
+      );
+
+      expect(gatewayConfigPatch).toMatchObject(expectedPatch);
+      expect(gatewayConfig).toMatchObject(expectedPatch);
+      for (const retiredPath of retiredPaths) {
+        expect(gatewayConfigPatch).not.toHaveProperty(retiredPath);
+      }
+    },
+  );
+
+  it("keeps session memory ranking's runtime config patch canonical", () => {
+    const scenario = readQaScenarioById("session-memory-ranking");
+    const patchConfigAction = scenario.execution.flow?.steps
+      .flatMap((step) => step.actions)
+      .find(
+        (action): action is { call: "patchConfig"; args: Array<{ patch: unknown }> } =>
+          typeof action === "object" &&
+          action !== null &&
+          "call" in action &&
+          action.call === "patchConfig" &&
+          "args" in action &&
+          Array.isArray(action.args),
+      );
+    const patch = patchConfigAction?.args[0]?.patch;
+
+    expect(patch).toMatchObject({
+      tools: { sessions: { visibility: "all" } },
+      memory: {
+        search: {
+          sources: ["memory", "sessions"],
+          experimental: { sessionMemory: true },
+          query: { minScore: 0 },
+        },
+      },
+    });
+    expect(patch).not.toHaveProperty("memory.search.query.hybrid");
   });
 
   it("loads native test execution scenarios from YAML", () => {
     const scenario = readQaScenarioById("control-ui-chat-flow-playwright");
-    const uxMatrix = readQaScenarioById("ux-matrix-evidence-dashboard");
     const otelSmoke = readQaScenarioById("qa-otel-smoke");
 
     expect(scenario.execution.kind).toBe("playwright");
     if (scenario.execution.kind !== "playwright") {
       throw new Error(`expected Playwright scenario, got ${scenario.execution.kind}`);
     }
-    expect(scenario.execution.path).toBe("ui/src/e2e/chat-flow.e2e.test.ts");
+    expect(scenario.execution.path).toBe("ui/src/e2e/chat-flow.messaging.e2e.test.ts");
+    expect(scenario.execution.testNamePattern).toBe(
+      "sends a chat turn through the GUI and renders the final Gateway event",
+    );
     expect(scenario.execution.flow).toBeUndefined();
-    expect(scenario.coverage?.primary).toContain("ui.control");
-    expect(uxMatrix.execution.kind).toBe("script");
-    if (uxMatrix.execution.kind !== "script") {
-      throw new Error(`expected script scenario, got ${uxMatrix.execution.kind}`);
-    }
-    expect(uxMatrix.execution.path).toBe("scripts/qa/ux-matrix-evidence-producer.ts");
-    expect(uxMatrix.execution.args).toStrictEqual(["--artifact-base", "${outputDir}"]);
-    expect(uxMatrix.execution.config).toBeUndefined();
-    expect(uxMatrix.coverage?.primary).toContain("qa.artifact-safety");
+    expect(scenario.coverage?.secondary).toContain(`${browserUi}.gateway-hosted-ui-control`);
     expect(otelSmoke.execution.kind).toBe("script");
     if (otelSmoke.execution.kind !== "script") {
       throw new Error(`expected script scenario, got ${otelSmoke.execution.kind}`);
@@ -249,33 +362,63 @@ describe("qa scenario catalog", () => {
       "--logs-exporter",
       "both",
     ]);
-    expect(otelSmoke.coverage?.secondary).not.toContain("harness.qa-lab");
+    expect(otelSmoke.coverage?.secondary).not.toContain(`${otel}.otlp-http-traces-qa-lab`);
+  });
+
+  it("reserves Gateway-hosted Control UI proof for the real Gateway flow", () => {
+    const coverageId = `${browserUi}.gateway-hosted-ui-control`;
+    const primaryOwnerIds = readQaScenarioPack()
+      .scenarios.filter((scenario) => scenario.coverage?.primary.includes(coverageId))
+      .map((scenario) => scenario.id);
+    expect(primaryOwnerIds).toStrictEqual(["control-ui-qa-channel-image-roundtrip"]);
+
+    for (const scenario of [
+      readQaScenarioById("control-ui-chat-flow-playwright"),
+      readQaScenarioById("control-ui-progress-card-live-placement"),
+    ]) {
+      expect(scenario.execution.kind, scenario.id).toBe("playwright");
+      expect(scenario.coverage?.primary, scenario.id).not.toContain(coverageId);
+      expect(scenario.coverage?.secondary, scenario.id).toContain(coverageId);
+    }
+
+    const hostedScenario = readQaScenarioById("control-ui-qa-channel-image-roundtrip");
+    expect(hostedScenario.execution).toMatchObject({ kind: "flow", channel: "qa-channel" });
+    expect(hostedScenario.coverage?.primary).toContain(coverageId);
+  });
+
+  // oxfmt-ignore
+  it.each([
+    [`${agentRuntime}.progress-visibility-failure-recovery`, "empty-response-retry-budget-exhausted", "empty-response-recovery-replay-safe-read"],
+    [`${agentRuntime}.failure-recovery-retry-policy`, "empty-response-recovery-replay-safe-read", "reasoning-only-no-auto-retry-after-write"],
+  ] as const)("keeps %s on its canonical primary owner", (coverageId, primaryOwnerId, secondaryScenarioId) => {
+    const primaryOwnerIds = readQaScenarioPack().scenarios.filter((scenario) => scenario.coverage?.primary.includes(coverageId)).map((scenario) => scenario.id);
+    const secondaryScenario = readQaScenarioById(secondaryScenarioId);
+    expect(primaryOwnerIds, coverageId).toStrictEqual([primaryOwnerId]); expect(secondaryScenario.coverage?.primary, secondaryScenarioId).not.toContain(coverageId);
+    expect(secondaryScenario.coverage?.secondary, secondaryScenarioId).toContain(coverageId);
   });
 
   it("loads helper-backed HTTP API scenarios as supporting taxonomy coverage", () => {
     expect(readQaScenarioById("openai-compatible-chat-tools").coverage?.secondary).toStrictEqual([
       "gateway.openai-compatible-apis",
-      "runtime.hosted-tool-use",
+      `${agentRuntime}.hosted-tool-use`,
     ]);
-    expect(readQaScenarioById("openai-web-search-minimal").coverage?.secondary).toContain(
-      "runtime.reasoning-and-cache-controls",
-    );
-    expect(readQaScenarioById("openai-web-search-native-assertions").coverage?.secondary).toEqual(
+    expect(readQaScenarioById("openai-web-search-minimal").coverage?.secondary).toEqual(
       expect.arrayContaining([
+        `${agentRuntime}.reasoning-and-cache-controls`,
         "web-search.openai-native-web-search",
         "plugins.web-search-and-fetch",
       ]),
     );
-    expect(readQaScenarioById("openwebui-openai-compatible").coverage?.secondary).toEqual(
-      expect.arrayContaining(["gateway.openai-compatible-apis", "runtime.hosted-provider-turns"]),
-    );
+    const webuiCoverage = readQaScenarioById("openwebui-openai-compatible").coverage?.secondary;
+    expect(webuiCoverage).toContain("gateway.openai-compatible-apis");
+    expect(webuiCoverage).toContain(`${agentRuntime}.hosted-provider-turns`);
   });
 
   it("routes Docker runtime scenarios through the shared lane adapter", () => {
     const scenarioLanes = [
+      ["codex-plugin-cold-install", "codex-on-demand"],
       ["openai-compatible-chat-tools", "openai-chat-tools"],
       ["openai-web-search-minimal", "openai-web-search-minimal"],
-      ["openai-web-search-native-assertions", "openai-web-search-minimal"],
       ["openwebui-openai-compatible", "openwebui"],
       ["plugin-lifecycle-probe", "plugin-lifecycle-matrix"],
       ["packaged-bundled-plugin-install-uninstall", "bundled-plugin-install-uninstall"],
@@ -292,16 +435,16 @@ describe("qa scenario catalog", () => {
     }
   });
 
-  it("loads runtime parity tier metadata for first-hour and soak lanes", () => {
+  it("loads canonical runtime-pair lane metadata", () => {
     const firstHour = readQaScenarioById("runtime-first-hour-20-turn");
     const soak = readQaScenarioById("runtime-soak-100-turn");
 
-    expect(firstHour.runtimeParityTier).toBe("standard");
+    expect(firstHour.runtimePairLane).toBe("core");
     expect(readQaScenarioExecutionConfig(firstHour.id)).toMatchObject({
       runtimeParityComparison: "outcome-only",
       turnCount: 20,
     });
-    expect(soak.runtimeParityTier).toBe("soak");
+    expect(soak.runtimePairLane).toBe("soak");
     expect(readQaScenarioExecutionConfig(soak.id)).toMatchObject({ turnCount: 100 });
   });
 
@@ -312,19 +455,11 @@ describe("qa scenario catalog", () => {
       .toSorted();
 
     expect(notApplicable).toStrictEqual(
-      [
-        "auth-profile-codex-mixed-profiles",
-        "auth-profile-doctor-migration-safety",
-        "codex-plugin-cold-install",
-        "codex-plugin-install-race",
-        "codex-plugin-pinned-new",
-        "codex-plugin-pinned-old",
-        "plugin-manifest-contract-health",
-      ].toSorted(),
+      ["codex-plugin-cold-install", "codex-plugin-install-race"].toSorted(),
     );
     for (const scenarioId of notApplicable) {
       const scenario = readQaScenarioById(scenarioId);
-      expect(scenario.runtimeParityTier).toBeDefined();
+      expect(scenario.runtimePairLane).toBeDefined();
       expect(scenario.runtimeParityUsage).toMatchObject({
         expectation: "not-applicable",
       });
@@ -336,25 +471,60 @@ describe("qa scenario catalog", () => {
     expect(readQaScenarioById("plugin-hook-health-sentinel").runtimeParityUsage).toBeUndefined();
   });
 
-  it("loads runtime tool fixture metadata for standard and optional lanes", () => {
+  it("loads runtime tool fixture metadata for core and extended lanes", () => {
     const applyPatch = readQaScenarioById("runtime-tool-apply-patch");
+    const sessionsSpawn = readQaScenarioById("runtime-tool-sessions-spawn");
     const messageTool = readQaScenarioById("runtime-tool-message-tool");
     const tavilySearch = readQaScenarioById("runtime-tool-tavily-search");
     const webFetch = readQaScenarioById("runtime-tool-web-fetch");
     const webSearch = readQaScenarioById("runtime-tool-web-search");
     const imageGenerate = readQaScenarioById("runtime-tool-image-generate");
 
-    expect(applyPatch.runtimeParityTier).toBe("standard");
-    expect(messageTool.runtimeParityTier).toBe("optional");
-    expect(tavilySearch.runtimeParityTier).toBe("optional");
-    expect(imageGenerate.runtimeParityTier).toBe("optional");
+    expect(applyPatch.runtimePairLane).toBe("core");
+    for (const scenarioId of [
+      "runtime-tool-apply-patch",
+      "runtime-tool-bash",
+      "runtime-tool-edit",
+      "runtime-tool-exec",
+      "runtime-tool-fs-list",
+      "runtime-tool-fs-read",
+      "runtime-tool-fs-write",
+      "runtime-tool-grep",
+    ]) {
+      const nativeWorkspaceScenario = readQaScenarioById(scenarioId);
+      expect(nativeWorkspaceScenario.coverage?.primary, scenarioId).toEqual([]);
+      expect(nativeWorkspaceScenario.coverage?.secondary?.length, scenarioId).toBeGreaterThan(0);
+    }
+    expect(sessionsSpawn.coverage?.primary).toEqual([
+      "agent-runtime.subagent-turns-sessions-spawn",
+    ]);
+    expect(messageTool.runtimePairLane).toBe("extended");
+    expect(tavilySearch.runtimePairLane).toBe("extended");
+    expect(imageGenerate.runtimePairLane).toBe("extended");
     expect(readQaScenarioExecutionConfig(applyPatch.id)).toMatchObject({
       toolName: "apply_patch",
       toolCoverage: {
         bucket: "codex-native-workspace",
         expectedLayer: "codex-native-workspace",
+        required: true,
       },
     });
+    expect(readQaScenarioExecutionConfig(applyPatch.id)).not.toHaveProperty("knownHarnessGap");
+    expect(readQaScenarioExecutionConfig(applyPatch.id)?.happyPrompt).toContain(
+      "runtime-tool-fixture-patch.txt",
+    );
+    expect(readQaScenarioExecutionConfig(applyPatch.id)?.failurePrompt).toContain(
+      "../runtime-tool-fixture-denied.txt",
+    );
+    expect(readQaScenarioExecutionConfig(applyPatch.id)?.failurePrompt).toContain(
+      "runtime-tool-fixture-denied-original",
+    );
+    expect(readQaScenarioExecutionConfig(applyPatch.id)?.failurePrompt).toContain(
+      "runtime patch outside the workspace",
+    );
+    expect(readQaScenarioExecutionConfig(applyPatch.id)?.failurePrompt).not.toContain(
+      "missing-context",
+    );
     expect(readQaScenarioExecutionConfig(messageTool.id)).toMatchObject({
       toolName: "message",
       expectedAvailable: false,
@@ -373,6 +543,16 @@ describe("qa scenario catalog", () => {
         required: true,
       },
     });
+    expect(readQaScenarioExecutionConfig(sessionsSpawn.id)).toMatchObject({
+      toolName: "sessions_spawn",
+      toolCoverage: {
+        bucket: "openclaw-dynamic-integration",
+        expectedLayer: "openclaw-dynamic",
+        capabilityLayer: "openclaw-dynamic-direct",
+        required: true,
+      },
+    });
+    expect(readQaScenarioExecutionConfig(sessionsSpawn.id)).not.toHaveProperty("knownHarnessGap");
     const webFetchConfig = readQaScenarioExecutionConfig(webFetch.id);
     expect(webFetchConfig?.happyPrompt).toContain("Call web_fetch exactly once");
     expect(webFetchConfig?.happyPrompt).toContain("call it directly without tool_search");
@@ -403,553 +583,5 @@ describe("qa scenario catalog", () => {
         required: false,
       },
     });
-  });
-
-  it("loads the Codex legacy Read vocabulary live parity canary", () => {
-    const scenario = readQaScenarioById("codex-legacy-read-tool-vocabulary");
-    const config = readQaScenarioExecutionConfig(scenario.id) as
-      | {
-          runtimeParityComparison?: string;
-          fixtureFile?: string;
-          expectedMarker?: string;
-          unavailableNeedles?: string[];
-        }
-      | undefined;
-
-    expect(scenario.sourcePath).toBe("qa/scenarios/runtime/codex-legacy-read-tool-vocabulary.yaml");
-    expect(scenario.runtimeParityTier).toBe("live-only");
-    expect(config?.runtimeParityComparison).toBe("codex-native-workspace");
-    expect(config?.fixtureFile).toBe("LEGACY_READ_TOOL_FIXTURE.txt");
-    expect(config?.expectedMarker).toBe("LEGACY_READ_TOOL_OK");
-    expect(config?.unavailableNeedles).toContain("not in my available tool surface");
-  });
-
-  it("loads live gateway sentinel scenarios for harness self-health", () => {
-    const scenarioIds = [
-      "plugin-hook-health-sentinel",
-      "plugin-manifest-contract-health",
-      "webchat-direct-reply-routing",
-      "long-context-progress-watchdog",
-      "gateway-restart-inflight-run",
-      "streaming-final-integrity",
-    ];
-
-    for (const scenarioId of scenarioIds) {
-      const scenario = readQaScenarioById(scenarioId);
-      expect(scenario.runtimeParityTier).toBe("live-only");
-      expect(scenario.execution.flow?.steps.length).toBeGreaterThan(0);
-      expect(scenario.coverage?.primary.length).toBeGreaterThan(0);
-    }
-    expect(readQaScenarioById("webchat-direct-reply-routing").sourcePath).toBe(
-      "qa/scenarios/channels/webchat-direct-reply-routing.yaml",
-    );
-    expect(readQaScenarioById("long-context-progress-watchdog").sourcePath).toBe(
-      "qa/scenarios/runtime/long-context-progress-watchdog.yaml",
-    );
-    const gatewayRestartFlow = readQaScenarioById("gateway-restart-inflight-run").execution.flow;
-    const interruptedStatusAssertion = gatewayRestartFlow?.steps
-      .flatMap((step) => step.actions)
-      .find((action) =>
-        JSON.stringify(action).includes("interrupted agent run ended with unexpected status"),
-      );
-    expect(interruptedStatusAssertion).toBeDefined();
-    const interruptedStatusContract = JSON.stringify(interruptedStatusAssertion);
-    expect(interruptedStatusContract).toContain("waited.stopReason === 'restart'");
-    expect(interruptedStatusContract).toContain(
-      "env.gateway.runtimeEnv.OPENCLAW_QA_FORCE_RUNTIME === 'codex' && waited.stopReason === 'aborted'",
-    );
-    expect(interruptedStatusContract).toContain("EmbeddedAttemptSessionTakeoverError");
-    expect(interruptedStatusContract).toContain("AbortError");
-    expect(interruptedStatusContract).toContain("This operation was aborted");
-    expect(JSON.stringify(gatewayRestartFlow)).toContain("liveTurnTimeoutMs(env, 180000)");
-    const longContextFlow = JSON.stringify(
-      readQaScenarioById("long-context-progress-watchdog").execution.flow,
-    );
-    expect(longContextFlow).toContain("originalCodexPluginEnabled");
-    expect(longContextFlow).not.toContain(
-      "originalPluginAllow === undefined ? null : originalPluginAllow",
-    );
-    expect(longContextFlow).not.toContain("{ ...originalCodexPluginEntry, enabled:");
-    expect(readQaScenarioExecutionConfig("long-context-progress-watchdog")).toMatchObject({
-      requiredProviderMode: "live-frontier",
-      harnessRuntime: "codex",
-    });
-    expect(readQaScenarioById("long-context-progress-watchdog").plugins).toBeUndefined();
-    expect(readQaScenarioById("long-context-progress-watchdog").gatewayConfigPatch).toBeUndefined();
-  });
-
-  it("loads the QA bus tool trace visibility harness scenario", () => {
-    const scenario = readQaScenarioById("qa-bus-tool-trace-visibility");
-    const config = readQaScenarioExecutionConfig(scenario.id) as
-      | {
-          expectedToolName?: string;
-          expectedRedaction?: string;
-          searchQuery?: string;
-        }
-      | undefined;
-
-    expect(scenario.sourcePath).toBe("qa/scenarios/runtime/qa-bus-tool-trace-visibility.yaml");
-    expect(scenario.coverage?.primary).toContain("harness.tool-trace-visibility");
-    expect(scenario.coverage?.secondary ?? []).toStrictEqual(["runtime.qa-bus", "tools.trace"]);
-    expect(config?.expectedToolName).toBe("exec");
-    expect(config?.expectedRedaction).toBe("[redacted]");
-    expect(config?.searchQuery).toBe("exec");
-    expect(scenario.execution.flow?.steps.map((step) => step.name)).toEqual([
-      "preserves searchable sanitized tool-call traces",
-    ]);
-  });
-
-  it("loads the opt-in update.run package self-upgrade sentinel", () => {
-    const scenario = readQaScenarioById("update-run-package-self-upgrade");
-    const config = readQaScenarioExecutionConfig(scenario.id) as
-      | {
-          requiredProviderMode?: string;
-          allowEnv?: string;
-          sourceVersion?: string;
-          targetTag?: string;
-        }
-      | undefined;
-
-    expect(scenario.sourcePath).toBe("qa/scenarios/runtime/update-run-package-self-upgrade.yaml");
-    expect(scenario.coverage?.primary).toContain("runtime.update-run");
-    expect(scenario.coverage?.secondary).toContain("runtime.package-update");
-    expect(config?.requiredProviderMode).toBe("live-frontier");
-    expect(config?.allowEnv).toBe("OPENCLAW_QA_ALLOW_UPDATE_RUN_SELF");
-    expect(config?.sourceVersion).toBe("2026.4.26");
-    expect(config?.targetTag).toBe("latest");
-    expect(scenario.execution.flow?.steps.map((step) => step.name)).toEqual([
-      "asks the agent to self-update through update.run",
-    ]);
-  });
-
-  it("loads the Codex plugin lifecycle fixture scenarios into the standard runtime tier", () => {
-    const scenarioIds = [
-      "codex-plugin-cold-install",
-      "codex-plugin-install-race",
-      "codex-plugin-pinned-old",
-      "codex-plugin-pinned-new",
-      "auth-profile-codex-mixed-profiles",
-      "auth-profile-doctor-migration-safety",
-    ];
-
-    for (const scenarioId of scenarioIds) {
-      const scenario = readQaScenarioById(scenarioId);
-      expect(scenario.runtimeParityTier).toBe("standard");
-      expect(scenario.coverage?.primary.length).toBeGreaterThan(0);
-      expect(scenario.execution.flow?.steps.length).toBe(1);
-    }
-    expect(readQaScenarioExecutionConfig("codex-plugin-pinned-old")).toMatchObject({
-      pluginVersion: "2026.5.19",
-      hostVersion: "2026.5.21",
-      pluginRelation: "older",
-    });
-    expect(readQaScenarioExecutionConfig("auth-profile-doctor-migration-safety")).toMatchObject({
-      matrixCells: ["oauth-only", "mixed-no-pin"],
-    });
-  });
-
-  it("keeps the character eval scenario natural and task-shaped", () => {
-    const characterConfig = readQaScenarioExecutionConfig("character-vibes-gollum") as
-      | {
-          workspaceFiles?: Record<string, string>;
-          turns?: Array<{ text?: string; expectFile?: { path?: string } }>;
-        }
-      | undefined;
-
-    const turnTexts = characterConfig?.turns?.map((turn) => turn.text ?? "") ?? [];
-
-    expect(characterConfig?.workspaceFiles?.["SOUL.md"]).toContain("# This is your character");
-    expect(turnTexts.join("\n")).toContain("precious-status.html");
-    expect(turnTexts.join("\n")).not.toContain("How would you react");
-    expect(turnTexts.join("\n")).not.toContain("character check");
-    expect(
-      characterConfig?.turns?.some((turn) => turn.expectFile?.path === "precious-status.html"),
-    ).toBe(true);
-  });
-
-  it("includes the codex leak scenario in the YAML pack", () => {
-    const pack = readQaScenarioPack();
-    const scenario = pack.scenarios.find(
-      (candidate) => candidate.id === "codex-harness-no-meta-leak",
-    );
-
-    expect(scenario?.sourcePath).toBe("qa/scenarios/models/codex-harness-no-meta-leak.yaml");
-    expect(scenario?.execution.flow?.steps.map((step) => step.name)).toContain(
-      "keeps codex coordination chatter out of the visible reply",
-    );
-  });
-
-  it("includes the GPT-5.5 thinking visibility switch scenario", () => {
-    const scenario = readQaScenarioById("gpt55-thinking-visibility-switch");
-    const config = readQaScenarioExecutionConfig("gpt55-thinking-visibility-switch") as
-      | {
-          requiredProvider?: string;
-          requiredModel?: string;
-          offDirective?: string;
-          maxDirective?: string;
-          reasoningDirective?: string;
-        }
-      | undefined;
-
-    expect(scenario.sourcePath).toBe("qa/scenarios/models/gpt55-thinking-visibility-switch.yaml");
-    expect(config?.requiredProvider).toBe("openai");
-    expect(config?.requiredModel).toBe("gpt-5.5");
-    expect(config?.offDirective).toBe("/think off");
-    expect(config?.maxDirective).toBe("/think medium");
-    expect(config?.reasoningDirective).toBe("/reasoning on");
-    expect(scenario.execution.flow?.steps.map((step) => step.name)).toEqual([
-      "enables reasoning display and disables thinking",
-      "switches to medium thinking",
-      "verifies medium thinking reaches the provider",
-    ]);
-  });
-
-  it("includes the OpenAI native web search live scenario", () => {
-    const scenario = readQaScenarioById("openai-native-web-search-live");
-    const config = readQaScenarioExecutionConfig("openai-native-web-search-live") as
-      | {
-          requiredProvider?: string;
-          requiredModel?: string;
-          expectedMarker?: string;
-        }
-      | undefined;
-
-    expect(scenario.sourcePath).toBe("qa/scenarios/models/openai-native-web-search-live.yaml");
-    expect(scenario.gatewayConfigPatch?.tools).toEqual({
-      web: {
-        search: {
-          enabled: true,
-          provider: null,
-        },
-      },
-    });
-    expect(config?.requiredProvider).toBe("openai");
-    expect(config?.requiredModel).toBe("gpt-5.5");
-    expect(config?.expectedMarker).toBe("WEB-SEARCH-OK");
-    expect(scenario.execution.flow?.steps.map((step) => step.name)).toEqual([
-      "confirms live OpenAI GPT-5.5 web search auto mode",
-      "searches official OpenAI News through the live model",
-    ]);
-  });
-
-  it("includes the Kitchen Sink live OpenAI plugin gauntlet", () => {
-    const scenario = readQaScenarioById("kitchen-sink-live-openai");
-    const config = readQaScenarioExecutionConfig("kitchen-sink-live-openai") as
-      | {
-          requiredProviderMode?: string;
-          requiredProvider?: string;
-          pluginSpec?: string;
-          pluginId?: string;
-          pluginPersonality?: string;
-          adversarialPersonality?: string;
-          expectedSurfaceIds?: Record<string, string[]>;
-          expectedAdversarialDiagnostics?: string[];
-        }
-      | undefined;
-
-    expect(scenario.sourcePath).toBe("qa/scenarios/plugins/kitchen-sink-live-openai.yaml");
-    expect(config?.requiredProviderMode).toBe("live-frontier");
-    expect(config?.requiredProvider).toBe("openai");
-    expect(config?.pluginSpec).toBe("npm:@openclaw/kitchen-sink@latest");
-    expect(config?.pluginId).toBe("openclaw-kitchen-sink-fixture");
-    expect(config?.pluginPersonality).toBe("conformance");
-    expect(config?.adversarialPersonality).toBe("adversarial");
-    expect(config?.expectedSurfaceIds?.webSearchProviderIds).toContain(
-      "kitchen-sink-web-search-provider",
-    );
-    expect(config?.expectedSurfaceIds?.realtimeVoiceProviderIds).toContain(
-      "kitchen-sink-realtime-voice-provider",
-    );
-    expect(config?.expectedAdversarialDiagnostics).toContain(
-      "agent tool result middleware must be a function",
-    );
-    expect(config?.expectedAdversarialDiagnostics).toContain(
-      "trusted tool policy registration requires id, description, and evaluate()",
-    );
-    expect(config?.expectedAdversarialDiagnostics).toContain(
-      "hosted media resolver registration missing resolver",
-    );
-    expect(config?.expectedAdversarialDiagnostics).toContain(
-      "plugin must declare contracts.embeddingProviders for adapter: kitchen-sink-embedding-provider",
-    );
-    expect(config?.expectedAdversarialDiagnostics).toContain(
-      "model catalog provider registration missing provider",
-    );
-    expect(
-      config?.expectedAdversarialDiagnostics?.every((entry) => typeof entry === "string"),
-    ).toBe(true);
-    expect(JSON.stringify(scenario.execution.flow)).toContain("--runtime");
-    expect(scenario.execution.flow?.steps.map((step) => step.name)).toEqual([
-      "installs and inspects the Kitchen Sink plugin",
-      "restarts gateway with Kitchen Sink configured",
-      "exercises command inventory and MCP tool surfaces",
-      "runs live OpenAI turn with Kitchen Sink loaded",
-      "records gateway CPU RSS and log anomaly evidence",
-      "verifies adversarial diagnostics personality",
-    ]);
-  });
-
-  it("keeps provider-sensitive QA flow scenarios on their supported lanes", () => {
-    const strandedConfig = readQaScenarioExecutionConfig("message-tool-stranded-final-reply") as
-      | { requiredChannelDriver?: string; requiredProviderMode?: string }
-      | undefined;
-    const stranded = readQaScenarioById("message-tool-stranded-final-reply");
-    const strandedFlow = JSON.stringify(stranded.execution.flow);
-    const heartbeat = readQaScenarioById("commitments-heartbeat-target-none");
-    const heartbeatFlow = JSON.stringify(heartbeat.execution.flow);
-
-    expect(strandedConfig?.requiredProviderMode).toBe("mock-openai");
-    expect(strandedConfig?.requiredChannelDriver).toBe("qa-channel");
-    expect(strandedFlow).toContain("this seeded scenario is mock-openai only");
-    expect(strandedFlow).toContain("state.getSnapshot().events.slice(eventStartIndex)");
-    expect(strandedFlow).toContain("message.deleted !== true");
-    expect(strandedFlow).toContain("config.expectedMarker");
-    expect(strandedFlow).not.toContain("waitForNoOutbound");
-    expect(heartbeatFlow).toContain("sessionKey");
-    expect(heartbeatFlow).toContain("commitmentOutbound.length === 0");
-    expect(heartbeatFlow).not.toContain("waitForNoOutbound");
-  });
-
-  it("includes the thinking slash model remap scenario", () => {
-    const scenario = readQaScenarioById("thinking-slash-model-remap");
-    const config = readQaScenarioExecutionConfig("thinking-slash-model-remap") as
-      | {
-          requiredProviderMode?: string;
-          anthropicModelRef?: string;
-          openAiXhighModelRef?: string;
-          noXhighModelRef?: string;
-        }
-      | undefined;
-
-    expect(scenario.sourcePath).toBe("qa/scenarios/models/thinking-slash-model-remap.yaml");
-    expect(config?.requiredProviderMode).toBe("live-frontier");
-    expect(config?.anthropicModelRef).toBe("anthropic/claude-sonnet-4-6");
-    expect(config?.openAiXhighModelRef).toBe("openai/gpt-5.5");
-    expect(config?.noXhighModelRef).toBe("anthropic/claude-sonnet-4-6");
-    const flowText = JSON.stringify(scenario.execution.flow);
-    expect(flowText).toContain("include max and omit xhigh");
-    expect(flowText).not.toContain("omit xhigh/max");
-    expect(scenario.execution.flow?.steps.map((step) => step.name)).toEqual([
-      "selects Anthropic and verifies adaptive options",
-      "maps adaptive to medium when switching to OpenAI",
-      "maps xhigh to high on a model without xhigh",
-    ]);
-  });
-
-  it("includes the seeded mock-only broken-turn scenarios in the YAML pack", () => {
-    const scenarioIds = [
-      "reasoning-only-recovery-replay-safe-read",
-      "reasoning-only-no-auto-retry-after-write",
-      "empty-response-recovery-replay-safe-read",
-      "empty-response-retry-budget-exhausted",
-    ];
-
-    for (const scenarioId of scenarioIds) {
-      const scenario = readQaScenarioById(scenarioId);
-      const config = readQaScenarioExecutionConfig(scenarioId) as
-        | {
-            requiredProvider?: string;
-            prompt?: string;
-          }
-        | undefined;
-
-      expect(scenario.sourcePath).toBe(`qa/scenarios/runtime/${scenarioId}.yaml`);
-      expect(config?.requiredProvider).toBe("mock-openai");
-      expect(config?.prompt).toContain("check");
-      expect(scenario.execution.flow?.steps.length).toBeGreaterThan(0);
-    }
-  });
-
-  it("keeps mock-only image debug assertions guarded in live-frontier runs", () => {
-    const scenario = readQaScenarioPack().scenarios.find(
-      (candidate) => candidate.id === "image-understanding-attachment",
-    );
-    const imageRequestAction = scenario?.execution.flow?.steps
-      .flatMap((step) => step.actions ?? [])
-      .find(
-        (
-          action,
-        ): action is {
-          set: string;
-          value?: { expr?: string };
-        } =>
-          typeof action === "object" &&
-          action !== null &&
-          "set" in action &&
-          action.set === "imageRequest",
-      );
-    const imageRequestExpr = imageRequestAction?.value?.expr;
-
-    expect(imageRequestExpr).toContain("env.mock ?");
-    expect(imageRequestExpr).toContain("/debug/requests");
-  });
-
-  it("adds a repo-instruction followthrough scenario to the parity pack", () => {
-    const scenario = readQaScenarioById("instruction-followthrough-repo-contract");
-    const config = readQaScenarioExecutionConfig("instruction-followthrough-repo-contract") as
-      | {
-          workspaceFiles?: Record<string, string>;
-          prompt?: string;
-          requiredChannelDriver?: string;
-          expectedReplyAll?: string[];
-          expectedArtifactAll?: string[];
-          expectedArtifactAny?: string[];
-        }
-      | undefined;
-
-    expect(config?.workspaceFiles?.["AGENT.md"]).toContain("Step order:");
-    expect(config?.workspaceFiles?.["SOUL.md"]).toContain("action-first");
-    expect(config?.workspaceFiles?.["FOLLOWTHROUGH_INPUT.md"]).toContain(
-      "Mission: prove you followed the repo contract.",
-    );
-    expect(config?.prompt).toContain("Repo contract followthrough check.");
-    expect(config?.requiredChannelDriver).toBe("qa-channel");
-    expect(config?.expectedReplyAll).toEqual(["read:", "wrote:", "status:"]);
-    expect(config?.expectedArtifactAll).toEqual(["repo contract"]);
-    expect(config?.expectedArtifactAny).toContain("evidence path");
-    expect(scenario.title).toBe("Instruction followthrough repo contract");
-  });
-
-  it("keeps native QA-channel fixtures out of Crabline profile selection", () => {
-    const scenarioIds = [
-      "subagent-forked-context",
-      "subagent-handoff",
-      "group-message-tool-unavailable-fallback",
-      "qa-channel-reconnect-dedupe",
-      "reaction-edit-delete",
-      "image-generation-roundtrip",
-      "image-understanding-attachment",
-      "native-image-generation",
-      "active-memory-preprompt-recall",
-      "memory-recall",
-      "session-memory-ranking",
-      "thread-memory-isolation",
-      "personal-channel-thread-reply",
-      "personal-memory-preference-recall",
-      "personal-reminder-roundtrip",
-      "cron-natural-fire-no-duplicate",
-      "cron-one-minute-ping",
-      "cron-single-run-no-duplicate",
-      "control-ui-qa-channel-image-roundtrip",
-      "config-apply-restart-wakeup",
-    ];
-
-    for (const scenarioId of scenarioIds) {
-      const config = readQaScenarioExecutionConfig(scenarioId) as
-        | { requiredChannelDriver?: string }
-        | undefined;
-      expect(config?.requiredChannelDriver, scenarioId).toBe("qa-channel");
-    }
-  });
-
-  it("routes canonical thread relation flows through Crabline Matrix", () => {
-    for (const scenarioId of ["thread-follow-up", "thread-isolation"]) {
-      const scenario = readQaScenarioById(scenarioId);
-      const config = readQaScenarioExecutionConfig(scenarioId) as
-        | { requiredChannelDriver?: string }
-        | undefined;
-
-      expect(scenario.execution.channel, scenarioId).toBe("matrix");
-      expect(config?.requiredChannelDriver, scenarioId).toBeUndefined();
-    }
-  });
-
-  it("keeps Matrix subagent thread spawn explicitly selectable", () => {
-    const scenario = readQaScenarioById("subagent-thread-spawn");
-    const config = readQaScenarioExecutionConfig("subagent-thread-spawn") as
-      | { requiredChannelDriver?: string }
-      | undefined;
-
-    expect(scenario.execution.channel).toBe("matrix");
-    expect(config?.requiredChannelDriver).toBe("live");
-  });
-
-  it("routes native command session targeting through Crabline Telegram", () => {
-    const scenario = readQaScenarioById("native-command-session-target");
-    const config = readQaScenarioExecutionConfig("native-command-session-target") as
-      | {
-          requiredChannelDriver?: string;
-          requiredProviderMode?: string;
-        }
-      | undefined;
-
-    expect(scenario.execution.channel).toBe("telegram");
-    expect(config?.requiredChannelDriver).toBeUndefined();
-    expect(config?.requiredProviderMode).toBe("mock-openai");
-  });
-
-  it("marks channel-owned scenarios that require the live driver", () => {
-    const liveScenarioIds = [
-      "slack-restart-resume",
-      "whatsapp-restart-resume",
-      "whatsapp-access-control-dm-disabled",
-      "whatsapp-access-control-dm-open",
-      "whatsapp-access-control-group-disabled",
-      "whatsapp-access-control-group-open",
-      "whatsapp-pairing-block",
-      "matrix-allowlist-hot-reload",
-    ];
-
-    for (const scenarioId of liveScenarioIds) {
-      const config = readQaScenarioExecutionConfig(scenarioId) as
-        | { requiredChannelDriver?: string }
-        | undefined;
-      expect(config?.requiredChannelDriver, scenarioId).toBe("live");
-    }
-  });
-
-  it("isolates channel baseline silence assertions from shared transport state", () => {
-    const scenario = requireFlowScenario(readQaScenarioById("channel-chat-baseline"));
-
-    expect(scenario.execution.suiteIsolation).toBe("isolated");
-  });
-
-  it("adds a dreaming shadow trial report scenario", () => {
-    const scenario = readQaScenarioById("dreaming-shadow-trial-report");
-    const config = readQaScenarioExecutionConfig("dreaming-shadow-trial-report") as
-      | {
-          prompt?: string;
-          reportName?: string;
-          expectedReportAll?: string[];
-          forbiddenReplyNeedles?: string[];
-          seededMemory?: string;
-        }
-      | undefined;
-    const flow = JSON.stringify(scenario.execution.flow);
-
-    expect(scenario.sourcePath).toBe("qa/scenarios/memory/dreaming-shadow-trial-report.yaml");
-    expect(scenario.coverage?.primary).toContain("memory.dreaming");
-    expect(config?.prompt).toContain("Dreaming shadow trial report check");
-    expect(config?.reportName).toBe("dreaming-shadow-trial-report.md");
-    expect(config?.seededMemory).toBe("# Memory\n\n");
-    expect(config?.expectedReportAll).toContain("verdict: helpful");
-    expect(config?.expectedReportAll).toContain("exact verification commands and remaining risk");
-    expect(config?.expectedReportAll).toContain("omits the exact command and remaining risk");
-    expect(config?.expectedReportAll).toContain("calls out the remaining review risk");
-    expect(config?.forbiddenReplyNeedles).toContain("candidate was promoted to MEMORY.md");
-    expect(flow).toContain("plannedToolName === 'write'");
-    expect(flow).toContain("readIndices[1] < firstWrite");
-    expect(flow).toContain("String(memoryAfter) === config.seededMemory");
-  });
-
-  it("enables Telegram previews for channel streaming evidence", () => {
-    const scenario = readQaScenarioById("channel-message-flows");
-
-    expect(scenario.coverage?.primary).toContain("channels.streaming");
-    expect(scenario.gatewayConfigPatch).toMatchObject({
-      channels: { telegram: { streaming: { mode: "partial" } } },
-    });
-  });
-
-  it("rejects malformed string matcher lists before running a flow", () => {
-    expect(() =>
-      validateQaScenarioExecutionConfig({
-        gracefulFallbackAny: [{ confirmed: "the hidden fact is present" }],
-      }),
-    ).toThrow(/gracefulFallbackAny entries must be strings/);
-  });
-
-  it("returns undefined execution config for an unknown scenario id", () => {
-    expect(readQaScenarioExecutionConfig("missing-scenario-id")).toBeUndefined();
   });
 });

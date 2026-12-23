@@ -1,3 +1,4 @@
+import { stableStringify } from "@openclaw/normalization-core";
 /**
  * Builds structured observations for embedded-agent API/text failures.
  */
@@ -12,7 +13,7 @@ import {
   parseApiErrorInfo,
   type ProviderRuntimeFailureKind,
 } from "./embedded-agent-helpers.js";
-import { stableStringify } from "./stable-stringify.js";
+import type { PreparedProviderFailoverOwner } from "./failover/provider-patterns.js";
 
 const MAX_OBSERVATION_INPUT_CHARS = 64_000;
 const MAX_FINGERPRINT_MESSAGE_CHARS = 8_000;
@@ -24,6 +25,8 @@ const OBSERVATION_EXTRA_REDACT_PATTERNS = [
   String.raw`"(?:api[-_]?key|api_key)"\s*:\s*"([^"]+)"`,
   String.raw`(?:\bCookie\b\s*[:=]\s*[^;=\s]+=|;\s*[^;=\s]+=)([^;\s\r\n]+)`,
 ];
+// Every kind here is a full HTML/WAF block page, not a provider error payload —
+// dumping that raw text to console is noise, not signal, so it is suppressed.
 const RAW_ERROR_CONSOLE_SUPPRESSED_FAILURE_KINDS = new Set<ProviderRuntimeFailureKind>([
   "auth_html",
   "auth_refresh",
@@ -123,7 +126,7 @@ function buildObservationFingerprint(params: {
 
 export function buildApiErrorObservationFields(
   rawError?: string,
-  opts?: { provider?: string; status?: number },
+  opts?: { provider?: string; status?: number; providerOwner?: PreparedProviderFailoverOwner },
 ): {
   rawErrorPreview?: string;
   rawErrorHash?: string;
@@ -163,11 +166,14 @@ export function buildApiErrorObservationFields(
         ? redactIdentifier(rawFingerprint, { len: 12 })
         : undefined,
       httpCode: parsed?.httpCode,
-      providerRuntimeFailureKind: classifyProviderRuntimeFailureKind({
-        status: opts?.status ?? (parsed?.httpCode ? Number(parsed.httpCode) : undefined),
-        message: trimmed,
-        provider: opts?.provider,
-      }),
+      providerRuntimeFailureKind: classifyProviderRuntimeFailureKind(
+        {
+          status: opts?.status ?? (parsed?.httpCode ? Number(parsed.httpCode) : undefined),
+          message: trimmed,
+          provider: opts?.providerOwner?.id ?? opts?.provider,
+        },
+        { providerPlugin: opts?.providerOwner ?? null },
+      ),
       providerErrorType: parsed?.type,
       providerErrorMessagePreview: truncateForObservation(
         redactedProviderMessage,
@@ -182,7 +188,7 @@ export function buildApiErrorObservationFields(
 
 export function buildTextObservationFields(
   text?: string,
-  opts?: { provider?: string },
+  opts?: { provider?: string; providerOwner?: PreparedProviderFailoverOwner },
 ): {
   textPreview?: string;
   textHash?: string;

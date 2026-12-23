@@ -12,7 +12,7 @@ import {
 } from "openclaw/plugin-sdk/reply-history";
 import { resolveQQBotEffectivePolicies } from "../engine/access/resolve-policy.js";
 import { normalizeQQBotAllowFrom, normalizeQQBotSenderId } from "../engine/access/sender-match.js";
-import type { HistoryPort, HistoryEntryLike } from "../engine/adapter/history.port.js";
+import type { HistoryEntryLike, HistoryPort } from "../engine/adapter/history.port.js";
 import type { AccessPort } from "../engine/adapter/index.js";
 import type { MentionGatePort } from "../engine/adapter/mention-gate.port.js";
 
@@ -22,8 +22,10 @@ const qqbotIngressIdentity = defineStableChannelIngressIdentity({
   isWildcardEntry: (entry) => normalizeQQBotSenderId(entry) === "*",
 });
 
-function asSdkMap<T>(map: Map<string, T[]>): Map<string, SdkHistoryEntry[]> {
-  return map as unknown as Map<string, SdkHistoryEntry[]>;
+function asSdkMap<T extends HistoryEntryLike>(
+  map: Map<string, T[]>,
+): Map<string, SdkHistoryEntry[]> {
+  return map as Map<string, SdkHistoryEntry[]>;
 }
 
 export function createSdkHistoryAdapter(): HistoryPort {

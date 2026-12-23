@@ -17,6 +17,13 @@ async function makeTempFile(): Promise<string> {
   return path.join(dir, "session.jsonl");
 }
 
+function openTestSessionManager(sessionFile: string, sessionId: string, cwdOverride: string) {
+  return SessionManager.open(
+    { agentId: "main", sessionId, sessionKey: `agent:main:${sessionId}`, storePath: sessionFile },
+    cwdOverride,
+  );
+}
+
 describe("prepareSessionManagerForRun", () => {
   afterEach(async () => {
     await Promise.all(
@@ -96,7 +103,7 @@ describe("prepareSessionManagerForRun", () => {
       ].join("\n") + "\n",
       "utf8",
     );
-    const sessionManager = SessionManager.open(sessionFile, path.dirname(sessionFile), "/old/cwd");
+    const sessionManager = openTestSessionManager(sessionFile, "old-session", "/old/cwd");
 
     await prepareSessionManagerForRun({
       sessionManager,
@@ -242,7 +249,7 @@ describe("prepareSessionManagerForRun", () => {
       ].join("\n") + "\n",
       "utf8",
     );
-    const sessionManager = SessionManager.open(sessionFile, path.dirname(sessionFile), "/old/cwd");
+    const sessionManager = openTestSessionManager(sessionFile, "forked-session", "/old/cwd");
 
     await prepareSessionManagerForRun({
       sessionManager,
@@ -482,7 +489,7 @@ describe("prepareSessionManagerForRun", () => {
       "utf-8",
     );
 
-    const sessionManager = SessionManager.open(sessionFile, path.dirname(sessionFile), "/old/cwd");
+    const sessionManager = openTestSessionManager(sessionFile, "broken-session", "/old/cwd");
 
     await prepareSessionManagerForRun({
       sessionManager,

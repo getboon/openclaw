@@ -1,21 +1,30 @@
-// Verifies fallback cooldown probe decisions and diagnostic records.
+// Covers runWithModelFallback probe-logic decisions: cooldown-expiry
+// probing, primary-metadata logging on success/failure, probe-throttle
+// pruning/eviction, and billing/cooldown probe-worthiness checks.
+// Rate-limited/cross-agent re-probe scoping, embedded-session suspension
+// deferral, and the scrapeable failover metric events live in
+// model-fallback.probe.suspension.test.ts.
 import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
+// Verifies fallback cooldown probe decisions and diagnostic records.
+import { createRequireRecord } from "openclaw/plugin-sdk/test-fixtures";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenClawConfig } from "../config/config.js";
-import {
-  type DiagnosticFailoverEvent,
-  onInternalDiagnosticEvent,
-} from "../infra/diagnostic-events.js";
 import { createDiagnosticLogRecordCapture } from "../logging/test-helpers/diagnostic-log-capture.js";
 import type { AuthProfileStore } from "./auth-profiles.js";
-import {
-  markFallbackCandidateSkipped,
-  resetFallbackSkipCacheForTest,
-} from "./fallback-skip-cache.js";
+import type { FailoverReason } from "./failover/signal.js";
 import type { SessionSuspensionParams } from "./session-suspension.js";
 import { makeModelFallbackCfg } from "./test-helpers/model-fallback-config-fixture.js";
+
+function routingProvenance(
+  requestedProvider: string,
+  requestedModel: string,
+  stage: "initial" | "fallback",
+  fallbackReason: FailoverReason | undefined,
+) {
+  return { requestedProvider, requestedModel, stage, fallbackReason };
+}
 
 // Mock auth-profile submodules before importing model-fallback so the module
 // captures probe-specific auth behavior instead of real profile stores.
@@ -27,6 +36,7 @@ vi.mock("./auth-profiles/store.js", () => ({
 vi.mock("./auth-profiles/usage.js", () => ({
   getSoonestCooldownExpiry: vi.fn(),
   isProfileInCooldown: vi.fn(),
+  maybeReprobeWhamBlockedProfiles: vi.fn(),
   resolveProfilesUnavailableReason: vi.fn(),
 }));
 
@@ -45,7 +55,6 @@ const sessionSuspensionMocks = vi.hoisted(() => ({
       onDeferred?.({
         cfg: {},
         sessionId: "test-session",
-        laneId: "main",
         reason: "quota_exhausted",
         failedProvider: "openai",
         failedModel: "gpt-4.1-mini",
@@ -94,6 +103,7 @@ const emptyPluginMetadataSnapshot = vi.hoisted(() => ({
     setupProviders: new Map(),
     commandAliases: new Map(),
     contracts: new Map(),
+    modelIdNormalizationPolicies: new Map(),
   },
   metrics: {
     registrySnapshotMs: 0,
@@ -105,7 +115,8 @@ const emptyPluginMetadataSnapshot = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("../plugins/current-plugin-metadata-snapshot.js", () => ({
+vi.mock("../plugins/current-plugin-metadata-snapshot.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../plugins/current-plugin-metadata-snapshot.js")>()),
   getCurrentPluginMetadataSnapshot: () => emptyPluginMetadataSnapshot,
 }));
 
@@ -117,7 +128,8 @@ type AuthProfilesStoreModule = typeof import("./auth-profiles/store.js");
 type AuthProfilesSourceCheckModule = typeof import("./auth-profiles/source-check.js");
 type AuthProfilesUsageModule = typeof import("./auth-profiles/usage.js");
 type AuthProfilesOrderModule = typeof import("./auth-profiles/order.js");
-type ModelFallbackModule = typeof import("./model-fallback.js");
+type ModelFallbackCooldownModule = typeof import("./model-fallback-cooldown.js");
+type ModelFallbackModule = typeof import("./model-fallback-runner.js");
 type LoggerModule = typeof import("../logging/logger.js");
 
 let mockedEnsureAuthProfileStore: ReturnType<
@@ -139,8 +151,8 @@ let mockedResolveAuthProfileOrder: ReturnType<
   typeof vi.mocked<AuthProfilesOrderModule["resolveAuthProfileOrder"]>
 >;
 let runWithModelFallback: ModelFallbackModule["runWithModelFallback"];
-let modelFallbackTesting: ModelFallbackModule["testing"];
-let probeThrottleInternals: ModelFallbackModule["probeThrottleInternals"];
+let resolveCooldownDecision: (typeof import("./model-fallback.test-support.js"))["resolveCooldownDecision"];
+let probeThrottleInternals: ModelFallbackCooldownModule["probeThrottleInternals"];
 let resetLogger: LoggerModule["resetLogger"];
 let setLoggerOverride: LoggerModule["setLoggerOverride"];
 
@@ -154,7 +166,9 @@ async function loadModelFallbackProbeModules() {
   const authProfilesUsageModule = await import("./auth-profiles/usage.js");
   const authProfilesOrderModule = await import("./auth-profiles/order.js");
   const loggerModule = await import("../logging/logger.js");
-  const modelFallbackModule = await import("./model-fallback.js");
+  const modelFallbackCooldownModule = await import("./model-fallback-cooldown.js");
+  const modelFallbackModule = await import("./model-fallback-runner.js");
+  const modelFallbackTestSupport = await import("./model-fallback.test-support.js");
   mockedEnsureAuthProfileStore = vi.mocked(authProfilesStoreModule.ensureAuthProfileStore);
   mockedHasAnyAuthProfileStoreSource = vi.mocked(
     authProfilesSourceCheckModule.hasAnyAuthProfileStoreSource,
@@ -166,8 +180,8 @@ async function loadModelFallbackProbeModules() {
   );
   mockedResolveAuthProfileOrder = vi.mocked(authProfilesOrderModule.resolveAuthProfileOrder);
   runWithModelFallback = modelFallbackModule.runWithModelFallback;
-  modelFallbackTesting = modelFallbackModule.testing;
-  probeThrottleInternals = modelFallbackModule.probeThrottleInternals;
+  resolveCooldownDecision = modelFallbackTestSupport.resolveCooldownDecision;
+  probeThrottleInternals = modelFallbackCooldownModule.probeThrottleInternals;
   resetLogger = loggerModule.resetLogger;
   setLoggerOverride = loggerModule.setLoggerOverride;
 }
@@ -180,12 +194,13 @@ function expectPrimarySkippedForReason(
     (...args: unknown[]): unknown;
     mock: { calls: unknown[][] };
   },
-  reason: string,
+  reason: FailoverReason,
 ) {
   expect(result.result).toBe("ok");
   expect(run).toHaveBeenCalledTimes(1);
   expect(run).toHaveBeenCalledWith("anthropic", "claude-haiku-3-5", {
     isFinalFallbackAttempt: true,
+    modelRoutingProvenance: routingProvenance("openai", "gpt-4.1-mini", "fallback", reason),
   });
   expect(result.attempts[0]?.reason).toBe(reason);
 }
@@ -203,15 +218,11 @@ function expectPrimaryProbeSuccess(
   expect(run).toHaveBeenCalledWith("openai", "gpt-4.1-mini", {
     allowTransientCooldownProbe: true,
     isFinalFallbackAttempt: false,
+    modelRoutingProvenance: routingProvenance("openai", "gpt-4.1-mini", "initial", undefined),
   });
 }
 
-function requireRecord(value: unknown, label: string): Record<string, unknown> {
-  if (!value || typeof value !== "object") {
-    throw new Error(`expected ${label}`);
-  }
-  return value as Record<string, unknown>;
-}
+const requireRecord = createRequireRecord("object", "expected-label");
 
 function expectRecordWithFields(
   records: Array<Record<string, unknown>>,
@@ -263,10 +274,12 @@ async function expectProbeFailureFallsBack({
   expect(run).toHaveBeenNthCalledWith(1, "openai", "gpt-4.1-mini", {
     allowTransientCooldownProbe: true,
     isFinalFallbackAttempt: false,
+    modelRoutingProvenance: routingProvenance("openai", "gpt-4.1-mini", "initial", undefined),
   });
   expect(run).toHaveBeenNthCalledWith(2, "anthropic", "claude-haiku-3-5", {
     allowTransientCooldownProbe: true,
     isFinalFallbackAttempt: false,
+    modelRoutingProvenance: routingProvenance("openai", "gpt-4.1-mini", "fallback", reason),
   });
 }
 
@@ -300,7 +313,7 @@ describe("runWithModelFallback – probe logic", () => {
     if (params.usageStats) {
       authStore.usageStats = params.usageStats;
     }
-    return modelFallbackTesting.resolveCooldownDecision({
+    return resolveCooldownDecision({
       candidate: OPENAI_PROBE_CANDIDATE,
       isPrimary: params.isPrimary ?? true,
       requestedModel: params.requestedModel ?? true,
@@ -310,20 +323,18 @@ describe("runWithModelFallback – probe logic", () => {
       authRuntime: {
         getSoonestCooldownExpiry: mockedGetSoonestCooldownExpiry,
         resolveProfilesUnavailableReason: mockedResolveProfilesUnavailableReason,
-      } as unknown as Parameters<
-        typeof modelFallbackTesting.resolveCooldownDecision
-      >[0]["authRuntime"],
+      } as unknown as Parameters<typeof resolveCooldownDecision>[0]["authRuntime"],
       authStore,
       profileIds: ["openai-profile-1"],
     });
   }
 
   function expectOpenAiProbeSuspension(
-    decision: ReturnType<ModelFallbackModule["testing"]["resolveCooldownDecision"]>,
+    decision: ReturnType<typeof resolveCooldownDecision>,
     reason: "rate_limit" | "billing",
   ) {
     expect(decision).toEqual({
-      type: "suspend_lanes",
+      type: "suspend_session",
       reason,
       leaderCandidate: OPENAI_PROBE_CANDIDATE,
     });
@@ -543,9 +554,11 @@ describe("runWithModelFallback – probe logic", () => {
     expect(fallbackRun).toHaveBeenNthCalledWith(1, "openai", "gpt-4.1-mini", {
       allowTransientCooldownProbe: true,
       isFinalFallbackAttempt: false,
+      modelRoutingProvenance: routingProvenance("openai", "gpt-4.1-mini", "initial", undefined),
     });
     expect(fallbackRun).toHaveBeenNthCalledWith(2, "anthropic", "claude-haiku-3-5", {
       isFinalFallbackAttempt: false,
+      modelRoutingProvenance: routingProvenance("openai", "gpt-4.1-mini", "fallback", "rate_limit"),
     });
 
     const decisionPayloads = logCapture.records
@@ -707,12 +720,30 @@ describe("runWithModelFallback – probe logic", () => {
     expect(run).toHaveBeenNthCalledWith(1, "google", "gemini-3-flash-preview", {
       allowTransientCooldownProbe: true,
       isFinalFallbackAttempt: false,
+      modelRoutingProvenance: routingProvenance(
+        "google",
+        "gemini-3-flash-preview",
+        "initial",
+        undefined,
+      ),
     });
     expect(run).toHaveBeenNthCalledWith(2, "anthropic", "claude-haiku-3-5", {
       isFinalFallbackAttempt: false,
+      modelRoutingProvenance: routingProvenance(
+        "google",
+        "gemini-3-flash-preview",
+        "fallback",
+        "rate_limit",
+      ),
     });
     expect(run).toHaveBeenNthCalledWith(3, "deepseek", "deepseek-chat", {
       isFinalFallbackAttempt: true,
+      modelRoutingProvenance: routingProvenance(
+        "google",
+        "gemini-3-flash-preview",
+        "fallback",
+        "rate_limit",
+      ),
     });
   });
 
@@ -762,512 +793,5 @@ describe("runWithModelFallback – probe logic", () => {
         label,
       ).toEqual({ type: "attempt", reason: "rate_limit", markProbe: true });
     }
-  });
-
-  it("re-probes a single-provider rate-limited primary instead of suspending", async () => {
-    const cfg = makeCfg({
-      agents: {
-        defaults: {
-          model: {
-            primary: "openai/gpt-4.1-mini",
-            fallbacks: [],
-          },
-        },
-      },
-    } as Partial<OpenClawConfig>);
-
-    // Far-future cooldown with no fallback chain: the primary must still be
-    // probed so a recovered rolling cap resumes work instead of staying silent
-    // until blockedUntil arrives. See #90702.
-    mockedGetSoonestCooldownExpiry.mockReturnValue(NOW + 6 * 24 * 60 * 60 * 1000);
-
-    const run = vi.fn().mockResolvedValue("probed-ok");
-
-    const result = await runWithModelFallback({
-      cfg,
-      provider: "openai",
-      model: "gpt-4.1-mini",
-      fallbacksOverride: [],
-      run,
-    });
-
-    expect(result.result).toBe("probed-ok");
-    expect(run).toHaveBeenCalledTimes(1);
-    expect(run).toHaveBeenCalledWith("openai", "gpt-4.1-mini", {
-      allowTransientCooldownProbe: true,
-      isFinalFallbackAttempt: true,
-    });
-  });
-
-  it("scopes probe throttling by agentDir to avoid cross-agent suppression", () => {
-    const agentAKey = probeThrottleInternals.resolveProbeThrottleKey("openai", "/tmp/agent-a");
-    const agentBKey = probeThrottleInternals.resolveProbeThrottleKey("openai", "/tmp/agent-b");
-    probeThrottleInternals.lastProbeAttempt.set(agentAKey, NOW - 10_000);
-
-    expectOpenAiProbeSuspension(
-      resolveOpenAiCooldownDecision({
-        reason: "rate_limit",
-        soonest: NOW + 30 * 1000,
-        throttleKey: agentAKey,
-      }),
-      "rate_limit",
-    );
-    expect(
-      resolveOpenAiCooldownDecision({
-        reason: "rate_limit",
-        soonest: NOW + 30 * 1000,
-        throttleKey: agentBKey,
-      }),
-    ).toEqual({ type: "attempt", reason: "rate_limit", markProbe: true });
-  });
-
-  it("decides when billing cooldowns should probe", () => {
-    // Single-provider setups need periodic probes even when the billing
-    // cooldown is far from expiry, otherwise topping up credits never recovers
-    // without a restart.
-    expect(
-      resolveOpenAiCooldownDecision({
-        reason: "billing",
-        soonest: NOW + 30 * 60 * 1000,
-        hasFallbackCandidates: false,
-      }),
-    ).toEqual({ type: "attempt", reason: "billing", markProbe: true });
-    expect(
-      resolveOpenAiCooldownDecision({
-        reason: "billing",
-        soonest: NOW + 60 * 1000,
-      }),
-    ).toEqual({ type: "attempt", reason: "billing", markProbe: true });
-    expectOpenAiProbeSuspension(
-      resolveOpenAiCooldownDecision({
-        reason: "billing",
-        soonest: NOW + 30 * 60 * 1000,
-      }),
-      "billing",
-    );
-  });
-
-  it("does not lock lane when fallback candidates remain after suspend_lanes decision", async () => {
-    const cfg = makeCfg({
-      agents: {
-        defaults: {
-          model: {
-            primary: "openai/gpt-4.1-mini",
-            fallbacks: ["anthropic/claude-haiku-3-5"],
-          },
-        },
-      },
-    } as Partial<OpenClawConfig>);
-
-    // Put only OpenAI into cooldown; Anthropic is available
-    mockedIsProfileInCooldown.mockImplementation((_store: AuthProfileStore, profileId: string) =>
-      profileId.startsWith("openai"),
-    );
-    mockedGetSoonestCooldownExpiry.mockReturnValue(NOW + 30 * 60 * 1000);
-    mockedResolveProfilesUnavailableReason.mockReturnValue("billing");
-
-    const run = vi.fn().mockResolvedValue("fallback-ok");
-
-    await runWithModelFallback({
-      cfg,
-      provider: "openai",
-      model: "gpt-4.1-mini",
-      run,
-      sessionId: "test-session",
-      lane: "main",
-    });
-
-    expect(sessionSuspensionMocks.suspendSession).not.toHaveBeenCalled();
-  });
-
-  it("defers embedded lane suspension only while another candidate remains", async () => {
-    const cfg = makeCfg({
-      agents: {
-        defaults: {
-          model: {
-            primary: "openai/gpt-4.1-mini",
-            fallbacks: ["anthropic/claude-haiku-3-5"],
-          },
-        },
-      },
-    } as Partial<OpenClawConfig>);
-    mockedIsProfileInCooldown.mockReturnValue(false);
-    const run = vi
-      .fn()
-      .mockRejectedValueOnce(new Error("primary failed"))
-      .mockResolvedValueOnce("fallback-ok");
-
-    const result = await runWithModelFallback({
-      cfg,
-      provider: "openai",
-      model: "gpt-4.1-mini",
-      run,
-      sessionId: "test-session",
-      lane: "main",
-    });
-
-    expect(result.result).toBe("fallback-ok");
-    expect(run).toHaveBeenCalledTimes(2);
-    expect(sessionSuspensionMocks.runWithDeferredSessionSuspension).toHaveBeenCalledOnce();
-  });
-
-  it("discards deferred suspension when the outer run is aborted", async () => {
-    const cfg = makeCfg({
-      agents: {
-        defaults: {
-          model: {
-            primary: "openai/gpt-4.1-mini",
-            fallbacks: ["anthropic/claude-haiku-3-5"],
-          },
-        },
-      },
-    } as Partial<OpenClawConfig>);
-    mockedIsProfileInCooldown.mockReturnValue(false);
-    const controller = new AbortController();
-    const disconnect = new Error("client disconnected");
-    disconnect.name = "ClientDisconnectError";
-    const run = vi.fn().mockImplementation(async () => {
-      controller.abort(disconnect);
-      throw disconnect;
-    });
-
-    await expect(
-      runWithModelFallback({
-        cfg,
-        provider: "openai",
-        model: "gpt-4.1-mini",
-        run,
-        sessionId: "test-session",
-        lane: "main",
-        abortSignal: controller.signal,
-      }),
-    ).rejects.toBe(disconnect);
-
-    expect(run).toHaveBeenCalledOnce();
-    expect(sessionSuspensionMocks.runWithDeferredSessionSuspension).toHaveBeenCalledOnce();
-    expect(sessionSuspensionMocks.suspendSession).not.toHaveBeenCalled();
-  });
-
-  it("keeps generic no-lane terminal suspension unbound", async () => {
-    const cfg = makeCfg({
-      agents: {
-        defaults: {
-          model: {
-            primary: "openai/gpt-4.1-mini",
-            fallbacks: ["anthropic/claude-haiku-3-5"],
-          },
-        },
-      },
-    } as Partial<OpenClawConfig>);
-
-    // Both providers in cooldown
-    mockedIsProfileInCooldown.mockReturnValue(true);
-    mockedGetSoonestCooldownExpiry.mockReturnValue(NOW + 30 * 60 * 1000);
-    mockedResolveProfilesUnavailableReason.mockReturnValue("billing");
-    mockedResolveAuthProfileOrder.mockImplementation(({ provider }: { provider: string }) => {
-      if (provider === "openai") {
-        return ["openai-profile-1"];
-      }
-      if (provider === "anthropic") {
-        return ["anthropic-profile-1"];
-      }
-      return [];
-    });
-
-    // Throttle primary probe so billing goes to suspend_lanes
-    probeThrottleInternals.lastProbeAttempt.set("openai", NOW - 10_000);
-
-    const run = vi.fn().mockResolvedValue("should-not-run");
-
-    await expect(
-      runWithModelFallback({
-        cfg,
-        provider: "openai",
-        model: "gpt-4.1-mini",
-        run,
-        sessionId: "test-session",
-      }),
-    ).rejects.toThrow();
-
-    expect(sessionSuspensionMocks.suspendSession).toHaveBeenCalledWith(
-      expect.objectContaining({
-        laneId: undefined,
-        failedProvider: "anthropic",
-      }),
-    );
-    expect(sessionSuspensionMocks.suspendSession).not.toHaveBeenCalledWith(
-      expect.objectContaining({ failedProvider: "openai" }),
-    );
-    expect(
-      sessionSuspensionMocks.suspendSession.mock.calls.every(
-        ([params]) => params.laneId === undefined,
-      ),
-    ).toBe(true);
-  });
-
-  it("restores a deferred embedded lane when later candidates cannot run", async () => {
-    const cfg = makeCfg({
-      agents: {
-        defaults: {
-          model: {
-            primary: "openai/gpt-4.1-mini",
-            fallbacks: ["anthropic/claude-haiku-3-5"],
-          },
-        },
-      },
-    } as Partial<OpenClawConfig>);
-    mockedIsProfileInCooldown.mockImplementation((_store: AuthProfileStore, profileId: string) =>
-      profileId.startsWith("anthropic"),
-    );
-    mockedGetSoonestCooldownExpiry.mockReturnValue(NOW + 30 * 60 * 1000);
-    mockedResolveProfilesUnavailableReason.mockReturnValue("billing");
-    mockedResolveAuthProfileOrder.mockImplementation(({ provider }: { provider: string }) => [
-      `${provider}-profile-1`,
-    ]);
-    const run = vi.fn().mockRejectedValueOnce(new Error("primary failed"));
-
-    await expect(
-      runWithModelFallback({
-        cfg,
-        provider: "openai",
-        model: "gpt-4.1-mini",
-        run,
-        sessionId: "test-session",
-      }),
-    ).rejects.toThrow();
-
-    expect(run).toHaveBeenCalledOnce();
-    expect(sessionSuspensionMocks.suspendSession).toHaveBeenCalledWith(
-      expect.objectContaining({
-        laneId: "main",
-        failedProvider: "anthropic",
-      }),
-    );
-  });
-
-  it("restores deferred suspension when a later harness precheck fails", async () => {
-    const cfg = makeCfg({
-      agents: {
-        defaults: {
-          model: {
-            primary: "openai/gpt-4.1-mini",
-            fallbacks: ["anthropic/claude-haiku-3-5"],
-          },
-        },
-      },
-    } as Partial<OpenClawConfig>);
-    mockedIsProfileInCooldown.mockReturnValue(false);
-    const run = vi.fn().mockRejectedValueOnce(new Error("primary failed"));
-
-    await expect(
-      runWithModelFallback({
-        cfg,
-        provider: "openai",
-        model: "gpt-4.1-mini",
-        sessionId: "test-session",
-        resolveAgentHarnessRuntimeOverride: (provider) =>
-          provider === "anthropic" ? "missing-strict-harness" : undefined,
-        prepareAgentHarnessRuntime: () => undefined,
-        run,
-      }),
-    ).rejects.toThrow('Requested agent harness "missing-strict-harness" is not registered.');
-
-    expect(run).toHaveBeenCalledOnce();
-    expect(sessionSuspensionMocks.suspendSession).toHaveBeenCalledWith(
-      expect.objectContaining({
-        laneId: "main",
-        failedProvider: "openai",
-      }),
-    );
-  });
-});
-
-describe("runWithModelFallback – scrapeable failover metric", () => {
-  const NOW = 1_700_000_000_000;
-  let realDateNow: () => number;
-  let failoverEvents: DiagnosticFailoverEvent[];
-  let unsubscribe: (() => void) | undefined;
-
-  beforeEach(() => {
-    realDateNow = Date.now;
-    Date.now = vi.fn(() => NOW);
-    // Silent logger proves the metric fires independent of the decision-log
-    // gate: the fleet runs client-owned fallback, so the series must not depend
-    // on warn-level logging being enabled.
-    setLoggerOverride({ level: "silent", consoleLevel: "silent" });
-    probeThrottleInternals.lastProbeAttempt.clear();
-
-    mockedHasAnyAuthProfileStoreSource.mockReturnValue(true);
-    mockedEnsureAuthProfileStore.mockReturnValue({ version: 1, profiles: {} });
-    mockedResolveAuthProfileOrder.mockImplementation(({ provider }: { provider: string }) =>
-      provider === "openai" ? ["openai-profile-1"] : [`${provider}-profile-1`],
-    );
-    // No provider in cooldown: force real run() failures to drive the chain.
-    mockedIsProfileInCooldown.mockReturnValue(false);
-    mockedResolveProfilesUnavailableReason.mockReturnValue("rate_limit");
-
-    resetFallbackSkipCacheForTest();
-    failoverEvents = [];
-    unsubscribe = onInternalDiagnosticEvent((event) => {
-      if (event.type === "model.failover") {
-        failoverEvents.push(event);
-      }
-    });
-  });
-
-  afterEach(() => {
-    Date.now = realDateNow;
-    unsubscribe?.();
-    unsubscribe = undefined;
-    resetFallbackSkipCacheForTest();
-    setLoggerOverride(null);
-    resetLogger();
-    vi.restoreAllMocks();
-  });
-
-  const crossBackendCfg = () =>
-    makeCfg({
-      agents: {
-        defaults: {
-          model: {
-            primary: "openai/gpt-4.1-mini",
-            fallbacks: ["anthropic/claude-haiku-3-5"],
-          },
-        },
-      },
-    } as Partial<OpenClawConfig>);
-
-  it("emits a next_fallback then succeeded event when a fallback recovers", async () => {
-    const run = vi
-      .fn()
-      .mockRejectedValueOnce(Object.assign(new Error("primary 429"), { status: 429 }))
-      .mockResolvedValue("fallback-ok");
-
-    const result = await runWithModelFallback({
-      cfg: crossBackendCfg(),
-      provider: "openai",
-      model: "gpt-4.1-mini",
-      sessionId: "test-session",
-      lane: "main",
-      run,
-    });
-
-    expect(result.result).toBe("fallback-ok");
-    const outcomes = failoverEvents.map((event) => event.outcome);
-    expect(outcomes).toEqual(["next_fallback", "succeeded"]);
-
-    const nextFallback = failoverEvents[0];
-    expect(nextFallback.fromProvider).toBe("openai");
-    expect(nextFallback.toProvider).toBe("anthropic");
-    expect(nextFallback.cascadeDepth).toBe(1);
-
-    const succeeded = failoverEvents[1];
-    expect(succeeded.fromProvider).toBe("openai");
-    expect(succeeded.toProvider).toBe("anthropic");
-    expect(succeeded.cascadeDepth).toBe(2);
-  });
-
-  it("emits a chain_exhausted event when every candidate fails (even with logging off)", async () => {
-    const run = vi.fn().mockRejectedValue(Object.assign(new Error("all down"), { status: 429 }));
-
-    await expect(
-      runWithModelFallback({
-        cfg: crossBackendCfg(),
-        provider: "openai",
-        model: "gpt-4.1-mini",
-        sessionId: "test-session",
-        lane: "main",
-        run,
-      }),
-    ).rejects.toThrow();
-
-    const exhausted = failoverEvents.find((event) => event.outcome === "chain_exhausted");
-    expect(exhausted).toBeDefined();
-    expect(exhausted?.fromProvider).toBe("anthropic");
-    expect(exhausted?.toModel).toBeUndefined();
-    expect(exhausted?.cascadeDepth).toBe(2);
-    // The last candidate has no next candidate, so exactly one exhaustion event.
-    expect(failoverEvents.filter((event) => event.outcome === "chain_exhausted")).toHaveLength(1);
-  });
-
-  it("emits no failover metric when the primary succeeds without any prior failure", async () => {
-    const run = vi.fn().mockResolvedValue("primary-ok");
-
-    const result = await runWithModelFallback({
-      cfg: crossBackendCfg(),
-      provider: "openai",
-      model: "gpt-4.1-mini",
-      sessionId: "test-session",
-      lane: "main",
-      run,
-    });
-
-    expect(result.result).toBe("primary-ok");
-    // A clean first-attempt success is not a failover/recovery — no series.
-    expect(failoverEvents).toHaveLength(0);
-  });
-
-  it("emits a terminal chain_exhausted event when the final candidate is skipped, not hard-failed", async () => {
-    // Primary hard-fails (emits next_fallback), then the sole fallback is in the
-    // session skip cache and is `continue`d past with no hard failure. Without
-    // the post-loop terminal emit the `exhausted` alert would miss this
-    // unavailable-chain outcome, so exactly one chain_exhausted must fire.
-    mockedIsProfileInCooldown.mockReturnValue(false);
-    markFallbackCandidateSkipped({
-      sessionId: "test-session",
-      provider: "anthropic",
-      model: "claude-haiku-3-5",
-      reason: "auth",
-      now: NOW,
-      ttlMs: 60_000,
-    });
-
-    const run = vi.fn().mockRejectedValue(Object.assign(new Error("primary 429"), { status: 429 }));
-
-    await expect(
-      runWithModelFallback({
-        cfg: crossBackendCfg(),
-        provider: "openai",
-        model: "gpt-4.1-mini",
-        sessionId: "test-session",
-        lane: "main",
-        run,
-      }),
-    ).rejects.toThrow();
-
-    // Primary hard-failed and advanced; the skipped fallback was never invoked.
-    expect(run).toHaveBeenCalledTimes(1);
-    const outcomes = failoverEvents.map((event) => event.outcome);
-    expect(outcomes).toContain("next_fallback");
-    const exhausted = failoverEvents.filter((event) => event.outcome === "chain_exhausted");
-    expect(exhausted).toHaveLength(1);
-    expect(exhausted[0]?.cascadeDepth).toBe(2);
-  });
-
-  it("emits a terminal chain_exhausted event when the final candidate throws an unclassified error", async () => {
-    // A non-failover error on the last candidate rethrows before the post-loop
-    // emit, so that early-throw exit must record its own terminal series or the
-    // `exhausted` alert misses it. Single-candidate chain keeps it the last.
-    mockedIsProfileInCooldown.mockReturnValue(false);
-
-    const run = vi.fn().mockRejectedValue(new Error("totally unclassified boom"));
-
-    await expect(
-      runWithModelFallback({
-        cfg: makeCfg({
-          agents: { defaults: { model: { primary: "openai/gpt-4.1-mini" } } },
-        } as Partial<OpenClawConfig>),
-        provider: "openai",
-        model: "gpt-4.1-mini",
-        sessionId: "test-session",
-        lane: "main",
-        run,
-      }),
-    ).rejects.toThrow("totally unclassified boom");
-
-    const exhausted = failoverEvents.filter((event) => event.outcome === "chain_exhausted");
-    expect(exhausted).toHaveLength(1);
-    expect(exhausted[0]?.fromProvider).toBe("openai");
-    expect(exhausted[0]?.cascadeDepth).toBe(1);
   });
 });

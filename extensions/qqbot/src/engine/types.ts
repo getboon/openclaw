@@ -6,6 +6,8 @@
  * untouched for backward compatibility.
  */
 
+import type { QQBotDmPolicy, QQBotGroupPolicy } from "./access/types.js";
+
 // ============ Structured API Error ============
 
 /**
@@ -249,8 +251,6 @@ export interface InteractionEvent {
 }
 
 // ============ Account Config View ============
-
-import type { QQBotDmPolicy, QQBotGroupPolicy } from "./access/types.js";
 
 /**
  * Typed view of known per-account configuration fields.

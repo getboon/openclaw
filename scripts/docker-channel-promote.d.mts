@@ -14,11 +14,12 @@ export type DockerChannelPromotionPlan = {
 
 export function createDockerChannelPromotionPlan(params: {
   version: string;
+  imageTagSuffix?: string;
   images: string[];
 }): DockerChannelPromotionPlan;
 
 export function promoteDockerChannel(
-  params: { version: string; images: string[] },
+  params: { version: string; imageTagSuffix?: string; images: string[] },
   options?: {
     allowRollback?: boolean;
     execFileSyncImpl?: (command: string, args: string[], options: object) => string;
