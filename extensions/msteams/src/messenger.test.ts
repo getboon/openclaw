@@ -1,6 +1,11 @@
-// Msteams tests cover messenger plugin behavior.
+// Msteams messenger: renderReplyPayloadsToMessages chunking, and
+// sendMSTeamsMessages thread/proactive send context and media/failure
+// handling. Retry, revoke-fallback, and buildActivity/buildConversationReference
+// coverage lives in messenger.resilience.test.ts.
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { PlatformMessageNotDispatchedError } from "openclaw/plugin-sdk/error-runtime";
 import { SILENT_REPLY_TOKEN } from "openclaw/plugin-sdk/reply-chunking";
 import type { PluginRuntime } from "openclaw/plugin-sdk/runtime-store";
 import { resolvePreferredOpenClawTmpDir } from "openclaw/plugin-sdk/temp-path";
@@ -11,8 +16,10 @@ const graphUploadMockState = vi.hoisted(() => ({
   getDriveItemProperties: vi.fn(),
 }));
 
-vi.mock("./graph-upload.js", () => {
+vi.mock("./graph-upload.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./graph-upload.js")>();
   return {
+    ...actual,
     uploadAndShareSharePoint: graphUploadMockState.uploadAndShareSharePoint,
     getDriveItemProperties: graphUploadMockState.getDriveItemProperties,
   };
@@ -30,12 +37,7 @@ vi.mock("openclaw/plugin-sdk/web-media", async (importOriginal) => {
   return { ...actual, loadWebMedia: spy };
 });
 
-import {
-  buildActivity,
-  buildConversationReference,
-  renderReplyPayloadsToMessages,
-  sendMSTeamsMessages,
-} from "./messenger.js";
+import { renderReplyPayloadsToMessages, sendMSTeamsMessages } from "./messenger.js";
 import { setMSTeamsRuntime } from "./runtime.js";
 import type { MSTeamsApp } from "./sdk.js";
 
@@ -191,6 +193,46 @@ function loadWebMediaSpy() {
   return webMediaMockState.loadWebMedia as ReturnType<typeof vi.fn>;
 }
 
+// messenger.ts keeps buildActivity module-private; drive it the same way
+// production code does (through sendMSTeamsMessages) and capture the single
+// resulting activity, so these tests don't depend on an export that doesn't
+// exist.
+async function buildActivity(
+  message: Parameters<typeof sendMSTeamsMessages>[0]["messages"][number],
+  conversationRef: StoredConversationReference,
+  tokenProvider?: Parameters<typeof sendMSTeamsMessages>[0]["tokenProvider"],
+  sharePointSiteId?: string,
+  mediaMaxBytes?: number,
+  options?: {
+    feedbackLoopEnabled?: boolean;
+    mediaAccess?: Parameters<typeof sendMSTeamsMessages>[0]["mediaAccess"];
+  },
+): Promise<Record<string, unknown>> {
+  let captured: Record<string, unknown> | undefined;
+  const app = createMockApp({
+    createFn: async (activity) => {
+      captured = activity as Record<string, unknown>;
+      return { id: "captured" };
+    },
+  });
+  await sendMSTeamsMessages({
+    replyStyle: "top-level",
+    app,
+    appId: "app123",
+    conversationRef,
+    messages: [message],
+    tokenProvider,
+    sharePointSiteId,
+    mediaMaxBytes,
+    mediaAccess: options?.mediaAccess,
+    feedbackLoopEnabled: options?.feedbackLoopEnabled,
+  });
+  if (!captured) {
+    throw new Error("expected Teams activity to be sent");
+  }
+  return captured;
+}
+
 describe("msteams messenger", () => {
   beforeEach(() => {
     setMSTeamsRuntime(runtimeStub);
@@ -273,47 +315,6 @@ describe("msteams messenger", () => {
       channelId: "msteams",
       serviceUrl: "https://smba.trafficmanager.net/amer/",
     };
-
-    async function sendAndCaptureRevokeFallbackReference(params: {
-      conversation: StoredConversationReference["conversation"];
-      activityId?: string;
-      threadId?: string;
-    }) {
-      const proactiveSent: string[] = [];
-      let capturedConversationId: string | undefined;
-      const conversationRef: StoredConversationReference = {
-        activityId: params.activityId ?? "activity456",
-        user: { id: "user123", name: "User" },
-        agent: { id: "bot123", name: "Bot" },
-        conversation: params.conversation,
-        channelId: "msteams",
-        serviceUrl: "https://smba.trafficmanager.net/amer/",
-        ...(params.threadId ? { threadId: params.threadId } : {}),
-      };
-
-      await sendMSTeamsMessages({
-        replyStyle: "thread",
-        app: createMockApp({
-          createFn: createRecordedSendActivity(proactiveSent),
-          onClientCreated: (_serviceUrl, conversationId) => {
-            capturedConversationId = conversationId;
-          },
-        }),
-        appId: "app123",
-        conversationRef,
-        context: createRevokedThreadContext(),
-        messages: [{ text: "hello" }],
-      });
-
-      return {
-        proactiveSent,
-        // Reconstruct a reference-like shape from captured conversationId for assertion compat
-        reference: {
-          conversation: capturedConversationId ? { id: capturedConversationId } : undefined,
-          activityId: undefined,
-        },
-      };
-    }
 
     it("sends thread messages via the provided context", async () => {
       const sent: string[] = [];
@@ -454,6 +455,55 @@ describe("msteams messenger", () => {
       }
     });
 
+    it("marks local activity preparation failures as never dispatched", async () => {
+      const sendActivity = vi.fn(async () => ({ id: "should-not-send" }));
+      const missingPath = path.join(resolvePreferredOpenClawTmpDir(), "missing-msteams-file.txt");
+
+      await expect(
+        sendMSTeamsMessages({
+          replyStyle: "thread",
+          app: createMockApp(),
+          appId: "app123",
+          conversationRef: baseRef,
+          context: { sendActivity },
+          messages: [{ mediaUrl: missingPath }],
+        }),
+      ).rejects.toBeInstanceOf(PlatformMessageNotDispatchedError);
+      expect(sendActivity).not.toHaveBeenCalled();
+    });
+
+    it("loads uppercase file URLs before sending personal images", async () => {
+      const tmpDir = await mkdtemp(
+        path.join(resolvePreferredOpenClawTmpDir(), "msteams-file-url-"),
+      );
+      const localFile = path.join(tmpDir, "café image.png");
+      const png = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=",
+        "base64",
+      );
+      await writeFile(localFile, png);
+
+      try {
+        const mediaUrl = pathToFileURL(localFile).href.replace(/^file:/u, "FILE:");
+        const activity = await buildActivity(
+          { mediaUrl },
+          {
+            ...baseRef,
+            conversation: { ...baseRef.conversation, conversationType: "personal" },
+          },
+        );
+        const attachment = (activity.attachments as Array<Record<string, unknown>>)[0];
+
+        expect(attachment).toMatchObject({
+          name: "café image.png",
+          contentType: "image/png",
+          contentUrl: `data:image/png;base64,${png.toString("base64")}`,
+        });
+      } finally {
+        await rm(tmpDir, { recursive: true, force: true });
+      }
+    });
+
     it("includes the source URL in the undeliverable notice for remote media", async () => {
       loadWebMediaSpy().mockResolvedValueOnce({
         buffer: Buffer.from("pdf-bytes"),
@@ -489,7 +539,60 @@ describe("msteams messenger", () => {
       );
     });
 
-    it("retries thread sends on throttling (429)", async () => {
+    it("does not claim no dispatch after an earlier batch message was sent", async () => {
+      const sendActivity = vi.fn(async () => ({ id: "sent-first" }));
+      const missingPath = path.join(resolvePreferredOpenClawTmpDir(), "missing-second-file.txt");
+
+      const error = await sendMSTeamsMessages({
+        replyStyle: "thread",
+        app: createMockApp(),
+        appId: "app123",
+        conversationRef: baseRef,
+        context: { sendActivity },
+        messages: [{ text: "first" }, { mediaUrl: missingPath }],
+      }).catch((cause: unknown) => cause);
+
+      expect(sendActivity).toHaveBeenCalledTimes(1);
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(PlatformMessageNotDispatchedError);
+    });
+
+    it("does not claim no dispatch when proactive fallback preparation fails after a send", async () => {
+      const threadSent: string[] = [];
+      const error = await sendMSTeamsMessages({
+        replyStyle: "thread",
+        app: createMockApp(),
+        appId: "app123",
+        conversationRef: {
+          ...baseRef,
+          user: undefined,
+        },
+        context: createRevokedThreadContext({ failAfterAttempt: 2, sent: threadSent }),
+        messages: [{ text: "first" }, { text: "second" }],
+      }).catch((cause: unknown) => cause);
+
+      expect(threadSent).toEqual(["first"]);
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(PlatformMessageNotDispatchedError);
+      expect((error as Error).message).toContain("missing user.id");
+    });
+
+    it("marks invalid proactive conversation references as never dispatched", async () => {
+      await expect(
+        sendMSTeamsMessages({
+          replyStyle: "top-level",
+          app: createMockApp(),
+          appId: "app123",
+          conversationRef: {
+            ...baseRef,
+            conversation: { id: "" },
+          },
+          messages: [{ text: "hello" }],
+        }),
+      ).rejects.toBeInstanceOf(PlatformMessageNotDispatchedError);
+    });
+
+    it("retries thread sends after a replay-safe HTTP 429", async () => {
       const attempts: string[] = [];
       const retryEvents: Array<{ nextAttempt: number; delayMs: number }> = [];
 
@@ -568,557 +671,73 @@ describe("msteams messenger", () => {
       }
     });
 
-    it("does not retry thread sends on client errors (4xx)", async () => {
-      const ctx = {
-        sendActivity: async () => {
-          throw Object.assign(new Error("bad request"), { statusCode: 400 });
-        },
-      };
+    it("retries media preparation but reuses it after provider dispatch starts", async () => {
+      const tmpDir = await mkdtemp(path.join(resolvePreferredOpenClawTmpDir(), "msteams-retry-"));
+      const localFile = path.join(tmpDir, "retry.txt");
+      await writeFile(localFile, "hello");
 
-      await expect(
-        sendMSTeamsMessages({
+      try {
+        const attempts: string[] = [];
+        const providerPayloads: string[] = [];
+        const retryEvents: Array<{ nextAttempt: number; delayMs: number }> = [];
+        let uploadAttempts = 0;
+        graphUploadMockState.uploadAndShareSharePoint.mockImplementation(async () => {
+          uploadAttempts += 1;
+          if (uploadAttempts === 1) {
+            throw Object.assign(new Error("transient upload failure"), { statusCode: 429 });
+          }
+          return {
+            itemId: "item123",
+            webUrl: "https://sharepoint.example.com/item123",
+            shareUrl: "https://sharepoint.example.com/share/item123",
+            name: "retry.txt",
+          };
+        });
+        graphUploadMockState.getDriveItemProperties.mockResolvedValue({
+          eTag: '"{ITEM-123},1"',
+          webDavUrl: "https://sharepoint.example.com/item123",
+          name: "retry.txt",
+        });
+
+        const sendActivity = createRecordedSendActivity(attempts, 429);
+        const ctx = {
+          sendActivity: async (activity: unknown) => {
+            providerPayloads.push(JSON.stringify(activity));
+            return await sendActivity(activity);
+          },
+        };
+        const ids = await sendMSTeamsMessages({
           replyStyle: "thread",
           app: createMockApp(),
           appId: "app123",
-          conversationRef: baseRef,
+          conversationRef: {
+            ...baseRef,
+            conversation: {
+              ...baseRef.conversation,
+              conversationType: "channel",
+            },
+          },
           context: ctx,
-          messages: [{ text: "one" }],
+          messages: [{ text: "one", mediaUrl: localFile }],
+          tokenProvider: {
+            getAccessToken: async () => "token",
+          },
+          sharePointSiteId: "site-123",
           retry: { maxAttempts: 3, baseDelayMs: 0, maxDelayMs: 0 },
-        }),
-      ).rejects.toMatchObject({ statusCode: 400 });
-    });
+          onRetry: (e) => retryEvents.push({ nextAttempt: e.nextAttempt, delayMs: e.delayMs }),
+        });
 
-    it("falls back to proactive messaging when thread context is revoked", async () => {
-      const proactiveSent: string[] = [];
-      const ctx = createRevokedThreadContext();
-
-      const ids = await sendMSTeamsMessages({
-        replyStyle: "thread",
-        app: createMockApp({ createFn: createRecordedSendActivity(proactiveSent) }),
-        appId: "app123",
-        conversationRef: baseRef,
-        context: ctx,
-        messages: [{ text: "hello" }],
-      });
-
-      // Should have fallen back to proactive messaging
-      expect(proactiveSent).toEqual(["hello"]);
-      expect(ids).toEqual(["id:hello"]);
-    });
-
-    it("falls back only for remaining thread messages after context revocation", async () => {
-      const threadSent: string[] = [];
-      const proactiveSent: string[] = [];
-      const ctx = createRevokedThreadContext({ failAfterAttempt: 2, sent: threadSent });
-
-      const ids = await sendMSTeamsMessages({
-        replyStyle: "thread",
-        app: createMockApp({ createFn: createRecordedSendActivity(proactiveSent) }),
-        appId: "app123",
-        conversationRef: baseRef,
-        context: ctx,
-        messages: [{ text: "one" }, { text: "two" }, { text: "three" }],
-      });
-
-      expect(threadSent).toEqual(["one"]);
-      expect(proactiveSent).toEqual(["two", "three"]);
-      expect(ids).toEqual(["id:one", "id:two", "id:three"]);
-    });
-
-    it("reconstructs threaded conversation ID for channel revoke fallback", async () => {
-      const { proactiveSent, reference } = await sendAndCaptureRevokeFallbackReference({
-        conversation: {
-          id: "19:abc@thread.tacv2;messageid=deadbeef",
-          conversationType: "channel",
-        },
-      });
-
-      expect(proactiveSent).toEqual(["hello"]);
-      // Conversation ID should include the thread suffix for channel messages
-      expect(reference.conversation?.id).toBe("19:abc@thread.tacv2;messageid=activity456");
-      expect(reference.activityId).toBeUndefined();
-    });
-
-    it("does not add thread suffix for group chat revoke fallback", async () => {
-      const { proactiveSent, reference } = await sendAndCaptureRevokeFallbackReference({
-        conversation: {
-          id: "19:group123@thread.v2",
-          conversationType: "groupChat",
-        },
-      });
-
-      expect(proactiveSent).toEqual(["hello"]);
-      // Group chat should NOT have thread suffix — flat conversation
-      expect(reference.conversation?.id).toBe("19:group123@thread.v2");
-      expect(reference.activityId).toBeUndefined();
-    });
-
-    it("uses threadId instead of activityId for channel revoke fallback (#58030)", async () => {
-      const { proactiveSent, reference } = await sendAndCaptureRevokeFallbackReference({
-        activityId: "current-message-id",
-        conversation: {
-          id: "19:abc@thread.tacv2",
-          conversationType: "channel",
-        },
-        // threadId is the thread root, which differs from activityId (current message)
-        threadId: "thread-root-msg-id",
-      });
-
-      expect(proactiveSent).toEqual(["hello"]);
-      // Should use threadId (thread root), NOT activityId (current message)
-      expect(reference.conversation?.id).toBe("19:abc@thread.tacv2;messageid=thread-root-msg-id");
-      expect(reference.activityId).toBeUndefined();
-    });
-
-    it("falls back to activityId when threadId is not set (backward compat)", async () => {
-      const { proactiveSent, reference } = await sendAndCaptureRevokeFallbackReference({
-        activityId: "legacy-activity-id",
-        conversation: {
-          id: "19:abc@thread.tacv2",
-          conversationType: "channel",
-        },
-        // No threadId — older stored references may not have it
-      });
-
-      expect(proactiveSent).toEqual(["hello"]);
-      // Falls back to activityId when threadId is missing
-      expect(reference.conversation?.id).toBe("19:abc@thread.tacv2;messageid=legacy-activity-id");
-    });
-
-    it("sends no-context thread replies proactively with the channel thread root", async () => {
-      const sent: string[] = [];
-      const channelRef: StoredConversationReference = {
-        activityId: "current-msg",
-        user: { id: "user123", name: "User" },
-        agent: { id: "bot123", name: "Bot" },
-        conversation: {
-          id: "19:abc@thread.tacv2",
-          conversationType: "channel",
-        },
-        channelId: "msteams",
-        serviceUrl: "https://smba.trafficmanager.net/amer/",
-        threadId: "thread-root-msg-id",
-      };
-
-      let capturedConversationId: string | undefined;
-      const ids = await sendMSTeamsMessages({
-        replyStyle: "thread",
-        app: createMockApp({
-          createFn: createRecordedSendActivity(sent),
-          onClientCreated: (_serviceUrl, conversationId) => {
-            capturedConversationId = conversationId;
-          },
-        }),
-        appId: "app123",
-        conversationRef: channelRef,
-        messages: [{ text: "hello" }],
-      });
-      expect(sent).toEqual(["hello"]);
-      expect(ids).toEqual(["id:hello"]);
-      expect(capturedConversationId).toBe("19:abc@thread.tacv2;messageid=thread-root-msg-id");
-    });
-
-    it("uses activityId for no-context thread replies when threadId is absent", async () => {
-      const sent: string[] = [];
-      const channelRef: StoredConversationReference = {
-        activityId: "legacy-activity-id",
-        user: { id: "user123", name: "User" },
-        agent: { id: "bot123", name: "Bot" },
-        conversation: {
-          id: "19:abc@thread.tacv2",
-          conversationType: "channel",
-        },
-        channelId: "msteams",
-        serviceUrl: "https://smba.trafficmanager.net/amer/",
-      };
-
-      let capturedConversationId: string | undefined;
-      await sendMSTeamsMessages({
-        replyStyle: "thread",
-        app: createMockApp({
-          createFn: createRecordedSendActivity(sent),
-          onClientCreated: (_serviceUrl, conversationId) => {
-            capturedConversationId = conversationId;
-          },
-        }),
-        appId: "app123",
-        conversationRef: channelRef,
-        messages: [{ text: "hello" }],
-      });
-
-      expect(sent).toEqual(["hello"]);
-      expect(capturedConversationId).toBe("19:abc@thread.tacv2;messageid=legacy-activity-id");
-    });
-
-    it("does not add thread suffix for top-level replyStyle even with threadId set", async () => {
-      const sent: string[] = [];
-      let capturedConversationId: string | undefined;
-
-      const channelRef: StoredConversationReference = {
-        activityId: "current-msg",
-        user: { id: "user123", name: "User" },
-        agent: { id: "bot123", name: "Bot" },
-        conversation: {
-          id: "19:abc@thread.tacv2",
-          conversationType: "channel",
-        },
-        channelId: "msteams",
-        serviceUrl: "https://smba.trafficmanager.net/amer/",
-        threadId: "thread-root-msg-id",
-      };
-
-      await sendMSTeamsMessages({
-        replyStyle: "top-level",
-        app: createMockApp({
-          createFn: createRecordedSendActivity(sent),
-          onClientCreated: (_serviceUrl, conversationId) => {
-            capturedConversationId = conversationId;
-          },
-        }),
-        appId: "app123",
-        conversationRef: channelRef,
-        messages: [{ text: "hello" }],
-      });
-
-      expect(sent).toEqual(["hello"]);
-      // Top-level sends should NOT include thread suffix
-      expect(capturedConversationId).toBe("19:abc@thread.tacv2");
-    });
-
-    it("retries top-level sends on transient (5xx)", async () => {
-      const attempts: string[] = [];
-
-      const ids = await sendMSTeamsMessages({
-        replyStyle: "top-level",
-        app: createMockApp({
-          createFn: createRecordedSendActivity(attempts, 503),
-        }),
-        appId: "app123",
-        conversationRef: baseRef,
-        messages: [{ text: "hello" }],
-        retry: { maxAttempts: 2, baseDelayMs: 0, maxDelayMs: 0 },
-      });
-
-      expect(attempts).toEqual(["hello", "hello"]);
-      expect(ids).toEqual(["id:hello"]);
-    });
-
-    it("delivers all blocks in a multi-block reply via a single proactive send context (#29379)", async () => {
-      // Regression: multiple text blocks (e.g. text -> tool -> text) must all
-      // reach the user. The fix batches all rendered messages into one
-      // sendMSTeamsMessages call so they share a single proactive send context.
-      const allTexts: string[] = [];
-      let clientCreations = 0;
-
-      // Three blocks (text + code + text) sent together in one call.
-      const ids = await sendMSTeamsMessages({
-        replyStyle: "top-level",
-        app: createMockApp({
-          createFn: async (activity: unknown) => {
-            const { text } = activity as { text?: string };
-            allTexts.push(text ?? "");
-            return { id: `id:${text ?? ""}` };
-          },
-          onClientCreated: () => {
-            clientCreations += 1;
-          },
-        }),
-        appId: "app123",
-        conversationRef: baseRef,
-        messages: [
-          { text: "Let me look that up..." },
-          { text: "```\nresult = 42\n```" },
-          { text: "The answer is 42." },
-        ],
-      });
-
-      // All three blocks delivered.
-      expect(ids).toHaveLength(3);
-      expect(allTexts).toEqual([
-        "Let me look that up...",
-        "```\nresult = 42\n```",
-        "The answer is 42.",
-      ]);
-    });
-  });
-
-  describe("buildActivity AI metadata", () => {
-    const baseRef: StoredConversationReference = {
-      activityId: "activity123",
-      user: { id: "user123", name: "User" },
-      agent: { id: "bot123", name: "Bot" },
-      conversation: { id: "conv123", conversationType: "personal" },
-      channelId: "msteams",
-      serviceUrl: "https://smba.trafficmanager.net/amer/",
-    };
-
-    it("adds AI-generated entity to text messages", async () => {
-      const activity = await buildActivity({ text: "hello" }, baseRef);
-      const aiEntity = requireAiGeneratedEntity(activity.entities);
-      expect(aiEntity.type).toBe("https://schema.org/Message");
-      expect(aiEntity["@type"]).toBe("Message");
-      expect(aiEntity.additionalType).toEqual(["AIGeneratedContent"]);
-    });
-
-    it("adds AI-generated entity to media-only messages", async () => {
-      loadWebMediaSpy().mockResolvedValueOnce({
-        buffer: Buffer.from("fake-image-bytes"),
-        contentType: "image/png",
-        fileName: "img.png",
-        kind: "image",
-      });
-      const activity = await buildActivity({ mediaUrl: "https://example.com/img.png" }, baseRef);
-      expect(requireAiGeneratedEntity(activity.entities).additionalType).toEqual([
-        "AIGeneratedContent",
-      ]);
-    });
-
-    it("preserves mention entities alongside AI entity", async () => {
-      const activity = await buildActivity({ text: "hi <at>@User</at>" }, baseRef);
-      const entities = activity.entities as Array<Record<string, unknown>>;
-      // Should have at least the AI entity
-      expect(entities.length).toBeGreaterThanOrEqual(1);
-      expect(requireAiGeneratedEntity(entities).additionalType).toEqual(["AIGeneratedContent"]);
-    });
-
-    it("sets feedbackLoopEnabled in channelData when enabled", async () => {
-      const activity = await buildActivity(
-        { text: "hello" },
-        baseRef,
-        undefined,
-        undefined,
-        undefined,
-        {
-          feedbackLoopEnabled: true,
-        },
-      );
-      const channelData = activity.channelData as Record<string, unknown>;
-      expect(channelData.feedbackLoopEnabled).toBe(true);
-    });
-
-    it("resolves a relative mediaUrl against mediaAccess.workspaceDir instead of the process cwd", async () => {
-      const tmpDir = await mkdtemp(
-        path.join(resolvePreferredOpenClawTmpDir(), "msteams-workspace-"),
-      );
-      // A non-image extension avoids the image-decode/optimize branch so this
-      // test isolates path resolution from unrelated image-processing
-      // behavior.
-      const localFile = path.join(tmpDir, "notes.txt");
-      await writeFile(localFile, "plain text");
-
-      try {
-        // The relative path only resolves (rather than throwing "not under an
-        // allowed directory") when workspaceDir reaches the loader — this is
-        // the regression this test guards, independent of which delivery
-        // plan (inline/consent/upload) the resolved file ends up taking.
-        await expect(
-          buildActivity(
-            { mediaUrl: "notes.txt" },
-            baseRef,
-            undefined,
-            undefined,
-            undefined,
-            { mediaAccess: { localRoots: [tmpDir], workspaceDir: tmpDir } },
-          ),
-        ).resolves.toBeTruthy();
+        expect(uploadAttempts).toBe(2);
+        expect(attempts).toEqual(["one", "one"]);
+        expect(providerPayloads[1]).toBe(providerPayloads[0]);
+        expect(ids).toEqual(["id:one"]);
+        expect(retryEvents).toEqual([
+          { nextAttempt: 2, delayMs: 0 },
+          { nextAttempt: 3, delayMs: 0 },
+        ]);
       } finally {
         await rm(tmpDir, { recursive: true, force: true });
       }
-    });
-
-    it("rejects a relative mediaUrl that escapes the workspace root", async () => {
-      const workspaceDir = await mkdtemp(
-        path.join(resolvePreferredOpenClawTmpDir(), "msteams-workspace-"),
-      );
-      const outsideDir = await mkdtemp(
-        path.join(resolvePreferredOpenClawTmpDir(), "msteams-outside-"),
-      );
-      const outsideFile = path.join(outsideDir, "secret.png");
-      await writeFile(outsideFile, "fake-image-bytes");
-
-      try {
-        await expect(
-          buildActivity(
-            { mediaUrl: path.relative(workspaceDir, outsideFile) },
-            baseRef,
-            undefined,
-            undefined,
-            undefined,
-            { mediaAccess: { localRoots: [workspaceDir], workspaceDir } },
-          ),
-        ).rejects.toThrow(/not under an allowed directory/);
-      } finally {
-        await rm(workspaceDir, { recursive: true, force: true });
-        await rm(outsideDir, { recursive: true, force: true });
-      }
-    });
-
-    it("defaults feedbackLoopEnabled to false", async () => {
-      const activity = await buildActivity({ text: "hello" }, baseRef);
-      const channelData = activity.channelData as Record<string, unknown>;
-      expect(channelData.feedbackLoopEnabled).toBe(false);
-    });
-  });
-
-  describe("buildActivity media handling", () => {
-    const personalRef: StoredConversationReference = {
-      activityId: "activity123",
-      user: { id: "user123", name: "User" },
-      agent: { id: "bot123", name: "Bot" },
-      conversation: { id: "conv123", conversationType: "personal" },
-      channelId: "msteams",
-      serviceUrl: "https://smba.trafficmanager.net/amer/",
-    };
-
-    const channelRef: StoredConversationReference = {
-      activityId: "activity123",
-      user: { id: "user123", name: "User" },
-      agent: { id: "bot123", name: "Bot" },
-      conversation: { id: "19:channel@thread.tacv2", conversationType: "channel" },
-      channelId: "msteams",
-      serviceUrl: "https://smba.trafficmanager.net/amer/",
-    };
-
-    // A data: URL is already-resolved inline media — e.g. send.ts's own
-    // inline-image plan builds one and routes it back through this same
-    // reply path. loadWebMedia doesn't understand the data: scheme and would
-    // try (and fail) to read it as a local file path, breaking every
-    // proactive image send, including the 1:1 DM path this covers.
-    it("attaches a data: URL directly without reprocessing it through loadWebMedia", async () => {
-      loadWebMediaSpy().mockClear();
-      const dataUrl = "data:image/png;base64,aGVsbG8=";
-
-      const activity = await buildActivity({ mediaUrl: dataUrl }, personalRef);
-
-      expect(loadWebMediaSpy()).not.toHaveBeenCalled();
-      const attachments = activity.attachments as Array<Record<string, unknown>>;
-      expect(attachments).toHaveLength(1);
-      expect(attachments[0]?.contentUrl).toBe(dataUrl);
-      expect(attachments[0]?.contentType).toBe("image/png");
-    });
-
-    // A configured SharePoint site must take priority over inlining for
-    // images too — otherwise a working upload+link path silently regresses
-    // to inline base64 with no permanent share link.
-    it("uploads an image to SharePoint instead of inlining it when a site is configured", async () => {
-      loadWebMediaSpy().mockResolvedValueOnce({
-        buffer: Buffer.from("fake-image-bytes"),
-        contentType: "image/png",
-        fileName: "diagram.png",
-        kind: "image",
-      });
-      graphUploadMockState.uploadAndShareSharePoint.mockResolvedValueOnce({
-        itemId: "item-1",
-        webUrl: "https://sp.example.com/diagram.png",
-        shareUrl: "https://sp.example.com/share/diagram.png",
-        name: "diagram.png",
-      });
-
-      const activity = await buildActivity(
-        { mediaUrl: "https://example.com/diagram.png" },
-        channelRef,
-        { getAccessToken: async () => "token" },
-        "contoso.sharepoint.com,guid1,guid2",
-      );
-
-      expect(graphUploadMockState.uploadAndShareSharePoint).toHaveBeenCalledOnce();
-      expect(activity.attachments).toBeUndefined();
-      expect(activity.text).toBe("📎 [diagram.png](https://sp.example.com/share/diagram.png)");
-    });
-  });
-
-  // Regression coverage for #58774: proactive Teams sends fail with HTTP 403
-  // when the Bot Framework connector does not see `tenantId` / `aadObjectId`
-  // on the outbound conversation reference.
-  describe("buildConversationReference tenant/aad forwarding (#58774)", () => {
-    const storedWithChannelDataTenant: StoredConversationReference = {
-      activityId: "activity-1",
-      user: { id: "user123", name: "User", aadObjectId: "aad-user-123" },
-      agent: { id: "bot123", name: "Bot" },
-      conversation: {
-        id: "19:abc@thread.tacv2",
-        conversationType: "channel",
-      },
-      // Canonical channelData source captured by message-handler inbound code.
-      tenantId: "tenant-abc",
-      aadObjectId: "aad-user-123",
-      channelId: "msteams",
-      serviceUrl: "https://smba.trafficmanager.net/amer/",
-    };
-
-    it("forwards top-level tenantId and aadObjectId onto the outbound reference", () => {
-      const reference = buildConversationReference(storedWithChannelDataTenant);
-      expect(reference.tenantId).toBe("tenant-abc");
-      expect(reference.aadObjectId).toBe("aad-user-123");
-      expect(reference.conversation.tenantId).toBe("tenant-abc");
-      expect(reference.user?.aadObjectId).toBe("aad-user-123");
-    });
-
-    it("falls back to conversation.tenantId when no top-level tenantId is stored (legacy ref)", () => {
-      const legacy: StoredConversationReference = {
-        activityId: "activity-legacy",
-        user: { id: "user-legacy", name: "Legacy", aadObjectId: "aad-legacy" },
-        agent: { id: "bot-legacy", name: "Bot" },
-        conversation: {
-          id: "a:personal-chat",
-          conversationType: "personal",
-          tenantId: "tenant-legacy",
-        },
-        channelId: "msteams",
-        serviceUrl: "https://smba.trafficmanager.net/amer/",
-      };
-      const reference = buildConversationReference(legacy);
-      expect(reference.tenantId).toBe("tenant-legacy");
-      expect(reference.aadObjectId).toBe("aad-legacy");
-    });
-
-    it("omits tenantId and aadObjectId when neither source is available", () => {
-      const minimal: StoredConversationReference = {
-        activityId: "activity-2",
-        user: { id: "user456", name: "User" },
-        agent: { id: "bot456", name: "Bot" },
-        conversation: { id: "19:xyz@thread.tacv2", conversationType: "channel" },
-        channelId: "msteams",
-        serviceUrl: "https://smba.trafficmanager.net/amer/",
-      };
-      const reference = buildConversationReference(minimal);
-      expect(reference.tenantId).toBeUndefined();
-      expect(reference.aadObjectId).toBeUndefined();
-      expect(reference.conversation.tenantId).toBeUndefined();
-    });
-
-    it("propagates tenantId/aadObjectId through sendMSTeamsMessages proactive path", async () => {
-      const sent: string[] = [];
-      const refs: unknown[] = [];
-
-      const ids = await sendMSTeamsMessages({
-        replyStyle: "top-level",
-        app: createMockApp({
-          createFn: createRecordedSendActivity(sent),
-          onReference: (ref) => refs.push(ref),
-        }),
-        appId: "app123",
-        conversationRef: storedWithChannelDataTenant,
-        messages: [{ text: "hello" }],
-      });
-
-      expect(sent).toEqual(["hello"]);
-      expect(ids).toEqual(["id:hello"]);
-      expect(refs).toEqual([
-        expect.objectContaining({
-          serviceUrl: "https://smba.trafficmanager.net/amer",
-          tenantId: "tenant-abc",
-          aadObjectId: "aad-user-123",
-          conversation: expect.objectContaining({
-            id: "19:abc@thread.tacv2",
-            tenantId: "tenant-abc",
-          }),
-          recipient: expect.objectContaining({ aadObjectId: "aad-user-123" }),
-        }),
-      ]);
-      const ref = buildConversationReference(storedWithChannelDataTenant);
-      expect(ref.tenantId).toBe("tenant-abc");
-      expect(ref.aadObjectId).toBe("aad-user-123");
     });
   });
 });

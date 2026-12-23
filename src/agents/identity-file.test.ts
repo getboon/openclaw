@@ -79,6 +79,11 @@ describe("parseIdentityMarkdown", () => {
     const parsed = await parseIdentityFromContent(content);
     expect(parsed).toBeNull();
   });
+
+  it("ignores an italic not-set placeholder", async () => {
+    const parsed = await parseIdentityFromContent("- **Avatar:** *(not set yet)*");
+    expect(parsed).toBeNull();
+  });
 });
 
 describe("mergeIdentityMarkdownContent", () => {

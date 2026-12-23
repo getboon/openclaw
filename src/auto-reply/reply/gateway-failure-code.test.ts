@@ -2,8 +2,7 @@
 // Each class must map to exactly one code so the same failure
 // always yields the same customer-facing copy.
 import { describe, expect, it } from "vitest";
-import { FailoverError } from "../../agents/failover-error.js";
-import { FallbackSummaryError } from "../../agents/model-fallback.js";
+import { FailoverError, type FallbackAttemptRecord } from "../../agents/failover-error.js";
 import type { FallbackAttempt } from "../../agents/model-fallback.types.js";
 import {
   isBoonCoreUnreachableError,
@@ -11,15 +10,32 @@ import {
   resolveGatewayFailureCode,
 } from "./gateway-failure-code.js";
 
-function summary(attempts: Array<Partial<FallbackAttempt>>): FallbackSummaryError {
-  const full: FallbackAttempt[] = attempts.map((a) => ({
-    provider: a.provider ?? "prov",
-    model: a.model ?? "model",
-    error: a.error ?? "failed",
-    ...(a.reason ? { reason: a.reason } : {}),
-    ...(a.status ? { status: a.status } : {}),
-  }));
-  return new FallbackSummaryError("All candidates failed", full, null);
+// Mirrors the real `throwFallbackFailureSummary` (model-fallback-attempt.ts) shape:
+// `isFallbackSummaryError` recognizes a FailoverError carrying `attempts` +
+// `soonestCooldownExpiry`, not a dedicated error class.
+function summary(attempts: Array<Partial<FallbackAttempt>>): FailoverError {
+  const full: FallbackAttempt[] = attempts.map((a) => {
+    const attempt: FallbackAttempt = {
+      provider: a.provider ?? "prov",
+      model: a.model ?? "model",
+      error: a.error ?? "failed",
+    };
+    if (a.reason) {
+      attempt.reason = a.reason;
+    }
+    if (a.status) {
+      attempt.status = a.status;
+    }
+    return attempt;
+  });
+  return new FailoverError("All candidates failed", {
+    reason: full.at(-1)?.reason ?? "unknown",
+    attempts: full.map((attempt): FallbackAttemptRecord => {
+      attempt.reason = attempt.reason ?? "unknown";
+      return attempt as FallbackAttemptRecord;
+    }),
+    soonestCooldownExpiry: null,
+  });
 }
 
 describe("resolveGatewayFailureCode", () => {

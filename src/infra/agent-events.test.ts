@@ -1,37 +1,60 @@
-// Covers agent event sequencing and run context cleanup.
+// Covers agent event sequencing: run startup status, active-run projection
+// ownership/generation transitions, output usage accumulation, audit-only
+// event isolation, tracked-context ownership reclaim, exclusive run-id
+// reservation, and stale-generation event dropping. Lifecycle generation
+// stamping, queue-lease sweeping, duplicate-module sharing, and seqByRun
+// cleanup live in agent-events.sequencing-cleanup.test.ts.
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import {
   type AgentEventPayload,
   captureAgentRunLifecycleGeneration,
-  claimAgentRunContext,
-  clearAgentRunContext,
   emitAgentAuditEvent,
   emitAgentEvent,
+  emitAgentEventForOwner,
+  emitAgentEventIfCurrent,
+  emitAgentRunOutputTokens,
   getAgentEventLifecycleGeneration,
-  getAgentRunContext,
-  listAgentRunsForSession,
   onAgentAuditEvent,
   onAgentEvent,
-  registerAgentRunContext,
-  releaseAgentRunContext,
   resetAgentEventsForTest,
-  resetAgentRunContextForTest,
   rotateAgentEventLifecycleGeneration,
-  sweepStaleRunContexts,
+  runOncePerAgentRun,
   withAgentRunLifecycleGeneration,
 } from "./agent-events.js";
-
-type AgentEventsModule = typeof import("./agent-events.js");
-
-const agentEventsModuleUrl = new URL("./agent-events.ts", import.meta.url).href;
-
-async function importAgentEventsModule(cacheBust: string): Promise<AgentEventsModule> {
-  return (await import(`${agentEventsModuleUrl}?t=${cacheBust}`)) as AgentEventsModule;
-}
+import {
+  claimAgentRunContext,
+  clearAgentRunContext,
+  getAgentRunContext,
+  listAgentRunsForSession,
+  readAgentRunIndexVersion,
+  registerAgentRunContext,
+  releaseAgentRunContext,
+} from "./agent-run-registry.js";
+import { emitAgentRunStatusEvent } from "./agent-run-status-events.js";
 
 describe("agent-events sequencing", () => {
   beforeEach(() => {
     resetAgentEventsForTest();
+  });
+
+  test("emits typed run startup status with run context", () => {
+    registerAgentRunContext("run-status", { sessionKey: "session-status", agentId: "main" });
+    const events: AgentEventPayload[] = [];
+    const unsubscribe = onAgentEvent((event) => events.push(event));
+
+    emitAgentRunStatusEvent({ runId: "run-status", phase: "preparing_workspace" });
+
+    expect(events).toEqual([
+      expect.objectContaining({
+        runId: "run-status",
+        seq: 1,
+        stream: "run_status",
+        sessionKey: "session-status",
+        agentId: "main",
+        data: { phase: "preparing_workspace" },
+      }),
+    ]);
+    unsubscribe();
   });
 
   test("stores and clears run context", () => {
@@ -39,6 +62,39 @@ describe("agent-events sequencing", () => {
     expect(getAgentRunContext("run-1")?.sessionKey).toBe("main");
     clearAgentRunContext("run-1");
     expect(getAgentRunContext("run-1")).toBeUndefined();
+  });
+
+  test("versions active-run projection ownership transitions", () => {
+    let version = readAgentRunIndexVersion();
+    registerAgentRunContext("projected-run", {
+      projectSessionActive: true,
+      sessionId: "projected-session-id",
+      sessionKey: "agent:main:projected",
+    });
+    expect(readAgentRunIndexVersion()).toBeGreaterThan(version);
+    version = readAgentRunIndexVersion();
+
+    registerAgentRunContext("projected-run", { verboseLevel: "full" });
+    expect(readAgentRunIndexVersion()).toBe(version);
+
+    const claimId = claimAgentRunContext(
+      "owned-projected-run",
+      {
+        projectSessionActive: true,
+        sessionId: "owned-session-id",
+        sessionKey: "agent:main:owned",
+      },
+      { ownsContext: true, trackOwner: true },
+    );
+    expect(readAgentRunIndexVersion()).toBeGreaterThan(version);
+    version = readAgentRunIndexVersion();
+
+    releaseAgentRunContext("owned-projected-run", claimId);
+    expect(readAgentRunIndexVersion()).toBeGreaterThan(version);
+    version = readAgentRunIndexVersion();
+
+    clearAgentRunContext("projected-run");
+    expect(readAgentRunIndexVersion()).toBeGreaterThan(version);
   });
 
   test("does not let an old execution clear a newer same-id context", () => {
@@ -52,6 +108,40 @@ describe("agent-events sequencing", () => {
 
     clearAgentRunContext("shared-run", "post-restart");
     expect(getAgentRunContext("shared-run")).toBeUndefined();
+  });
+
+  test("accumulates output usage across attempts and resets with run context", () => {
+    const lifecycleGeneration = getAgentEventLifecycleGeneration();
+    registerAgentRunContext("usage-run", { sessionKey: "main", lifecycleGeneration });
+    const seen: number[] = [];
+    const stop = onAgentEvent((event) => {
+      if (event.runId === "usage-run" && event.stream === "usage") {
+        seen.push(event.data.outputTokens as number);
+      }
+    });
+    const emitUsage = (outputTokens: number, generation = lifecycleGeneration) =>
+      emitAgentRunOutputTokens({
+        runId: "usage-run",
+        lifecycleGeneration: generation,
+        outputTokens,
+      });
+
+    expect(emitUsage(12)).toEqual({ outputTokens: 12 });
+    registerAgentRunContext("usage-run", { sessionKey: "main", lifecycleGeneration });
+    emitUsage(8);
+    clearAgentRunContext("usage-run", lifecycleGeneration);
+    registerAgentRunContext("usage-run", { sessionKey: "main", lifecycleGeneration });
+    emitUsage(3);
+    const nextGeneration = rotateAgentEventLifecycleGeneration();
+    claimAgentRunContext("usage-run", {
+      sessionKey: "main",
+      lifecycleGeneration: nextGeneration,
+    });
+    expect(emitUsage(100)).toBeUndefined();
+    emitUsage(4, nextGeneration);
+    stop();
+
+    expect(seen).toEqual([12, 20, 3, 4]);
   });
 
   test("clears sequence state when guarded cleanup finds no run context", () => {
@@ -80,7 +170,7 @@ describe("agent-events sequencing", () => {
       runId: "audit-only-run",
       sessionKey: "agent:main:acp:session",
       stream: "lifecycle",
-      data: { phase: "start" },
+      data: { phase: "start", startedAt: 1_000 },
     });
     emitAgentAuditEvent({
       runId: "audit-only-run",
@@ -92,7 +182,7 @@ describe("agent-events sequencing", () => {
       runId: "audit-only-run",
       sessionKey: "agent:main:acp:session",
       stream: "lifecycle",
-      data: { phase: "start" },
+      data: { phase: "start", startedAt: 1_000 },
     });
 
     stopShared();
@@ -191,6 +281,76 @@ describe("agent-events sequencing", () => {
     expect(getAgentRunContext("shared-run")).toBeUndefined();
   });
 
+  test("reserves exclusive run ids for owner-only delivery and cleanup", () => {
+    const lifecycleGeneration = getAgentEventLifecycleGeneration();
+    const claimId = claimAgentRunContext(
+      "exclusive-run",
+      { sessionKey: "worker" },
+      { exclusive: true, trackOwner: true },
+    )!;
+    expect(
+      claimAgentRunContext("exclusive-run", { sessionKey: "local" }, { trackOwner: true }),
+    ).toBeUndefined();
+    const seen: unknown[] = [];
+    const stop = onAgentEvent(({ data }) => seen.push(data.text));
+    const event = (text: string) => ({
+      runId: "exclusive-run",
+      stream: "assistant" as const,
+      data: { text },
+    });
+
+    emitAgentEvent(event("local"));
+    emitAgentEventForOwner(event("worker"), claimId);
+
+    clearAgentRunContext("exclusive-run", lifecycleGeneration);
+
+    expect(getAgentRunContext("exclusive-run")?.sessionKey).toBe("worker");
+    releaseAgentRunContext("exclusive-run", claimId);
+    expect(getAgentRunContext("exclusive-run")).toBeUndefined();
+    emitAgentEventForOwner(event("late"), claimId);
+    stop();
+    expect(seen).toEqual(["worker"]);
+  });
+
+  test("explicitly adopts only an unowned same-generation context", () => {
+    const lifecycleGeneration = getAgentEventLifecycleGeneration();
+    registerAgentRunContext("adopted-run", {
+      agentId: "main",
+      isControlUiVisible: false,
+      lifecycleGeneration,
+      sessionId: "session-adopted",
+      sessionKey: "agent:main:adopted",
+    });
+
+    const claimId = claimAgentRunContext(
+      "adopted-run",
+      {
+        agentId: "main",
+        isControlUiVisible: false,
+        lifecycleGeneration,
+        sessionId: "session-adopted",
+        sessionKey: "agent:main:adopted",
+      },
+      {
+        adoptExistingUnowned: true,
+        exclusive: true,
+        ownsContext: true,
+        trackOwner: true,
+      },
+    );
+    expect(claimId).toBeDefined();
+    expect(
+      claimAgentRunContext(
+        "adopted-run",
+        { lifecycleGeneration, sessionKey: "agent:main:adopted" },
+        { adoptExistingUnowned: true, exclusive: true, trackOwner: true },
+      ),
+    ).toBeUndefined();
+
+    releaseAgentRunContext("adopted-run", claimId);
+    expect(getAgentRunContext("adopted-run")).toBeUndefined();
+  });
+
   test("full event reset clears tracked ownership", () => {
     const lifecycleGeneration = getAgentEventLifecycleGeneration();
     claimAgentRunContext(
@@ -218,18 +378,22 @@ describe("agent-events sequencing", () => {
     const seen: AgentEventPayload[] = [];
     const stop = onAgentEvent((event) => seen.push(event));
 
-    emitAgentEvent({
-      runId: "shared-run",
-      lifecycleGeneration: "pre-restart",
-      stream: "lifecycle",
-      data: { phase: "end" },
-    });
-    emitAgentEvent({
-      runId: "shared-run",
-      lifecycleGeneration: activeGeneration,
-      stream: "lifecycle",
-      data: { phase: "start" },
-    });
+    expect(
+      emitAgentEventIfCurrent({
+        runId: "shared-run",
+        lifecycleGeneration: "pre-restart",
+        stream: "lifecycle",
+        data: { phase: "end" },
+      }),
+    ).toBe(false);
+    expect(
+      emitAgentEventIfCurrent({
+        runId: "shared-run",
+        lifecycleGeneration: activeGeneration,
+        stream: "lifecycle",
+        data: { phase: "start", startedAt: 1_000 },
+      }),
+    ).toBe(true);
     stop();
 
     expect(seen).toHaveLength(1);
@@ -282,6 +446,35 @@ describe("agent-events sequencing", () => {
     );
 
     expect(captured).toBe(preRestartGeneration);
+  });
+
+  test("shares one run operation across nested fallback scopes", async () => {
+    const lifecycleGeneration = getAgentEventLifecycleGeneration();
+    const operation = vi.fn(async () => "claimed");
+
+    const results = await withAgentRunLifecycleGeneration(lifecycleGeneration, async () => [
+      await runOncePerAgentRun("run-1", "before_agent_reply", operation),
+      await withAgentRunLifecycleGeneration(lifecycleGeneration, () =>
+        runOncePerAgentRun("run-1", "before_agent_reply", operation),
+      ),
+    ]);
+
+    expect(results).toEqual(["claimed", "claimed"]);
+    expect(operation).toHaveBeenCalledTimes(1);
+  });
+
+  test("does not share run operations across admitted execution scopes", async () => {
+    const lifecycleGeneration = getAgentEventLifecycleGeneration();
+    const operation = vi.fn(async () => "declined");
+
+    await withAgentRunLifecycleGeneration(lifecycleGeneration, () =>
+      runOncePerAgentRun("run-1", "before_agent_reply", operation),
+    );
+    await withAgentRunLifecycleGeneration(lifecycleGeneration, () =>
+      runOncePerAgentRun("run-1", "before_agent_reply", operation),
+    );
+
+    expect(operation).toHaveBeenCalledTimes(2);
   });
 
   test("lists only runs owned by the current lifecycle", () => {
@@ -345,394 +538,66 @@ describe("agent-events sequencing", () => {
     expect(seen.find((evt) => evt.stream === "item")?.sessionId).toBeUndefined();
   });
 
-  test("rejects old runs after restart and stamps the new generation", () => {
-    const oldGeneration = getAgentEventLifecycleGeneration();
-    registerAgentRunContext("old-run", { sessionKey: "main" });
-    const newGeneration = rotateAgentEventLifecycleGeneration();
-    registerAgentRunContext("new-run", { sessionKey: "main" });
-    const seen = new Map<string, { generation?: string; keys: string[] }>();
-    const stop = onAgentEvent((evt) => {
-      if (evt.stream === "lifecycle") {
-        seen.set(evt.runId, {
-          generation: evt.lifecycleGeneration,
-          keys: Object.keys(evt),
-        });
-      }
-    });
+  test("rejects lifecycle starts without a finite producer timestamp", () => {
+    const seen: unknown[] = [];
+    const stop = onAgentEvent((evt) => seen.push(evt));
 
-    emitAgentEvent({ runId: "old-run", stream: "lifecycle", data: { phase: "end" } });
-    emitAgentEvent({ runId: "new-run", stream: "lifecycle", data: { phase: "start" } });
-    stop();
-
-    expect(newGeneration).not.toBe(oldGeneration);
-    expect(seen.has("old-run")).toBe(false);
-    expect(seen.get("new-run")?.generation).toBe(newGeneration);
-    expect(seen.get("new-run")?.keys).not.toContain("lifecycleGeneration");
-  });
-
-  test("lets a newly admitted retry claim an explicit lifecycle generation", () => {
-    registerAgentRunContext("shared-run-id", { sessionKey: "main" });
-    const oldGeneration = getAgentRunContext("shared-run-id")?.lifecycleGeneration;
-    const newGeneration = rotateAgentEventLifecycleGeneration();
-
-    claimAgentRunContext("shared-run-id", {
-      sessionKey: "main",
-      lifecycleGeneration: newGeneration,
-    });
-
-    expect(newGeneration).not.toBe(oldGeneration);
-    expect(getAgentRunContext("shared-run-id")?.lifecycleGeneration).toBe(newGeneration);
-  });
-
-  test("does not let an older execution reclaim a newly admitted run id", () => {
-    claimAgentRunContext("shared-run-id", {
-      sessionKey: "new-session",
-      lifecycleGeneration: "post-restart",
-    });
-
-    registerAgentRunContext("shared-run-id", {
-      sessionKey: "old-session",
-      lifecycleGeneration: "pre-restart",
-      isControlUiVisible: false,
-    });
-
-    expect(getAgentRunContext("shared-run-id")).toEqual(
-      expect.objectContaining({
-        sessionKey: "new-session",
-        lifecycleGeneration: "post-restart",
-      }),
-    );
-    expect(getAgentRunContext("shared-run-id")?.isControlUiVisible).toBeUndefined();
-  });
-
-  test("refreshes the stamped sessionId when run context is re-registered (#88538)", () => {
-    registerAgentRunContext("run-1", { sessionKey: "main", sessionId: "start-id" });
-    // Callers that already persisted a rotation can re-register the new owner.
-    registerAgentRunContext("run-1", { sessionId: "rotated-id" });
-    let stamped: string | undefined;
-    const stop = onAgentEvent((evt) => {
-      if (evt.runId === "run-1" && evt.stream === "lifecycle") {
-        stamped = evt.sessionId;
-      }
-    });
-
-    emitAgentEvent({ runId: "run-1", stream: "lifecycle", data: { phase: "end" } });
-
-    stop();
-    // Terminal event carries the rotated id, so persistence won't treat the
-    // run as stale against the row it rotated to.
-    expect(stamped).toBe("rotated-id");
-  });
-
-  test("maintains monotonic seq per runId", () => {
-    const seen: Record<string, number[]> = {};
-    const stop = onAgentEvent((evt) => {
-      const list = seen[evt.runId] ?? [];
-      seen[evt.runId] = list;
-      list.push(evt.seq);
-    });
-
-    emitAgentEvent({ runId: "run-1", stream: "lifecycle", data: {} });
-    emitAgentEvent({ runId: "run-1", stream: "lifecycle", data: {} });
-    emitAgentEvent({ runId: "run-2", stream: "lifecycle", data: {} });
-    emitAgentEvent({ runId: "run-1", stream: "lifecycle", data: {} });
-
-    stop();
-
-    expect(seen["run-1"]).toEqual([1, 2, 3]);
-    expect(seen["run-2"]).toEqual([1]);
-  });
-
-  test("preserves compaction ordering on the event bus", () => {
-    const phases: Array<string> = [];
-    const stop = onAgentEvent((evt) => {
-      if (evt.runId !== "run-1") {
-        return;
-      }
-      if (evt.stream !== "compaction") {
-        return;
-      }
-      if (typeof evt.data?.phase === "string") {
-        phases.push(evt.data.phase);
-      }
-    });
-
-    emitAgentEvent({ runId: "run-1", stream: "compaction", data: { phase: "start" } });
+    emitAgentEvent({ runId: "missing", stream: "lifecycle", data: { phase: "start" } });
     emitAgentEvent({
-      runId: "run-1",
-      stream: "compaction",
-      data: { phase: "end", willRetry: false },
-    });
-
-    stop();
-
-    expect(phases).toEqual(["start", "end"]);
-  });
-
-  test("omits sessionKey for non-lifecycle runs hidden from Control UI", () => {
-    resetAgentRunContextForTest();
-    registerAgentRunContext("run-hidden", {
-      sessionKey: "session-quietchat",
-      isControlUiVisible: false,
-    });
-
-    let receivedSessionKey: string | undefined;
-    const stop = onAgentEvent((evt) => {
-      receivedSessionKey = evt.sessionKey;
-    });
-    emitAgentEvent({
-      runId: "run-hidden",
-      stream: "assistant",
-      data: { text: "hi" },
-      sessionKey: "session-quietchat",
-    });
-    stop();
-
-    expect(receivedSessionKey).toBeUndefined();
-  });
-
-  test("preserves sessionKey for hidden progress events", () => {
-    resetAgentRunContextForTest();
-    registerAgentRunContext("run-hidden-progress", {
-      sessionKey: "session-quietchat-progress",
-      isControlUiVisible: false,
-    });
-
-    let receivedSessionKey: string | undefined;
-    const stop = onAgentEvent((evt) => {
-      receivedSessionKey = evt.sessionKey;
-    });
-    emitAgentEvent({
-      runId: "run-hidden-progress",
-      stream: "tool",
-      data: { progressText: "the uploaded documents" },
-      sessionKey: "session-quietchat-progress",
-    });
-    stop();
-
-    expect(receivedSessionKey).toBe("session-quietchat-progress");
-  });
-
-  test("preserves sessionKey for lifecycle events hidden from Control UI", () => {
-    resetAgentRunContextForTest();
-    registerAgentRunContext("run-hidden-lifecycle", {
-      sessionKey: "session-quietchat",
-      isControlUiVisible: false,
-    });
-
-    let receivedSessionKey: string | undefined;
-    const stop = onAgentEvent((evt) => {
-      receivedSessionKey = evt.sessionKey;
-    });
-    emitAgentEvent({
-      runId: "run-hidden-lifecycle",
+      runId: "invalid",
       stream: "lifecycle",
-      data: { phase: "end" },
-      sessionKey: "session-quietchat",
-    });
-    stop();
-
-    expect(receivedSessionKey).toBe("session-quietchat");
-  });
-
-  test("falls back to registered sessionKey for hidden lifecycle events", () => {
-    resetAgentRunContextForTest();
-    registerAgentRunContext("run-hidden-lifecycle-context", {
-      sessionKey: "session-quietchat-context",
-      isControlUiVisible: false,
-    });
-
-    let receivedSessionKey: string | undefined;
-    const stop = onAgentEvent((evt) => {
-      receivedSessionKey = evt.sessionKey;
+      data: { phase: "start", startedAt: Number.NaN },
     });
     emitAgentEvent({
-      runId: "run-hidden-lifecycle-context",
+      runId: "valid",
       stream: "lifecycle",
-      data: { phase: "error", error: "boom" },
+      data: { phase: "start", startedAt: 1_234 },
     });
     stop();
 
-    expect(receivedSessionKey).toBe("session-quietchat-context");
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({
+      runId: "valid",
+      data: { phase: "start", startedAt: 1_234 },
+    });
   });
 
-  test("stamps the resolved agent owner for unscoped session keys", () => {
-    registerAgentRunContext("run-unscoped", {
-      sessionKey: "global",
-      agentId: "support",
-    });
+  test.each(["end", "error"] as const)(
+    "stamps the owning start onto an older overlapping run's %s event",
+    (phase) => {
+      registerAgentRunContext("older-run", { sessionKey: "shared-session" });
+      registerAgentRunContext("newer-run", { sessionKey: "shared-session" });
+      const seen: AgentEventPayload[] = [];
+      const stop = onAgentEvent((event) => seen.push(event));
 
-    let received: AgentEventPayload | undefined;
-    const stop = onAgentEvent((event) => {
-      received = event;
-    });
-    emitAgentEvent({
-      runId: "run-unscoped",
-      stream: "lifecycle",
-      data: { phase: "start" },
-    });
-    stop();
-
-    expect(received).toMatchObject({ sessionKey: "global", agentId: "support" });
-  });
-
-  test("merges later run context updates into existing runs", () => {
-    resetAgentRunContextForTest();
-    registerAgentRunContext("run-ctx", {
-      sessionKey: "session-main",
-      isControlUiVisible: true,
-    });
-    registerAgentRunContext("run-ctx", {
-      verboseLevel: "full",
-      isHeartbeat: true,
-      lastActiveAt: 12_345,
-    });
-
-    const context = getAgentRunContext("run-ctx");
-    expect(context?.sessionKey).toBe("session-main");
-    expect(context?.verboseLevel).toBe("full");
-    expect(context?.isHeartbeat).toBe(true);
-    expect(context?.isControlUiVisible).toBe(true);
-    expect(context?.lastActiveAt).toBe(12_345);
-  });
-
-  test("falls back to registered sessionKey when event sessionKey is blank", () => {
-    resetAgentRunContextForTest();
-    registerAgentRunContext("run-ctx", { sessionKey: "session-main" });
-
-    let receivedSessionKey: string | undefined;
-    const stop = onAgentEvent((evt) => {
-      receivedSessionKey = evt.sessionKey;
-    });
-    emitAgentEvent({
-      runId: "run-ctx",
-      stream: "assistant",
-      data: { text: "hi" },
-      sessionKey: "   ",
-    });
-    stop();
-
-    expect(receivedSessionKey).toBe("session-main");
-  });
-
-  test("keeps notifying later listeners when one throws", () => {
-    const seen: string[] = [];
-    const stopBad = onAgentEvent(() => {
-      throw new Error("boom");
-    });
-    const stopGood = onAgentEvent((evt) => {
-      seen.push(evt.runId);
-    });
-
-    expect(
       emitAgentEvent({
-        runId: "run-safe",
-        stream: "assistant",
-        data: { text: "hi" },
-      }),
-    ).toBeUndefined();
+        runId: "older-run",
+        stream: "lifecycle",
+        data: { phase: "start", startedAt: 1_000 },
+      });
+      emitAgentEvent({
+        runId: "newer-run",
+        stream: "lifecycle",
+        data: { phase: "start", startedAt: 2_000 },
+      });
+      emitAgentEvent({
+        runId: "older-run",
+        stream: "lifecycle",
+        data: { phase, endedAt: 3_000 },
+      });
+      emitAgentEvent({
+        runId: "newer-run",
+        stream: "lifecycle",
+        data: { phase: "end", endedAt: 4_000 },
+      });
+      stop();
 
-    stopGood();
-    stopBad();
-
-    expect(seen).toEqual(["run-safe"]);
-  });
-
-  test("shares run context, listeners, and sequence state across duplicate module instances", async () => {
-    const first = await importAgentEventsModule(`first-${Date.now()}`);
-    const second = await importAgentEventsModule(`second-${Date.now()}`);
-
-    first.resetAgentEventsForTest();
-    first.registerAgentRunContext("run-dup", { sessionKey: "session-dup" });
-
-    const seen: Array<{ seq: number; sessionKey?: string }> = [];
-    const stop = first.onAgentEvent((evt) => {
-      if (evt.runId === "run-dup") {
-        seen.push({ seq: evt.seq, sessionKey: evt.sessionKey });
-      }
-    });
-
-    second.emitAgentEvent({
-      runId: "run-dup",
-      stream: "assistant",
-      data: { text: "from second" },
-      sessionKey: "   ",
-    });
-    first.emitAgentEvent({
-      runId: "run-dup",
-      stream: "assistant",
-      data: { text: "from first" },
-      sessionKey: "   ",
-    });
-
-    stop();
-
-    expect(second.getAgentRunContext("run-dup")?.sessionKey).toBe("session-dup");
-    expect(seen).toEqual([
-      { seq: 1, sessionKey: "session-dup" },
-      { seq: 2, sessionKey: "session-dup" },
-    ]);
-
-    first.resetAgentEventsForTest();
-  });
-
-  test("sweeps stale run contexts and clears their sequence state", () => {
-    const stop = vi.spyOn(Date, "now");
-    stop.mockReturnValue(100);
-    registerAgentRunContext("run-stale", { sessionKey: "session-stale", registeredAt: 100 });
-    registerAgentRunContext("run-active", { sessionKey: "session-active", registeredAt: 100 });
-
-    stop.mockReturnValue(200);
-    emitAgentEvent({ runId: "run-stale", stream: "assistant", data: { text: "stale" } });
-
-    stop.mockReturnValue(900);
-    emitAgentEvent({ runId: "run-active", stream: "assistant", data: { text: "active" } });
-
-    stop.mockReturnValue(1_000);
-    expect(sweepStaleRunContexts(500)).toBe(1);
-    expect(getAgentRunContext("run-stale")).toBeUndefined();
-    expect(getAgentRunContext("run-active")?.sessionKey).toBe("session-active");
-
-    const seen: Array<{ runId: string; seq: number }> = [];
-    const unsubscribe = onAgentEvent((evt) => {
-      if (evt.runId === "run-stale" || evt.runId === "run-active") {
-        seen.push({ runId: evt.runId, seq: evt.seq });
-      }
-    });
-
-    emitAgentEvent({ runId: "run-stale", stream: "assistant", data: { text: "restarted" } });
-    emitAgentEvent({ runId: "run-active", stream: "assistant", data: { text: "continued" } });
-
-    unsubscribe();
-    stop.mockRestore();
-
-    expect(seen).toEqual([
-      { runId: "run-stale", seq: 1 },
-      { runId: "run-active", seq: 2 },
-    ]);
-  });
-});
-
-test("clearAgentRunContext also cleans up seqByRun to prevent memory leak (#63643)", () => {
-  // Regression test: seqByRun entries were never deleted when a run ended,
-  // causing unbounded growth over time.
-  registerAgentRunContext("run-leak", { sessionKey: "main" });
-  emitAgentEvent({ runId: "run-leak", stream: "lifecycle", data: {} });
-  emitAgentEvent({ runId: "run-leak", stream: "lifecycle", data: {} });
-
-  // After clearing run context, the sequence counter should also be removed.
-  clearAgentRunContext("run-leak");
-
-  // Emitting a new event on the same runId should start seq from 1 again,
-  // proving the old entry was deleted.
-  const seqs: number[] = [];
-  const stop = onAgentEvent((evt) => {
-    if (evt.runId === "run-leak") {
-      seqs.push(evt.seq);
-    }
-  });
-  emitAgentEvent({ runId: "run-leak", stream: "lifecycle", data: {} });
-  stop();
-
-  expect(seqs).toEqual([1]);
+      expect(seen.map((event) => [event.runId, event.data.phase, event.data.startedAt])).toEqual([
+        ["older-run", "start", 1_000],
+        ["newer-run", "start", 2_000],
+        ["older-run", phase, 1_000],
+        ["newer-run", "end", 2_000],
+      ]);
+    },
+  );
 });

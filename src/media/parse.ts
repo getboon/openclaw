@@ -11,11 +11,20 @@ import {
   parseLooseIpAddress,
 } from "@openclaw/net-policy/ip";
 import { hasHttpUrlPrefix } from "@openclaw/net-policy/url-protocol";
+import { expectDefined } from "@openclaw/normalization-core";
 import { parseFenceSpans } from "../../packages/markdown-core/src/fences.js";
 import { parseAudioTag } from "./audio-tags.js";
 
 /** Captures legacy MEDIA: attachment directives from model/tool output. */
-export const MEDIA_TOKEN_RE = /\bMEDIA:\s*`?([^\n]+)`?/gi;
+const MEDIA_TOKEN_RE = /\bMEDIA:\s*`?([^\n]+)`?/gi;
+
+const RENDERABLE_ASSISTANT_MEDIA_PREFIX_RE =
+  /^(?:https?:\/\/|data:(?:image|audio|video)\/|file:|~|\/|[a-z]:[\\/])/iu;
+
+export function isRelativeAssistantMediaReference(url: string): boolean {
+  const trimmed = url.trim();
+  return Boolean(trimmed) && !RENDERABLE_ASSISTANT_MEDIA_PREFIX_RE.test(trimmed);
+}
 
 /** Ordered output segment emitted after visible text and extracted media are separated. */
 type ParsedMediaOutputSegment =
@@ -29,14 +38,39 @@ type ParsedMediaOutputSegment =
     };
 
 /** Controls which non-MEDIA syntaxes may be lifted into media attachments. */
-export type SplitMediaFromOutputOptions = {
+type SplitMediaFromOutputOptions = {
+  extractAudioDirectives?: boolean;
   extractMarkdownImages?: boolean;
   extractMediaDirectives?: boolean;
+  markdownImageAllowlist?: readonly string[];
 };
 
-/** Converts file URLs into plain local paths before downstream media validation. */
-export function normalizeMediaSource(src: string): string {
-  return src.startsWith("file://") ? src.replace("file://", "") : src;
+// The "localhost" authority is a documented (RFC 8089) alias for an empty
+// host in file:// URLs; without consuming it here it survives stripping as a
+// bogus leading path segment (file://localhost/x -> "localhost/x" -> joined
+// again under the workspace dir downstream). A non-"localhost" authority is
+// left untouched rather than guessed at, since it isn't a recognized alias.
+const FILE_URL_PREFIX_RE = /^file:(?:\/\/(?:localhost(?=[/\\]|$))?)?/i;
+
+// Converts a file:// URL candidate into a plain local path for validation and
+// storage. Native-loader-owned preservation of the original file:// form
+// (scheme, host, percent-encoding) is a separate, larger follow-up; today this
+// still normalizes to a decoded local path rather than passing the URL through.
+function normalizeMediaSource(src: string): string {
+  const stripped = src.replace(FILE_URL_PREFIX_RE, "");
+  if (stripped === src) {
+    return src;
+  }
+  // A percent-encoded file:// URL (non-ASCII or reserved characters in the
+  // filename) must be decoded, not just scheme-stripped, or the decoded and
+  // raw-path forms of the same file stop matching as duplicates downstream.
+  // Decode only, rather than routing through URL/fileURLToPath parsing, which
+  // would also resolve ".." segments before the traversal check below runs.
+  try {
+    return decodeURIComponent(stripped);
+  } catch {
+    return stripped;
+  }
 }
 
 const TRAILING_SERIALIZED_JSON_AFTER_EXT_RE = /^(.*\.\w{1,10})\\?"(?=[\]},:]|$).*/s;
@@ -115,6 +149,7 @@ function splitGluedMediaExtension(payload: string): { payload: string; split: bo
 }
 
 const WINDOWS_DRIVE_RE = /^[a-zA-Z]:[\\/]/;
+const MEDIA_SOURCE_ROOT_RE = /^(?:[a-z]:[\\/]|[/~]|\.{1,2}[\\/]|\\\\)/i;
 const SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 const HAS_FILE_EXT = /\.\w{1,10}$/;
 
@@ -228,9 +263,10 @@ function isAllowedRemoteMediaUrl(candidate: string): boolean {
 }
 
 function isValidMedia(
-  candidate: string,
+  source: string,
   opts?: { allowSpaces?: boolean; allowBareFilename?: boolean },
 ) {
+  const candidate = normalizeMediaSource(source);
   if (!candidate) {
     return false;
   }
@@ -263,6 +299,33 @@ function isValidMedia(
   return false;
 }
 
+function beginsIndependentMediaSource(raw: string): boolean {
+  const candidate = normalizeMediaSource(cleanCandidate(raw));
+  return MEDIA_SOURCE_ROOT_RE.test(candidate) || SCHEME_RE.test(candidate);
+}
+
+function splitUnquotedMediaDirectiveParts(payload: string): string[] {
+  const parts: string[] = [];
+  let previousEnd = 0;
+  for (const match of payload.matchAll(/\S+/g)) {
+    const candidate = normalizeMediaSource(cleanCandidate(match[0]));
+    const previous = parts.at(-1);
+    const previousCandidate = previous ? normalizeMediaSource(cleanCandidate(previous)) : "";
+    if (
+      MEDIA_SOURCE_ROOT_RE.test(previousCandidate) &&
+      !beginsIndependentMediaSource(candidate) &&
+      (!HAS_FILE_EXT.test(previousCandidate) || !isValidMedia(candidate))
+    ) {
+      // Preserve real filename whitespace while keeping independently valid attachments separate.
+      parts[parts.length - 1] = `${previous}${payload.slice(previousEnd, match.index)}${match[0]}`;
+    } else {
+      parts.push(match[0]);
+    }
+    previousEnd = match.index + match[0].length;
+  }
+  return parts;
+}
+
 function unwrapQuoted(value: string): string | undefined {
   const trimmed = value.trim();
   if (trimmed.length < 2) {
@@ -277,6 +340,10 @@ function unwrapQuoted(value: string): string | undefined {
     return undefined;
   }
   return trimmed.slice(1, -1).trim();
+}
+
+function normalizeMarkdownImageDestination(destination: string): string {
+  return normalizeMediaSource(cleanCandidate(unwrapQuoted(destination) ?? destination));
 }
 
 function mayContainFenceMarkers(input: string): boolean {
@@ -412,7 +479,7 @@ function parseMarkdownImageDestination(
   let destinationEnd = index;
   let parenDepth = 0;
   while (index < input.length) {
-    const ch = input[index];
+    const ch = input.charAt(index);
     if (ch === "\\") {
       index += 2;
       destinationEnd = index;
@@ -484,7 +551,11 @@ function findMarkdownImageMatches(line: string): MarkdownImageMatch[] {
   return matches;
 }
 
-function collectMarkdownImageSegments(params: { line: string; media: string[] }): {
+function collectMarkdownImageSegments(params: {
+  line: string;
+  media: string[];
+  allowlist?: ReadonlyMap<string, string>;
+}): {
   cleanedLine?: string;
   lineSegments: ParsedMediaOutputSegment[];
   foundMedia: boolean;
@@ -505,17 +576,17 @@ function collectMarkdownImageSegments(params: { line: string; media: string[] })
     segmentPieces.push(before);
     visiblePieces.push(before);
 
-    const target = normalizeMediaSource(
-      cleanCandidate(unwrapQuoted(match.destination) ?? match.destination),
-    );
-    if (isRemoteMarkdownImageMedia(target)) {
+    const target = normalizeMarkdownImageDestination(match.destination);
+    const selectedTarget = params.allowlist?.get(target);
+    if (selectedTarget || (!params.allowlist && isRemoteMarkdownImageMedia(target))) {
       const beforeText = cleanLineText(segmentPieces.join(""));
       if (beforeText) {
         lineSegments.push({ type: "text", text: beforeText });
       }
       segmentPieces.length = 0;
-      params.media.push(target);
-      lineSegments.push({ type: "media", url: target });
+      const mediaTarget = selectedTarget ?? target;
+      params.media.push(mediaTarget);
+      lineSegments.push({ type: "media", url: mediaTarget });
       foundMedia = true;
     } else {
       const original = params.line.slice(match.start, match.end);
@@ -542,11 +613,6 @@ function collectMarkdownImageSegments(params: { line: string; media: string[] })
   };
 }
 
-// Check if a character offset is inside any fenced code block
-function isInsideFence(fenceSpans: Array<{ start: number; end: number }>, offset: number): boolean {
-  return fenceSpans.some((span) => offset >= span.start && offset < span.end);
-}
-
 /** Splits tool/stdout text into visible text, media attachments, voice tags, and ordered segments. */
 export function splitMediaFromOutput(
   raw: string,
@@ -554,8 +620,6 @@ export function splitMediaFromOutput(
 ): {
   text: string;
   mediaUrls?: string[];
-  /** @deprecated Use mediaUrls[0]. */
-  mediaUrl?: string;
   audioAsVoice?: boolean; // true if [[audio_as_voice]] tag was found
   segments?: ParsedMediaOutputSegment[];
 } {
@@ -565,7 +629,17 @@ export function splitMediaFromOutput(
   if (!trimmedRaw.trim()) {
     return { text: "" };
   }
-  const extractMarkdownImages = options.extractMarkdownImages === true;
+  const markdownImageAllowlist =
+    options.markdownImageAllowlist === undefined
+      ? undefined
+      : new Map(
+          options.markdownImageAllowlist.map((source) => [
+            normalizeMarkdownImageDestination(source),
+            source,
+          ]),
+        );
+  const extractMarkdownImages =
+    markdownImageAllowlist !== undefined || options.extractMarkdownImages === true;
   const extractMediaDirectives = options.extractMediaDirectives !== false;
   const mayContainMediaToken = extractMediaDirectives && /media:/i.test(trimmedRaw);
   const mayContainMarkdownImage = extractMarkdownImages && /!\[[^\]]*]\(/.test(trimmedRaw);
@@ -577,17 +651,20 @@ export function splitMediaFromOutput(
   const media: string[] = [];
   let foundMediaToken = false;
   const segments: ParsedMediaOutputSegment[] = [];
+  let lastTextSegment: Extract<ParsedMediaOutputSegment, { type: "text" }> | undefined;
 
   const pushTextSegment = (text: string) => {
-    if (!text) {
-      return;
-    }
     const last = segments[segments.length - 1];
     if (last?.type === "text") {
-      last.text = `${last.text}\n${text}`;
-      return;
+      last.text = `${last.text}\n${text.trim() ? text : ""}`;
+    } else if (!text.trim()) {
+      if (last?.type === "media" && lastTextSegment && !lastTextSegment.text.endsWith("\n")) {
+        lastTextSegment.text += "\n";
+      }
+    } else {
+      lastTextSegment = { type: "text", text };
+      segments.push(lastTextSegment);
     }
-    segments.push({ type: "text", text });
   };
 
   // Parse fenced code blocks to avoid extracting MEDIA tokens from inside them
@@ -599,9 +676,16 @@ export function splitMediaFromOutput(
   const keptLines: string[] = [];
 
   let lineOffset = 0; // Track character offset for fence checking
+  // Line offsets and scanner spans advance in source order.
+  let fenceIndex = 0;
   for (const line of lines) {
     // Fenced examples must remain text; extracting their MEDIA tokens would mutate transcripts.
-    if (hasFenceMarkers && isInsideFence(fenceSpans, lineOffset)) {
+    let fence = fenceSpans[fenceIndex];
+    while (fence && lineOffset >= fence.end) {
+      fenceIndex += 1;
+      fence = fenceSpans[fenceIndex];
+    }
+    if (fence && lineOffset >= fence.start) {
       keptLines.push(line);
       pushTextSegment(line);
       lineOffset += line.length + 1; // +1 for newline
@@ -611,7 +695,7 @@ export function splitMediaFromOutput(
     const trimmedStart = line.trimStart();
     if (!extractMediaDirectives || !trimmedStart.toUpperCase().startsWith("MEDIA:")) {
       const markdownImageResult = extractMarkdownImages
-        ? collectMarkdownImageSegments({ line, media })
+        ? collectMarkdownImageSegments({ line, media, allowlist: markdownImageAllowlist })
         : { lineSegments: [], foundMedia: false };
       if (!markdownImageResult.foundMedia) {
         keptLines.push(line);
@@ -649,12 +733,12 @@ export function splitMediaFromOutput(
       const start = match.index ?? 0;
       pieces.push(line.slice(cursor, start));
 
-      const payload = match[1];
+      const payload = expectDefined(match[1], "parse regex capture 1");
       const unwrapped = unwrapQuoted(payload);
       // A quoted path is explicit — never re-split it.
       const glued = unwrapped ? { payload, split: false } : splitGluedMediaExtension(payload);
       const payloadValue = unwrapped ?? glued.payload;
-      const parts = unwrapped ? [unwrapped] : glued.payload.split(/\s+/).filter(Boolean);
+      const parts = unwrapped ? [unwrapped] : splitUnquotedMediaDirectiveParts(glued.payload);
       const mediaStartIndex = media.length;
       let validCount = 0;
       const invalidParts: string[] = [];
@@ -664,25 +748,29 @@ export function splitMediaFromOutput(
         // The media half of a split is a filename we just carved out of the
         // token, so a bare filename is legitimate there even though it is
         // rejected elsewhere; the prose half stays invalid and is re-emitted
-        // as text.
+        // as text. A part containing whitespace is itself a rejoined
+        // multi-word filename (see splitUnquotedMediaDirectiveParts), so it
+        // needs the same allowance as an explicitly quoted path.
         const validateOpts = unwrapped
           ? { allowSpaces: true }
           : glued.split && partIndex === 0
             ? { allowBareFilename: true }
-            : undefined;
+            : /\s/.test(candidate)
+              ? { allowSpaces: true }
+              : undefined;
         if (isValidMedia(candidate, validateOpts)) {
           media.push(candidate);
           hasValidMedia = true;
           foundMediaToken = true;
           validCount += 1;
-        } else {
+        } else if (!/\s/.test(part) || !hasTraversalOrUnsupportedHomeDirPrefix(candidate)) {
           invalidParts.push(part);
         }
       }
 
       const trimmedPayload = payloadValue.trim();
       const looksLikeLocalPath =
-        looksLikeLocalFilePath(trimmedPayload) || trimmedPayload.startsWith("file://");
+        looksLikeLocalFilePath(trimmedPayload) || FILE_URL_PREFIX_RE.test(trimmedPayload);
       // Skipped after a fused-prose split: the whitespace we just
       // introduced is a prose boundary, not part of a filename, so re-joining
       // it here would rebuild the very path that failed to resolve.
@@ -691,16 +779,16 @@ export function splitMediaFromOutput(
         !glued.split &&
         validCount === 1 &&
         invalidParts.length > 0 &&
+        !parts.slice(1).some(beginsIndependentMediaSource) &&
         /\s/.test(payloadValue) &&
         looksLikeLocalPath
       ) {
         // A single valid split plus invalid leftovers can be one local path containing spaces.
-        const fallback = normalizeMediaSource(cleanCandidate(payloadValue));
+        const fallback = cleanCandidate(payloadValue);
         if (isValidMedia(fallback, { allowSpaces: true })) {
           media.splice(mediaStartIndex, media.length - mediaStartIndex, fallback);
           hasValidMedia = true;
           foundMediaToken = true;
-          validCount = 1;
           invalidParts.length = 0;
         }
       }
@@ -711,7 +799,6 @@ export function splitMediaFromOutput(
           media.splice(mediaStartIndex, media.length - mediaStartIndex, spacedFallback);
           hasValidMedia = true;
           foundMediaToken = true;
-          validCount = 1;
           invalidParts.length = 0;
         }
       }
@@ -737,7 +824,7 @@ export function splitMediaFromOutput(
           lineSegments.push({ type: "text", text: beforeText });
         }
         pieces.length = 0;
-        for (const url of media.slice(mediaStartIndex, mediaStartIndex + validCount)) {
+        for (const url of media.slice(mediaStartIndex)) {
           lineSegments.push({ type: "media", url });
         }
         if (invalidParts.length > 0) {
@@ -774,19 +861,13 @@ export function splitMediaFromOutput(
     lineOffset += line.length + 1; // +1 for newline
   }
 
-  let cleanedText = keptLines
-    .join("\n")
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/[ \t]{2,}/g, " ")
-    .replace(/\n{2,}/g, "\n")
-    .trim();
-
-  // Detect and strip [[audio_as_voice]] tag
-  const audioTagResult = parseAudioTag(cleanedText);
+  const visibleText = keptLines.join("\n").replace(/^(?:[ \t]*\n)+/, "");
+  const audioTagResult =
+    options.extractAudioDirectives === false
+      ? { text: visibleText, audioAsVoice: false }
+      : parseAudioTag(visibleText);
+  const cleanedText = audioTagResult.text.trimEnd();
   const hasAudioAsVoice = audioTagResult.audioAsVoice;
-  if (audioTagResult.hadTag) {
-    cleanedText = audioTagResult.text.replace(/\n{2,}/g, "\n").trim();
-  }
 
   if (media.length === 0) {
     const parsedText = foundMediaToken || hasAudioAsVoice ? cleanedText : trimmedRaw;
@@ -803,7 +884,6 @@ export function splitMediaFromOutput(
   return {
     text: cleanedText,
     mediaUrls: media,
-    mediaUrl: media[0],
     segments: segments.length > 0 ? segments : [{ type: "text", text: cleanedText }],
     ...(hasAudioAsVoice ? { audioAsVoice: true } : {}),
   };

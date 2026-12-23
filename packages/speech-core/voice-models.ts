@@ -1,5 +1,9 @@
 // Voice model catalog helpers shared by TTS and realtime voice plugins.
 import { parseModelCatalogRef } from "@openclaw/model-catalog-core/model-catalog-refs";
+import {
+  normalizeOptionalLowercaseString,
+  normalizeOptionalString,
+} from "@openclaw/normalization-core/string-coerce";
 
 export type VoiceModelCapability = "tts" | "realtime_transcription" | "realtime_voice";
 
@@ -48,14 +52,6 @@ type VoiceModelConfig =
       timeoutMs?: unknown;
     };
 
-function normalizeString(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() ? value.trim() : undefined;
-}
-
-function normalizeLowercaseString(value: unknown): string | undefined {
-  return normalizeString(value)?.toLowerCase();
-}
-
 function normalizeTimeoutMs(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value > 0
     ? Math.floor(value)
@@ -68,8 +64,8 @@ function parseVoiceModelRef(value: unknown): VoiceModelRef | undefined {
 }
 
 function sameProvider(left: string | undefined, right: string | undefined): boolean {
-  const normalizedLeft = normalizeLowercaseString(left);
-  return Boolean(normalizedLeft && normalizedLeft === normalizeLowercaseString(right));
+  const normalizedLeft = normalizeOptionalLowercaseString(left);
+  return Boolean(normalizedLeft && normalizedLeft === normalizeOptionalLowercaseString(right));
 }
 
 /** Match provider ids case-insensitively across canonical id and aliases. */
@@ -96,9 +92,9 @@ export function voiceProviderSupportsModel(
   if (!provider) {
     return false;
   }
-  const normalizedModel = normalizeString(model);
+  const normalizedModel = normalizeOptionalString(model);
   return [provider.defaultModel, ...(provider.models ?? [])].some(
-    (candidate) => normalizeString(candidate) === normalizedModel,
+    (candidate) => normalizeOptionalString(candidate) === normalizedModel,
   );
 }
 
@@ -212,7 +208,7 @@ export function getVoiceProviderConfig<TConfig extends Record<string, unknown>>(
   configuredProviderId?: string;
 }): TConfig {
   const candidates = [
-    normalizeString(params.configuredProviderId),
+    normalizeOptionalString(params.configuredProviderId),
     params.provider.id,
     ...(params.provider.aliases ?? []),
   ].filter((key): key is string => Boolean(key));
@@ -221,9 +217,9 @@ export function getVoiceProviderConfig<TConfig extends Record<string, unknown>>(
     if (Object.hasOwn(params.providerConfigs, candidate)) {
       return params.providerConfigs[candidate] ?? ({} as TConfig);
     }
-    const normalizedCandidate = normalizeLowercaseString(candidate);
+    const normalizedCandidate = normalizeOptionalLowercaseString(candidate);
     const matchingKey = configuredKeys.find(
-      (key) => normalizeLowercaseString(key) === normalizedCandidate,
+      (key) => normalizeOptionalLowercaseString(key) === normalizedCandidate,
     );
     if (matchingKey) {
       return params.providerConfigs[matchingKey] ?? ({} as TConfig);
@@ -241,7 +237,7 @@ export function synthesizeVoiceModelCatalogEntries(params: {
   const seen = new Set<string>();
   const models = [params.provider.defaultModel, ...(params.provider.models ?? [])].flatMap(
     (entry) => {
-      const model = normalizeString(entry);
+      const model = normalizeOptionalString(entry);
       if (!model || seen.has(model)) {
         return [];
       }

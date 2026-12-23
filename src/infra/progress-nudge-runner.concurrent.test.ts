@@ -1,5 +1,6 @@
 // Tests that two concurrent runs get independent nudges attributed to the
 // right session/thread with independently tracked caps.
+import { expectDefined } from "@openclaw/normalization-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenClawConfig } from "../config/config.js";
 import type { AgentEventPayload } from "./agent-events.js";
@@ -83,8 +84,9 @@ describe("startProgressNudgeRunner concurrency", () => {
     // At t=46s: A (started 0) is past 45s threshold; B (started 20s) is only 26s in.
     await vi.advanceTimersByTimeAsync(46_000);
     expect(sendMessage).toHaveBeenCalledTimes(1);
-    expect(sendMessage.mock.calls[0][0].to).toBe("C-A");
-    expect(sendMessage.mock.calls[0][0].payloads[0].text).toContain("batch A");
+    const aCall = expectDefined(sendMessage.mock.calls[0], "sendMessage first call");
+    expect(aCall[0].to).toBe("C-A");
+    expect(aCall[0].payloads[0].text).toContain("batch A");
 
     // B started at t=20s, so it crosses its 45s threshold at t=65s and its
     // nudge lands on the following poll tick. Advance well past that.

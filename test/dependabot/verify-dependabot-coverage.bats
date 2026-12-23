@@ -24,6 +24,10 @@ _check() {
 
 @test "passes on the real committed config" {
   run scripts/dependabot/verify-dependabot-coverage
+  # Bats prints a failing test's stdout; without this the assertion below
+  # shows only a non-zero status and hides the checker's
+  # "dependabot-coverage: …" lines, which name the uncovered file (ENG-23460).
+  echo "$output"
   [ "$status" -eq 0 ]
 }
 

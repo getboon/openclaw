@@ -799,8 +799,10 @@ async function provisionMatrixQaTopology(params: {
 
   for (const room of params.spec.rooms) {
     const members = resolveTopologyMemberAccounts(params.accounts, room.members);
-    const creator = members[0];
-    const invitees = members.slice(1);
+    const [creator, ...invitees] = members;
+    if (!creator) {
+      throw new Error("Matrix QA room provisioning requires at least one member");
+    }
     const creatorClient = createMatrixQaClient({
       accessToken: creator.account.accessToken,
       baseUrl: params.baseUrl,

@@ -4,7 +4,9 @@
  * This registers a patched Google stream API that keeps the normal Google
  * backend but sanitizes unsupported thinking payload options for simple models.
  */
+import type { ApiRegistry } from "@openclaw/ai";
 import { clampThinkingLevel } from "@openclaw/ai/internal/runtime";
+import { getModelLlmRuntime } from "../llm/model-runtime-binding.js";
 import { streamSimple } from "../llm/stream.js";
 import type { Api, Model, ModelThinkingLevel } from "../llm/types.js";
 import {
@@ -40,33 +42,43 @@ function resolveGoogleSimpleThinkingLevel(
   }
 }
 
+// Adapts the generic streamSimple<TApi> signature to the non-generic
+// StreamFn contract streamWithPayloadPatch expects, without discarding type
+// evidence: TApi is inferred per call from the concrete model argument.
+const simpleStreamFn: StreamFn = (simpleModel, context, options) =>
+  streamSimple(simpleModel, context, options);
+
 function buildGoogleSimpleCompletionStreamFn(): StreamFn {
   return (model, context, options) => {
     const googleModel: Model = { ...model, api: SOURCE_API };
-    return streamWithPayloadPatch(
-      streamSimple as unknown as StreamFn,
-      googleModel,
-      context,
-      options,
-      (payload) => {
-        sanitizeGoogleThinkingPayload({
-          payload,
-          modelId: model.id,
-          thinkingLevel: resolveGoogleSimpleThinkingLevel(
-            googleModel,
-            (options as { reasoning?: unknown } | undefined)?.reasoning,
-          ),
-        });
-      },
-    );
+    return streamWithPayloadPatch(simpleStreamFn, googleModel, context, options, (payload) => {
+      sanitizeGoogleThinkingPayload({
+        payload,
+        modelId: model.id,
+        thinkingLevel: resolveGoogleSimpleThinkingLevel(
+          googleModel,
+          (options as { reasoning?: unknown } | undefined)?.reasoning,
+        ),
+      });
+    });
   };
 }
 
 /** Rewrites Google generative-ai models to the simple-completion adapter when needed. */
-export function prepareGoogleSimpleCompletionModel<TApi extends Api>(model: Model<TApi>): Model {
+export function prepareGoogleSimpleCompletionModel<TApi extends Api>(
+  model: Model<TApi>,
+  apiRegistry?: ApiRegistry,
+): Model {
   if (model.api !== SOURCE_API) {
     return model;
   }
-  ensureCustomApiRegistered(GOOGLE_SIMPLE_COMPLETION_API, buildGoogleSimpleCompletionStreamFn());
+  const registry = apiRegistry ?? getModelLlmRuntime(model)?.registry;
+  if (registry) {
+    ensureCustomApiRegistered(
+      registry,
+      GOOGLE_SIMPLE_COMPLETION_API,
+      buildGoogleSimpleCompletionStreamFn(),
+    );
+  }
   return { ...model, api: GOOGLE_SIMPLE_COMPLETION_API };
 }

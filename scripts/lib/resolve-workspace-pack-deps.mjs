@@ -28,7 +28,11 @@ import { parseForkReleaseVersion } from "./release-version.mjs";
 
 const WORKSPACE_PROTOCOL_PREFIX = "workspace:";
 const DEPENDENCY_SECTIONS = ["dependencies", "optionalDependencies", "peerDependencies"];
-const BACKUP_PATH = join(".artifacts", "resolve-workspace-pack-deps", "package.json.prepack-backup");
+const BACKUP_PATH = join(
+  ".artifacts",
+  "resolve-workspace-pack-deps",
+  "package.json.prepack-backup",
+);
 
 function readJson(filePath) {
   return JSON.parse(readFileSync(filePath, "utf8"));

@@ -1,8 +1,16 @@
-// Amazon Bedrock tests cover stream plugin behavior.
-import { BedrockRuntimeClient, ConversationRole } from "@aws-sdk/client-bedrock-runtime";
-import { onLlmRequestActivity } from "openclaw/plugin-sdk/provider-stream-shared";
+// Amazon Bedrock tests cover stream plugin behavior: inbound image base64
+// decoding, tool-result replay attachment handling, profile endpoint
+// resolution, and stop-reason/tool-call error handling. Thinking-budget
+// request composition, the Fable contract, messageStop enforcement, and
+// canonical Claude aliases live in stream.runtime-thinking.test.ts.
+import {
+  BedrockRuntimeClient,
+  ConversationRole,
+  StopReason as BedrockStopReason,
+} from "@aws-sdk/client-bedrock-runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { streamBedrock, streamSimpleBedrock, testing } from "./stream.runtime.js";
+import type { BedrockOptions } from "./bedrock-options.js";
+import { streamSimpleBedrock } from "./stream.runtime.js";
 
 function bedrockModel(overrides: Record<string, unknown>) {
   return {
@@ -20,777 +28,472 @@ function bedrockModel(overrides: Record<string, unknown>) {
   } as never;
 }
 
-function signedThinkingContext(modelId: string) {
-  const highSurrogate = String.fromCharCode(0xd83d);
-  return {
-    messages: [
-      {
-        role: "assistant",
-        api: "bedrock-converse-stream",
-        provider: "amazon-bedrock",
-        model: modelId,
-        content: [
-          {
-            type: "thinking",
-            thinking: `private${highSurrogate}reasoning`,
-            thinkingSignature: "sig-1",
-          },
-        ],
-      },
-    ],
-  } as never;
-}
-
 async function* streamEvents(events: unknown[]) {
   for (const event of events) {
     yield event;
   }
 }
 
+function streamBedrockForTest(
+  model: Parameters<typeof streamSimpleBedrock>[0],
+  context: Parameters<typeof streamSimpleBedrock>[1],
+  options: BedrockOptions = {},
+) {
+  return streamSimpleBedrock(model, context, options as never);
+}
+
+async function captureCommandInput(
+  model: Parameters<typeof streamSimpleBedrock>[0],
+  context: Parameters<typeof streamSimpleBedrock>[1],
+  options: BedrockOptions = {},
+): Promise<Record<string, unknown>> {
+  const send = vi.spyOn(BedrockRuntimeClient.prototype, "send").mockResolvedValue({
+    $metadata: { httpStatusCode: 200 },
+    stream: streamEvents([
+      { messageStart: { role: ConversationRole.ASSISTANT } },
+      { messageStop: { stopReason: BedrockStopReason.END_TURN } },
+    ]),
+  } as never);
+  await streamBedrockForTest(model, context, options).result();
+  const command = send.mock.calls.at(-1)?.[0] as { input?: Record<string, unknown> } | undefined;
+  if (!command?.input) {
+    throw new Error("expected ConverseStreamCommand input");
+  }
+  return command.input;
+}
+
+async function captureClientRegion(
+  model: Parameters<typeof streamSimpleBedrock>[0],
+  options: BedrockOptions = {},
+): Promise<string> {
+  const send = vi.spyOn(BedrockRuntimeClient.prototype, "send").mockResolvedValue({
+    $metadata: { httpStatusCode: 200 },
+    stream: streamEvents([
+      { messageStart: { role: ConversationRole.ASSISTANT } },
+      { messageStop: { stopReason: BedrockStopReason.END_TURN } },
+    ]),
+  } as never);
+
+  await streamBedrockForTest(
+    model,
+    { messages: [{ role: "user", content: "Hello", timestamp: 0 }] } as never,
+    options,
+  ).result();
+
+  const client = send.mock.contexts[0] as BedrockRuntimeClient;
+  return client.config.region();
+}
+
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
-describe("Bedrock reasoning replay", () => {
-  it("preserves signed reasoning for Claude profile descriptors", () => {
-    const modelId =
-      "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/profile-abc";
-    const messages = testing.convertMessages(
-      signedThinkingContext(modelId),
-      bedrockModel({
-        id: modelId,
-        name: "Claude Sonnet application profile",
-      }),
-      "none",
-    );
+describe("Bedrock inbound image base64", () => {
+  const model = () => bedrockModel({ input: ["text", "image"] });
+  const userImage = (data: string) =>
+    ({
+      messages: [{ role: "user", content: [{ type: "image", mimeType: "image/png", data }] }],
+    }) as never;
 
-    expect(messages[0]?.content).toEqual([
-      {
-        reasoningContent: {
-          reasoningText: {
-            text: `private${String.fromCharCode(0xd83d)}reasoning`,
-            signature: "sig-1",
+  it("rejects malformed base64 and decodes a valid PNG without Node Buffer", async () => {
+    const malformed = await streamBedrockForTest(model(), userImage("!!!not-base64!!!")).result();
+    expect(malformed.errorMessage).toMatch(/Amazon Bedrock image content has malformed base64/);
+
+    const png =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const nodeBuffer = globalThis.Buffer;
+    let input: Record<string, unknown>;
+    try {
+      Reflect.deleteProperty(globalThis, "Buffer");
+      input = await captureCommandInput(model(), userImage(png));
+    } finally {
+      Reflect.set(globalThis, "Buffer", nodeBuffer);
+    }
+    const messages = input.messages as Array<{ content?: unknown }>;
+    const content = messages[0]?.content as Array<{
+      image?: { source?: { bytes?: Uint8Array } };
+    }>;
+    expect(content[0]?.image?.source?.bytes?.byteLength).toBeGreaterThan(0);
+  });
+});
+
+describe("Bedrock tool-result replay", () => {
+  it("replays unsupported audio attachments as their canonical text placeholder", async () => {
+    const input = await captureCommandInput(bedrockModel({ input: ["text", "image"] }), {
+      messages: [
+        {
+          role: "toolResult",
+          toolCallId: "call_audio",
+          toolName: "listen",
+          content: [{ type: "audio", mimeType: "audio/wav", data: "YXVkaW8=" }],
+          isError: false,
+        },
+      ],
+    } as never);
+    const messages = input.messages as Array<Record<string, unknown>>;
+
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({
+      role: ConversationRole.USER,
+      content: [
+        {
+          toolResult: {
+            toolUseId: "call_audio",
+            content: [{ text: "(see attached audio)" }],
           },
         },
-      },
-    ]);
+      ],
+    });
   });
 
-  it("replays signed reasoning as plain text for non-Claude models", () => {
-    const modelId = "amazon.nova-micro-v1:0";
-    const messages = testing.convertMessages(
-      signedThinkingContext(modelId),
-      bedrockModel({ id: modelId, name: "Nova Micro" }),
-      "none",
-    );
+  it("preserves valid text and image attachments alongside unsupported audio", async () => {
+    const input = await captureCommandInput(bedrockModel({ input: ["text", "image"] }), {
+      messages: [
+        {
+          role: "toolResult",
+          toolCallId: "call_media",
+          toolName: "inspect",
+          content: [
+            { type: "audio", mimeType: "audio/wav", data: "YXVkaW8=" },
+            { type: "text", text: "actual tool output" },
+            { type: "image", mimeType: "image/png", data: "aW1hZ2U=" },
+          ],
+          isError: false,
+        },
+      ],
+    } as never);
+    const messages = input.messages as Array<Record<string, unknown>>;
 
-    expect(messages[0]?.content).toEqual([{ text: "privatereasoning" }]);
-  });
-
-  it("preserves signature-only Fable reasoning blocks", () => {
-    const modelId = "anthropic.claude-fable-5";
-    const messages = testing.convertMessages(
-      {
-        messages: [
-          {
-            role: "assistant",
-            api: "bedrock-converse-stream",
-            provider: "amazon-bedrock",
-            model: modelId,
+    expect(messages[0]).toMatchObject({
+      role: ConversationRole.USER,
+      content: [
+        {
+          toolResult: {
+            toolUseId: "call_media",
             content: [
-              {
-                type: "thinking",
-                thinking: "",
-                thinkingSignature: " sig-fable ",
-              },
+              { text: "actual tool output" },
+              { image: { format: "png", source: { bytes: expect.any(Uint8Array) } } },
             ],
-          },
-        ],
-      } as never,
-      bedrockModel({ id: modelId, name: "Claude Fable 5" }),
-      "none",
-    );
-
-    expect(messages[0]?.content).toEqual([
-      {
-        reasoningContent: {
-          reasoningText: {
-            text: "",
-            signature: " sig-fable ",
           },
         },
-      },
-    ]);
+      ],
+    });
   });
 
-  it("drops synthetic reasoning placeholders from Claude replay", () => {
-    const modelId = "anthropic.claude-fable-5";
-    const messages = testing.convertMessages(
-      {
-        messages: [
-          {
-            role: "assistant",
-            api: "bedrock-converse-stream",
-            provider: "amazon-bedrock",
-            model: modelId,
-            content: [
-              {
-                type: "thinking",
-                thinking: "hidden compatibility reasoning",
-                thinkingSignature: "reasoning_content",
-              },
-            ],
-          },
-        ],
-      } as never,
-      bedrockModel({ id: modelId, name: "Claude Fable 5" }),
-      "none",
-    );
+  it("drops payload-less image husks from consecutive tool results", async () => {
+    const input = await captureCommandInput(bedrockModel({ input: ["text", "image"] }), {
+      messages: [
+        {
+          role: "toolResult",
+          toolCallId: "call_husk",
+          toolName: "screenshot",
+          content: [{ type: "image", mimeType: "image/png", data: "" }],
+          isError: false,
+        },
+        {
+          role: "toolResult",
+          toolCallId: "call_text",
+          toolName: "read",
+          content: [{ type: "text", text: "actual tool output" }],
+          isError: false,
+        },
+      ],
+    } as never);
+    const messages = input.messages as Array<Record<string, unknown>>;
 
-    expect(messages).toEqual([]);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({
+      role: ConversationRole.USER,
+      content: [
+        { toolResult: { toolUseId: "call_husk", content: [{ text: "(no output)" }] } },
+        { toolResult: { toolUseId: "call_text", content: [{ text: "actual tool output" }] } },
+      ],
+    });
+    expect(JSON.stringify(messages)).not.toContain('"image"');
+    expect(JSON.stringify(messages)).not.toContain("see attached image");
   });
 });
 
 describe("Bedrock profile endpoint resolution", () => {
-  it("treats request profiles as configured profiles for standard endpoints", () => {
-    const endpoint = "https://bedrock-runtime.us-west-2.amazonaws.com";
+  it("lets configured profiles own standard endpoint resolution", async () => {
+    const send = vi.spyOn(BedrockRuntimeClient.prototype, "send").mockResolvedValue({
+      $metadata: { httpStatusCode: 200 },
+      stream: streamEvents([
+        { messageStart: { role: ConversationRole.ASSISTANT } },
+        { messageStop: { stopReason: BedrockStopReason.END_TURN } },
+      ]),
+    } as never);
 
-    expect(testing.hasConfiguredBedrockProfile({ profile: "prod-bedrock" })).toBe(true);
-    expect(
-      testing.shouldUseExplicitBedrockEndpoint(
-        endpoint,
-        undefined,
-        testing.hasConfiguredBedrockProfile({ profile: "prod-bedrock" }),
-      ),
-    ).toBe(false);
-  });
-});
+    await streamBedrockForTest(
+      bedrockModel({ baseUrl: "https://bedrock-runtime.us-west-2.amazonaws.com" }),
+      { messages: [{ role: "user", content: "Hello", timestamp: 0 }] } as never,
+      { profile: "prod-bedrock", region: "us-west-2" },
+    ).result();
 
-describe("Bedrock thinking effort mapping", () => {
-  it.each([
-    { reasoning: undefined, expected: "high" },
-    { reasoning: "off" as const, expected: "low" },
-  ])("keeps Sonnet 5 adaptive for reasoning=$reasoning", ({ reasoning, expected }) => {
-    const model = bedrockModel({
-      id: "us.anthropic.claude-sonnet-5",
-      name: "Claude Sonnet 5",
-      reasoning: true,
-      contextWindow: 1_000_000,
-      maxTokens: 128_000,
-      thinkingLevelMap: { off: "low", minimal: "low", xhigh: "xhigh", max: "max" },
-    });
-    const options = testing.resolveSimpleBedrockOptions(model, { reasoning });
-
-    expect(options).toMatchObject({ maxTokens: 128_000, reasoning: expected });
-    expect(testing.buildAdditionalModelRequestFields(model, options)).toEqual({
-      thinking: { type: "adaptive", display: "summarized" },
-      output_config: { effort: expected },
-    });
-    expect(testing.buildAdditionalModelRequestFields(model, { reasoning })).toEqual({
-      thinking: { type: "adaptive", display: "summarized" },
-      output_config: { effort: expected },
-    });
-  });
-
-  it("does not force adaptive thinking for optional Claude models when callers omit reasoning", () => {
-    const model = bedrockModel({
-      id: "anthropic.claude-sonnet-4-6-v1:0",
-      name: "Claude Sonnet 4.6",
-      reasoning: true,
-    });
-    const options = testing.resolveSimpleBedrockOptions(model, {});
-
-    expect(options.reasoning).toBeUndefined();
-    expect(testing.buildAdditionalModelRequestFields(model, options)).toBeUndefined();
+    const client = send.mock.contexts.at(-1) as BedrockRuntimeClient;
+    expect(client.config.endpoint).toBeUndefined();
+    await expect(client.config.region()).resolves.toBe("us-west-2");
   });
 
   it.each([
-    { reasoning: "minimal" as const, maxTokens: 1024 },
-    { reasoning: "low" as const, maxTokens: 1500 },
+    {
+      name: "plain model id",
+      modelId: "amazon.nova-micro-v1:0",
+      ambientRegion: "eu-west-1",
+      expectedRegion: "eu-west-1",
+    },
+    {
+      name: "blank primary region with a fallback env",
+      modelId: "amazon.nova-micro-v1:0",
+      ambientRegion: "   ",
+      fallbackRegion: "eu-west-1",
+      expectedRegion: "eu-west-1",
+    },
+    {
+      name: "blank region env vars",
+      modelId: "amazon.nova-micro-v1:0",
+      ambientRegion: " ",
+      fallbackRegion: "\t",
+      expectedRegion: "us-east-1",
+    },
+    {
+      name: "application inference-profile ARN",
+      modelId: "arn:aws:bedrock:us-west-2:123456789012:application-inference-profile/profile-abc",
+      ambientRegion: "us-east-1",
+      expectedRegion: "us-west-2",
+    },
+    {
+      name: "GovCloud inference-profile ARN",
+      modelId:
+        "arn:aws-us-gov:bedrock:us-gov-west-1:123456789012:application-inference-profile/profile-abc",
+      ambientRegion: "us-east-1",
+      expectedRegion: "us-gov-west-1",
+    },
+    {
+      name: "ARN with explicit region option",
+      modelId: "arn:aws:bedrock:us-west-2:123456789012:application-inference-profile/profile-abc",
+      ambientRegion: "us-east-1",
+      explicitRegion: "ap-southeast-2",
+      expectedRegion: "ap-southeast-2",
+    },
   ])(
-    "disables legacy thinking when $reasoning exceeds the $maxTokens token cap",
-    ({ reasoning, maxTokens }) => {
-      const model = bedrockModel({
-        id: "anthropic.claude-haiku-4-5-v1:0",
-        name: "Claude Haiku 4.5",
-        maxTokens,
-      });
-      const options = testing.resolveSimpleBedrockOptions(model, { reasoning });
+    "resolves $name to $expectedRegion",
+    async ({ modelId, ambientRegion, fallbackRegion, explicitRegion, expectedRegion }) => {
+      vi.stubEnv("AWS_PROFILE", "");
+      vi.stubEnv("AWS_REGION", ambientRegion);
+      if (fallbackRegion !== undefined) {
+        vi.stubEnv("AWS_DEFAULT_REGION", fallbackRegion);
+      }
 
-      expect(options).toMatchObject({ maxTokens, reasoning: "off" });
-      expect(testing.buildAdditionalModelRequestFields(model, options)).toBeUndefined();
+      await expect(
+        captureClientRegion(
+          bedrockModel({ id: modelId }),
+          explicitRegion ? { region: explicitRegion } : {},
+        ),
+      ).resolves.toBe(expectedRegion);
     },
   );
-
-  it("uses the model maxTokens cap for adaptive Claude thinking requests", () => {
-    const model = bedrockModel({
-      id: "us.anthropic.claude-opus-4-8",
-      name: "Claude Opus 4.8",
-      reasoning: true,
-      contextWindow: 1_000_000,
-      maxTokens: 128_000,
-    });
-    const options = testing.resolveSimpleBedrockOptions(model, { reasoning: "high" });
-
-    expect(options.maxTokens).toBe(128_000);
-    expect(options.reasoning).toBe("high");
-    expect(testing.buildAdditionalModelRequestFields(model, options)).toEqual({
-      thinking: { type: "adaptive", display: "summarized" },
-      output_config: { effort: "high" },
-    });
-  });
-
-  it.each([4096, 8192, 16_384])(
-    "does not turn fallback maxTokens %s into an adaptive cap",
-    (maxTokens) => {
-      const model = bedrockModel({
-        id: "us.anthropic.claude-opus-4-8",
-        name: "Claude Opus 4.8",
-        reasoning: true,
-        maxTokens,
-      });
-      const options = testing.resolveSimpleBedrockOptions(model, { reasoning: "high" });
-
-      expect(options.maxTokens).toBeUndefined();
-      expect(options.reasoning).toBe("high");
-    },
-  );
-
-  it("preserves explicit maxTokens caps for adaptive Claude thinking requests", () => {
-    const model = bedrockModel({
-      id: "us.anthropic.claude-opus-4-8",
-      name: "Claude Opus 4.8",
-      reasoning: true,
-      contextWindow: 1_000_000,
-      maxTokens: 128_000,
-    });
-    const options = testing.resolveSimpleBedrockOptions(model, {
-      reasoning: "high",
-      maxTokens: 32_000,
-    });
-
-    expect(options.maxTokens).toBe(32_000);
-  });
-
-  it.each(["claude-mythos-preview", "claude-mythos-5"])(
-    "forces adaptive thinking for Bedrock %s when callers omit reasoning",
-    (modelId) => {
-      const model = bedrockModel({
-        id: `us.anthropic.${modelId}`,
-        name: modelId,
-        reasoning: true,
-        contextWindow: 1_000_000,
-        maxTokens: 128_000,
-      });
-      const options = testing.resolveSimpleBedrockOptions(model, {});
-
-      expect(options.reasoning).toBe("high");
-      expect(options.maxTokens).toBe(128_000);
-      expect(testing.buildAdditionalModelRequestFields(model, options)).toEqual({
-        thinking: { type: "adaptive", display: "summarized" },
-        output_config: { effort: "high" },
-      });
-    },
-  );
-
-  it.each(["claude-mythos-preview", "claude-mythos-5"])(
-    "maps explicit off to low effort for Bedrock %s",
-    (modelId) => {
-      const model = bedrockModel({
-        id: `us.anthropic.${modelId}`,
-        name: modelId,
-        reasoning: true,
-        contextWindow: 1_000_000,
-        maxTokens: 128_000,
-      });
-      const options = testing.resolveSimpleBedrockOptions(model, { reasoning: "off" });
-
-      expect(options.reasoning).toBe("low");
-      expect(options.maxTokens).toBe(128_000);
-      expect(testing.buildAdditionalModelRequestFields(model, options)).toEqual({
-        thinking: { type: "adaptive", display: "summarized" },
-        output_config: { effort: "low" },
-      });
-    },
-  );
-
-  it("clamps max effort for Claude models without native max support", () => {
-    expect(
-      testing.mapThinkingLevelToEffort(
-        bedrockModel({
-          id: "anthropic.claude-sonnet-4-6-v1:0",
-          name: "Claude Sonnet 4.6",
-        }),
-        "max",
-      ),
-    ).toBe("high");
-  });
-
-  it("caps unsupported xhigh effort at high for Claude Opus 4.6", () => {
-    expect(
-      testing.mapThinkingLevelToEffort(
-        bedrockModel({
-          id: "anthropic.claude-opus-4-6-v1:0",
-          name: "Claude Opus 4.6",
-        }),
-        "xhigh",
-      ),
-    ).toBe("high");
-  });
-
-  it("preserves max effort for Claude Opus 4.8", () => {
-    expect(
-      testing.mapThinkingLevelToEffort(
-        bedrockModel({
-          id: "anthropic.claude-opus-4.8-v1:0",
-          name: "Claude Opus 4.8",
-        }),
-        "max",
-      ),
-    ).toBe("max");
-  });
-
-  it("preserves max effort for Claude Mythos 5", () => {
-    expect(
-      testing.mapThinkingLevelToEffort(
-        bedrockModel({
-          id: "anthropic.claude-mythos-5",
-          name: "Claude Mythos 5",
-        }),
-        "max",
-      ),
-    ).toBe("max");
-  });
-
-  it("uses canonical Claude policy for deployment aliases", () => {
-    expect(
-      testing.mapThinkingLevelToEffort(
-        bedrockModel({
-          id: "production-claude",
-          name: "Production Claude",
-          params: { canonicalModelId: "claude-opus-4-8" },
-        }),
-        "max",
-      ),
-    ).toBe("max");
-  });
-
-  it("preserves adaptive effort for opaque profiles with descriptive Claude names", () => {
-    expect(
-      testing.mapThinkingLevelToEffort(
-        bedrockModel({
-          id: "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/profile-abc",
-          name: "Claude Production Opus 4.8",
-        }),
-        "xhigh",
-      ),
-    ).toBe("xhigh");
-  });
 });
 
-describe("Bedrock Fable contract", () => {
-  function fableModel() {
-    return bedrockModel({
-      id: "production-fable",
-      name: "Production deployment",
-      reasoning: false,
-      params: { canonicalModelId: "claude-fable-5" },
-      contextWindow: 1_000_000,
-      maxTokens: 128_000,
-    });
-  }
-
-  function context() {
-    return {
-      messages: [{ role: "user", content: "Reply briefly.", timestamp: 0 }],
-      tools: [
-        {
-          name: "lookup",
-          description: "Lookup",
-          parameters: { type: "object", properties: {} },
-        },
-      ],
-    } as never;
-  }
-
-  it("uses the model maxTokens cap for simple Fable options", () => {
-    const options = testing.resolveSimpleBedrockOptions(fableModel(), {});
-
-    expect(options).toMatchObject({
-      maxTokens: 128_000,
-      reasoning: "high",
-    });
-  });
-
-  it("sends always-adaptive high effort without unsupported request controls", async () => {
-    const send = vi.spyOn(BedrockRuntimeClient.prototype, "send").mockResolvedValue({
-      $metadata: { httpStatusCode: 200 },
-      stream: streamEvents([
-        { messageStart: { role: ConversationRole.ASSISTANT } },
-        { messageStop: { stopReason: "end_turn" } },
-      ]),
-    } as never);
-
-    const stream = streamBedrock(fableModel(), context(), {
-      reasoning: "high",
-      temperature: 0.2,
-      toolChoice: "any",
-    });
-    await stream.result();
-
-    const command = send.mock.calls[0]?.[0] as { input?: Record<string, unknown> };
-    expect(command.input).toMatchObject({
-      modelId: "production-fable",
-      inferenceConfig: {},
-      messages: [
-        {
-          role: "user",
-          content: [{ text: "Reply briefly." }, { cachePoint: { type: "default" } }],
-        },
-      ],
-      toolConfig: { toolChoice: { auto: {} } },
-      additionalModelRequestFields: {
-        thinking: { type: "adaptive", display: "summarized" },
-        output_config: { effort: "high" },
-      },
-      additionalModelResponseFieldPaths: ["/stop_details"],
-    });
-  });
-
-  it("preserves explicit tool disabling", async () => {
-    const send = vi.spyOn(BedrockRuntimeClient.prototype, "send").mockResolvedValue({
-      $metadata: { httpStatusCode: 200 },
-      stream: streamEvents([
-        { messageStart: { role: ConversationRole.ASSISTANT } },
-        { messageStop: { stopReason: "end_turn" } },
-      ]),
-    } as never);
-
-    const stream = streamBedrock(fableModel(), context(), {
-      reasoning: "high",
-      toolChoice: "none",
-    });
-    await stream.result();
-
-    const command = send.mock.calls[0]?.[0] as { input?: Record<string, unknown> };
-    expect(command.input?.toolConfig).toBeUndefined();
-  });
-
-  it.each([
-    ["Fable", () => fableModel()],
-    [
-      "Mythos 5",
-      () =>
-        bedrockModel({
-          id: "production-mythos",
-          name: "Production deployment",
-          params: { canonicalModelId: "claude-mythos-5" },
-          contextWindow: 1_000_000,
-          maxTokens: 128_000,
-        }),
-    ],
-  ])("quarantines partial output when %s returns a terminal refusal", async (_name, model) => {
+describe("Bedrock stop reasons", () => {
+  it("rejects malformed terminal tool JSON before completing any sibling call", async () => {
     vi.spyOn(BedrockRuntimeClient.prototype, "send").mockResolvedValue({
       $metadata: { httpStatusCode: 200 },
       stream: streamEvents([
+        { messageStart: { role: ConversationRole.ASSISTANT } },
         {
-          contentBlockDelta: {
+          contentBlockStart: {
             contentBlockIndex: 0,
-            delta: { text: "discard this partial output" },
+            start: { toolUse: { toolUseId: "call_valid", name: "read" } },
           },
         },
         {
-          messageStop: {
-            stopReason: "refusal",
-            additionalModelResponseFields: {
-              stop_details: {
-                category: "cyber",
-                explanation: "This request is not allowed.",
+          contentBlockDelta: {
+            contentBlockIndex: 0,
+            delta: { toolUse: { input: '{"path":"README.md"}' } },
+          },
+        },
+        { contentBlockStop: { contentBlockIndex: 0 } },
+        {
+          contentBlockStart: {
+            contentBlockIndex: 1,
+            start: { toolUse: { toolUseId: "call_invalid", name: "read" } },
+          },
+        },
+        {
+          contentBlockDelta: {
+            contentBlockIndex: 1,
+            delta: { toolUse: { input: '{"path":"SECRET.md"' } },
+          },
+        },
+        { contentBlockStop: { contentBlockIndex: 1 } },
+        { messageStop: { stopReason: BedrockStopReason.TOOL_USE } },
+      ]),
+    } as never);
+    const stream = streamBedrockForTest(bedrockModel({}), {
+      messages: [{ role: "user", content: "read", timestamp: 0 }],
+    } as never);
+    const eventTypes: string[] = [];
+    for await (const event of stream) {
+      eventTypes.push(event.type);
+    }
+    const result = await stream.result();
+
+    expect(result.stopReason).toBe("error");
+    expect(result.errorMessage).toBe("Provider completed tool call with malformed JSON arguments");
+    expect(result.errorMessage).not.toContain("SECRET.md");
+    expect(eventTypes).not.toContain("toolcall_end");
+    expect(eventTypes).not.toContain("done");
+  });
+
+  it("rejects an active tool call that never receives contentBlockStop", async () => {
+    vi.spyOn(BedrockRuntimeClient.prototype, "send").mockResolvedValue({
+      $metadata: { httpStatusCode: 200 },
+      stream: streamEvents([
+        { messageStart: { role: ConversationRole.ASSISTANT } },
+        {
+          contentBlockStart: {
+            contentBlockIndex: 0,
+            start: { toolUse: { toolUseId: "call_unsealed", name: "read" } },
+          },
+        },
+        {
+          contentBlockDelta: {
+            contentBlockIndex: 0,
+            delta: { toolUse: { input: '{"path":"README.md"' } },
+          },
+        },
+        { messageStop: { stopReason: BedrockStopReason.TOOL_USE } },
+      ]),
+    } as never);
+    const stream = streamBedrockForTest(bedrockModel({}), {
+      messages: [{ role: "user", content: "read", timestamp: 0 }],
+    } as never);
+    const eventTypes: string[] = [];
+    for await (const event of stream) {
+      eventTypes.push(event.type);
+    }
+    const result = await stream.result();
+
+    expect(result.stopReason).toBe("error");
+    expect(eventTypes.at(-1)).toBe("error");
+    expect(eventTypes).not.toContain("toolcall_end");
+    expect(eventTypes).not.toContain("done");
+    expect(result.content.some((block) => block.type === "toolCall")).toBe(false);
+  });
+
+  it("uses a complete tool input seeded at block start", async () => {
+    vi.spyOn(BedrockRuntimeClient.prototype, "send").mockResolvedValue({
+      $metadata: { httpStatusCode: 200 },
+      stream: streamEvents([
+        { messageStart: { role: ConversationRole.ASSISTANT } },
+        {
+          contentBlockStart: {
+            contentBlockIndex: 0,
+            start: {
+              toolUse: {
+                toolUseId: "call_seeded",
+                name: "read",
+                input: { path: "README.md" },
               },
             },
           },
         },
+        { contentBlockStop: { contentBlockIndex: 0 } },
+        { messageStop: { stopReason: BedrockStopReason.TOOL_USE } },
       ]),
     } as never);
 
-    const stream = streamSimpleBedrock(model(), context());
-    const eventTypes: string[] = [];
-    for await (const event of stream) {
-      eventTypes.push(event.type);
-    }
-    const result = await stream.result();
+    const result = await streamBedrockForTest(bedrockModel({}), {
+      messages: [{ role: "user", content: "read", timestamp: 0 }],
+    } as never).result();
 
-    expect(eventTypes).toEqual(["error"]);
-    expect(result.content).toEqual([]);
-    expect(result.errorMessage).toBe(
-      "Anthropic refusal (category: cyber): This request is not allowed.",
+    expect(result.content).toContainEqual(
+      expect.objectContaining({ type: "toolCall", arguments: { path: "README.md" } }),
     );
-    expect(result.diagnostics).toEqual([
-      expect.objectContaining({
-        type: "provider_refusal",
-        details: {
-          provider: "amazon-bedrock",
-          category: "cyber",
-          explanation: "This request is not allowed.",
-        },
-      }),
-    ]);
   });
 
-  it("discards partial output when the Fable stream ends without messageStop", async () => {
-    vi.spyOn(BedrockRuntimeClient.prototype, "send").mockResolvedValue({
-      $metadata: { httpStatusCode: 200 },
-      stream: streamEvents([
-        { messageStart: { role: ConversationRole.ASSISTANT } },
-        {
-          contentBlockDelta: {
-            contentBlockIndex: 0,
-            delta: { text: "unsafe partial output" },
-          },
-        },
-      ]),
-    } as never);
-
-    const stream = streamSimpleBedrock(fableModel(), context());
-    const eventTypes: string[] = [];
-    for await (const event of stream) {
-      eventTypes.push(event.type);
-    }
-    const result = await stream.result();
-
-    expect(eventTypes).toEqual(["error"]);
-    expect(result.content).toEqual([]);
-    expect(result.errorMessage).toContain("ended before messageStop");
-  });
-
-  it("reports activity while Fable events are buffered", async () => {
-    vi.spyOn(BedrockRuntimeClient.prototype, "send").mockResolvedValue({
-      $metadata: { httpStatusCode: 200 },
-      stream: streamEvents([
-        { messageStart: { role: ConversationRole.ASSISTANT } },
-        {
-          contentBlockDelta: {
-            contentBlockIndex: 0,
-            delta: { text: "buffered output" },
-          },
-        },
-        { messageStop: { stopReason: "end_turn" } },
-      ]),
-    } as never);
-    const controller = new AbortController();
-    let activityCount = 0;
-    const unsubscribe = onLlmRequestActivity(controller.signal, () => {
-      activityCount += 1;
-    });
-
-    try {
-      const stream = streamSimpleBedrock(fableModel(), context(), {
-        signal: controller.signal,
-      });
-      await stream.result();
-    } finally {
-      unsubscribe();
-    }
-
-    expect(activityCount).toBeGreaterThan(0);
-  });
-});
-
-// messageStop enforcement used to be gated on the Fable-5 refusal buffer
-// only — every other Bedrock model accepted a stream that ended without
-// messageStop as a successful completion.
-describe("Bedrock messageStop enforcement", () => {
-  function context() {
-    return { messages: [{ role: "user", content: "hi", timestamp: 0 }] } as never;
-  }
-
-  it("throws when a non-Fable stream ends before messageStop after streaming content", async () => {
-    vi.spyOn(BedrockRuntimeClient.prototype, "send").mockResolvedValue({
-      $metadata: { httpStatusCode: 200 },
-      stream: streamEvents([
-        { messageStart: { role: ConversationRole.ASSISTANT } },
-        {
-          contentBlockDelta: {
-            contentBlockIndex: 0,
-            delta: { text: "There" },
-          },
-        },
-        // No messageStop — the connection simply ends here.
-      ]),
-    } as never);
-
-    const stream = streamSimpleBedrock(bedrockModel({}), context());
-    const result = await stream.result();
-
-    expect(result.stopReason).toBe("error");
-    expect(result.errorMessage).toContain("ended before messageStop");
-  });
-
-  it("completes normally when a non-Fable stream sends messageStop", async () => {
-    vi.spyOn(BedrockRuntimeClient.prototype, "send").mockResolvedValue({
-      $metadata: { httpStatusCode: 200 },
-      stream: streamEvents([
-        { messageStart: { role: ConversationRole.ASSISTANT } },
-        {
-          contentBlockDelta: {
-            contentBlockIndex: 0,
-            delta: { text: "no" },
-          },
-        },
-        { contentBlockStop: { contentBlockIndex: 0 } },
-        { messageStop: { stopReason: "end_turn" } },
-      ]),
-    } as never);
-
-    const stream = streamSimpleBedrock(bedrockModel({}), context());
-    const result = await stream.result();
-
-    expect(result.stopReason).toBe("stop");
-  });
-
-  // Shape B (ENG-19233): messageStop DOES arrive, but a content block
-  // opened via contentBlockStart was never closed with a matching
-  // contentBlockStop. The messageStop-only check above accepted this as a
-  // successful "toolUse" turn with no actual tool call in content.
-  it("throws when messageStop arrives with an unclosed content block", async () => {
-    vi.spyOn(BedrockRuntimeClient.prototype, "send").mockResolvedValue({
-      $metadata: { httpStatusCode: 200 },
-      stream: streamEvents([
-        { messageStart: { role: ConversationRole.ASSISTANT } },
-        {
-          contentBlockStart: {
-            contentBlockIndex: 0,
-            start: { toolUse: { toolUseId: "tool_1", name: "send_message" } },
-          },
-        },
-        {
-          contentBlockDelta: {
-            contentBlockIndex: 0,
-            delta: { toolUse: { input: '{"to":"chan' } },
-          },
-        },
-        // No contentBlockStop for index 0 — the block is left open.
-        { messageStop: { stopReason: "tool_use" } },
-      ]),
-    } as never);
-
-    const stream = streamSimpleBedrock(bedrockModel({}), context());
-    const result = await stream.result();
-
-    expect(result.stopReason).toBe("error");
-    expect(result.errorMessage).toContain("unclosed content block");
-  });
-
-  // Regression guard: handleContentBlockStop resolves via
-  // blocks.findIndex(b => b.index === contentBlockIndex), which always
-  // matches the FIRST block pushed for a given index. So a duplicate
-  // contentBlockStart reusing an index closes the first (original) block
-  // when contentBlockStop arrives, leaving the second (duplicate) block
-  // orphaned with its `index` still set — the opposite direction from
-  // Anthropic's Map-based tracking, where the duplicate start overwrites
-  // the map entry and orphans the first block instead. Either direction,
-  // scanning `blocks` directly (rather than trusting a side-table) still
-  // detects the leftover open block.
-  it("throws when a duplicate contentBlockStart orphans the duplicate block", async () => {
-    vi.spyOn(BedrockRuntimeClient.prototype, "send").mockResolvedValue({
-      $metadata: { httpStatusCode: 200 },
-      stream: streamEvents([
-        { messageStart: { role: ConversationRole.ASSISTANT } },
-        {
-          contentBlockStart: {
-            contentBlockIndex: 0,
-            start: { toolUse: { toolUseId: "tool_1", name: "first_call" } },
-          },
-        },
-        {
-          contentBlockDelta: {
-            contentBlockIndex: 0,
-            delta: { toolUse: { input: '{"a":1' } },
-          },
-        },
-        // Duplicate contentBlockStart for the same index, no
-        // contentBlockStop for the first block in between.
-        {
-          contentBlockStart: {
-            contentBlockIndex: 0,
-            start: { toolUse: { toolUseId: "tool_2", name: "second_call" } },
-          },
-        },
-        {
-          contentBlockDelta: {
-            contentBlockIndex: 0,
-            delta: { toolUse: { input: '{"b":2}' } },
-          },
-        },
-        { contentBlockStop: { contentBlockIndex: 0 } },
-        { messageStop: { stopReason: "tool_use" } },
-      ]),
-    } as never);
-
-    const stream = streamSimpleBedrock(bedrockModel({}), context());
-    const result = await stream.result();
-
-    expect(result.stopReason).toBe("error");
-    expect(result.errorMessage).toContain("unclosed content block");
-  });
-});
-
-describe("Bedrock canonical Claude aliases", () => {
   it.each([
     {
-      canonicalModelId: "claude-opus-4-8",
-      reasoning: "xhigh" as const,
-      thinkingLevelMap: { xhigh: "xhigh" as const, max: "max" as const },
-      expectedEffort: "xhigh",
+      name: "text",
+      events: [
+        { contentBlockDelta: { contentBlockIndex: 0, delta: { text: "truncated response" } } },
+        { contentBlockStop: { contentBlockIndex: 0 } },
+      ],
+      contentType: "text",
+      retainsPartial: true,
     },
     {
-      canonicalModelId: "claude-opus-4-6",
-      reasoning: "max" as const,
-      thinkingLevelMap: { xhigh: null, max: "max" as const },
-      expectedEffort: "max",
-    },
-    {
-      canonicalModelId: "claude-opus-4-6",
-      reasoning: "max" as const,
-      thinkingLevelMap: { xhigh: null, max: null },
-      expectedEffort: "high",
+      name: "tool call",
+      events: [
+        {
+          contentBlockStart: {
+            contentBlockIndex: 0,
+            start: { toolUse: { toolUseId: "call_lookup", name: "lookup" } },
+          },
+        },
+        {
+          contentBlockDelta: {
+            contentBlockIndex: 0,
+            delta: { toolUse: { input: '{"query":"partial"}' } },
+          },
+        },
+        { contentBlockStop: { contentBlockIndex: 0 } },
+      ],
+      contentType: "toolCall",
+      retainsPartial: false,
     },
   ])(
-    "uses adaptive thinking and omits temperature for $canonicalModelId aliases",
-    async ({ canonicalModelId, reasoning, thinkingLevelMap, expectedEffort }) => {
-      const send = vi.spyOn(BedrockRuntimeClient.prototype, "send").mockResolvedValue({
+    "reports truncated $name streams without a terminal messageStop",
+    async ({ events, contentType, retainsPartial }) => {
+      vi.spyOn(BedrockRuntimeClient.prototype, "send").mockResolvedValue({
         $metadata: { httpStatusCode: 200 },
-        stream: streamEvents([
-          { messageStart: { role: ConversationRole.ASSISTANT } },
-          { messageStop: { stopReason: "end_turn" } },
-        ]),
+        stream: streamEvents([{ messageStart: { role: ConversationRole.ASSISTANT } }, ...events]),
       } as never);
-      const model = bedrockModel({
-        id: "production-claude",
-        name: "Production Claude",
-        reasoning: false,
-        params: { canonicalModelId },
-        thinkingLevelMap,
-      });
 
-      await streamSimpleBedrock(
-        model,
-        { messages: [{ role: "user", content: "Reply briefly.", timestamp: 0 }] } as never,
-        {
-          reasoning,
-          temperature: 0.2,
-        },
-      ).result();
+      const stream = streamBedrockForTest(bedrockModel({}), {
+        messages: [{ role: "user", content: "Hello", timestamp: 0 }],
+      } as never);
+      const eventTypes: string[] = [];
+      for await (const event of stream) {
+        eventTypes.push(event.type);
+      }
+      const result = await stream.result();
 
-      const command = send.mock.calls[0]?.[0] as { input?: Record<string, unknown> };
-      expect(command.input).toMatchObject({
-        modelId: "production-claude",
-        inferenceConfig: {},
-        additionalModelRequestFields: {
-          thinking: { type: "adaptive", display: "summarized" },
-          output_config: { effort: expectedEffort },
-        },
-      });
+      expect(eventTypes.at(-1)).toBe("error");
+      expect(eventTypes).not.toContain("done");
+      expect(result.stopReason).toBe("error");
+      expect(result.errorMessage).toBe("Bedrock stream ended before messageStop");
+      expect(result.content).toEqual(
+        retainsPartial ? [expect.objectContaining({ type: contentType })] : [],
+      );
+      if (retainsPartial) {
+        expect(result.content[0]).not.toHaveProperty("index");
+        expect(result.content[0]).not.toHaveProperty("partialJson");
+      }
     },
   );
+
+  it.each([
+    BedrockStopReason.CONTENT_FILTERED,
+    BedrockStopReason.GUARDRAIL_INTERVENED,
+    BedrockStopReason.MALFORMED_MODEL_OUTPUT,
+    BedrockStopReason.MALFORMED_TOOL_USE,
+  ])("reports the provider stop reason %s", async (stopReason) => {
+    vi.spyOn(BedrockRuntimeClient.prototype, "send").mockResolvedValue({
+      $metadata: { httpStatusCode: 200 },
+      stream: streamEvents([
+        { messageStart: { role: ConversationRole.ASSISTANT } },
+        { messageStop: { stopReason } },
+      ]),
+    } as never);
+
+    const result = await streamBedrockForTest(bedrockModel({}), {
+      messages: [{ role: "user", content: "Hello", timestamp: 0 }],
+    } as never).result();
+
+    expect(result.stopReason).toBe("error");
+    expect(result.errorMessage).toBe(stopReason);
+  });
 });

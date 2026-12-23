@@ -51,7 +51,6 @@ export {
   extensionForMime,
   extractOriginalFilename,
   getFileExtension,
-  resolveChannelMediaMaxBytes,
 } from "openclaw/plugin-sdk/media-runtime";
 export { dispatchReplyFromConfigWithSettledDispatcher } from "openclaw/plugin-sdk/channel-inbound";
 export type {
@@ -62,6 +61,7 @@ export {
   loadOutboundMediaFromUrl,
   type OutboundMediaAccess,
 } from "openclaw/plugin-sdk/outbound-media";
+export { resolveChannelMediaMaxBytes } from "openclaw/plugin-sdk/account-helpers";
 export { buildMediaPayload } from "openclaw/plugin-sdk/reply-payload";
 export type { ReplyPayload } from "openclaw/plugin-sdk/reply-payload";
 export type { PluginRuntime } from "openclaw/plugin-sdk/runtime-store";

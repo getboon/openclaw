@@ -28,7 +28,7 @@ import {
   setReplyPayloadMetadata,
 } from "../reply-payload.js";
 import type { ReplyPayload } from "../types.js";
-import { buildPreflightCompactionFailureText } from "./agent-runner-execution.js";
+import { buildPreflightCompactionFailureText } from "./agent-runner-failure-reply.js";
 import {
   resolveDominantFailoverReason,
   resolveGatewayFailureCode,

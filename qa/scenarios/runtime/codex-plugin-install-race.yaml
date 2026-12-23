@@ -4,12 +4,13 @@ scenario:
   id: codex-plugin-install-race
   surface: runtime
   runtimeParityTier: standard
+  runtimePairLane: core
   runtimeParityUsage:
     expectation: not-applicable
     reason: Local install-ordering fixture only; no assistant turn runs.
   coverage:
     primary:
-      - runtime.codex-plugin.lifecycle
+      - runtime.codex-plugin-lifecycle
     secondary:
       - runtime.turn-ordering
   objective: Verify first agent turns wait on Codex plugin installation through deterministic ordering primitives, without sleep-based race assertions, lost tokens, or duplicate responses.

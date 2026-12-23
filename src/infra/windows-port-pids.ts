@@ -1,15 +1,16 @@
-// Resolves Windows process ids that own listening ports.
+// Resolves Windows process identity and listening-port ownership.
 import { spawnSync } from "node:child_process";
+import { parseStrictPositiveInteger } from "@openclaw/normalization-core/number-coercion";
 import { normalizeLowercaseStringOrEmpty } from "@openclaw/normalization-core/string-coerce";
 import { normalizeStringEntries } from "@openclaw/normalization-core/string-normalization";
 import { parseCmdScriptCommandLine } from "../daemon/cmd-argv.js";
-import { parseStrictPositiveInteger } from "./parse-finite-number.js";
 import { parseWindowsNetstatListeners } from "./ports-netstat.js";
 import {
   getWindowsPowerShellExePath,
   getWindowsSystem32ExePath,
   getWindowsWmicExePath,
 } from "./windows-install-roots.js";
+import { decodeWindowsProcessOutput } from "./windows-process-start.js";
 
 const DEFAULT_TIMEOUT_MS = 5_000;
 
@@ -81,17 +82,8 @@ export function readWindowsListeningPidsResultSync(
 }
 
 // ---------------------------------------------------------------------------
-// Windows process-args reading (PowerShell → WMIC fallback)
+// Windows process identity reading (PowerShell → WMIC fallback)
 // ---------------------------------------------------------------------------
-
-function decodeWindowsProcessOutput(output: Buffer | string): string {
-  if (!Buffer.isBuffer(output)) {
-    return output;
-  }
-  return output.length >= 2 && output[0] === 0xff && output[1] === 0xfe
-    ? output.toString("utf16le")
-    : output.toString("utf8");
-}
 
 function extractWindowsCommandLine(raw: Buffer | string): string | null {
   const lines = normalizeStringEntries(decodeWindowsProcessOutput(raw).split(/\r?\n/));

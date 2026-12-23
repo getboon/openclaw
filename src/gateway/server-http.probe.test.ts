@@ -1,16 +1,19 @@
-// Server HTTP probe tests cover readiness, health, disabled compat routes, and
-// auth handling through the in-memory HTTP harness.
+// Server HTTP probe tests cover startup plugin HTTP routing and standalone
+// MCP App HTTP routing through the in-memory HTTP harness. Readiness,
+// liveness, startup, and health probe endpoint behavior live in
+// server-http.probe-endpoints.test.ts.
+import fs from "node:fs/promises";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import os from "node:os";
+import nodePath from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
-  AUTH_TOKEN,
   AUTH_NONE,
   createRequest,
   createResponse,
   dispatchRequest,
   withGatewayServer,
 } from "./server-http.test-harness.js";
-import type { ReadinessChecker } from "./server/readiness.js";
-import { withTempConfig } from "./test-temp-config.js";
 
 type GatewayServerHarness = Parameters<typeof dispatchRequest>[0];
 type GatewayRequestOptions = Parameters<typeof createRequest>[0];
@@ -22,22 +25,216 @@ async function sendGatewayRequest(server: GatewayServerHarness, options: Gateway
   return { res, getBody };
 }
 
-describe("gateway OpenAI-compatible disabled HTTP routes", () => {
-  it("returns 404 when compat endpoints are disabled", async () => {
-    await withGatewayServer({
-      prefix: "openai-compat-disabled",
-      resolvedAuth: AUTH_NONE,
-      run: async (server) => {
-        for (const path of ["/v1/chat/completions", "/v1/responses"]) {
-          const { res, getBody } = await sendGatewayRequest(server, {
-            path,
-            method: "POST",
-            headers: { "content-type": "application/json" },
-          });
+async function withMarkedControlUiRoot(run: (root: string) => Promise<void>): Promise<void> {
+  const root = await fs.mkdtemp(nodePath.join(os.tmpdir(), "openclaw-http-routing-"));
+  try {
+    await fs.writeFile(nodePath.join(root, "index.html"), "<html>spa fallback</html>\n");
+    await run(root);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+}
 
-          expect(res.statusCode, path).toBe(404);
-          expect(getBody(), path).toBe("Not Found");
-        }
+describe("startup plugin HTTP routing", () => {
+  it("keeps unclaimed webhook POSTs outside the root Control UI SPA", async () => {
+    await withMarkedControlUiRoot(async (controlUiRoot) => {
+      let sidecarsReady = false;
+      const handlePluginRequest = vi.fn(async () => false);
+      await withGatewayServer({
+        prefix: "startup-plugin-post-root-control-ui",
+        resolvedAuth: AUTH_NONE,
+        overrides: {
+          controlUiEnabled: true,
+          controlUiBasePath: "",
+          controlUiRoot: { kind: "resolved", path: controlUiRoot },
+          handlePluginRequest,
+          shouldEnforcePluginGatewayAuth: () => false,
+          isStartupPluginRuntimeReady: () => sidecarsReady,
+        },
+        run: async (server) => {
+          const request = {
+            path: "/slack/events",
+            method: "POST",
+            headers: { accept: "text/html" },
+          };
+          const starting = createResponse();
+          await dispatchRequest(server, createRequest(request), starting.res);
+
+          expect(starting.res.statusCode).toBe(503);
+          expect(starting.setHeader).toHaveBeenCalledWith("Retry-After", "1");
+          expect(starting.getBody()).toBe("Plugin runtime is starting");
+
+          sidecarsReady = true;
+          const ready = createResponse();
+          await dispatchRequest(server, createRequest(request), ready.res);
+
+          expect(ready.res.statusCode).toBe(404);
+          expect(ready.setHeader).toHaveBeenCalledWith("Content-Type", "text/plain; charset=utf-8");
+          expect(ready.getBody()).toBe("Not Found");
+          expect(handlePluginRequest).toHaveBeenCalledTimes(2);
+        },
+      });
+    });
+  });
+
+  it("uses Accept to route only the unclaimed Control UI SPA fallback", async () => {
+    await withMarkedControlUiRoot(async (controlUiRoot) => {
+      let sidecarsReady = false;
+      await withGatewayServer({
+        prefix: "startup-plugin-get-accept-root-control-ui",
+        resolvedAuth: AUTH_NONE,
+        overrides: {
+          controlUiEnabled: true,
+          controlUiBasePath: "",
+          controlUiRoot: { kind: "resolved", path: controlUiRoot },
+          handlePluginRequest: async () => false,
+          shouldEnforcePluginGatewayAuth: () => false,
+          isStartupPluginRuntimeReady: () => sidecarsReady,
+        },
+        run: async (server) => {
+          const htmlCases = [
+            {
+              name: "browser",
+              accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            },
+            { name: "bare curl", accept: "*/*" },
+            { name: "missing header", accept: undefined },
+            { name: "empty header", accept: "" },
+            { name: "rejected HTML with wildcard", accept: "text/html;q=0, */*" },
+            { name: "nonzero HTML quality", accept: "text/html;q=0.5" },
+            { name: "text wildcard", accept: "text/*" },
+          ];
+          const nonHtmlCases = [
+            { name: "JSON", accept: "application/json" },
+            { name: "event stream", accept: "text/event-stream" },
+            { name: "zero-quality HTML", accept: "text/html;q=0" },
+            { name: "zero-quality wildcard", accept: "*/*;q=0" },
+            { name: "mixed-case zero quality", accept: "text/html;Q=0" },
+            { name: "zero-quality text wildcard", accept: "text/*;q=0" },
+          ];
+          for (const ready of [false, true]) {
+            sidecarsReady = ready;
+            for (const testCase of htmlCases) {
+              const { res, getBody } = await sendGatewayRequest(server, {
+                path: "/unclaimed-spa-route",
+                method: "GET",
+                headers: testCase.accept === undefined ? undefined : { accept: testCase.accept },
+              });
+
+              expect(res.statusCode, `${testCase.name} ready=${ready}`).toBe(200);
+              expect(getBody(), `${testCase.name} ready=${ready}`).toContain("spa fallback");
+            }
+
+            for (const testCase of nonHtmlCases) {
+              const response = createResponse();
+              await dispatchRequest(
+                server,
+                createRequest({
+                  path: "/unclaimed-spa-route",
+                  method: "GET",
+                  headers: { accept: testCase.accept },
+                }),
+                response.res,
+              );
+
+              expect(response.res.statusCode, `${testCase.name} ready=${ready}`).toBe(
+                ready ? 404 : 503,
+              );
+              expect(response.setHeader).toHaveBeenCalledWith(
+                "Content-Type",
+                "text/plain; charset=utf-8",
+              );
+              expect(response.getBody()).toBe(ready ? "Not Found" : "Plugin runtime is starting");
+              if (ready) {
+                expect(response.setHeader).not.toHaveBeenCalledWith("Retry-After", "1");
+              } else {
+                expect(response.setHeader).toHaveBeenCalledWith("Retry-After", "1");
+              }
+            }
+          }
+        },
+      });
+    });
+  });
+});
+
+describe("standalone MCP App HTTP routing", () => {
+  it.each([
+    {
+      name: "disabled shell",
+      enabled: false,
+      requestPath: "/__openclaw__/mcp-app",
+    },
+    {
+      name: "disabled view",
+      enabled: false,
+      requestPath: "/__openclaw__/mcp-app/view",
+    },
+    {
+      name: "enabled malformed child",
+      enabled: true,
+      requestPath: "/__openclaw__/mcp-app/other",
+    },
+  ])(
+    "returns 404 for the $name instead of Control UI HTML",
+    async ({ name, enabled, requestPath }) => {
+      await withMarkedControlUiRoot(async (controlUiRoot) => {
+        await withGatewayServer({
+          prefix: `mcp-app-routing-${name}`,
+          resolvedAuth: AUTH_NONE,
+          overrides: {
+            controlUiEnabled: true,
+            controlUiBasePath: "",
+            controlUiRoot: { kind: "resolved", path: controlUiRoot },
+            getRuntimeConfig: () => ({
+              gateway: { trustedProxies: [] },
+              mcp: { apps: { enabled } },
+            }),
+          },
+          run: async (server) => {
+            const { res, getBody } = await sendGatewayRequest(server, {
+              path: requestPath,
+              method: "GET",
+            });
+
+            expect(res.statusCode).toBe(404);
+            expect(getBody()).toBe("Not Found");
+          },
+        });
+      });
+    },
+  );
+
+  it.each([
+    { name: "disabled endpoint", enabled: false, requestPath: "/__openclaw__/mcp-app" },
+    { name: "malformed child", enabled: true, requestPath: "/__openclaw__/mcp-app/other" },
+  ])("preserves plugin precedence for a $name", async ({ enabled, requestPath }) => {
+    const handlePluginRequest = vi.fn(async (_req: IncomingMessage, res: ServerResponse) => {
+      res.statusCode = 204;
+      res.end();
+      return true;
+    });
+    await withGatewayServer({
+      prefix: "mcp-app-routing-plugin-precedence",
+      resolvedAuth: AUTH_NONE,
+      overrides: {
+        controlUiEnabled: true,
+        controlUiBasePath: "",
+        handlePluginRequest,
+        shouldEnforcePluginGatewayAuth: () => false,
+        getRuntimeConfig: () => ({
+          gateway: { trustedProxies: [] },
+          mcp: { apps: { enabled } },
+        }),
+      },
+      run: async (server) => {
+        const { res } = await sendGatewayRequest(server, {
+          path: requestPath,
+          method: "GET",
+        });
+
+        expect(res.statusCode).toBe(204);
+        expect(handlePluginRequest).toHaveBeenCalledOnce();
       },
     });
   });
@@ -96,302 +293,6 @@ describe("gateway OpenAI-compatible disabled HTTP routes", () => {
           object: "list",
           data: expect.arrayContaining([expect.objectContaining({ id: "openclaw/default" })]),
         });
-      },
-    });
-  });
-});
-
-describe("gateway probe endpoints", () => {
-  it("returns detailed readiness payload for local /ready requests", async () => {
-    const getReadiness: ReadinessChecker = () => ({
-      ready: true,
-      failing: [],
-      uptimeMs: 45_000,
-    });
-
-    await withGatewayServer({
-      prefix: "probe-ready",
-      resolvedAuth: AUTH_NONE,
-      overrides: { getReadiness },
-      run: async (server) => {
-        const { res, getBody } = await sendGatewayRequest(server, { path: "/ready" });
-
-        expect(res.statusCode).toBe(200);
-        expect(JSON.parse(getBody())).toEqual({ ready: true, failing: [], uptimeMs: 45_000 });
-      },
-    });
-  });
-
-  it("returns only readiness state for unauthenticated remote /ready requests", async () => {
-    const getReadiness: ReadinessChecker = () => ({
-      ready: false,
-      failing: ["discord", "telegram"],
-      uptimeMs: 8_000,
-    });
-
-    await withGatewayServer({
-      prefix: "probe-not-ready",
-      resolvedAuth: AUTH_NONE,
-      overrides: { getReadiness },
-      run: async (server) => {
-        const { res, getBody } = await sendGatewayRequest(server, {
-          path: "/ready",
-          remoteAddress: "10.0.0.8",
-          host: "gateway.test",
-        });
-
-        expect(res.statusCode).toBe(503);
-        expect(JSON.parse(getBody())).toEqual({ ready: false });
-      },
-    });
-  });
-
-  it("returns detailed readiness payload for authenticated remote /ready requests", async () => {
-    const getReadiness: ReadinessChecker = () => ({
-      ready: false,
-      failing: ["discord", "telegram"],
-      uptimeMs: 8_000,
-    });
-
-    await withGatewayServer({
-      prefix: "probe-remote-authenticated",
-      resolvedAuth: AUTH_TOKEN,
-      overrides: { getReadiness },
-      run: async (server) => {
-        const { res, getBody } = await sendGatewayRequest(server, {
-          path: "/ready",
-          remoteAddress: "10.0.0.8",
-          host: "gateway.test",
-          authorization: "Bearer test-token",
-        });
-
-        expect(res.statusCode).toBe(503);
-        expect(JSON.parse(getBody())).toEqual({
-          ready: false,
-          failing: ["discord", "telegram"],
-          uptimeMs: 8_000,
-        });
-      },
-    });
-  });
-
-  it("re-resolves auth for remote /ready requests after shared auth rotation", async () => {
-    const getReadiness: ReadinessChecker = () => ({
-      ready: false,
-      failing: ["discord", "telegram"],
-      uptimeMs: 8_000,
-    });
-    let currentAuth = AUTH_TOKEN;
-
-    await withGatewayServer({
-      prefix: "probe-remote-rotated-auth",
-      // `resolvedAuth` remains the static fallback; `getResolvedAuth` drives the rotated value.
-      resolvedAuth: AUTH_TOKEN,
-      overrides: {
-        getReadiness,
-        getResolvedAuth: () => currentAuth,
-      },
-      run: async (server) => {
-        const sendReady = async (authorization: string) => {
-          const { res, getBody } = await sendGatewayRequest(server, {
-            path: "/ready",
-            remoteAddress: "10.0.0.8",
-            host: "gateway.test",
-            authorization,
-          });
-          return { statusCode: res.statusCode, body: JSON.parse(getBody()) };
-        };
-
-        await expect(sendReady("Bearer test-token")).resolves.toEqual({
-          statusCode: 503,
-          body: {
-            ready: false,
-            failing: ["discord", "telegram"],
-            uptimeMs: 8_000,
-          },
-        });
-
-        currentAuth = {
-          ...AUTH_TOKEN,
-          token: "rotated-token",
-        };
-
-        await expect(sendReady("Bearer test-token")).resolves.toEqual({
-          statusCode: 503,
-          body: { ready: false },
-        });
-        await expect(sendReady("Bearer rotated-token")).resolves.toEqual({
-          statusCode: 503,
-          body: {
-            ready: false,
-            failing: ["discord", "telegram"],
-            uptimeMs: 8_000,
-          },
-        });
-      },
-    });
-  });
-
-  it("hides readiness details when trusted-proxy auth violates browser origin policy", async () => {
-    const getReadiness: ReadinessChecker = () => ({
-      ready: false,
-      failing: ["discord", "telegram"],
-      uptimeMs: 8_000,
-    });
-
-    await withTempConfig({
-      prefix: "probe-remote-origin-rejected",
-      cfg: {
-        gateway: {
-          trustedProxies: ["10.0.0.1"],
-          controlUi: {
-            allowedOrigins: ["https://control.example"],
-          },
-        },
-      },
-      run: async () => {
-        await withGatewayServer({
-          prefix: "probe-remote-origin-rejected-server",
-          resolvedAuth: {
-            mode: "trusted-proxy",
-            allowTailscale: false,
-            trustedProxy: { userHeader: "x-forwarded-user" },
-          },
-          overrides: {
-            getReadiness,
-          },
-          run: async (server) => {
-            const { res, getBody } = await sendGatewayRequest(server, {
-              path: "/ready",
-              remoteAddress: "10.0.0.1",
-              host: "gateway.test",
-              headers: {
-                origin: "https://evil.example",
-                forwarded: "for=203.0.113.10;proto=https;host=gateway.test",
-                "x-forwarded-user": "user@example.com",
-                "x-forwarded-proto": "https",
-              },
-            });
-
-            expect(res.statusCode).toBe(503);
-            expect(JSON.parse(getBody())).toEqual({ ready: false });
-          },
-        });
-      },
-    });
-  });
-
-  it("returns typed internal error payload when readiness evaluation throws", async () => {
-    const getReadiness: ReadinessChecker = () => {
-      throw new Error("boom");
-    };
-
-    await withGatewayServer({
-      prefix: "probe-throws",
-      resolvedAuth: AUTH_NONE,
-      overrides: { getReadiness },
-      run: async (server) => {
-        const { res, getBody } = await sendGatewayRequest(server, { path: "/ready" });
-
-        expect(res.statusCode).toBe(503);
-        expect(JSON.parse(getBody())).toEqual({ ready: false, failing: ["internal"], uptimeMs: 0 });
-      },
-    });
-  });
-
-  it("keeps /healthz shallow even when readiness checker reports failing channels", async () => {
-    const getReadiness: ReadinessChecker = () => ({
-      ready: false,
-      failing: ["discord"],
-      uptimeMs: 999,
-    });
-
-    await withGatewayServer({
-      prefix: "probe-healthz-unaffected",
-      resolvedAuth: AUTH_NONE,
-      overrides: { getReadiness },
-      run: async (server) => {
-        const { res, getBody } = await sendGatewayRequest(server, { path: "/healthz" });
-
-        expect(res.statusCode).toBe(200);
-        expect(getBody()).toBe(JSON.stringify({ ok: true, status: "live" }));
-      },
-    });
-  });
-
-  it("serves /healthz before loading gateway config", async () => {
-    const getRuntimeConfig = vi.fn(() => {
-      throw new Error("config load blocked");
-    });
-
-    await withGatewayServer({
-      prefix: "probe-healthz-before-config",
-      resolvedAuth: AUTH_NONE,
-      overrides: { getRuntimeConfig },
-      run: async (server) => {
-        const { res, getBody } = await sendGatewayRequest(server, { path: "/healthz" });
-
-        expect(res.statusCode).toBe(200);
-        expect(getBody()).toBe(JSON.stringify({ ok: true, status: "live" }));
-        expect(getRuntimeConfig).not.toHaveBeenCalled();
-      },
-    });
-  });
-
-  it("serves probes before stalled request stages", async () => {
-    const handleHooksRequest = vi.fn((): Promise<boolean> => new Promise(() => {}));
-    const getReadiness = vi.fn(() => ({
-      ready: true,
-      failing: [],
-      uptimeMs: 123,
-    }));
-
-    await withGatewayServer({
-      prefix: "probe-before-stalled-stages",
-      resolvedAuth: AUTH_NONE,
-      overrides: { getReadiness, handleHooksRequest },
-      run: async (server) => {
-        const healthReq = createRequest({ path: "/healthz" });
-        const healthResponse = createResponse();
-        await dispatchRequest(server, healthReq, healthResponse.res);
-
-        expect(healthResponse.res.statusCode).toBe(200);
-        expect(healthResponse.getBody()).toBe(JSON.stringify({ ok: true, status: "live" }));
-
-        const readyReq = createRequest({ path: "/readyz" });
-        const readyResponse = createResponse();
-        await dispatchRequest(server, readyReq, readyResponse.res);
-
-        expect(readyResponse.res.statusCode).toBe(200);
-        expect(JSON.parse(readyResponse.getBody())).toEqual({
-          ready: true,
-          failing: [],
-          uptimeMs: 123,
-        });
-        expect(handleHooksRequest).not.toHaveBeenCalled();
-      },
-    });
-  });
-
-  it("reflects readiness status on HEAD /readyz without a response body", async () => {
-    const getReadiness: ReadinessChecker = () => ({
-      ready: false,
-      failing: ["discord"],
-      uptimeMs: 5_000,
-    });
-
-    await withGatewayServer({
-      prefix: "probe-readyz-head",
-      resolvedAuth: AUTH_NONE,
-      overrides: { getReadiness },
-      run: async (server) => {
-        const { res, getBody } = await sendGatewayRequest(server, {
-          path: "/readyz",
-          method: "HEAD",
-        });
-
-        expect(res.statusCode).toBe(503);
-        expect(getBody()).toBe("");
       },
     });
   });

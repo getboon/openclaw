@@ -10,10 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
-import {
-  clearMemoryPluginState,
-  registerMemoryFlushPlanResolver,
-} from "../plugins/memory-state.js";
+import { clearMemoryPluginState, registerMemoryCapability } from "../plugins/memory-state.js";
 import "./test-helpers/fast-bash-tools.js";
 import "./test-helpers/fast-coding-tools.js";
 import "./test-helpers/fast-openclaw-tools.js";
@@ -56,17 +53,19 @@ function dateStampInTimezone(nowMs: number, configuredTimezone?: string): string
 }
 
 function registerRealisticFlushPlanResolver(cfg: OpenClawConfig) {
-  registerMemoryFlushPlanResolver((params) => ({
-    softThresholdTokens: 4000,
-    forceFlushTranscriptBytes: 2 * 1024 * 1024,
-    reserveTokensFloor: 0,
-    prompt: "flush",
-    systemPrompt: "flush",
-    relativePath: `memory/${dateStampInTimezone(
-      params.nowMs ?? Date.now(),
-      cfg.agents?.defaults?.userTimezone,
-    )}.md`,
-  }));
+  registerMemoryCapability("memory-core", {
+    flushPlanResolver: (params) => ({
+      softThresholdTokens: 4000,
+      forceFlushTranscriptBytes: 2 * 1024 * 1024,
+      reserveTokensFloor: 0,
+      prompt: "flush",
+      systemPrompt: "flush",
+      relativePath: `memory/${dateStampInTimezone(
+        params.nowMs ?? Date.now(),
+        cfg.agents?.defaults?.userTimezone,
+      )}.md`,
+    }),
+  });
 }
 
 describe("memory-flush date rollover (e2e)", () => {

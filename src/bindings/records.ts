@@ -7,10 +7,12 @@ import {
   getSessionBindingService,
   type ConversationRef,
   type SessionBindingBindInput,
-  type SessionBindingCapabilities,
   type SessionBindingRecord,
-  type SessionBindingUnbindInput,
 } from "../infra/outbound/session-binding-service.js";
+import type {
+  SessionBindingCapabilities,
+  SessionBindingUnbindInput,
+} from "../infra/outbound/session-binding.types.js";
 
 export async function createConversationBindingRecord(
   input: SessionBindingBindInput,

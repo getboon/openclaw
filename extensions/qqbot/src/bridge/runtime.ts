@@ -23,7 +23,16 @@ function setQQBotRuntime(runtime: PluginRuntime): void {
 
 export { getQQBotRuntime, resetQQBotRuntimeForTest, setQQBotRuntime };
 
-/** Type-narrowed getter for engine/ modules that need GatewayPluginRuntime. */
+/**
+ * Type-narrowed getter for engine/ modules that need GatewayPluginRuntime.
+ *
+ * GatewayPluginRuntime is a deliberately trimmed local view of the real
+ * PluginRuntime surface qqbot's engine/ modules consume; it is not meant to
+ * structurally mirror every PluginRuntime property (renames/additions on the
+ * host side are expected to leave this cast's source and target without full
+ * structural overlap), so this narrows through `unknown` rather than
+ * re-deriving GatewayPluginRuntime from PluginRuntime on every host change.
+ */
 export function getQQBotRuntimeForEngine(): GatewayPluginRuntime {
-  return getQQBotRuntime() as GatewayPluginRuntime;
+  return getQQBotRuntime() as unknown as GatewayPluginRuntime;
 }

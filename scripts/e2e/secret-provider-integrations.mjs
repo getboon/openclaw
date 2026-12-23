@@ -8,6 +8,7 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
+import { toErrorObject } from "../lib/error-format.mts";
 import { resolveWindowsTaskkillPath } from "../lib/windows-taskkill.mjs";
 
 const PLUGIN_ID = "secret-provider-proof";
@@ -1576,10 +1577,10 @@ async function p8ManagedServiceEnvProof() {
       }
     }
     if (proofError) {
-      throw toLintErrorObject(proofError, "Non-Error thrown");
+      throw toErrorObject(proofError, "Non-Error thrown");
     }
     if (cleanupError) {
-      throw toLintErrorObject(cleanupError, "Non-Error thrown");
+      throw toErrorObject(cleanupError, "Non-Error thrown");
     }
   });
   return "real managed service install preserved auth-profile exec provider passEnv";
@@ -2154,7 +2155,7 @@ async function main() {
     });
   }
   if (runError) {
-    throw toLintErrorObject(runError, "Non-Error thrown");
+    throw toErrorObject(runError, "Non-Error thrown");
   }
   const blockingResults = collectBlockingProofResults();
   if (blockingResults.length > 0) {
@@ -2184,18 +2185,4 @@ export {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   await main();
-}
-
-function toLintErrorObject(value, fallbackMessage) {
-  if (value instanceof Error) {
-    return value;
-  }
-  if (typeof value === "string") {
-    return new Error(value);
-  }
-  const error = new Error(fallbackMessage, { cause: value });
-  if ((typeof value === "object" && value !== null) || typeof value === "function") {
-    Object.assign(error, value);
-  }
-  return error;
 }

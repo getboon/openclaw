@@ -395,14 +395,18 @@ async function wasmDecodeMp3ToPCM(buf: Buffer, targetRate: number): Promise<Buff
 
     let floatMono: Float32Array;
     if (decoded.channelData.length === 1) {
-      floatMono = decoded.channelData[0];
+      const mono = decoded.channelData[0];
+      if (!mono) {
+        return null;
+      }
+      floatMono = mono;
     } else {
       floatMono = new Float32Array(decoded.samplesDecoded);
       const channels = decoded.channelData.length;
       for (let i = 0; i < decoded.samplesDecoded; i++) {
         let sum = 0;
         for (let ch = 0; ch < channels; ch++) {
-          sum += decoded.channelData[ch][i];
+          sum += decoded.channelData[ch]?.[i] ?? 0;
         }
         floatMono[i] = sum / channels;
       }
@@ -411,7 +415,7 @@ async function wasmDecodeMp3ToPCM(buf: Buffer, targetRate: number): Promise<Buff
     const s16 = new Uint8Array(floatMono.length * 2);
     const view = new DataView(s16.buffer);
     for (let i = 0; i < floatMono.length; i++) {
-      const clamped = Math.max(-1, Math.min(1, floatMono[i]));
+      const clamped = Math.max(-1, Math.min(1, floatMono[i] ?? 0));
       const val = clamped < 0 ? clamped * 32768 : clamped * 32767;
       view.setInt16(i * 2, Math.round(val), true);
     }

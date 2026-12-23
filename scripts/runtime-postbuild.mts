@@ -1,5 +1,6 @@
 // Generates postbuild runtime artifacts: plugin metadata, SDK aliases, stable
 // runtime aliases, static assets, and compatibility chunks for live upgrades.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -13,12 +14,18 @@ import { assertRealOutputRoot } from "./lib/output-root-guard.mjs";
 import { escapeRegExp } from "./lib/regexp.mjs";
 import { resolveRepoRoot } from "./lib/repo-root.mjs";
 import {
+  readRuntimeDependencyOwnership,
+  RUNTIME_DEPENDENCY_OWNERSHIP_RELATIVE_PATH,
+  type RuntimeDependencyOwnership,
+} from "./lib/runtime-dependency-ownership-contract.mts";
+import {
   copyStaticExtensionAssets,
   copyStaticExtensionAssetsToRuntimeOverlay,
   listStaticExtensionAssetOutputs,
 } from "./lib/static-extension-assets.mts";
 import { writeTextFileIfChanged } from "./runtime-postbuild-shared.mjs";
 import { stageBundledPluginRuntime } from "./stage-bundled-plugin-runtime.mts";
+import { writeBuildInfo } from "./write-build-info.ts";
 import { writeOfficialChannelCatalog } from "./write-official-channel-catalog.mts";
 
 type RuntimePostBuildParams = {
@@ -332,6 +339,7 @@ export function listCoreRuntimePostBuildOutputs(
   params: RuntimeFsParams & { chunks?: LegacyCliExitCompatChunk[] } = {},
 ) {
   return [
+    "dist/build-info.json",
     ...listHookMetadataOutputs(params),
     ...listOfficialChannelCatalogOutputs(),
     ...listExportHtmlTemplateOutputs(params),
@@ -450,6 +458,24 @@ function buildRuntimeAliasSource(targetFileName: string, distDir: string, fsImpl
   );
 }
 
+function writeRuntimeDependencyOwnership(
+  rootDir: string,
+  ownership: RuntimeDependencyOwnership | null,
+  fsImpl: typeof fs,
+) {
+  if (!ownership) {
+    return;
+  }
+  fsImpl.writeFileSync(
+    path.join(rootDir, RUNTIME_DEPENDENCY_OWNERSHIP_RELATIVE_PATH),
+    `${JSON.stringify({
+      chunks: Object.fromEntries(
+        Object.entries(ownership.chunks).toSorted(([left], [right]) => left.localeCompare(right)),
+      ),
+    })}\n`,
+  );
+}
+
 /**
  * Writes stable aliases for current hashed runtime chunks.
  * @internal Directly tested script implementation detail.
@@ -462,6 +488,7 @@ export function writeStableRootRuntimeAliases(params: RuntimeFsParams = {}) {
   // so a stale alias removal cannot land inside the link target.
   assertRealOutputRoot(distDir, { fs: fsImpl });
   const candidatesByAlias = collectStableRootRuntimeAliasCandidates(distDir, fsImpl);
+  const ownership = readRuntimeDependencyOwnership(rootDir, fsImpl);
 
   for (const [aliasFileName, candidates] of candidatesByAlias) {
     const aliasPath = path.join(distDir, aliasFileName);
@@ -473,10 +500,32 @@ export function writeStableRootRuntimeAliases(params: RuntimeFsParams = {}) {
     );
     if (!candidate) {
       fsImpl.rmSync?.(aliasPath, { force: true });
+      if (ownership) {
+        delete ownership.chunks[aliasFileName];
+      }
       continue;
     }
-    writeTextFileIfChanged(aliasPath, buildRuntimeAliasSource(candidate, distDir, fsImpl));
+    const source = buildRuntimeAliasSource(candidate, distDir, fsImpl);
+    const owner = ownership?.chunks[candidate];
+    if (ownership && owner) {
+      const targetSource = fsImpl.readFileSync(path.join(distDir, candidate));
+      // Carry the producer's proof through this exact transformation; never
+      // rehash unknown or independently modified build outputs.
+      if (createHash("sha256").update(targetSource).digest("hex") !== owner.sha256) {
+        throw new Error(
+          `runtime dependency ownership no longer matches ${candidate}; rebuild dist`,
+        );
+      }
+      ownership.chunks[aliasFileName] = {
+        extensions: owner.extensions,
+        sha256: createHash("sha256").update(source).digest("hex"),
+      };
+    } else if (ownership) {
+      delete ownership.chunks[aliasFileName];
+    }
+    writeTextFileIfChanged(aliasPath, source);
   }
+  writeRuntimeDependencyOwnership(rootDir, ownership, fsImpl);
 }
 
 /**
@@ -526,6 +575,7 @@ export function rewriteRootRuntimeImportsToStableAliases(params: RuntimeFsParams
     return;
   }
 
+  const ownership = readRuntimeDependencyOwnership(rootDir, fsImpl);
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith(".js")) {
       continue;
@@ -548,9 +598,21 @@ export function rewriteRootRuntimeImportsToStableAliases(params: RuntimeFsParams
       },
     );
     if (rewritten !== source) {
+      const owner = ownership?.chunks[entry.name];
+      // Carry the producer's proof through this exact transformation; never
+      // rehash unknown or independently modified build outputs.
+      if (owner) {
+        if (createHash("sha256").update(source).digest("hex") !== owner.sha256) {
+          throw new Error(
+            `runtime dependency ownership no longer matches ${entry.name}; rebuild dist`,
+          );
+        }
+        owner.sha256 = createHash("sha256").update(rewritten).digest("hex");
+      }
       writeTextFileIfChanged(filePath, rewritten);
     }
   }
+  writeRuntimeDependencyOwnership(rootDir, ownership, fsImpl);
 }
 
 function resolveRootRuntimeCandidateByMarkers(
@@ -733,6 +795,9 @@ export function runRuntimePostBuild(params: RuntimePostBuildParams = {}) {
   runPhase("built plugin control-plane loads", () =>
     verifyBuiltPluginControlPlaneModules(phaseParams),
   );
+  // Source runners launch directly after postbuild, without the full UI build's
+  // final metadata step. Publish identity only after the runtime is complete.
+  runPhase("build provenance", () => writeBuildInfo({ rootDir, env: params.env }));
   logSummary();
 }
 

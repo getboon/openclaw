@@ -12,7 +12,7 @@
 // proof (#102862): capture the production timeout callback and fire it only
 // after the real loopback server confirms request receipt.
 import { createServer } from "node:http";
-import type { Socket } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const GOOGLECHAT_CERT_FETCH_TIMEOUT_MS = 30_000;
@@ -30,14 +30,13 @@ vi.mock("./google-auth.runtime.js", () => ({
   loadGoogleAuthRuntime: vi.fn().mockResolvedValue({ OAuth2Client: mockOAuth2Client }),
   getGoogleAuthTransport: vi.fn().mockResolvedValue({}),
   resolveValidatedGoogleChatCredentials: vi.fn().mockResolvedValue(null),
-  testing: { resetGoogleAuthRuntimeForTests: vi.fn() },
 }));
 
-import { testing, verifyGoogleChatRequest } from "./auth.js";
+import { verifyGoogleChatRequest } from "./auth.js";
 
 afterEach(() => {
-  testing.resetGoogleChatAuthForTests();
   vi.restoreAllMocks();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -86,7 +85,7 @@ async function listenOnLoopback(server: ReturnType<typeof createServer>): Promis
         reject(new Error("expected loopback TCP address"));
         return;
       }
-      resolve(address.port);
+      resolve((address as AddressInfo).port);
     });
   });
 }
@@ -179,21 +178,29 @@ async function verifyOutcomeWithin(
   | { status: "rejected"; error: unknown }
   | { status: "pending" }
 > {
-  return await Promise.race([
-    promise.then(
-      (value) => ({ status: "resolved" as const, value }),
-      (error: unknown) => ({ status: "rejected" as const, error }),
-    ),
-    new Promise<{ status: "pending" }>((resolve) => {
-      setTimeout(() => resolve({ status: "pending" as const }), timeoutMs);
-    }),
-  ]);
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise.then(
+        (value) => ({ status: "resolved" as const, value }),
+        (error: unknown) => ({ status: "rejected" as const, error }),
+      ),
+      new Promise<{ status: "pending" }>((resolve) => {
+        timeout = setTimeout(() => resolve({ status: "pending" as const }), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timeout !== undefined) {
+      clearTimeout(timeout);
+    }
+  }
 }
 
 describe("googlechat cert-fetch — real guard proof", () => {
   it("times out a stalled cert fetch through the real production guard", async () => {
     const realFetch = globalThis.fetch;
     const server = await startHangingLoopbackServer();
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
     const certFetchTimeout = captureCertFetchTimeout();
     let pendingVerify: Promise<{ ok: boolean; reason?: string }> | undefined;
 
@@ -202,7 +209,7 @@ describe("googlechat cert-fetch — real guard proof", () => {
     // googleapis.com cert URL keeps the real SSRF hostname allowlist satisfied.
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       return await realFetch(`${server.origin}${CHAT_CERTS_PATH}`, {
-        method: init?.method ?? "GET",
+        method: (init?.method as string | undefined) ?? "GET",
         signal: init?.signal,
       });
     });
@@ -221,10 +228,19 @@ describe("googlechat cert-fetch — real guard proof", () => {
       expect(certFetchTimeout.scheduled()).toBe(true);
       expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
 
-      // Mutation control: without firing the deadline the verification stays
-      // pending, proving the rejection below comes from the real timeout.
-      const beforeFire = await verifyOutcomeWithin(pendingVerify, 500);
-      expect(beforeFire.status).toBe("pending");
+      // Mutation control: advance the original 500ms pending window without
+      // sleeping, then prove only the production deadline can settle it.
+      let verifySettled = false;
+      void pendingVerify.then(
+        () => {
+          verifySettled = true;
+        },
+        () => {
+          verifySettled = true;
+        },
+      );
+      await vi.advanceTimersByTimeAsync(500);
+      expect(verifySettled).toBe(false);
 
       // Fire the captured production deadline; the composed signal aborts the
       // in-flight loopback request and verifyGoogleChatRequest returns ok:false.

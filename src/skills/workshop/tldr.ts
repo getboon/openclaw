@@ -81,7 +81,7 @@ function findFirstSection(lines: readonly string[]): { index: number; title: str
     }
     const heading = HEADING_PATTERN.exec(line);
     if (heading?.[1] === "##") {
-      return { index, title: normalizeHeading(heading[2]) };
+      return { index, title: normalizeHeading(heading[2] ?? "") };
     }
   }
   return null;
@@ -92,14 +92,16 @@ function hasValidPrelude(lines: readonly string[], sectionIndex: number): boolea
     .slice(0, sectionIndex)
     .map((line) => line.trim())
     .filter(Boolean);
-  return meaningful.length === 0 || (meaningful.length === 1 && /^#\s+[^#]/u.test(meaningful[0]));
+  return (
+    meaningful.length === 0 || (meaningful.length === 1 && /^#\s+[^#]/u.test(meaningful[0] ?? ""))
+  );
 }
 
 function readSectionLines(lines: readonly string[], startIndex: number): string[] {
   const section: string[] = [];
   let inFence = false;
   for (let index = startIndex; index < lines.length; index += 1) {
-    const rawLine = lines[index];
+    const rawLine = lines[index] ?? "";
     const line = rawLine.trim();
     if (FENCE_PATTERN.test(line)) {
       inFence = !inFence;

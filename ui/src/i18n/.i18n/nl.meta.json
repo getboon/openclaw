@@ -1,11 +1,14 @@
 {
-  "fallbackKeys": [],
-  "generatedAt": "2026-10-24T09:29:54.029Z",
+  "fallbackKeys": [
+    "execApproval.allowAlwaysUnavailable",
+    "sessionsView.overflowBlock"
+  ],
+  "generatedAt": "2026-12-06T11:25:08.636Z",
   "locale": "nl",
-  "model": "gpt-5.5",
+  "model": "gpt-5.6-sol",
   "provider": "openai",
-  "sourceHash": "40be8793a76662d8649409e0fc2bc85e5ec3fdc7910e6cee8a593ef2806e85d7",
-  "totalKeys": 1671,
-  "translatedKeys": 1671,
+  "sourceHash": "cb3708561849fd0fae81527a70c5d593fb69d7c9e31e68768945646d8629ce9b",
+  "totalKeys": 6007,
+  "translatedKeys": 6005,
   "workflow": 1
 }

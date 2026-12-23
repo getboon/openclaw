@@ -2,21 +2,19 @@
 import type { RuntimeEnv } from "openclaw/plugin-sdk/runtime-env";
 import { vi } from "vitest";
 import type { OpenClawConfig, TelegramAccountConfig } from "../runtime-api.js";
-import type { RegisterTelegramNativeCommandsParams } from "./bot-native-commands.js";
+import type { registerTelegramNativeCommands } from "./bot-native-commands.js";
 
-export type NativeCommandTestParams = RegisterTelegramNativeCommandsParams;
+type RegisterTelegramNativeCommandsParams = Parameters<typeof registerTelegramNativeCommands>[0];
 
-export function createDeferred<T>() {
-  let resolve!: (value: T | PromiseLike<T>) => void;
-  const promise = new Promise<T>((res) => {
-    resolve = res;
-  });
-  return { promise, resolve };
-}
+export type NativeCommandTestParams = RegisterTelegramNativeCommandsParams & {
+  allowFrom?: RegisterTelegramNativeCommandsParams["allowFrom"];
+  groupAllowFrom?: RegisterTelegramNativeCommandsParams["groupAllowFrom"];
+  replyToMode?: RegisterTelegramNativeCommandsParams["replyToMode"];
+};
 
 export function createNativeCommandTestParams(
   params: Partial<NativeCommandTestParams> = {},
-): NativeCommandTestParams {
+): RegisterTelegramNativeCommandsParams {
   const log = vi.fn();
   return {
     bot:

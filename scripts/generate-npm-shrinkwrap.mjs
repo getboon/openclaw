@@ -8,9 +8,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { parse as parseYaml } from "yaml";
-import { listChangedPathsFromGit, listStagedChangedPaths } from "./changed-lanes.mjs";
+import { listChangedPathsFromGit, listStagedChangedPaths } from "./changed-lanes.mts";
 import { assertDeclaredShrinkwrapDependencies } from "./lib/npm-shrinkwrap-dependencies.mjs";
-import { resolveNpmRunner } from "./npm-runner.mjs";
+import { pnpmLockfileDocuments } from "./lib/pnpm-lockfile-documents.mjs";
+import { resolveNpmRunner } from "./npm-runner.mts";
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const EXACT_VERSION_PATTERN = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/u;
@@ -54,9 +55,33 @@ function isPlainObject(value) {
   return value && typeof value === "object" && !Array.isArray(value);
 }
 
+// pnpm-workspace.yaml scopes an override to one dependency path with a flat
+// "parent@version>child" key; npm has no such string syntax and instead
+// nests the child override under a "parent@version" object key. Convert
+// before handing overrides to npm, or scoped entries read as plain package
+// names and npm rejects the literal "@version>child" tag.
+function convertScopedOverrideSelectors(flatOverrides) {
+  const overrides = {};
+  const conflicts = new Set();
+  for (const [key, value] of Object.entries(flatOverrides)) {
+    const separatorIndex = key.indexOf(">");
+    if (separatorIndex === -1) {
+      overrides[key] = value;
+      continue;
+    }
+    const parentSelector = key.slice(0, separatorIndex);
+    const dependencyName = key.slice(separatorIndex + 1);
+    addNestedOverride(overrides, parentSelector, dependencyName, value, conflicts);
+  }
+  for (const parentSelector of conflicts) {
+    delete overrides[parentSelector];
+  }
+  return expandScopedOverrideChildren(overrides);
+}
+
 function readWorkspaceOverrides() {
   const workspace = parseYaml(readFileSync(path.join(ROOT_DIR, "pnpm-workspace.yaml"), "utf8"));
-  return normalizeOverrides(workspace?.overrides);
+  return convertScopedOverrideSelectors(normalizeOverrides(workspace?.overrides));
 }
 
 function readWorkspacePackageExtensions() {
@@ -84,8 +109,18 @@ function parsePnpmPackageKey(packageKey) {
   return { name, version };
 }
 
+// pnpm's own package-manager self-management (pinned via the root
+// `packageManager` field) prepends an environment document to
+// pnpm-lock.yaml ahead of the real workspace lockfile; only the
+// `dependencies` document carries the actual dependency graph.
+function readPnpmLockDocument() {
+  return parseYaml(
+    pnpmLockfileDocuments(readFileSync(path.join(ROOT_DIR, "pnpm-lock.yaml"), "utf8")).dependencies,
+  );
+}
+
 function readPnpmLockPackages() {
-  const lockfile = parseYaml(readFileSync(path.join(ROOT_DIR, "pnpm-lock.yaml"), "utf8"));
+  const lockfile = readPnpmLockDocument();
   const packages = lockfile?.packages;
   if (!packages || typeof packages !== "object" || Array.isArray(packages)) {
     throw new Error("pnpm-lock.yaml is missing package resolution data.");
@@ -167,7 +202,7 @@ function pnpmLockOverrideVersionForVersions(versions) {
 }
 
 function readPnpmLockVersionOverrides() {
-  const lockfile = parseYaml(readFileSync(path.join(ROOT_DIR, "pnpm-lock.yaml"), "utf8"));
+  const lockfile = readPnpmLockDocument();
   const versionsByName = collectPnpmLockPackageVersions(lockfile);
   if (versionsByName.size === 0) {
     throw new Error("pnpm-lock.yaml is missing package resolution data.");
@@ -254,9 +289,7 @@ function expandScopedOverrideChildren(overrides) {
 }
 
 function readPnpmLockScopedVersionOverrides() {
-  return collectPnpmLockScopedVersionOverrides(
-    parseYaml(readFileSync(path.join(ROOT_DIR, "pnpm-lock.yaml"), "utf8")),
-  );
+  return collectPnpmLockScopedVersionOverrides(readPnpmLockDocument());
 }
 
 function collectPnpmLockScopedVersionOverrides(lockfile) {
@@ -344,6 +377,23 @@ function mergeOverrideEntry(merged, name, spec) {
     exactOverrideVersionsMatch(current["."], spec)
   ) {
     current["."] = preferredExactOverrideRootSpec(current["."], spec);
+    return;
+  }
+  // An unscoped "parent>child" workspace selector (no "parent@version" in the
+  // source key) carries no opinion on the parent's own resolved version, so
+  // its expanded override object has no "." entry yet. A same-named plain
+  // version pin from elsewhere (e.g. the pnpm-lock-derived forked-package
+  // override) still applies to the parent itself; adopt it as "." instead of
+  // treating the shapes as conflicting.
+  if (typeof current === "string" && isPlainObject(spec) && spec["."] === undefined) {
+    merged[name] = { ".": current };
+    for (const [nestedName, nestedSpec] of Object.entries(spec)) {
+      mergeOverrideEntry(merged[name], nestedName, nestedSpec);
+    }
+    return;
+  }
+  if (isPlainObject(current) && current["."] === undefined && typeof spec === "string") {
+    current["."] = spec;
     return;
   }
   if (JSON.stringify(current) !== JSON.stringify(spec)) {

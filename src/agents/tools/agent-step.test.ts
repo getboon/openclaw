@@ -2,8 +2,14 @@
 // MCP runtime retirement after completed nested turns.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CallGatewayOptions } from "../../gateway/call.js";
-import { testing as usageAttributionDispatchTesting } from "../usage-attribution-dispatch.js";
-import { runAgentStep, testing } from "./agent-step.js";
+import { hasInProcessGatewayContext } from "../../gateway/server-plugins.js";
+import { runAgentStep } from "./agent-step.js";
+import { testing } from "./agent-step.test-support.js";
+
+const recordParticipant = vi.hoisted(() => vi.fn());
+vi.mock("../../sessions/session-participant-recording.js", () => ({
+  recordSessionParticipantBestEffort: recordParticipant,
+}));
 
 const runWaitMocks = vi.hoisted(() => ({
   waitForAgentRunAndReadUpdatedAssistantReply: vi.fn(),
@@ -26,7 +32,7 @@ vi.mock("../agent-bundle-mcp-tools.js", () => ({
 // the plugin loader/registry behind the real server-plugins module.
 vi.mock("../../gateway/server-plugins.js", () => ({
   dispatchGatewayMethodInProcess: vi.fn(),
-  hasInProcessGatewayContext: () => false,
+  hasInProcessGatewayContext: vi.fn(() => false),
 }));
 
 describe("runAgentStep", () => {
@@ -39,12 +45,10 @@ describe("runAgentStep", () => {
     // Nested steps disable automatic delivery and carry provenance so the reply
     // returns through the message tool path instead of the channel.
     const gatewayCalls: CallGatewayOptions[] = [];
-    testing.setDepsForTest({
-      callGateway: async <T = unknown>(opts: CallGatewayOptions): Promise<T> => {
-        gatewayCalls.push(opts);
-        return { runId: "run-nested" } as T;
-      },
-    });
+    const callGateway = async <T = unknown>(opts: CallGatewayOptions): Promise<T> => {
+      gatewayCalls.push(opts);
+      return { runId: "run-nested" } as T;
+    };
     runWaitMocks.waitForAgentRunAndReadUpdatedAssistantReply.mockResolvedValue({
       status: "ok",
       replyText: "done",
@@ -53,9 +57,12 @@ describe("runAgentStep", () => {
     await expect(
       runAgentStep({
         sessionKey: "agent:main:subagent:child",
+        agentId: "main",
+        sourceAgentId: "research",
         message: "hello",
         extraSystemPrompt: "reply briefly",
         timeoutMs: 10_000,
+        callGateway,
       }),
     ).resolves.toBe("done");
 
@@ -78,6 +85,15 @@ describe("runAgentStep", () => {
     expect(params?.inputProvenance?.sourceTool).toBe("sessions_send");
     expect(params?.message).toContain("isUser=false");
     expect(params?.message).toContain("hello");
+    expect(recordParticipant).toHaveBeenCalledOnce();
+    expect(recordParticipant).toHaveBeenCalledWith(
+      expect.objectContaining({
+        identity: { type: "agent", id: "research" },
+        agentId: "main",
+        sessionKey: "agent:main:subagent:child",
+        promptedAt: expect.any(Number),
+      }),
+    );
     expect(bundleMcpRuntimeMocks.retireSessionMcpRuntimeForSessionKey).toHaveBeenCalledWith({
       sessionKey: "agent:main:subagent:child",
       reason: "nested-agent-step-complete",
@@ -85,9 +101,7 @@ describe("runAgentStep", () => {
   });
 
   it("does not retire bundle MCP runtime while nested agent steps are still pending", async () => {
-    testing.setDepsForTest({
-      callGateway: async <T = unknown>(): Promise<T> => ({ runId: "run-pending" }) as T,
-    });
+    const callGateway = async <T = unknown>(): Promise<T> => ({ runId: "run-pending" }) as T;
     runWaitMocks.waitForAgentRunAndReadUpdatedAssistantReply.mockResolvedValue({
       status: "timeout",
     });
@@ -98,6 +112,7 @@ describe("runAgentStep", () => {
         message: "hello",
         extraSystemPrompt: "reply briefly",
         timeoutMs: 10_000,
+        callGateway,
       }),
     ).resolves.toBeUndefined();
 
@@ -105,17 +120,12 @@ describe("runAgentStep", () => {
   });
 
   it("forwards explicit transcript bodies for nested bookkeeping turns", async () => {
-    const gatewayCalls: CallGatewayOptions[] = [];
     const agentCommandFromIngress = vi.fn(async () => ({
       payloads: [{ text: "done", mediaUrl: null }],
       meta: { durationMs: 1 },
     }));
     testing.setDepsForTest({
       agentCommandFromIngress,
-      callGateway: async <T = unknown>(opts: CallGatewayOptions): Promise<T> => {
-        gatewayCalls.push(opts);
-        return { runId: "run-nested" } as T;
-      },
     });
     runWaitMocks.waitForAgentRunAndReadUpdatedAssistantReply.mockResolvedValue({
       status: "ok",
@@ -130,7 +140,6 @@ describe("runAgentStep", () => {
       timeoutMs: 10_000,
     });
 
-    expect(gatewayCalls).toStrictEqual([]);
     expect(agentCommandFromIngress).toHaveBeenCalledTimes(1);
     const ingressCalls = agentCommandFromIngress.mock.calls as unknown as Array<
       [{ message?: string; sourceReplyDeliveryMode?: string; transcriptMessage?: string }]
@@ -143,26 +152,16 @@ describe("runAgentStep", () => {
 
   it("attributes nested steps to the originating user on both execution paths", async () => {
     const bob = { userId: "U-BOB", userName: "Bob", userSource: "slack" };
-    const dispatched: unknown[][] = [];
     const gatewayCalls: CallGatewayOptions[] = [];
+    const callGateway = async <T = unknown>(opts: CallGatewayOptions): Promise<T> => {
+      gatewayCalls.push(opts);
+      return { runId: "run-nested" } as T;
+    };
     const agentCommandFromIngress = vi.fn(async () => ({
       payloads: [{ text: "done", mediaUrl: null }],
       meta: { durationMs: 1 },
     }));
-    testing.setDepsForTest({
-      agentCommandFromIngress,
-      callGateway: async <T = unknown>(opts: CallGatewayOptions): Promise<T> => {
-        gatewayCalls.push(opts);
-        return { runId: "run-socket" } as T;
-      },
-    });
-    usageAttributionDispatchTesting.setDepsForTest({
-      hasInProcessGatewayContext: () => true,
-      dispatchGatewayMethodInProcess: (async (...args: unknown[]) => {
-        dispatched.push(args);
-        return { runId: "run-in-process" };
-      }) as never,
-    });
+    testing.setDepsForTest({ agentCommandFromIngress });
     runWaitMocks.waitForAgentRunAndReadUpdatedAssistantReply.mockResolvedValue({
       status: "ok",
       replyText: "done",
@@ -173,21 +172,24 @@ describe("runAgentStep", () => {
       extraSystemPrompt: "reply briefly",
       timeoutMs: 10_000,
       usageAttribution: bob,
+      callGateway,
     };
 
     try {
-      await runAgentStep(step);
-      const [method, params, options] = dispatched[0] ?? [];
-      expect(method).toBe("agent");
-      expect((params as { usageAttribution?: unknown }).usageAttribution).toEqual(bob);
-      expect(options).toMatchObject({ inProcessDispatch: true });
-      expect(gatewayCalls).toStrictEqual([]);
-
-      // Without an in-process gateway the socket call stays unchanged.
-      usageAttributionDispatchTesting.setDepsForTest({ hasInProcessGatewayContext: () => false });
+      // Trusted in-process dispatch carries the attribution in the agent params.
+      vi.mocked(hasInProcessGatewayContext).mockReturnValue(true);
       await runAgentStep(step);
       expect(gatewayCalls[0]?.method).toBe("agent");
-      expect(gatewayCalls[0]?.params).not.toHaveProperty("usageAttribution");
+      expect(
+        (gatewayCalls[0]?.params as { usageAttribution?: unknown } | undefined)?.usageAttribution,
+      ).toEqual(bob);
+
+      // Without an in-process gateway the socket call drops it: an older gateway's
+      // closed `agent` schema rejects the unknown field.
+      vi.mocked(hasInProcessGatewayContext).mockReturnValue(false);
+      await runAgentStep(step);
+      expect(gatewayCalls[1]?.method).toBe("agent");
+      expect(gatewayCalls[1]?.params).not.toHaveProperty("usageAttribution");
 
       // The transcript path runs the command in-process and carries the user directly.
       await runAgentStep({ ...step, transcriptMessage: "" });
@@ -196,7 +198,76 @@ describe("runAgentStep", () => {
       >;
       expect(ingressCalls[0]?.[0]?.usageAttribution).toEqual(bob);
     } finally {
-      usageAttributionDispatchTesting.setDepsForTest();
+      vi.mocked(hasInProcessGatewayContext).mockReturnValue(false);
     }
+  });
+
+  it("does not return failed transcript-mode output as an announce reply", async () => {
+    const agentCommandFromIngress = vi.fn(async () => ({
+      payloads: [
+        {
+          text: "⚠️ Agent couldn't generate a response. Please try again.",
+          mediaUrl: null,
+          isError: true,
+        },
+      ],
+      meta: {
+        durationMs: 1,
+        error: {
+          kind: "incomplete_turn" as const,
+          message: "Agent couldn't generate a response.",
+          fallbackSafe: true,
+          terminalPresentation: false,
+        },
+      },
+    }));
+    testing.setDepsForTest({
+      agentCommandFromIngress,
+    });
+
+    await expect(
+      runAgentStep({
+        sessionKey: "agent:main:subagent:child",
+        message: "internal announce step",
+        transcriptMessage: "",
+        extraSystemPrompt: "announce only",
+        timeoutMs: 10_000,
+      }),
+    ).resolves.toBeUndefined();
+
+    expect(bundleMcpRuntimeMocks.retireSessionMcpRuntimeForSessionKey).toHaveBeenCalledWith({
+      sessionKey: "agent:main:subagent:child",
+      reason: "nested-agent-step-complete",
+    });
+  });
+
+  it("returns trusted terminal presentations from incomplete transcript turns", async () => {
+    const presentation =
+      "The read-only lookup completed successfully.\n\n⚠️ Agent couldn't generate a response. Please try again.";
+    const agentCommandFromIngress = vi.fn(async () => ({
+      payloads: [{ text: presentation, mediaUrl: null, isError: true }],
+      meta: {
+        durationMs: 1,
+        error: {
+          kind: "incomplete_turn" as const,
+          message: "Agent couldn't generate a response.",
+          fallbackSafe: true,
+          terminalPresentation: true,
+        },
+      },
+    }));
+    testing.setDepsForTest({
+      agentCommandFromIngress,
+    });
+
+    await expect(
+      runAgentStep({
+        sessionKey: "agent:main:subagent:child",
+        message: "internal announce step",
+        transcriptMessage: "",
+        extraSystemPrompt: "announce only",
+        timeoutMs: 10_000,
+      }),
+    ).resolves.toBe(presentation);
   });
 });

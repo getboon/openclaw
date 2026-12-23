@@ -1,9 +1,18 @@
-// Tests dispatch-from-config reply dispatch integration and final payload routing.
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+// Tests dispatch-from-config reply_dispatch hook integration: plugin hook
+// scoping, send-policy interaction, owner-private session settings, and
+// pending-final delivery tracking across abort/retry/aggregate-settlement
+// scenarios. Finalization lease, delivery_failed/NO_REPLY recognition, and
+// queued-follow-up/dedupe behavior live in
+// dispatch-from-config.reply-dispatch-finalization.test.ts.
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createDeferred } from "../../../test/helpers/promise.js";
 import { clearAgentHarnesses } from "../../agents/harness/registry.js";
-import type { PluginHookReplyDispatchResult } from "../../plugins/hooks.js";
+import type { PluginHookReplyDispatchResult } from "../../plugins/hooks.test-fixtures.js";
+import { getPluginRuntimeGatewayRequestScope } from "../../plugins/runtime/gateway-request-scope.js";
 import { createInternalHookEventPayload } from "../../test-utils/internal-hook-event-payload.js";
-import { setReplyPayloadMetadata, type ReplyPayload } from "../types.js";
+import { withReplyDispatcher } from "../dispatch-dispatcher.js";
+import { setReplyPayloadMetadata } from "../reply-payload.js";
+import type { ReplyPayload } from "../types.js";
 import {
   acpManagerRuntimeMocks,
   acpMocks,
@@ -25,17 +34,7 @@ import { createReplyDispatcher } from "./reply-dispatcher.js";
 
 let dispatchReplyFromConfig: typeof import("./dispatch-from-config.js").dispatchReplyFromConfig;
 let resetInboundDedupe: typeof import("./inbound-dedupe.js").resetInboundDedupe;
-let createReplyOperation: typeof import("./reply-run-registry.js").createReplyOperation;
-let replyRunRegistry: typeof import("./reply-run-registry.js").replyRunRegistry;
-let runAfterReplyOperationClear: typeof import("./reply-run-registry.js").runAfterReplyOperationClear;
-let resetReplyRunRegistry: typeof import("./reply-run-registry.js").testing.resetReplyRunRegistry;
-let onReplyRunTerminal: typeof import("./reply-run-registry.js").onReplyRunTerminal;
-
-function firstRuntimeLoadCall() {
-  return runtimePluginMocks.ensureRuntimePluginsLoaded.mock.calls[0]?.[0] as
-    | { config?: unknown; workspaceDir?: unknown }
-    | undefined;
-}
+let resetReplyRunRegistry: typeof import("./reply-run-registry.test-support.js").testing.resetReplyRunRegistry;
 
 function firstReplyDispatchCall() {
   return hookMocks.runner.runReplyDispatch.mock.calls[0] as
@@ -48,21 +47,58 @@ function firstReplyDispatchCall() {
         },
         {
           cfg?: unknown;
+          dispatchKind?: "agent" | "acp";
         },
       ]
     | undefined;
+}
+
+function pendingFinalDelivery(
+  text: string,
+  overrides: {
+    createdAt?: number;
+    context?: Record<string, unknown>;
+    deliveries?: Array<{
+      id: string;
+      state: "prepared" | "queued" | "delivered" | "suppressed" | "unknown";
+    }>;
+    intentId?: string;
+  } = {},
+) {
+  return {
+    kind: "replayable" as const,
+    text,
+    createdAt: 1,
+    intentId: "intent-1",
+    deliveries: [{ id: "delivery-1", state: "prepared" as const }],
+    ...overrides,
+  };
+}
+
+function pendingFinalReply(
+  text: string,
+  overrides: { deliveryId?: string; intentId?: string } = {},
+): ReplyPayload {
+  return setReplyPayloadMetadata(
+    { text },
+    {
+      pendingFinalDeliveryCompletion: {
+        deliveryId: overrides.deliveryId ?? "delivery-1",
+        intentId: overrides.intentId ?? "intent-1",
+        sessionId: "session-1",
+        sessionKey: "agent:test:session",
+        storePath: "/tmp/mock-sessions.json",
+      },
+    },
+  );
 }
 
 describe("dispatchReplyFromConfig reply_dispatch hook", () => {
   beforeAll(async () => {
     ({ dispatchReplyFromConfig } = await import("./dispatch-from-config.js"));
     ({ resetInboundDedupe } = await import("./inbound-dedupe.js"));
-    const replyRunRegistryModule = await import("./reply-run-registry.js");
-    createReplyOperation = replyRunRegistryModule.createReplyOperation;
-    replyRunRegistry = replyRunRegistryModule.replyRunRegistry;
-    runAfterReplyOperationClear = replyRunRegistryModule.runAfterReplyOperationClear;
-    resetReplyRunRegistry = () => replyRunRegistryModule.testing.resetReplyRunRegistry();
-    onReplyRunTerminal = replyRunRegistryModule.onReplyRunTerminal;
+    const { testing } = await import("./reply-run-registry.test-support.js");
+    resetReplyRunRegistry = () => testing.resetReplyRunRegistry();
   });
 
   beforeEach(() => {
@@ -70,11 +106,9 @@ describe("dispatchReplyFromConfig reply_dispatch hook", () => {
     resetReplyRunRegistry();
     setDiscordTestRegistry();
     resetInboundDedupe();
-    mocks.routeReply.mockReset().mockResolvedValue({
-      ok: true,
-      delivered: true,
-      messageId: "mock",
-    });
+    mocks.routeReply
+      .mockReset()
+      .mockResolvedValue({ ok: true, delivered: true, messageId: "mock" });
     mocks.tryFastAbortFromMessage.mockReset().mockResolvedValue({
       handled: false,
       aborted: false,
@@ -102,11 +136,19 @@ describe("dispatchReplyFromConfig reply_dispatch hook", () => {
     sessionBindingMocks.resolveByConversation.mockReset().mockReturnValue(null);
     sessionBindingMocks.touch.mockReset();
     sessionStoreMocks.currentEntry = undefined;
+    sessionStoreMocks.loadSessionStoreEntry.mockReset();
+    sessionStoreMocks.loadSessionStoreEntry.mockImplementation(
+      () => sessionStoreMocks.currentEntry,
+    );
     sessionStoreMocks.loadSessionStore.mockReset().mockReturnValue({});
-    sessionStoreMocks.readSessionEntry.mockReset().mockReturnValue(undefined);
-    sessionStoreMocks.resolveStorePath.mockReset().mockReturnValue("/tmp/mock-sessions.json");
+    sessionStoreMocks.readSessionEntry
+      .mockReset()
+      .mockImplementation(() => sessionStoreMocks.currentEntry);
+    sessionStoreMocks.resolveSessionStorePathCore
+      .mockReset()
+      .mockReturnValue("/tmp/mock-sessions.json");
     sessionStoreMocks.resolveSessionStoreEntry.mockReset().mockReturnValue({ existing: undefined });
-    sessionStoreMocks.updateSessionStoreEntry.mockClear();
+    sessionStoreMocks.updateSessionEntry.mockClear();
     acpManagerRuntimeMocks.getAcpSessionManager.mockReset();
     acpManagerRuntimeMocks.getAcpSessionManager.mockImplementation(() => ({
       resolveSession: () => ({ kind: "none" as const }),
@@ -131,15 +173,57 @@ describe("dispatchReplyFromConfig reply_dispatch hook", () => {
     diagnosticMocks.logMessageProcessed.mockReset();
     diagnosticMocks.logSessionStateChange.mockReset();
     diagnosticMocks.markDiagnosticSessionProgress.mockReset();
-    runtimePluginMocks.ensureRuntimePluginsLoaded.mockReset();
+    runtimePluginMocks.loadAgentRuntimePluginRegistryHandle.mockReset();
+    runtimePluginMocks.loadAgentRuntimePluginRegistryHandle.mockReturnValue(
+      runtimePluginMocks.pluginRegistry,
+    );
     resetPluginTtsAndThreadMocks();
   });
 
-  it("returns handled dispatch results from plugins", async () => {
-    hookMocks.runner.runReplyDispatch.mockResolvedValue({
-      handled: true,
-      queuedFinal: true,
-      counts: { tool: 1, block: 2, final: 3 },
+  afterEach(() => {
+    resetReplyRunRegistry();
+    resetInboundDedupe();
+    vi.useRealTimers();
+    clearAgentHarnesses();
+  });
+
+  it.each(["global", "agent:beta:main"])(
+    "preserves the prepared store owner for ACP metadata in %s",
+    async (sessionKey) => {
+      const cfg = {
+        agents: { ownership: "explicit" as const, entries: { qa: {}, beta: {} } },
+      };
+      const { resolveSessionStorePathForAcp } = await vi.importActual<
+        typeof import("../../acp/runtime/session-meta-store.js")
+      >("../../acp/runtime/session-meta-store.js");
+      await acpMocks.readAcpSessionMeta.withImplementation(
+        (params) => {
+          resolveSessionStorePathForAcp({ ...params, cfg: params.cfg ?? cfg });
+          return null;
+        },
+        async () => {
+          const result = await dispatchReplyFromConfig({
+            ctx: { ...createHookCtx(), SessionKey: sessionKey, AgentId: "qa" },
+            cfg,
+            dispatcher: createDispatcher(),
+            replyResolver: async () => ({ text: "selected owner reply" }),
+          });
+          expect(result.queuedFinal).toBe(true);
+        },
+      );
+    },
+  );
+
+  it("runs a handled plugin reply hook in the registry scope", async () => {
+    hookMocks.runner.runReplyDispatch.mockImplementation(async () => {
+      expect(getPluginRuntimeGatewayRequestScope()?.pluginRegistry).toBe(
+        runtimePluginMocks.pluginRegistry,
+      );
+      return {
+        handled: true,
+        queuedFinal: true,
+        counts: { tool: 1, block: 2, final: 3 },
+      };
     });
 
     const result = await dispatchReplyFromConfig({
@@ -152,12 +236,11 @@ describe("dispatchReplyFromConfig reply_dispatch hook", () => {
       replyResolver: async () => ({ text: "model reply" }),
     });
 
-    expect(runtimePluginMocks.ensureRuntimePluginsLoaded).toHaveBeenCalledOnce();
-    const runtimeLoadCall = firstRuntimeLoadCall();
-    expect(runtimeLoadCall?.config).toBe(emptyConfig);
-    expect(typeof runtimeLoadCall?.workspaceDir).toBe("string");
-    expect(String(runtimeLoadCall?.workspaceDir).length).toBeGreaterThan(0);
-
+    expect(runtimePluginMocks.loadAgentRuntimePluginRegistryHandle).toHaveBeenCalledWith({
+      config: emptyConfig,
+      workspaceDir: expect.any(String),
+      allowGatewaySubagentBinding: true,
+    });
     expect(hookMocks.runner.runReplyDispatch).toHaveBeenCalledOnce();
     const [replyDispatchEvent, replyDispatchRuntime] = firstReplyDispatchCall() ?? [];
     expect(replyDispatchEvent?.sessionKey).toBe("agent:test:session");
@@ -165,11 +248,13 @@ describe("dispatchReplyFromConfig reply_dispatch hook", () => {
     expect(replyDispatchEvent?.sendPolicy).toBe("allow");
     expect(replyDispatchEvent?.inboundAudio).toBe(false);
     expect(replyDispatchRuntime?.cfg).toBe(emptyConfig);
+    expect(replyDispatchRuntime?.dispatchKind).toBe("agent");
     expect(result).toEqual({
       queuedFinal: true,
       counts: { tool: 1, block: 2, final: 3 },
     });
   });
+
   it("still applies send-policy deny after an unhandled plugin dispatch", async () => {
     hookMocks.runner.runReplyDispatch.mockResolvedValue({
       handled: false,
@@ -179,58 +264,87 @@ describe("dispatchReplyFromConfig reply_dispatch hook", () => {
 
     const result = await dispatchReplyFromConfig({
       ctx: createHookCtx(),
-      cfg: {
-        ...emptyConfig,
-        session: {
-          sendPolicy: { default: "deny" },
-        },
-      },
+      cfg: { ...emptyConfig, session: { sendPolicy: { default: "deny" } } },
       dispatcher: createDispatcher(),
       replyResolver: async () => ({ text: "model reply" }),
     });
 
     expect(hookMocks.runner.runReplyDispatch).toHaveBeenCalled();
+    // createHookCtx's "private" chat type is undirected, so no fallback
+    // eligibility surfaces for this turn.
     expect(result).toEqual({
       queuedFinal: false,
       counts: { tool: 0, block: 0, final: 0 },
       sendPolicyDenied: true,
-      noVisibleReplyFallbackEligible: true,
     });
+  });
+
+  it("keeps admitted session settings owner-private from takeover hooks", async () => {
+    const admittedSessionSettings = {
+      permissionMode: "guarded" as const,
+      toolOverrides: { webSearch: false, mcpToolsDeny: { github: ["delete_issue"] } },
+    };
+    hookMocks.runner.runReplyDispatch.mockResolvedValue({
+      handled: true,
+      queuedFinal: true,
+      counts: { tool: 0, block: 0, final: 1 },
+    });
+    const replyResolver = vi.fn(async (_ctx, options) => {
+      expect(options?.admittedSessionSettings).toEqual(admittedSessionSettings);
+      return { text: "model reply" } satisfies ReplyPayload;
+    });
+
+    await dispatchReplyFromConfig({
+      ctx: createHookCtx(),
+      cfg: emptyConfig,
+      dispatcher: createDispatcher(),
+      replyOptions: { admittedSessionSettings },
+      replyResolver,
+    });
+
+    expect(hookMocks.runner.runReplyDispatch).not.toHaveBeenCalled();
+    expect(admittedSessionSettings.toolOverrides.mcpToolsDeny.github).toEqual(["delete_issue"]);
+    expect(replyResolver).toHaveBeenCalledOnce();
   });
 
   it("clears pending final delivery after final dispatch succeeds", async () => {
     hookMocks.runner.hasHooks.mockReturnValue(false);
     sessionStoreMocks.currentEntry = {
+      sessionId: "session-1",
       sessionKey: "agent:test:session",
-      pendingFinalDelivery: true,
-      pendingFinalDeliveryText: "durable reply",
-      pendingFinalDeliveryCreatedAt: 1,
-      pendingFinalDeliveryLastAttemptAt: 2,
-      pendingFinalDeliveryAttemptCount: 3,
-      pendingFinalDeliveryLastError: "previous failure",
-      pendingFinalDeliveryContext: { source: "heartbeat" },
+      pendingFinalDelivery: pendingFinalDelivery("durable reply", {
+        context: { source: "heartbeat" },
+      }),
     };
     sessionStoreMocks.resolveSessionStoreEntry.mockReturnValue({
       existing: sessionStoreMocks.currentEntry,
     });
     mocks.routeReply.mockResolvedValue({ ok: true, delivered: true, messageId: "mock" });
 
+    const deliver = vi.fn().mockResolvedValue(undefined);
+    const dispatcher = createReplyDispatcher({ deliver });
     const result = await dispatchReplyFromConfig({
       ctx: createHookCtx(),
       cfg: emptyConfig,
-      dispatcher: createDispatcher(),
-      replyResolver: async () => ({ text: "durable reply" }),
+      dispatcher,
+      replyResolver: async () => pendingFinalReply("durable reply"),
+    });
+    await dispatcher.waitForIdle();
+    await vi.waitFor(() => {
+      expect(sessionStoreMocks.currentEntry?.pendingFinalDelivery).toBeUndefined();
     });
 
     expect(result.queuedFinal).toBe(true);
-    expect(sessionStoreMocks.updateSessionStoreEntry).toHaveBeenCalledOnce();
-    expect(sessionStoreMocks.currentEntry?.pendingFinalDelivery).toBeUndefined();
-    expect(sessionStoreMocks.currentEntry?.pendingFinalDeliveryText).toBeUndefined();
-    expect(sessionStoreMocks.currentEntry?.pendingFinalDeliveryCreatedAt).toBeUndefined();
-    expect(sessionStoreMocks.currentEntry?.pendingFinalDeliveryLastAttemptAt).toBeUndefined();
-    expect(sessionStoreMocks.currentEntry?.pendingFinalDeliveryAttemptCount).toBeUndefined();
-    expect(sessionStoreMocks.currentEntry?.pendingFinalDeliveryLastError).toBeUndefined();
-    expect(sessionStoreMocks.currentEntry?.pendingFinalDeliveryContext).toBeUndefined();
+    expect(sessionStoreMocks.loadSessionStoreEntry).toHaveBeenCalledWith({
+      agentId: "test",
+      storePath: "/tmp/mock-sessions.json",
+      sessionKey: "agent:test:session",
+      readConsistency: "latest",
+      clone: false,
+    });
+    expect(sessionStoreMocks.loadSessionStore).not.toHaveBeenCalled();
+    expect(deliver).toHaveBeenCalledOnce();
+    expect(sessionStoreMocks.updateSessionEntry).toHaveBeenCalledTimes(3);
   });
 
   it("clears pending final delivery when abort fires after a successful final send (#89115)", async () => {
@@ -240,56 +354,53 @@ describe("dispatchReplyFromConfig reply_dispatch hook", () => {
     // redelivery short-circuit silently blocks every later inbound.
     hookMocks.runner.hasHooks.mockReturnValue(false);
     sessionStoreMocks.currentEntry = {
+      sessionId: "session-1",
       sessionKey: "agent:test:session",
-      pendingFinalDelivery: true,
-      pendingFinalDeliveryText: "durable reply",
-      pendingFinalDeliveryCreatedAt: 1,
-      pendingFinalDeliveryLastAttemptAt: 2,
-      pendingFinalDeliveryAttemptCount: 3,
-      pendingFinalDeliveryLastError: "previous failure",
-      pendingFinalDeliveryContext: { source: "heartbeat" },
-      pendingFinalDeliveryIntentId: "intent-89115",
+      pendingFinalDelivery: pendingFinalDelivery("durable reply", {
+        context: { source: "heartbeat" },
+        intentId: "intent-89115",
+      }),
     };
     sessionStoreMocks.resolveSessionStoreEntry.mockReturnValue({
       existing: sessionStoreMocks.currentEntry,
     });
     const abortController = new AbortController();
-    const dispatcher = createDispatcher();
-    vi.mocked(dispatcher.sendFinalReply).mockImplementation(() => {
+    const deliver = vi.fn().mockResolvedValue(undefined);
+    const dispatcher = createReplyDispatcher({ deliver });
+    const sendFinalReply = dispatcher.sendFinalReply.bind(dispatcher);
+    vi.spyOn(dispatcher, "sendFinalReply").mockImplementation((payload) => {
+      const queued = sendFinalReply(payload);
       abortController.abort();
-      return true;
+      return queued;
     });
 
-    const result = await dispatchReplyFromConfig({
-      ctx: createHookCtx(),
-      cfg: emptyConfig,
+    const result = await withReplyDispatcher({
       dispatcher,
-      replyOptions: { abortSignal: abortController.signal },
-      replyResolver: async () => ({ text: "durable reply" }),
+      run: () =>
+        dispatchReplyFromConfig({
+          ctx: createHookCtx(),
+          cfg: emptyConfig,
+          dispatcher,
+          replyOptions: { abortSignal: abortController.signal },
+          replyResolver: async () =>
+            pendingFinalReply("durable reply", { intentId: "intent-89115" }),
+        }),
     });
 
     // Abort landed after delivery: the run is still surfaced as aborted
     // (queuedFinal:false), but the pending-final state is fully cleared.
     expect(dispatcher.sendFinalReply).toHaveBeenCalledOnce();
+    expect(deliver).toHaveBeenCalledOnce();
     expect(result.queuedFinal).toBe(false);
-    expect(sessionStoreMocks.updateSessionStoreEntry).toHaveBeenCalledOnce();
+    expect(sessionStoreMocks.updateSessionEntry).toHaveBeenCalledTimes(3);
     expect(sessionStoreMocks.currentEntry?.pendingFinalDelivery).toBeUndefined();
-    expect(sessionStoreMocks.currentEntry?.pendingFinalDeliveryText).toBeUndefined();
-    expect(sessionStoreMocks.currentEntry?.pendingFinalDeliveryCreatedAt).toBeUndefined();
-    expect(sessionStoreMocks.currentEntry?.pendingFinalDeliveryLastAttemptAt).toBeUndefined();
-    expect(sessionStoreMocks.currentEntry?.pendingFinalDeliveryAttemptCount).toBeUndefined();
-    expect(sessionStoreMocks.currentEntry?.pendingFinalDeliveryLastError).toBeUndefined();
-    expect(sessionStoreMocks.currentEntry?.pendingFinalDeliveryContext).toBeUndefined();
-    expect(sessionStoreMocks.currentEntry?.pendingFinalDeliveryIntentId).toBeUndefined();
   });
 
   it("preserves pending final delivery when final dispatch fails", async () => {
     hookMocks.runner.hasHooks.mockReturnValue(false);
     sessionStoreMocks.currentEntry = {
       sessionKey: "agent:test:session",
-      pendingFinalDelivery: true,
-      pendingFinalDeliveryText: "durable reply",
-      pendingFinalDeliveryCreatedAt: 1,
+      pendingFinalDelivery: pendingFinalDelivery("durable reply"),
     };
     sessionStoreMocks.resolveSessionStoreEntry.mockReturnValue({
       existing: sessionStoreMocks.currentEntry,
@@ -305,361 +416,235 @@ describe("dispatchReplyFromConfig reply_dispatch hook", () => {
     });
 
     expect(result.queuedFinal).toBe(false);
-    expect(sessionStoreMocks.updateSessionStoreEntry).not.toHaveBeenCalled();
-    expect(sessionStoreMocks.currentEntry?.pendingFinalDelivery).toBe(true);
-    expect(sessionStoreMocks.currentEntry?.pendingFinalDeliveryText).toBe("durable reply");
-    expect(sessionStoreMocks.currentEntry?.pendingFinalDeliveryCreatedAt).toBe(1);
+    expect(sessionStoreMocks.updateSessionEntry).not.toHaveBeenCalled();
+    expect(sessionStoreMocks.currentEntry?.pendingFinalDelivery).toEqual(
+      pendingFinalDelivery("durable reply"),
+    );
   });
 
-  it("records the reply operation as failed:delivery_failed, not completed, when the final reply never reaches the user (ENG-17107)", async () => {
-    // Regression: a final payload that is neither queued for later delivery
-    // nor routed to any recipient previously still recorded the turn as
-    // "completed" — the terminal event carried no failure, so no failure
-    // notice was ever owed to the user even though nothing was delivered.
-    hookMocks.runner.hasHooks.mockReturnValue(false);
-    sessionStoreMocks.currentEntry = {
-      sessionKey: "agent:test:session",
-      pendingFinalDelivery: true,
-      pendingFinalDeliveryText: "durable reply",
-      pendingFinalDeliveryCreatedAt: 1,
-    };
-    sessionStoreMocks.resolveSessionStoreEntry.mockReturnValue({
-      existing: sessionStoreMocks.currentEntry,
-    });
-    const dispatcher = createDispatcher();
-    vi.mocked(dispatcher.sendFinalReply).mockReturnValue(false);
-
-    const terminalEvents: Array<{ result: unknown }> = [];
-    const off = onReplyRunTerminal((event) => terminalEvents.push({ result: event.result }));
-
+  it("preserves pending final delivery when beforeDeliver times out", async () => {
+    vi.useFakeTimers();
     try {
-      await dispatchReplyFromConfig({
-        ctx: createHookCtx(),
-        cfg: emptyConfig,
-        dispatcher,
-        replyResolver: async () => ({ text: "durable reply" }),
+      hookMocks.runner.hasHooks.mockReturnValue(false);
+      sessionStoreMocks.currentEntry = {
+        sessionId: "session-1",
+        sessionKey: "agent:test:session",
+        pendingFinalDelivery: pendingFinalDelivery("durable reply", {
+          context: { channel: "whatsapp", to: "+1000" },
+        }),
+      };
+      sessionStoreMocks.resolveSessionStoreEntry.mockReturnValue({
+        existing: sessionStoreMocks.currentEntry,
       });
-    } finally {
-      off();
-    }
-
-    expect(terminalEvents).toHaveLength(1);
-    expect(terminalEvents[0]?.result).toMatchObject({
-      kind: "failed",
-      code: "delivery_failed",
-    });
-  });
-
-  it("records completed, not failed:delivery_failed, when the only final is the sanctioned NO_REPLY token", async () => {
-    // The model is instructed (system-prompt.ts:557) to close a turn with ONLY
-    // NO_REPLY after delivering visible output via the `message` tool. The real
-    // dispatcher refuses this payload by contract (reply-flow.test.ts:23), which
-    // must not be mistaken for a failed delivery of real content.
-    hookMocks.runner.hasHooks.mockReturnValue(false);
-    const dispatcher = createDispatcher();
-    vi.mocked(dispatcher.sendFinalReply).mockReturnValue(false);
-
-    const terminalEvents: Array<{ result: unknown }> = [];
-    const off = onReplyRunTerminal((event) => terminalEvents.push({ result: event.result }));
-
-    let result: Awaited<ReturnType<typeof dispatchReplyFromConfig>>;
-    try {
-      result = await dispatchReplyFromConfig({
-        ctx: createHookCtx(),
-        cfg: emptyConfig,
-        dispatcher,
-        replyResolver: async () => ({ text: "NO_REPLY" }),
-      });
-    } finally {
-      off();
-    }
-
-    expect(terminalEvents).toHaveLength(1);
-    expect(terminalEvents[0]?.result).toMatchObject({ kind: "completed" });
-    expect(result.noVisibleReplyFallbackEligible).toBe(true);
-  });
-
-  it("still flags delivery_failed when a silent-token final carries undelivered media", async () => {
-    // Locks the media carve-out (normalize-reply.ts:59-64): a NO_REPLY final
-    // with media still ships, so a genuinely undelivered media-bearing payload
-    // must not be swept into the "intentionally silent" exemption.
-    hookMocks.runner.hasHooks.mockReturnValue(false);
-    const dispatcher = createDispatcher();
-    vi.mocked(dispatcher.sendFinalReply).mockReturnValue(false);
-
-    const terminalEvents: Array<{ result: unknown }> = [];
-    const off = onReplyRunTerminal((event) => terminalEvents.push({ result: event.result }));
-
-    try {
-      await dispatchReplyFromConfig({
-        ctx: createHookCtx(),
-        cfg: emptyConfig,
-        dispatcher,
-        replyResolver: async () => ({ text: "NO_REPLY", mediaUrl: "file:///tmp/a.png" }),
-      });
-    } finally {
-      off();
-    }
-
-    expect(terminalEvents).toHaveLength(1);
-    expect(terminalEvents[0]?.result).toMatchObject({
-      kind: "failed",
-      code: "delivery_failed",
-    });
-  });
-
-  it("also recognizes a silent token glued to markdown as intentional", async () => {
-    // The dispatcher's real normalizeReplyPayload strips a mixed-content form
-    // like "**NO_REPLY" down to empty (normalize-reply.ts:70-80's trailing
-    // strip matches a token preceded by asterisks), not just the exact token.
-    // isIntentionallySilentFinalReply must reuse that same logic rather than a
-    // narrower text-only check, or this form re-triggers the mislabeled
-    // delivery_failed this fix targets.
-    hookMocks.runner.hasHooks.mockReturnValue(false);
-    const dispatcher = createDispatcher();
-    vi.mocked(dispatcher.sendFinalReply).mockReturnValue(false);
-
-    const terminalEvents: Array<{ result: unknown }> = [];
-    const off = onReplyRunTerminal((event) => terminalEvents.push({ result: event.result }));
-
-    try {
-      await dispatchReplyFromConfig({
-        ctx: createHookCtx(),
-        cfg: emptyConfig,
-        dispatcher,
-        replyResolver: async () => ({ text: "**NO_REPLY" }),
-      });
-    } finally {
-      off();
-    }
-
-    expect(terminalEvents).toHaveLength(1);
-    expect(terminalEvents[0]?.result).toMatchObject({ kind: "completed" });
-  });
-
-  it("delivers a generated final reply before queued follow-up admission", async () => {
-    hookMocks.runner.hasHooks.mockReturnValue(false);
-    const dispatcher = createDispatcher();
-    const deliveryOrder: string[] = [];
-    let queuedOperation: ReturnType<typeof createReplyOperation> | undefined;
-    vi.mocked(dispatcher.sendFinalReply).mockImplementation(() => {
-      deliveryOrder.push("final");
-      return true;
-    });
-
-    try {
-      const result = await dispatchReplyFromConfig({
-        ctx: createHookCtx(),
-        cfg: emptyConfig,
-        dispatcher,
-        replyResolver: async () => {
-          const operation = replyRunRegistry.get("agent:test:session");
-          if (!operation) {
-            throw new Error("expected dispatch reply operation");
-          }
-          operation.fail("run_failed", new Error("provider failed"));
-          runAfterReplyOperationClear(operation, () => {
-            deliveryOrder.push("followup");
-            queuedOperation = createReplyOperation({
-              sessionKey: "agent:test:session",
-              sessionId: "queued-session",
-              resetTriggered: false,
-            });
-          });
-          return { text: "first reply" };
+      const hookStarted = createDeferred();
+      const deliver = vi.fn().mockResolvedValue(undefined);
+      const dispatcher = createReplyDispatcher({
+        deliver,
+        beforeDeliver: () => {
+          hookStarted.resolve();
+          return new Promise<never>(() => {});
         },
       });
 
-      expect(result.queuedFinal).toBe(true);
-      expect(dispatcher.sendFinalReply).toHaveBeenCalledOnce();
-      expect(dispatcher.sendFinalReply).toHaveBeenCalledWith({ text: "first reply" });
-      await vi.waitFor(() => {
-        expect(queuedOperation).toBeDefined();
+      const resultPromise = withReplyDispatcher({
+        dispatcher,
+        run: () =>
+          dispatchReplyFromConfig({
+            ctx: createHookCtx(),
+            cfg: emptyConfig,
+            dispatcher,
+            replyResolver: async () => pendingFinalReply("durable reply"),
+          }),
       });
-      expect(deliveryOrder).toEqual(["final", "followup"]);
-      expect(replyRunRegistry.get("agent:test:session")).toBe(queuedOperation);
+      await hookStarted.promise;
+      await vi.advanceTimersByTimeAsync(15_000);
+      const result = await resultPromise;
+
+      expect(result.queuedFinal).toBe(true);
+      expect(deliver).not.toHaveBeenCalled();
+      // createHookCtx's "private" chat type is undirected, so no fallback
+      // attempt follows the timed-out final.
+      expect(sessionStoreMocks.currentEntry?.pendingFinalDelivery).toMatchObject({
+        kind: "replayable",
+        text: "durable reply",
+        context: {
+          channel: "whatsapp",
+          to: "+1000",
+        },
+      });
+      expect(vi.getTimerCount()).toBe(0);
     } finally {
-      queuedOperation?.complete();
+      vi.useRealTimers();
     }
   });
 
-  it("dedupes byte-identical non-streaming final payload entries for one turn", async () => {
-    hookMocks.runner.hasHooks.mockReturnValue(false);
-    const dispatcher = createDispatcher();
-    const replyPayload = {
-      text: "repeat once",
-      mediaUrls: ["file:///tmp/repeat.png"],
-      channelData: { telegram: { parseMode: "MarkdownV2" } },
-    } satisfies ReplyPayload;
-
-    const result = await dispatchReplyFromConfig({
-      ctx: createHookCtx(),
-      cfg: emptyConfig,
-      dispatcher,
-      replyResolver: async () => [replyPayload, { ...replyPayload }],
-    });
-
-    expect(result.queuedFinal).toBe(true);
-    expect(dispatcher.sendFinalReply).toHaveBeenCalledOnce();
-    expect(dispatcher.sendFinalReply).toHaveBeenCalledWith(replyPayload);
-  });
-
-  it("preserves same-content final payloads with distinct route metadata", async () => {
-    hookMocks.runner.hasHooks.mockReturnValue(false);
-    const dispatcher = createDispatcher();
-    const firstReply = setReplyPayloadMetadata(
-      { text: "same visible reply" } satisfies ReplyPayload,
-      {
-        replyDelivery: { chatType: "channel", replyToMode: "off" },
-        replyDeliverySource: { channel: "slack", accountId: "primary" },
-      },
-    );
-    const secondReply = setReplyPayloadMetadata(
-      { text: "same visible reply" } satisfies ReplyPayload,
-      {
-        replyDelivery: { chatType: "channel", replyToMode: "off" },
-        replyDeliverySource: { channel: "slack", accountId: "secondary" },
-      },
-    );
-
-    const result = await dispatchReplyFromConfig({
-      ctx: createHookCtx(),
-      cfg: emptyConfig,
-      dispatcher,
-      replyResolver: async () => [firstReply, secondReply],
-    });
-
-    expect(result.queuedFinal).toBe(true);
-    expect(dispatcher.sendFinalReply).toHaveBeenCalledTimes(2);
-    expect(dispatcher.sendFinalReply).toHaveBeenNthCalledWith(1, firstReply);
-    expect(dispatcher.sendFinalReply).toHaveBeenNthCalledWith(2, secondReply);
-  });
-
-  it("preserves same-content final payloads with distinct reply-threading identity", async () => {
-    hookMocks.runner.hasHooks.mockReturnValue(false);
-    const dispatcher = createDispatcher();
-    const implicitReply = {
-      text: "same threaded reply",
-      replyToId: "message-1",
-    } satisfies ReplyPayload;
-    const explicitReply = setReplyPayloadMetadata(
-      {
-        text: "same threaded reply",
-        replyToId: "message-1",
-      } satisfies ReplyPayload,
-      { replyToIdExplicit: true },
-    );
-
-    await dispatchReplyFromConfig({
-      ctx: createHookCtx(),
-      cfg: emptyConfig,
-      dispatcher,
-      replyResolver: async () => [implicitReply, explicitReply],
-    });
-
-    expect(dispatcher.sendFinalReply).toHaveBeenCalledTimes(2);
-    expect(dispatcher.sendFinalReply).toHaveBeenNthCalledWith(1, implicitReply);
-    expect(dispatcher.sendFinalReply).toHaveBeenNthCalledWith(2, explicitReply);
-  });
-
-  it("preserves same-content final payloads from distinct assistant messages", async () => {
-    hookMocks.runner.hasHooks.mockReturnValue(false);
-    const dispatcher = createDispatcher();
-    const firstReply = setReplyPayloadMetadata(
-      { text: "intentional repeat" } satisfies ReplyPayload,
-      { assistantMessageIndex: 1 },
-    );
-    const secondReply = setReplyPayloadMetadata(
-      { text: "intentional repeat" } satisfies ReplyPayload,
-      { assistantMessageIndex: 2 },
-    );
-
-    await dispatchReplyFromConfig({
-      ctx: createHookCtx(),
-      cfg: emptyConfig,
-      dispatcher,
-      replyResolver: async () => [firstReply, secondReply],
-    });
-
-    expect(dispatcher.sendFinalReply).toHaveBeenCalledTimes(2);
-    expect(dispatcher.sendFinalReply).toHaveBeenNthCalledWith(1, firstReply);
-    expect(dispatcher.sendFinalReply).toHaveBeenNthCalledWith(2, secondReply);
-  });
-
-  it("clears the reply lane but defers follow-up admission until final delivery settles", async () => {
-    const deliveryOrder: string[] = [];
-    let startDelivery: () => void = () => {};
-    const deliveryStarted = new Promise<void>((resolve) => {
-      startDelivery = resolve;
-    });
-    let releaseDelivery: () => void = () => {};
-    const deliveryGate = new Promise<void>((resolve) => {
-      releaseDelivery = resolve;
-    });
-    const dispatcher = createReplyDispatcher({
-      deliver: async () => {
-        deliveryOrder.push("final-start");
-        startDelivery();
-        await deliveryGate;
-        deliveryOrder.push("final-end");
-      },
-    });
-    let queuedOperation: ReturnType<typeof createReplyOperation> | undefined;
-    const abortController = new AbortController();
-    hookMocks.runner.runReplyDispatch.mockImplementation(async (_event, contextValue) => {
-      const operation = replyRunRegistry.get("agent:test:session");
-      if (!operation) {
-        throw new Error("expected dispatch reply operation");
-      }
-      runAfterReplyOperationClear(operation, () => {
-        deliveryOrder.push("followup");
-        queuedOperation = createReplyOperation({
-          sessionKey: "agent:test:session",
-          sessionId: "queued-session",
-          resetTriggered: false,
-        });
-      });
-      const context = contextValue as { dispatcher: typeof dispatcher };
-      return {
-        handled: true,
-        queuedFinal: context.dispatcher.sendFinalReply({ text: "first reply" }),
-        counts: context.dispatcher.getQueuedCounts(),
-      };
-    });
-
+  it("clears pending final delivery when a later queued final succeeds", async () => {
+    vi.useFakeTimers();
     try {
-      const dispatchPromise = dispatchReplyFromConfig({
-        ctx: createHookCtx(),
-        cfg: emptyConfig,
+      hookMocks.runner.hasHooks.mockReturnValue(false);
+      sessionStoreMocks.currentEntry = {
+        sessionId: "session-1",
+        sessionKey: "agent:test:session",
+        pendingFinalDelivery: pendingFinalDelivery("durable reply"),
+      };
+      sessionStoreMocks.resolveSessionStoreEntry.mockReturnValue({
+        existing: sessionStoreMocks.currentEntry,
+      });
+      const hookStarted = createDeferred();
+      const deliver = vi.fn().mockResolvedValue(undefined);
+      let hookCalls = 0;
+      const dispatcher = createReplyDispatcher({
+        deliver,
+        beforeDeliver: (payload) => {
+          hookCalls += 1;
+          if (hookCalls === 1) {
+            hookStarted.resolve();
+            return new Promise<never>(() => {});
+          }
+          return payload;
+        },
+      });
+
+      const resultPromise = withReplyDispatcher({
         dispatcher,
-        replyOptions: { abortSignal: abortController.signal },
+        run: () =>
+          dispatchReplyFromConfig({
+            ctx: createHookCtx(),
+            cfg: emptyConfig,
+            dispatcher,
+            replyResolver: async () => [{ text: "first" }, pendingFinalReply("durable reply")],
+          }),
       });
+      await hookStarted.promise;
+      await vi.advanceTimersByTimeAsync(15_000);
+      await resultPromise;
 
-      await deliveryStarted;
-      const result = await dispatchPromise;
-
-      expect(result.queuedFinal).toBe(true);
-      expect(replyRunRegistry.isActive("agent:test:session")).toBe(false);
-      expect(deliveryOrder).toEqual(["final-start"]);
-      expect(queuedOperation).toBeUndefined();
-
-      abortController.abort();
-      await Promise.resolve();
-      expect(queuedOperation).toBeUndefined();
-
-      releaseDelivery();
-      await dispatcher.waitForIdle();
-      await vi.waitFor(() => {
-        expect(queuedOperation).toBeDefined();
-      });
-
-      expect(deliveryOrder).toEqual(["final-start", "final-end", "followup"]);
-      expect(replyRunRegistry.get("agent:test:session")).toBe(queuedOperation);
+      expect(deliver).toHaveBeenCalledOnce();
+      expect(deliver).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "durable reply" }),
+        expect.objectContaining({ kind: "final" }),
+      );
+      expect(sessionStoreMocks.currentEntry?.pendingFinalDelivery).toBeUndefined();
+      expect(vi.getTimerCount()).toBe(0);
     } finally {
-      releaseDelivery();
-      dispatcher.markComplete();
-      await dispatcher.waitForIdle();
-      queuedOperation?.complete();
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves the durable final when an earlier auxiliary final succeeds", async () => {
+    vi.useFakeTimers();
+    try {
+      hookMocks.runner.hasHooks.mockReturnValue(false);
+      sessionStoreMocks.currentEntry = {
+        sessionId: "session-1",
+        sessionKey: "agent:test:session",
+        pendingFinalDelivery: pendingFinalDelivery("durable reply"),
+      };
+      sessionStoreMocks.resolveSessionStoreEntry.mockReturnValue({
+        existing: sessionStoreMocks.currentEntry,
+      });
+      const hookStarted = createDeferred();
+      const deliver = vi.fn().mockResolvedValue(undefined);
+      let hookCalls = 0;
+      const dispatcher = createReplyDispatcher({
+        deliver,
+        beforeDeliver: (payload) => {
+          hookCalls += 1;
+          if (hookCalls === 2) {
+            hookStarted.resolve();
+            return new Promise<never>(() => {});
+          }
+          return payload;
+        },
+      });
+
+      const resultPromise = withReplyDispatcher({
+        dispatcher,
+        run: () =>
+          dispatchReplyFromConfig({
+            ctx: createHookCtx(),
+            cfg: emptyConfig,
+            dispatcher,
+            replyResolver: async () => [{ text: "auxiliary" }, pendingFinalReply("durable reply")],
+          }),
+      });
+      await hookStarted.promise;
+      await vi.advanceTimersByTimeAsync(15_000);
+      await resultPromise;
+
+      expect(deliver).toHaveBeenCalledOnce();
+      expect(deliver).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "auxiliary" }),
+        expect.objectContaining({ kind: "final" }),
+      );
+      expect(sessionStoreMocks.currentEntry?.pendingFinalDelivery).toEqual(
+        pendingFinalDelivery("durable reply"),
+      );
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("records each pending-final delivery without rewriting aggregate text", async () => {
+    vi.useFakeTimers();
+    try {
+      hookMocks.runner.hasHooks.mockReturnValue(false);
+      sessionStoreMocks.currentEntry = {
+        sessionId: "session-1",
+        sessionKey: "agent:test:session",
+        pendingFinalDelivery: pendingFinalDelivery("auxiliary\n\ndurable reply", {
+          deliveries: [
+            { id: "delivery-auxiliary", state: "prepared" },
+            { id: "delivery-durable", state: "prepared" },
+          ],
+        }),
+      };
+      sessionStoreMocks.resolveSessionStoreEntry.mockReturnValue({
+        existing: sessionStoreMocks.currentEntry,
+      });
+      const hookStarted = createDeferred();
+      let hookCalls = 0;
+      const dispatcher = createReplyDispatcher({
+        deliver: vi.fn().mockResolvedValue(undefined),
+        beforeDeliver: (payload) => {
+          hookCalls += 1;
+          if (hookCalls === 2) {
+            hookStarted.resolve();
+            return new Promise<never>(() => {});
+          }
+          return payload;
+        },
+      });
+
+      const resultPromise = withReplyDispatcher({
+        dispatcher,
+        run: () =>
+          dispatchReplyFromConfig({
+            ctx: createHookCtx(),
+            cfg: emptyConfig,
+            dispatcher,
+            replyResolver: async () => [
+              pendingFinalReply("auxiliary", { deliveryId: "delivery-auxiliary" }),
+              pendingFinalReply("durable reply", { deliveryId: "delivery-durable" }),
+            ],
+          }),
+      });
+      await hookStarted.promise;
+      await vi.advanceTimersByTimeAsync(15_000);
+      await resultPromise;
+
+      expect(sessionStoreMocks.currentEntry?.pendingFinalDelivery).toEqual(
+        pendingFinalDelivery("auxiliary\n\ndurable reply", {
+          deliveries: [
+            { id: "delivery-auxiliary", state: "delivered" },
+            { id: "delivery-durable", state: "prepared" },
+          ],
+        }),
+      );
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

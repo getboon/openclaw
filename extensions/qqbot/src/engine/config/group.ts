@@ -1,5 +1,8 @@
 // Qqbot plugin module implements group behavior.
-import { asBoolean } from "openclaw/plugin-sdk/string-coerce-runtime";
+import {
+  asBoolean,
+  readNonEmptyStringPreservingWhitespace,
+} from "openclaw/plugin-sdk/string-coerce-runtime";
 import { asOptionalObjectRecord as asRecord } from "../utils/string-normalize.js";
 import { resolveAccountBase } from "./resolve.js";
 
@@ -49,20 +52,19 @@ function readGroupsMap(
   return normalized;
 }
 
-function readBoolean(obj: Record<string, unknown>, key: string): boolean | undefined {
+function readGroupBoolean(obj: Record<string, unknown>, key: string): boolean | undefined {
   return asBoolean(obj[key]);
 }
 
-function readString(obj: Record<string, unknown>, key: string): string | undefined {
-  const v = obj[key];
-  return typeof v === "string" && v.length > 0 ? v : undefined;
+function readGroupString(obj: Record<string, unknown>, key: string): string | undefined {
+  return readNonEmptyStringPreservingWhitespace(obj[key]);
 }
 
 function readCommandLevel(
   obj: Record<string, unknown>,
   key: string,
 ): QQBotGroupCommandLevel | undefined {
-  const v = readString(obj, key);
+  const v = readGroupString(obj, key);
   return v === "all" || v === "safety" || v === "strict" ? v : undefined;
 }
 
@@ -90,19 +92,22 @@ export function resolveGroupConfig(
 
   return {
     requireMention:
-      readBoolean(specific, "requireMention") ??
-      readBoolean(wildcard, "requireMention") ??
+      readGroupBoolean(specific, "requireMention") ??
+      readGroupBoolean(wildcard, "requireMention") ??
       accountDefaultRequireMention,
     ignoreOtherMentions:
-      readBoolean(specific, "ignoreOtherMentions") ??
-      readBoolean(wildcard, "ignoreOtherMentions") ??
+      readGroupBoolean(specific, "ignoreOtherMentions") ??
+      readGroupBoolean(wildcard, "ignoreOtherMentions") ??
       DEFAULT_GROUP_CONFIG.ignoreOtherMentions,
     commandLevel:
       readCommandLevel(specific, "commandLevel") ??
       readCommandLevel(wildcard, "commandLevel") ??
       DEFAULT_GROUP_CONFIG.commandLevel,
-    name: readString(specific, "name") ?? readString(wildcard, "name") ?? DEFAULT_GROUP_CONFIG.name,
-    prompt: readString(specific, "prompt") ?? readString(wildcard, "prompt"),
+    name:
+      readGroupString(specific, "name") ??
+      readGroupString(wildcard, "name") ??
+      DEFAULT_GROUP_CONFIG.name,
+    prompt: readGroupString(specific, "prompt") ?? readGroupString(wildcard, "prompt"),
     historyLimit:
       readHistoryLimit(specific, "historyLimit") ??
       readHistoryLimit(wildcard, "historyLimit") ??

@@ -1,50 +1,28 @@
-// Cold-process client for invoking the local native hook relay bridge.
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
-import { tmpdir } from "node:os";
-import path from "node:path";
+import { toErrorObject } from "../../infra/errors.js";
+import { isPidDefinitelyDead } from "../../shared/pid-alive.js";
+import { readNativeHookRelayClientBridgeRecord } from "./native-hook-relay-client-store.js";
+import { DEFAULT_RELAY_TIMEOUT_MS } from "./native-hook-relay-constants.js";
+import { codexNativeHookRelayResponseCodec } from "./native-hook-relay-response-codec.js";
+import type {
+  InvokeNativeHookRelayBridgeParams,
+  InvokeNativeHookRelayParams,
+  NativeHookRelayProcessResponse,
+} from "./native-hook-relay-types.js";
+import {
+  normalizePositiveInteger,
+  readNativeHookRelayEvent,
+  readNativeHookRelayProvider,
+  readNonEmptyString,
+} from "./native-hook-relay-utils.js";
 
-const DEFAULT_RELAY_TIMEOUT_MS = 5_000;
 const MAX_NATIVE_HOOK_BRIDGE_RESPONSE_BYTES = 5_000_000;
 const NATIVE_HOOK_BRIDGE_RETRY_INTERVAL_MS = 25;
 export const NATIVE_HOOK_BRIDGE_REPLACEMENT_RECORD_GRACE_MS = 250;
 export const NATIVE_HOOK_RELAY_BRIDGE_STALE_REGISTRATION_ERROR =
   "native hook relay bridge stale registration";
 
-type NativeHookRelayEvent =
-  | "pre_tool_use"
-  | "post_tool_use"
-  | "permission_request"
-  | "before_agent_finalize";
-
-export type NativeHookRelayProcessResponse = {
-  stdout: string;
-  stderr: string;
-  exitCode: number;
-};
-
-type NativeHookRelayBridgeRecord = {
-  version: 1;
-  relayId: string;
-  pid: number;
-  hostname: "127.0.0.1";
-  port: number;
-  token: string;
-  expiresAtMs: number;
-};
-
-type InvokeNativeHookRelayBridgeParams = {
-  provider: unknown;
-  relayId: unknown;
-  generation?: unknown;
-  event: unknown;
-  rawPayload: unknown;
-  registrationTimeoutMs?: number;
-  timeoutMs?: number;
-};
-
-/** Invoke a registered relay without loading the Gateway or harness runtime. */
+/** Invoke a registered native relay through its read-only SQLite locator. */
 export async function invokeNativeHookRelayBridge(
   params: InvokeNativeHookRelayBridgeParams,
 ): Promise<NativeHookRelayProcessResponse> {
@@ -57,7 +35,18 @@ export async function invokeNativeHookRelayBridge(
   let lastError: unknown = new Error("native hook relay bridge not found");
   while (Date.now() - startedAt < timeoutMs) {
     try {
-      const record = readNativeHookRelayBridgeRecord(relayId);
+      const record = readNativeHookRelayClientBridgeRecord({
+        relayId,
+        stateDbPath: params.stateDbPath,
+      });
+      if (!record) {
+        throw new Error("native hook relay bridge not found");
+      }
+      // A dead owning process leaves an unreachable loopback port on record;
+      // treat it as absent instead of spending the deadline on a dead connect.
+      if (isPidDefinitelyDead(record.pid)) {
+        throw new Error("native hook relay bridge not found");
+      }
       if (Date.now() > record.expiresAtMs) {
         throw new Error("native hook relay bridge expired");
       }
@@ -88,101 +77,17 @@ export async function invokeNativeHookRelayBridge(
       await delay(Math.min(NATIVE_HOOK_BRIDGE_RETRY_INTERVAL_MS, timeoutMs - elapsedMs));
     }
   }
-  throw toError(lastError);
-}
-
-/** Render the Codex response used when neither local relay transport is available. */
-export function renderNativeHookRelayUnavailableResponse(params: {
-  provider: unknown;
-  event: unknown;
-  preToolUseUnavailable?: unknown;
-  message?: string;
-}): NativeHookRelayProcessResponse {
-  readNativeHookRelayProvider(params.provider);
-  const event = readNativeHookRelayEvent(params.event);
-  const message = params.message?.trim() || "Native hook relay unavailable";
-  if (event === "pre_tool_use") {
-    if (params.preToolUseUnavailable === "noop") {
-      return { stdout: "", stderr: "", exitCode: 0 };
-    }
-    return {
-      stdout: `${JSON.stringify({
-        hookSpecificOutput: {
-          hookEventName: "PreToolUse",
-          permissionDecision: "deny",
-          permissionDecisionReason: message,
-        },
-      })}\n`,
-      stderr: "",
-      exitCode: 0,
-    };
-  }
-  if (event === "permission_request") {
-    return {
-      stdout: `${JSON.stringify({
-        hookSpecificOutput: {
-          hookEventName: "PermissionRequest",
-          decision: { behavior: "deny", message },
-        },
-      })}\n`,
-      stderr: "",
-      exitCode: 0,
-    };
-  }
-  return { stdout: "", stderr: "", exitCode: 0 };
-}
-
-export function isNativeHookRelayBridgeStaleRegistrationError(error: unknown): boolean {
-  return (
-    error instanceof Error && error.message === NATIVE_HOOK_RELAY_BRIDGE_STALE_REGISTRATION_ERROR
-  );
-}
-
-function readNativeHookRelayBridgeRecord(relayId: string): NativeHookRelayBridgeRecord {
-  try {
-    const parsed: unknown = JSON.parse(
-      readFileSync(nativeHookRelayBridgeRegistryPath(relayId), "utf8"),
-    );
-    if (isNativeHookRelayBridgeRecord(parsed, relayId)) {
-      return parsed;
-    }
-  } catch {
-    // A relay process may be replacing its short-lived local registration.
-  }
-  throw new Error("native hook relay bridge not found");
-}
-
-function isNativeHookRelayBridgeRecord(
-  value: unknown,
-  relayId: string,
-): value is NativeHookRelayBridgeRecord {
-  return (
-    isJsonObject(value) &&
-    value.version === 1 &&
-    value.relayId === relayId &&
-    typeof value.pid === "number" &&
-    Number.isInteger(value.pid) &&
-    value.hostname === "127.0.0.1" &&
-    typeof value.port === "number" &&
-    Number.isInteger(value.port) &&
-    value.port > 0 &&
-    value.port <= 65_535 &&
-    typeof value.token === "string" &&
-    value.token.length > 0 &&
-    typeof value.expiresAtMs === "number"
-  );
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
 function postNativeHookRelayBridgeRecord(params: {
-  record: NativeHookRelayBridgeRecord;
-  timeoutMs: number;
-  payload: {
-    provider: "codex";
-    relayId: string;
-    generation?: unknown;
-    event: NativeHookRelayEvent;
-    rawPayload: unknown;
+  record: {
+    hostname: "127.0.0.1";
+    port: number;
+    token: string;
   };
+  timeoutMs: number;
+  payload: InvokeNativeHookRelayParams;
 }): Promise<NativeHookRelayProcessResponse> {
   const body = JSON.stringify(params.payload);
   return new Promise((resolve, reject) => {
@@ -196,7 +101,7 @@ function postNativeHookRelayBridgeRecord(params: {
     const rejectOnce = (error: unknown) => {
       if (!settled) {
         settled = true;
-        reject(toError(error));
+        reject(toErrorObject(error, "Non-Error rejection"));
       }
     };
     const req = httpRequest(
@@ -246,70 +151,64 @@ function postNativeHookRelayBridgeRecord(params: {
         });
       },
     );
-    req.on("timeout", () => req.destroy(new Error("native hook relay bridge timed out")));
+    req.on("timeout", () => {
+      req.destroy(new Error("native hook relay bridge timed out"));
+    });
     req.on("error", rejectOnce);
     req.end(body);
   });
 }
 
-function isRetryableNativeHookRelayBridgeLookupError(params: {
-  error: unknown;
-  elapsedMs: number;
-}): boolean {
-  const code = (params.error as NodeJS.ErrnoException).code;
+function isRetryableNativeHookRelayBridgeError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
   return (
     code === "ENOENT" ||
     code === "ECONNREFUSED" ||
     code === "EAGAIN" ||
-    (params.error instanceof Error &&
-      params.error.message === "native hook relay bridge not found") ||
+    (error instanceof Error && error.message === "native hook relay bridge not found")
+  );
+}
+
+export function isRetryableNativeHookRelayBridgeLookupError(params: {
+  error: unknown;
+  elapsedMs: number;
+}): boolean {
+  return (
+    isRetryableNativeHookRelayBridgeError(params.error) ||
     (params.elapsedMs < NATIVE_HOOK_BRIDGE_REPLACEMENT_RECORD_GRACE_MS &&
       isNativeHookRelayBridgeStaleRegistrationError(params.error))
   );
 }
 
-function nativeHookRelayBridgeRegistryPath(relayId: string): string {
-  const uid = typeof process.getuid === "function" ? process.getuid() : "nouid";
-  const key = createHash("sha256").update(relayId).digest("hex").slice(0, 32);
-  return path.join(tmpdir(), `openclaw-native-hook-relays-${uid}`, `${key}.json`);
+/** Detect a stale locator response that must not fall back to the Gateway. */
+export function isNativeHookRelayBridgeStaleRegistrationError(error: unknown): boolean {
+  return (
+    error instanceof Error && error.message === NATIVE_HOOK_RELAY_BRIDGE_STALE_REGISTRATION_ERROR
+  );
 }
 
-function readNativeHookRelayProvider(value: unknown): "codex" {
-  if (value !== "codex") {
-    throw new Error("native hook relay provider is not supported");
+/** Render the provider response used when both relay transports are unavailable. */
+export function renderNativeHookRelayUnavailableResponse(params: {
+  provider: unknown;
+  event: unknown;
+  preToolUseUnavailable?: unknown;
+  message?: string;
+}): NativeHookRelayProcessResponse {
+  readNativeHookRelayProvider(params.provider);
+  const event = readNativeHookRelayEvent(params.event);
+  const message = params.message?.trim() || "Native hook relay unavailable";
+  if (event === "pre_tool_use") {
+    // The cold CLI cannot reconstruct relay policy after lookup fails. Fail
+    // closed unless the generated command recorded that no local policy exists.
+    if (params.preToolUseUnavailable === "noop") {
+      return codexNativeHookRelayResponseCodec.renderNoopResponse();
+    }
+    return codexNativeHookRelayResponseCodec.renderPreToolUseBlockResponse(message);
   }
-  return value;
-}
-
-function readNativeHookRelayEvent(value: unknown): NativeHookRelayEvent {
-  if (
-    value === "pre_tool_use" ||
-    value === "post_tool_use" ||
-    value === "permission_request" ||
-    value === "before_agent_finalize"
-  ) {
-    return value;
+  if (event === "permission_request") {
+    return codexNativeHookRelayResponseCodec.renderPermissionDecisionResponse("deny", message);
   }
-  throw new Error("native hook relay event is not supported");
-}
-
-function readNonEmptyString(value: unknown, label: string): string {
-  if (typeof value !== "string" || !value.trim()) {
-    throw new Error(`${label} must be non-empty string`);
-  }
-  return value.trim();
-}
-
-function normalizePositiveInteger(value: unknown, fallback: number): number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : fallback;
-}
-
-function isJsonObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function toError(error: unknown): Error {
-  return error instanceof Error ? error : new Error(String(error));
+  return codexNativeHookRelayResponseCodec.renderNoopResponse();
 }
 
 function delay(ms: number): Promise<void> {

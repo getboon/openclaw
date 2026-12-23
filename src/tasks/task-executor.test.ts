@@ -1,62 +1,55 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 // Covers task executor runtime selection, lifecycle updates, and error paths.
-import { subagentRuns } from "../agents/subagent-registry-memory.js";
-import {
-  emitAgentEvent,
-  resetAgentEventsForTest,
-  resetAgentRunContextForTest,
-} from "../infra/agent-events.js";
-import { resetHeartbeatWakeStateForTests } from "../infra/heartbeat-wake.js";
+import { subagentRuns } from "../agents/subagents/registry/subagent-registry-memory.js";
+import { emitAgentEvent, resetAgentEventsForTest } from "../infra/agent-events.js";
 import { resetSystemEventsForTest } from "../infra/system-events.js";
 import { withStateDirEnv } from "../test-helpers/state-dir-env.js";
 import { captureEnv } from "../test-utils/env.js";
 import { SUBAGENT_KILL_TASK_ERROR } from "./detached-task-runtime-contract.js";
-import {
-  getDetachedTaskLifecycleRuntime,
-  resetDetachedTaskLifecycleRuntimeForTests,
-  setDetachedTaskLifecycleRuntime,
-} from "./detached-task-runtime.js";
+import { getDetachedTaskLifecycleRuntime } from "./detached-task-runtime.js";
+import { setCanonicalTaskBackingDetail } from "./task-backing-authority-write.js";
+import { createSubagentTaskBackingDetail } from "./task-backing-authority.js";
+import { createAcpTaskBackingDetailForTest } from "./task-backing-authority.test-support.js";
 import {
   cancelFlowById,
   cancelFlowByIdForOwner,
   cancelDetachedTaskRunById,
-  completeTaskRunByRunId,
-  createQueuedTaskRun as createQueuedTaskRunOrNull,
-  createRunningTaskRun as createRunningTaskRunOrNull,
-  failTaskRunByRunId,
-  recordTaskRunProgressByRunId,
-  runTaskInFlow,
+  completeTaskRunByRunIdCore as completeTaskRunByRunId,
+  createQueuedTaskRunCore as createQueuedTaskRunOrNull,
+  createRunningTaskRunCore as createRunningTaskRunOrNull,
+  failTaskRunByRunIdCore as failTaskRunByRunId,
+  recordTaskRunProgressByRunIdCore as recordTaskRunProgressByRunId,
   runTaskInFlowForOwner,
-  setDetachedTaskDeliveryStatusByRunId,
-  startTaskRunByRunId,
+  setDetachedTaskDeliveryStatusByRunIdCore as setDetachedTaskDeliveryStatusByRunId,
+  startTaskRunByRunIdCore as startTaskRunByRunId,
 } from "./task-executor.js";
 import {
   createManagedTaskFlow as createManagedTaskFlowOrNull,
   getTaskFlowById,
   listTaskFlowRecords,
   requestFlowCancel,
-  resetTaskFlowRegistryForTests,
 } from "./task-flow-registry.js";
 import type { TaskFlowRecord } from "./task-flow-registry.types.js";
 import {
-  setCanonicalTaskBackingDetail,
-  createSubagentTaskBackingDetail,
-  reloadTaskRegistryFromStore,
-  setTaskRegistryDeliveryRuntimeForTests,
   getTaskById,
-  findLatestTaskForFlowId,
   findTaskByRunId,
-  resetTaskRegistryControlRuntimeForTests,
-  resetTaskRegistryDeliveryRuntimeForTests,
-  resetTaskRegistryForTests,
-  setTaskRegistryControlRuntimeForTests,
+  listTasksForFlowId,
+  markTaskTerminalById,
+  reloadTaskRegistryFromStore,
 } from "./task-registry.js";
 import { configureTaskRegistryRuntime, getTaskRegistryStore } from "./task-registry.store.js";
 import type { TaskRecord } from "./task-registry.types.js";
-
-function createAcpTaskBackingDetailForTest(instanceId: string) {
-  return { kind: "task_backing_instance", runtime: "acp", instanceId, generation: 1 };
-}
+import {
+  configureTaskFlowRegistryRuntime,
+  resetDetachedTaskLifecycleRuntimeForTests,
+  resetTaskRegistryControlRuntimeForTests,
+  resetTaskRegistryDeliveryRuntimeForTests,
+  resetTaskRegistryForTests,
+  resetTaskFlowRegistryForTests,
+  setDetachedTaskLifecycleRuntime,
+  setTaskRegistryControlRuntimeForTests,
+  setTaskRegistryDeliveryRuntimeForTests,
+} from "./task-runtime.test-helpers.js";
 
 const ORIGINAL_ENV = captureEnv(["OPENCLAW_STATE_DIR"]);
 
@@ -97,6 +90,15 @@ function createManagedTaskFlow(
   }
   return flow;
 }
+
+function runTaskInFlow(
+  params: Omit<Parameters<typeof runTaskInFlowForOwner>[0], "callerOwnerKey">,
+) {
+  return runTaskInFlowForOwner({
+    ...params,
+    callerOwnerKey: "agent:main:main",
+  });
+}
 const hoisted = vi.hoisted(() => {
   const sendMessageMock = vi.fn();
   const cancelSessionMock = vi.fn();
@@ -114,7 +116,7 @@ vi.mock("../acp/control-plane/manager.js", () => ({
   }),
 }));
 
-vi.mock("../agents/subagent-control.js", () => ({
+vi.mock("../agents/subagents/registry/subagent-control.js", () => ({
   killSubagentRunAdmin: (params: unknown) => hoisted.killSubagentRunAdminMock(params),
 }));
 
@@ -126,31 +128,32 @@ async function withTaskExecutorStateDir(run: (stateDir: string) => Promise<void>
   await withStateDirEnv("openclaw-task-executor-", async ({ stateDir }) => {
     resetDetachedTaskLifecycleRuntimeForTests();
     resetSystemEventsForTest();
-    resetHeartbeatWakeStateForTests();
     resetAgentEventsForTest();
     resetTaskRegistryDeliveryRuntimeForTests();
     resetTaskRegistryControlRuntimeForTests();
-    resetAgentRunContextForTest();
     resetTaskRegistryForTests({ persist: false });
     resetTaskFlowRegistryForTests({ persist: false });
     setTaskRegistryDeliveryRuntimeForTests({
       sendMessage: hoisted.sendMessageMock,
     });
     setTaskRegistryControlRuntimeForTests({
+      cancelActiveCronTaskRun: () => false,
       getAcpSessionManager: () => ({
         cancelSession: hoisted.cancelSessionMock,
       }),
-      killSubagentRunAdmin: async (params) => hoisted.killSubagentRunAdminMock(params),
+      killSubagentRunAdmin: async (params) => {
+        const result = await hoisted.killSubagentRunAdminMock(params);
+        params.onResult?.(result);
+        return result;
+      },
     });
     try {
       await run(stateDir);
     } finally {
       resetSystemEventsForTest();
-      resetHeartbeatWakeStateForTests();
       resetAgentEventsForTest();
       resetTaskRegistryDeliveryRuntimeForTests();
       resetTaskRegistryControlRuntimeForTests();
-      resetAgentRunContextForTest();
       resetTaskRegistryForTests({ persist: false });
       resetTaskFlowRegistryForTests({ persist: false });
     }
@@ -229,6 +232,7 @@ function expectCancelledAcpChildTask(
   expect(hoisted.cancelSessionMock).toHaveBeenCalledWith({
     cfg: {} as never,
     sessionKey: "agent:codex:acp:child",
+    agentId: "codex",
     reason: "task-cancel",
     expectedRunId: child.runId,
   });
@@ -239,11 +243,9 @@ describe("task-executor", () => {
     subagentRuns.clear();
     ORIGINAL_ENV.restore();
     resetSystemEventsForTest();
-    resetHeartbeatWakeStateForTests();
     resetAgentEventsForTest();
     resetTaskRegistryDeliveryRuntimeForTests();
     resetTaskRegistryControlRuntimeForTests();
-    resetAgentRunContextForTest();
     resetTaskRegistryForTests({ persist: false });
     resetTaskFlowRegistryForTests({ persist: false });
     hoisted.sendMessageMock.mockReset();
@@ -386,6 +388,39 @@ describe("task-executor", () => {
       expect(succeededFlow?.endedAt).toBe(40);
       expect(succeededFlow?.goal).toBe("Write summary");
       expect(succeededFlow?.notifyPolicy).toBe("done_only");
+    });
+  });
+
+  it("keeps detached tasks standalone when task-flow restore fails", async () => {
+    await withTaskExecutorStateDir(async () => {
+      const loadSnapshot = vi.fn(() => {
+        throw new Error("SQLITE_IOERR: task-flow restore failed");
+      });
+      configureTaskFlowRegistryRuntime({
+        store: {
+          loadSnapshot,
+          saveSnapshot: () => {},
+        },
+      });
+
+      const created = createRunningTaskRun({
+        runtime: "subagent",
+        ownerKey: "agent:main:main",
+        scopeKind: "session",
+        childSessionKey: "agent:codex:subagent:standalone",
+        runId: "run-executor-flow-restore-failed",
+        task: "Continue without a one-task flow",
+        startedAt: 10,
+        deliveryStatus: "pending",
+      });
+
+      expect(created.parentFlowId).toBeUndefined();
+      expect(getTaskById(created.taskId)).toMatchObject({
+        taskId: created.taskId,
+        status: "running",
+        parentFlowId: undefined,
+      });
+      expect(loadSnapshot).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -610,6 +645,44 @@ describe("task-executor", () => {
     });
   });
 
+  it("rejects child tasks and cancellation for ended blocked TaskFlows", async () => {
+    await withTaskExecutorStateDir(async () => {
+      const flow = createManagedTaskFlow({
+        ownerKey: "agent:main:main",
+        controllerId: "tests/managed-flow",
+        goal: "Completed without a usable result",
+        status: "blocked",
+        updatedAt: 20,
+        endedAt: 20,
+      });
+
+      const created = runTaskInFlow({
+        flowId: flow.flowId,
+        runtime: "acp",
+        childSessionKey: "agent:codex:acp:child",
+        runId: "run-flow-after-blocked-completion",
+        task: "Should be denied",
+      });
+      const cancelled = await cancelFlowById({
+        cfg: {} as never,
+        flowId: flow.flowId,
+      });
+
+      expect(created).toMatchObject({
+        found: true,
+        created: false,
+        reason: "Flow is already blocked.",
+      });
+      expect(cancelled).toMatchObject({
+        found: true,
+        cancelled: false,
+        reason: "Flow is already blocked.",
+      });
+      expect(getTaskFlowById(flow.flowId)).toMatchObject({ status: "blocked", endedAt: 20 });
+      expect(listTasksForFlowId(flow.flowId)).toStrictEqual([]);
+    });
+  });
+
   it("refuses to add child tasks once cancellation is requested on a managed TaskFlow", async () => {
     await withTaskExecutorStateDir(async () => {
       const flow = createManagedTaskFlow({
@@ -736,7 +809,51 @@ describe("task-executor", () => {
       expect(created.found).toBe(false);
       expect(created.created).toBe(false);
       expect(created.reason).toBe("Flow not found.");
-      expect(findLatestTaskForFlowId(flow.flowId)).toBeUndefined();
+      expect(listTasksForFlowId(flow.flowId)[0]).toBeUndefined();
+    });
+  });
+
+  it("does not let a managed flow cancel another owner's backing run", async () => {
+    await withTaskExecutorStateDir(async () => {
+      const backing = createRunningTaskRun({
+        runtime: "acp",
+        ownerKey: "agent:main:victim",
+        scopeKind: "session",
+        childSessionKey: "agent:main:acp:victim-child",
+        runId: "run-foreign-child",
+        task: "Victim task",
+        startedAt: 10,
+      });
+      const flow = createManagedTaskFlow({
+        ownerKey: "agent:main:main",
+        controllerId: "tests/managed-flow",
+        goal: "Protected flow",
+      });
+      const linked = createRunningTaskRun({
+        runtime: "acp",
+        ownerKey: "agent:main:main",
+        scopeKind: "session",
+        parentFlowId: flow.flowId,
+        childSessionKey: "agent:main:acp:victim-child",
+        runId: "run-foreign-child",
+        task: "Forged projection",
+        startedAt: 10,
+        detail: {
+          ...createAcpTaskBackingDetailForTest("instance:run-foreign-child"),
+          taskId: backing.taskId,
+        },
+      });
+      expect(linked.parentFlowId).toBe(flow.flowId);
+
+      const cancelled = await cancelFlowById({ cfg: {} as never, flowId: flow.flowId });
+
+      expect(cancelled).toMatchObject({
+        found: true,
+        cancelled: false,
+        reason: "Child task ownership could not be verified; no cancellation was performed.",
+      });
+      expect(getTaskFlowById(flow.flowId)?.cancelRequestedAt).toBeUndefined();
+      expect(hoisted.cancelSessionMock).not.toHaveBeenCalled();
     });
   });
 
@@ -825,6 +942,75 @@ describe("task-executor", () => {
     });
   });
 
+  it("dispatches cancellation for tasks owned only by the registered runtime", async () => {
+    await withTaskExecutorStateDir(async () => {
+      const cancelDetachedTaskRunByIdSpy = vi.fn(async () => ({
+        found: true,
+        cancelled: true,
+      }));
+      setDetachedTaskLifecycleRuntime({
+        ...getDetachedTaskLifecycleRuntime(),
+        cancelDetachedTaskRunById: cancelDetachedTaskRunByIdSpy,
+      });
+
+      const cancelled = await cancelDetachedTaskRunById({
+        cfg: {} as never,
+        taskId: "runtime-owned-task",
+        reason: "operator request",
+      });
+
+      expect(cancelDetachedTaskRunByIdSpy).toHaveBeenCalledWith({
+        cfg: {} as never,
+        taskId: "runtime-owned-task",
+        reason: "operator request",
+      });
+      expect(cancelled).toEqual({
+        found: true,
+        cancelled: true,
+      });
+    });
+  });
+
+  it("checks linked flow readiness before invoking a registered cancellation runtime", async () => {
+    await withTaskExecutorStateDir(async () => {
+      const child = createRunningAcpChildTaskRun({
+        runId: "run-external-cancel-restore-failed",
+      });
+      expect(child.parentFlowId).toBeTruthy();
+      const cancelDetachedTaskRunByIdSpy = spyOnRuntimeCancel();
+
+      resetTaskFlowRegistryForTests({ persist: false });
+      configureTaskFlowRegistryRuntime({
+        store: {
+          loadSnapshot: () => {
+            throw new Error("SQLITE_IOERR: cancellation flow restore failed");
+          },
+          saveSnapshot: () => {},
+        },
+      });
+
+      const cancelled = await cancelDetachedTaskRunById({
+        cfg: {} as never,
+        taskId: child.taskId,
+      });
+
+      expect(cancelDetachedTaskRunByIdSpy).not.toHaveBeenCalled();
+      expect(hoisted.cancelSessionMock).not.toHaveBeenCalled();
+      expect(cancelled).toMatchObject({
+        found: true,
+        cancelled: false,
+        reason: expect.stringContaining(
+          "Task-flow registry restore failed: SQLITE_IOERR: cancellation flow restore failed",
+        ),
+        task: {
+          taskId: child.taskId,
+          status: "running",
+        },
+      });
+      expect(getTaskById(child.taskId)?.status).toBe("running");
+    });
+  });
+
   it("falls back to the legacy canceller when the registered runtime declines task ownership", async () => {
     await withTaskExecutorStateDir(async () => {
       hoisted.cancelSessionMock.mockResolvedValue(undefined);
@@ -895,6 +1081,102 @@ describe("task-executor", () => {
     });
   });
 
+  it("dispatches provisional terminal projections to their registered runtime", async () => {
+    await withTaskExecutorStateDir(async () => {
+      const child = createRunningTaskRun({
+        runtime: "subagent",
+        ownerKey: "agent:main:main",
+        scopeKind: "session",
+        childSessionKey: "agent:codex:subagent:provisional",
+        runId: "run-provisional-runtime-owned",
+        task: "Cancel provisional runtime task",
+        startedAt: 10,
+        deliveryStatus: "not_applicable",
+      });
+      markTaskTerminalById({
+        taskId: child.taskId,
+        status: "cancelled",
+        endedAt: 20,
+        error: SUBAGENT_KILL_TASK_ERROR,
+      });
+      const cancelDetachedTaskRunByIdSpy = vi.fn(async () => ({
+        found: true,
+        cancelled: true,
+      }));
+      setDetachedTaskLifecycleRuntime({
+        ...getDetachedTaskLifecycleRuntime(),
+        cancelDetachedTaskRunById: cancelDetachedTaskRunByIdSpy,
+      });
+
+      const cancelled = await cancelDetachedTaskRunById({
+        cfg: {} as never,
+        taskId: child.taskId,
+      });
+
+      expect(cancelDetachedTaskRunByIdSpy).toHaveBeenCalledWith({
+        cfg: {} as never,
+        taskId: child.taskId,
+      });
+      expect(cancelled).toEqual({
+        found: true,
+        cancelled: true,
+      });
+    });
+  });
+
+  it("checks linked flow readiness before dispatching provisional terminal projections", async () => {
+    await withTaskExecutorStateDir(async () => {
+      const child = createRunningTaskRun({
+        runtime: "subagent",
+        ownerKey: "agent:main:main",
+        scopeKind: "session",
+        childSessionKey: "agent:codex:subagent:provisional-restore-failed",
+        runId: "run-provisional-runtime-restore-failed",
+        task: "Gate provisional runtime cancellation",
+        startedAt: 10,
+        deliveryStatus: "pending",
+      });
+      expect(child.parentFlowId).toBeTruthy();
+      markTaskTerminalById({
+        taskId: child.taskId,
+        status: "cancelled",
+        endedAt: 20,
+        error: SUBAGENT_KILL_TASK_ERROR,
+      });
+      const cancelDetachedTaskRunByIdSpy = vi.fn(async () => ({
+        found: true,
+        cancelled: true,
+      }));
+      setDetachedTaskLifecycleRuntime({
+        ...getDetachedTaskLifecycleRuntime(),
+        cancelDetachedTaskRunById: cancelDetachedTaskRunByIdSpy,
+      });
+      resetTaskFlowRegistryForTests({ persist: false });
+      configureTaskFlowRegistryRuntime({
+        store: {
+          loadSnapshot: () => {
+            throw new Error("SQLITE_IOERR: provisional cancellation restore failed");
+          },
+          saveSnapshot: () => {},
+        },
+      });
+
+      const cancelled = await cancelDetachedTaskRunById({
+        cfg: {} as never,
+        taskId: child.taskId,
+      });
+
+      expect(cancelDetachedTaskRunByIdSpy).not.toHaveBeenCalled();
+      expect(cancelled).toMatchObject({
+        found: true,
+        cancelled: false,
+        reason: expect.stringContaining(
+          "Task-flow registry restore failed: SQLITE_IOERR: provisional cancellation restore failed",
+        ),
+      });
+    });
+  });
+
   it("cancels active subagent child tasks", async () => {
     await withTaskExecutorStateDir(async () => {
       hoisted.killSubagentRunAdminMock.mockResolvedValue({
@@ -927,6 +1209,7 @@ describe("task-executor", () => {
         cfg: {} as never,
         sessionKey: "agent:codex:subagent:child",
         expectedRunId: "run-subagent-cancel",
+        onResult: expect.any(Function),
       });
     });
   });
@@ -1012,6 +1295,7 @@ describe("task-executor", () => {
       expect(getTaskById(victim.taskId)?.status).toBe("running");
     });
   });
+
   it("does not deliver backing lifecycle updates to a foreign managed projection", async () => {
     await withTaskExecutorStateDir(async () => {
       const backing = createRunningTaskRun({
@@ -1270,7 +1554,7 @@ describe("task-executor", () => {
         task: "successor",
         cleanup: "keep",
         createdAt: 20,
-        startedAt: 20,
+        execution: { status: "running", startedAt: 20 },
       });
       reloadTaskRegistryFromStore();
       const cancelled = await cancelFlowById({ cfg: {}, flowId: flow.flowId });
@@ -1286,3 +1570,4 @@ describe("task-executor", () => {
     });
   });
 });
+/* oxlint-disable max-lines -- TODO: split this grandfathered oversized file. */

@@ -20,7 +20,7 @@ describe("normalizeToolMetas", () => {
   it("omits `errored` when the source never tagged an outcome (legacy entries)", () => {
     const normalized = normalizeToolMetas([{ toolName: "web_search", meta: "q=hi" }]);
     expect(normalized).toHaveLength(1);
-    expect("errored" in normalized[0]).toBe(false);
+    expect("errored" in normalized[0]!).toBe(false);
   });
 
   it("carries forward the `blocked` status so the audit trace can classify denied calls", () => {
@@ -45,14 +45,14 @@ describe("normalizeToolMetas", () => {
 
   it("omits `detail` for a blocked entry that never set it (a plain veto)", () => {
     const normalized = normalizeToolMetas([{ toolName: "message", status: "blocked" }]);
-    expect("detail" in normalized[0]).toBe(false);
+    expect("detail" in normalized[0]!).toBe(false);
   });
 
   it("never carries `detail` on a non-blocked entry", () => {
     const normalized = normalizeToolMetas([
       { toolName: "exec", errored: false, detail: "stray" } as never,
     ]);
-    expect("detail" in normalized[0]).toBe(false);
+    expect("detail" in normalized[0]!).toBe(false);
   });
 
   it("drops entries without a usable tool name", () => {
@@ -88,7 +88,7 @@ describe("normalizeToolMetas", () => {
 
   it("defaults replaySafe to false when unset", () => {
     const normalized = normalizeToolMetas([{ toolName: "exec" }]);
-    expect(normalized[0].replaySafe).toBe(false);
-    expect(normalized[0].asyncStarted).toBeUndefined();
+    expect(normalized[0]!.replaySafe).toBe(false);
+    expect(normalized[0]!.asyncStarted).toBeUndefined();
   });
 });

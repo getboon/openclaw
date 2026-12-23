@@ -1,7 +1,7 @@
 // Covers the real crash-recovery notice path: startup recovery abandons a
 // crash-ambiguous entry and sends the notice through the real send runtime.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ChannelOutboundAdapter } from "../../channels/plugins/types.js";
+import type { ChannelOutboundAdapter } from "../../channels/plugins/types.public.js";
 import type { OpenClawConfig } from "../../config/config.js";
 import {
   initializeGlobalHookRunner,
@@ -15,7 +15,8 @@ import {
 } from "../../plugins/runtime.js";
 import { openOpenClawStateDatabase } from "../../state/openclaw-state-db.js";
 import { createOutboundTestPlugin, createTestRegistry } from "../../test-utils/channel-plugins.js";
-import { loadPendingDeliveries, recoverPendingDeliveries } from "./delivery-queue.js";
+import { recoverPendingDeliveries } from "./delivery-queue-recovery.js";
+import { loadUnfinishedDeliveries } from "./delivery-queue-storage.js";
 import {
   createRecoveryLog,
   installDeliveryQueueTmpDirHooks,
@@ -124,7 +125,7 @@ describe("startup recovery crash notice (real send runtime)", () => {
       });
     }
     return {
-      pending: (await loadPendingDeliveries(tmpDir)).length,
+      pending: (await loadUnfinishedDeliveries(tmpDir)).length,
       failed: countFailedEntries(tmpDir),
       sendAttempts: sendText.mock.calls.length - sendCallsBefore,
       exhaustedHooks: exhaustedHook.mock.calls.length - hookCallsBefore,
@@ -136,7 +137,7 @@ describe("startup recovery crash notice (real send runtime)", () => {
 
     await failLiveSend();
 
-    const seeded = await loadPendingDeliveries(tmpDir);
+    const seeded = await loadUnfinishedDeliveries(tmpDir);
     expect(seeded).toHaveLength(1);
     expect(seeded[0]?.recoveryState).toBe("send_attempt_started");
     expect(seeded[0]?.retryCount).toBe(1);
@@ -147,10 +148,13 @@ describe("startup recovery crash notice (real send runtime)", () => {
       runs.push(await simulateRestart());
     }
 
+    // A dead-lettered, non-retained entry is deleted rather than tombstoned
+    // (see delivery-queue-sqlite.types.ts's retention-is-opt-in model), so
+    // `failed` stays 0 even though the exhausted-recovery notice fired once.
     expect(runs).toEqual([
-      { pending: 0, failed: 1, sendAttempts: 1, exhaustedHooks: 1 },
-      { pending: 0, failed: 1, sendAttempts: 0, exhaustedHooks: 0 },
-      { pending: 0, failed: 1, sendAttempts: 0, exhaustedHooks: 0 },
+      { pending: 0, failed: 0, sendAttempts: 1, exhaustedHooks: 1 },
+      { pending: 0, failed: 0, sendAttempts: 0, exhaustedHooks: 0 },
+      { pending: 0, failed: 0, sendAttempts: 0, exhaustedHooks: 0 },
     ]);
   });
 
@@ -160,15 +164,15 @@ describe("startup recovery crash notice (real send runtime)", () => {
       .mockResolvedValue({ channel: "msteams", messageId: "notice-1" });
 
     await failLiveSend();
-    const seeded = await loadPendingDeliveries(tmpDir);
+    const seeded = await loadUnfinishedDeliveries(tmpDir);
     expect(seeded).toHaveLength(1);
     expect(seeded[0]?.recoveryState).toBe("send_attempt_started");
 
     const first = await simulateRestart();
-    expect(first).toMatchObject({ pending: 0, failed: 1, sendAttempts: 1 });
+    expect(first).toMatchObject({ pending: 0, failed: 0, sendAttempts: 1 });
     expect(sendText.mock.calls.at(-1)?.[0].text).toContain("may not have gone through");
 
     const second = await simulateRestart();
-    expect(second).toMatchObject({ pending: 0, failed: 1, sendAttempts: 0 });
+    expect(second).toMatchObject({ pending: 0, failed: 0, sendAttempts: 0 });
   });
 });

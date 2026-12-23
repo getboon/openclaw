@@ -9,9 +9,11 @@
  * heavy dependencies on the critical startup path.
  */
 
-import type { ChannelApprovalNativeRuntimeSpec } from "openclaw/plugin-sdk/approval-handler-runtime";
-import { createChannelApprovalNativeRuntimeAdapter } from "openclaw/plugin-sdk/approval-handler-runtime";
-import type { ChannelApprovalNativeRuntimeAdapter } from "openclaw/plugin-sdk/approval-handler-runtime";
+import {
+  createChannelApprovalNativeRuntimeAdapter,
+  type ChannelApprovalNativeRuntimeAdapter,
+  type ChannelApprovalNativeRuntimeSpec,
+} from "openclaw/plugin-sdk/approval-handler-runtime";
 import { resolveApprovalRequestSessionConversation } from "openclaw/plugin-sdk/approval-native-runtime";
 import {
   buildExecApprovalText,
@@ -199,6 +201,11 @@ const qqbotApprovalRuntimeSpec: ChannelApprovalNativeRuntimeSpec<
   },
 };
 
-export const qqbotApprovalNativeRuntime = createChannelApprovalNativeRuntimeAdapter(
-  qqbotApprovalRuntimeSpec,
-) as unknown as ChannelApprovalNativeRuntimeAdapter;
+// The factory infers specific generic payload/target/entry types from
+// qqbotApprovalRuntimeSpec, but the registry below (and consumers importing
+// this module) need the erased, default-generic adapter contract — the
+// single assertion here is the one spot that erasure happens.
+export const qqbotApprovalNativeRuntime: ChannelApprovalNativeRuntimeAdapter =
+  createChannelApprovalNativeRuntimeAdapter(
+    qqbotApprovalRuntimeSpec,
+  ) as ChannelApprovalNativeRuntimeAdapter;

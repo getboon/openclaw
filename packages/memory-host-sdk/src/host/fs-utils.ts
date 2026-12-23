@@ -21,16 +21,17 @@ if (!hasModeOverride) {
   configureFsSafeNative({ mode: "off" });
 }
 
-/** True for missing-file errors emitted by Node or fs-safe. */
+/**
+ * True for missing-file errors emitted by Node or fs-safe.
+ * fs-safe's "not-file" (an existing non-directory parent component) is deliberately excluded:
+ * that path shape exists but is unusable, not absent, so callers must reject it instead of
+ * treating it as a benign not-found.
+ */
 export function isFileMissingError(
   err: unknown,
 ): err is NodeJS.ErrnoException & { code: "ENOENT" | "ENOTDIR" | "not-found" } {
-  return Boolean(
-    err &&
-    typeof err === "object" &&
-    "code" in err &&
-    ((err as Partial<NodeJS.ErrnoException>).code === "ENOENT" ||
-      (err as Partial<NodeJS.ErrnoException>).code === "ENOTDIR" ||
-      (err as { code?: unknown }).code === "not-found"),
-  );
+  if (!err || typeof err !== "object" || !("code" in err)) {
+    return false;
+  }
+  return err.code === "ENOENT" || err.code === "ENOTDIR" || err.code === "not-found";
 }

@@ -4,7 +4,7 @@
 import fs from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
 import { isRecord } from "@openclaw/normalization-core/record-coerce";
-import { serializeJsonlLine, writeJsonlLines } from "../../config/sessions/transcript-jsonl.js";
+import { serializeJsonlLines } from "../../config/sessions/transcript-jsonl.js";
 import { invalidateSessionFileRepairCache } from "../session-file-repair.js";
 
 type SessionHeaderEntry = {
@@ -143,13 +143,11 @@ export async function prepareSessionManagerForRun(params: {
       header.cwd = params.cwd;
       sm.sessionId = params.sessionId;
       sm.cwd = params.cwd;
-      const content = await writeJsonlLines(
-        params.sessionFile,
-        sm.getSerializedFileLinesForRewrite?.() ?? sm.fileEntries.map(serializeJsonlLine),
-        {
-          mode: 0o600,
-        },
+      const content = serializeJsonlLines(
+        sm.getSerializedFileLinesForRewrite?.() ??
+          sm.fileEntries.map((entry) => JSON.stringify(entry)),
       );
+      await fs.writeFile(params.sessionFile, content, { mode: 0o600 });
       sm.flushed = true;
       sm.syncSnapshotAfterHeaderRewrite?.(content);
       return;
@@ -182,13 +180,11 @@ export async function prepareSessionManagerForRun(params: {
       sm.flushed = true;
       return;
     }
-    const content = await writeJsonlLines(
-      params.sessionFile,
-      sm.getSerializedFileLinesForRewrite?.() ?? sm.fileEntries.map(serializeJsonlLine),
-      {
-        mode: 0o600,
-      },
+    const content = serializeJsonlLines(
+      sm.getSerializedFileLinesForRewrite?.() ??
+        sm.fileEntries.map((entry) => JSON.stringify(entry)),
     );
+    await fs.writeFile(params.sessionFile, content, { mode: 0o600 });
     sm.flushed = true;
     sm.syncSnapshotAfterHeaderRewrite?.(content);
   }

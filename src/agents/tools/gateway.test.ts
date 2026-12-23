@@ -1,11 +1,28 @@
-// Gateway call helper tests pin URL override, token, and RPC scope behavior for
-// agent tools that route through the local gateway client.
+// Gateway tool tests cover defaults, URL/token override allowlisting
+// (SSRF hardening), scope resolution for write/admin/plugin-session calls,
+// and approval-runtime call marking for local wait/request/resolve calls.
+// Node-invoke turn-source provenance, stale-identity cron rejections, and
+// approval-runtime token leak prevention for remote/env-selected gateways
+// live in gateway.provenance.test.ts.
+import { expectDefined } from "@openclaw/normalization-core";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CallGatewayOptions } from "../../gateway/call.js";
+import type { GatewayRequestContext } from "../../gateway/server-methods/types.js";
+import {
+  claimAgentRunDelegatedAuthority,
+  releaseAgentRunDelegatedAuthority,
+  type AgentRunDelegatedAuthority,
+} from "../../infra/agent-run-registry.js";
 import { createEmptyPluginRegistry } from "../../plugins/registry-empty.js";
 import { setActivePluginRegistry } from "../../plugins/runtime.js";
+import { createOperationalRunInstanceRef } from "../admitted-run-context.js";
 import { withGatewayToolCallerIdentity } from "./gateway-caller-context.js";
-import { callGatewayTool, readGatewayCallOptions, resolveGatewayOptions } from "./gateway.js";
+import {
+  callGatewayTool,
+  readGatewayCallOptions,
+  resolveGatewayOptions,
+  resolveMessageActionAgentRuntimeIdentityToken,
+} from "./gateway.js";
 
 const mocks = vi.hoisted(() => ({
   callGateway: vi.fn(),
@@ -27,6 +44,13 @@ const mocks = vi.hoisted(() => ({
     | undefined,
   deviceIdentityError: undefined as Error | undefined,
 }));
+const testDelegatedAuthorities: AgentRunDelegatedAuthority[] = [];
+
+function releaseTestDelegatedAuthorities(): void {
+  for (const authority of testDelegatedAuthorities.splice(0)) {
+    releaseAgentRunDelegatedAuthority(authority);
+  }
+}
 vi.mock("../../config/config.js", () => ({
   getRuntimeConfig: () => mocks.configState.value,
   resolveGatewayPort: () => 18789,
@@ -56,6 +80,22 @@ function capturedGatewayCall(): CallGatewayOptions {
   return call[0] as CallGatewayOptions;
 }
 
+function testGatewayCaller(
+  identity: Omit<
+    NonNullable<Parameters<typeof withGatewayToolCallerIdentity>[0]>,
+    "operationalRunInstance"
+  >,
+): NonNullable<Parameters<typeof withGatewayToolCallerIdentity>[0]> {
+  const operationalRunInstance = createOperationalRunInstanceRef("run-gateway-tool-test");
+  testDelegatedAuthorities.push(claimAgentRunDelegatedAuthority(operationalRunInstance));
+  const context = {} as GatewayRequestContext;
+  return {
+    gatewayContextResolver: () => context,
+    ...identity,
+    operationalRunInstance,
+  };
+}
+
 describe("gateway tool defaults", () => {
   const envSnapshot = {
     openclaw: process.env.OPENCLAW_GATEWAY_TOKEN,
@@ -63,7 +103,8 @@ describe("gateway tool defaults", () => {
   };
 
   beforeEach(() => {
-    mocks.callGateway.mockClear();
+    releaseTestDelegatedAuthorities();
+    mocks.callGateway.mockReset();
     mocks.deviceIdentityError = undefined;
     mocks.persistedDeviceIdentity = undefined;
     mocks.configState.value = {};
@@ -73,6 +114,7 @@ describe("gateway tool defaults", () => {
   });
 
   afterAll(() => {
+    releaseTestDelegatedAuthorities();
     if (envSnapshot.openclaw === undefined) {
       delete process.env.OPENCLAW_GATEWAY_TOKEN;
     } else {
@@ -258,9 +300,12 @@ describe("gateway tool defaults", () => {
     );
 
     expect(mocks.callGateway).toHaveBeenCalledTimes(1);
-    const [[callParams]] = mocks.callGateway.mock.calls as unknown as Array<
-      [{ method?: string; scopes?: string[] }]
-    >;
+    const [callParams] = expectDefined(
+      (
+        mocks.callGateway.mock.calls as unknown as Array<[{ method?: string; scopes?: string[] }]>
+      )[0],
+      "(mocks.callGateway.mock.calls as unknown as Array<[{ method?: string; scopes?: string[] }]>)[0] test invariant",
+    );
     expect(callParams.method).toBe("plugins.sessionAction");
     expect(callParams.scopes).toEqual(["operator.approvals"]);
   });
@@ -279,15 +324,19 @@ describe("gateway tool defaults", () => {
     );
 
     expect(mocks.callGateway).toHaveBeenCalledTimes(1);
-    const [[callParams]] = mocks.callGateway.mock.calls as unknown as Array<
-      [{ method?: string; scopes?: string[] }]
-    >;
+    const [callParams] = expectDefined(
+      (
+        mocks.callGateway.mock.calls as unknown as Array<[{ method?: string; scopes?: string[] }]>
+      )[0],
+      "(mocks.callGateway.mock.calls as unknown as Array<[{ method?: string; scopes?: string[] }]>)[0] test invariant",
+    );
     expect(callParams.method).toBe("plugins.sessionAction");
     expect(callParams.scopes).toEqual([
       "operator.admin",
       "operator.read",
       "operator.write",
       "operator.approvals",
+      "operator.questions",
       "operator.pairing",
       "operator.talk.secrets",
     ]);
@@ -438,368 +487,128 @@ describe("gateway tool defaults", () => {
     expect(capturedGatewayCall().deviceIdentity).toEqual(mocks.deviceIdentity);
   });
 
-  it("does not mark direct cron helper calls with agent runtime identity", async () => {
-    mocks.callGateway.mockResolvedValueOnce({ id: "job-1" });
-
-    await callGatewayTool("cron.remove", {}, { id: "job-1" });
-
-    const call = capturedGatewayCall();
-    expect(call.method).toBe("cron.remove");
-    expect(call.params).toEqual({ id: "job-1" });
-    expect(call).not.toHaveProperty("agentRuntimeIdentityToken");
-  });
-
-  it("marks local cron calls from trusted tool context with agent runtime identity", async () => {
-    mocks.callGateway.mockResolvedValueOnce({ id: "job-1" });
-
-    await withGatewayToolCallerIdentity(
-      { agentId: "ops", sessionKey: "agent:ops:telegram:direct:alice" },
-      async () => {
-        await callGatewayTool("cron.remove", {}, { id: "job-1" });
-      },
-    );
-
-    const call = capturedGatewayCall();
-    expect(call.method).toBe("cron.remove");
-    expect(call.params).toEqual({ id: "job-1" });
-    expect(call.agentRuntimeIdentityToken).toEqual(expect.any(String));
-  });
-
-  it("marks local wake calls from trusted tool context with agent runtime identity", async () => {
-    mocks.callGateway.mockResolvedValueOnce({ ok: true });
-
-    await withGatewayToolCallerIdentity(
-      { agentId: "ops", sessionKey: "agent:ops:telegram:direct:alice" },
-      async () => {
-        await callGatewayTool("wake", {}, { mode: "now", text: "ping" });
-      },
-    );
-
-    const call = capturedGatewayCall();
-    expect(call.method).toBe("wake");
-    expect(call.agentRuntimeIdentityToken).toEqual(expect.any(String));
-  });
-
-  it("explains stale gateway cron connection metadata rejections", async () => {
-    mocks.callGateway.mockRejectedValueOnce(
-      new Error(
-        "invalid connect params: at /auth: unexpected property 'agentRuntimeIdentityToken'",
-      ),
-    );
-
-    await expect(
-      withGatewayToolCallerIdentity(
-        { agentId: "ops", sessionKey: "agent:ops:telegram:direct:alice" },
-        async () => {
-          await callGatewayTool("cron.remove", {}, { id: "job-1" });
-        },
-      ),
-    ).rejects.toThrow(
-      "The running Gateway is from an older OpenClaw build and rejected current agent cron connection metadata. Restart the Gateway with `openclaw gateway restart`, then retry.",
-    );
-
-    const call = capturedGatewayCall();
-    expect(call.agentRuntimeIdentityToken).toEqual(expect.any(String));
-  });
-
-  it("explains fail-closed stale gateway cron identity rejections", async () => {
-    mocks.callGateway.mockRejectedValueOnce(
-      new Error(
-        "gateway rejected required agent runtime identity auth field; refusing to retry without it",
-      ),
-    );
-
-    await expect(
-      withGatewayToolCallerIdentity(
-        { agentId: "ops", sessionKey: "agent:ops:telegram:direct:alice" },
-        async () => {
-          await callGatewayTool("cron.remove", {}, { id: "job-1" });
-        },
-      ),
-    ).rejects.toThrow(
-      "The running Gateway is from an older OpenClaw build and rejected current agent cron connection metadata. Restart the Gateway with `openclaw gateway restart`, then retry.",
-    );
-
-    const call = capturedGatewayCall();
-    expect(call.agentRuntimeIdentityToken).toEqual(expect.any(String));
-  });
-
-  it("does not rewrite stale gateway validation errors for unscoped cron calls", async () => {
-    const originalError = new Error(
-      "invalid connect params: at /auth: unexpected property 'agentRuntimeIdentityToken'",
-    );
-    mocks.callGateway.mockRejectedValueOnce(originalError);
-
-    await expect(callGatewayTool("cron.remove", {}, { id: "job-1" })).rejects.toBe(originalError);
-  });
-
-  it("fails contextual cron calls closed for gatewayUrl overrides", async () => {
-    await expect(
-      withGatewayToolCallerIdentity(
-        { agentId: "ops", sessionKey: "agent:ops:telegram:direct:alice" },
-        async () => {
-          await callGatewayTool(
-            "cron.remove",
-            { gatewayUrl: "ws://127.0.0.1:18789" },
-            { id: "job-1" },
-          );
-        },
-      ),
-    ).rejects.toThrow("agent cron gateway calls require the trusted local gateway context");
-    expect(mocks.callGateway).not.toHaveBeenCalled();
-  });
-
-  it("fails contextual cron calls closed for explicit gateway tokens", async () => {
-    await expect(
-      withGatewayToolCallerIdentity(
-        { agentId: "ops", sessionKey: "agent:ops:telegram:direct:alice" },
-        async () => {
-          await callGatewayTool("cron.remove", { gatewayToken: "token" }, { id: "job-1" });
-        },
-      ),
-    ).rejects.toThrow("agent cron gateway calls require the trusted local gateway context");
-    expect(mocks.callGateway).not.toHaveBeenCalled();
-  });
-
-  it("fails contextual cron calls closed for configured remote gateways", async () => {
-    mocks.configState.value = {
-      gateway: {
-        mode: "remote",
-        remote: {
-          url: "wss://gateway.example",
-          token: "remote-token",
-        },
-      },
-    };
-
-    await expect(
-      withGatewayToolCallerIdentity(
-        { agentId: "ops", sessionKey: "agent:ops:telegram:direct:alice" },
-        async () => {
-          await callGatewayTool("cron.remove", {}, { id: "job-1" });
-        },
-      ),
-    ).rejects.toThrow("agent cron gateway calls require the trusted local gateway context");
-    expect(mocks.callGateway).not.toHaveBeenCalled();
-  });
-
-  it("marks local approval wait calls as approval runtime calls", async () => {
-    mocks.callGateway.mockResolvedValueOnce({ decision: "allow-once" });
-
-    await callGatewayTool("exec.approval.waitDecision", {}, { id: "approval-id" });
-
-    const call = capturedGatewayCall();
-    expect(call.method).toBe("exec.approval.waitDecision");
-    expect(call.scopes).toEqual(["operator.approvals"]);
-    expect(call.approvalRuntimeToken).toEqual(expect.any(String));
-    expect(call).not.toHaveProperty("deviceIdentity");
-  });
-
-  it("marks local plugin approval wait calls as approval runtime calls", async () => {
-    mocks.callGateway.mockResolvedValueOnce({ decision: "allow-once" });
-
-    await callGatewayTool("plugin.approval.waitDecision", {}, { id: "approval-id" });
-
-    const call = capturedGatewayCall();
-    expect(call.method).toBe("plugin.approval.waitDecision");
-    expect(call.scopes).toEqual(["operator.approvals"]);
-    expect(call.approvalRuntimeToken).toEqual(expect.any(String));
-    expect(call).not.toHaveProperty("deviceIdentity");
-  });
-
-  it("marks local plugin approval request calls as approval runtime calls", async () => {
-    mocks.callGateway.mockResolvedValueOnce({ id: "plugin:approval-id" });
-
-    await callGatewayTool("plugin.approval.request", {}, { title: "approve", description: "test" });
-
-    const call = capturedGatewayCall();
-    expect(call.method).toBe("plugin.approval.request");
-    expect(call.scopes).toEqual(["operator.approvals"]);
-    expect(call.approvalRuntimeToken).toEqual(expect.any(String));
-    expect(call).not.toHaveProperty("deviceIdentity");
-  });
-
-  it("marks local approval resolve calls as approval runtime calls", async () => {
+  it.each([
+    {
+      name: "approved flag",
+      params: { approved: true, runId: "approval-inline" },
+    },
+    {
+      name: "allow-once decision",
+      params: { approvalDecision: "allow-once", runId: "approval-async" },
+    },
+    {
+      name: "allow-always decision",
+      params: { approvalDecision: "allow-always", runId: "approval-always" },
+    },
+  ])("binds persisted device identity to node system.run with $name", async ({ params }) => {
     mocks.callGateway.mockResolvedValueOnce({ ok: true });
 
     await callGatewayTool(
-      "exec.approval.resolve",
+      "node.invoke",
       {},
-      { id: "approval-id", decision: "allow-once" },
+      { nodeId: "node-1", command: "system.run", params, idempotencyKey: "invoke-1" },
+      { scopes: ["operator.write", "operator.approvals"] },
     );
 
     const call = capturedGatewayCall();
-    expect(call.method).toBe("exec.approval.resolve");
-    expect(call.scopes).toEqual(["operator.approvals"]);
-    expect(call.approvalRuntimeToken).toEqual(expect.any(String));
-    expect(call).not.toHaveProperty("deviceIdentity");
-  });
-
-  it("does not require device identity for local approval runtime calls", async () => {
-    mocks.deviceIdentityError = new Error("state directory read-only");
-    mocks.callGateway.mockResolvedValueOnce({ decision: "allow-once" });
-
-    await callGatewayTool("exec.approval.waitDecision", {}, { id: "approval-id" });
-
-    const call = capturedGatewayCall();
-    expect(call.approvalRuntimeToken).toEqual(expect.any(String));
-    expect(call).not.toHaveProperty("deviceIdentity");
-  });
-
-  it("does not send the local approval runtime token to configured remote gateways", async () => {
-    mocks.configState.value = {
-      gateway: {
-        mode: "remote",
-        remote: {
-          url: "wss://gateway.example",
-          token: "remote-token",
-        },
-      },
-    };
-    mocks.callGateway.mockResolvedValueOnce({ decision: "allow-once" });
-
-    await callGatewayTool("exec.approval.waitDecision", {}, { id: "approval-id" });
-
-    const call = capturedGatewayCall();
-    expect(call.url).toBeUndefined();
-    expect(call.token).toBeUndefined();
-    expect(call).not.toHaveProperty("approvalRuntimeToken");
     expect(call.deviceIdentity).toEqual(mocks.deviceIdentity);
-  });
-
-  it("keeps the local approval runtime token for remote mode without a remote URL", async () => {
-    mocks.configState.value = {
-      gateway: {
-        mode: "remote",
-      },
-    };
-    mocks.callGateway.mockResolvedValueOnce({ decision: "allow-once" });
-
-    await callGatewayTool("exec.approval.waitDecision", {}, { id: "approval-id" });
-
-    const call = capturedGatewayCall();
-    expect(call).not.toHaveProperty("deviceIdentity");
-    expect(call.approvalRuntimeToken).toEqual(expect.any(String));
-  });
-
-  it("does not send the local approval runtime token to env-selected gateways", async () => {
-    process.env.OPENCLAW_GATEWAY_URL = "wss://gateway.example";
-    mocks.callGateway.mockResolvedValueOnce({ decision: "allow-once" });
-
-    await callGatewayTool("exec.approval.waitDecision", {}, { id: "approval-id" });
-
-    const call = capturedGatewayCall();
-    expect(call.url).toBeUndefined();
     expect(call).not.toHaveProperty("approvalRuntimeToken");
-    expect(call.deviceIdentity).toEqual(mocks.deviceIdentity);
   });
 
-  it("does not send the local approval runtime token to loopback env-selected gateways", async () => {
-    process.env.OPENCLAW_GATEWAY_URL = "ws://127.0.0.1:18789";
-    mocks.callGateway.mockResolvedValueOnce({ decision: "allow-once" });
-
-    await callGatewayTool("exec.approval.waitDecision", {}, { id: "approval-id" });
-
-    const call = capturedGatewayCall();
-    expect(call.url).toBeUndefined();
-    expect(call).not.toHaveProperty("approvalRuntimeToken");
-    expect(call.deviceIdentity).toEqual(mocks.deviceIdentity);
-  });
-
-  it("does not send the local approval runtime token to loopback env-selected gateway paths", async () => {
-    process.env.OPENCLAW_GATEWAY_URL = "ws://127.0.0.1:18789/ws";
-    mocks.callGateway.mockResolvedValueOnce({ decision: "allow-once" });
-
-    await callGatewayTool("exec.approval.waitDecision", {}, { id: "approval-id" });
-
-    const call = capturedGatewayCall();
-    expect(call.url).toBeUndefined();
-    expect(call).not.toHaveProperty("approvalRuntimeToken");
-    expect(call.deviceIdentity).toEqual(mocks.deviceIdentity);
-  });
-
-  it("fails env-selected approval calls when requester device identity is unavailable", async () => {
-    process.env.OPENCLAW_GATEWAY_URL = "ws://127.0.0.1:18789";
-    mocks.deviceIdentityError = new Error("state directory read-only");
-
-    await expect(
-      callGatewayTool("exec.approval.waitDecision", {}, { id: "approval-id" }),
-    ).rejects.toThrow("remote approval gateway calls require a stable device identity");
-    expect(mocks.callGateway).not.toHaveBeenCalled();
-  });
-
-  it("fails remote approval calls when requester device identity is not persisted", async () => {
-    mocks.configState.value = {
-      gateway: {
-        mode: "remote",
-        remote: {
-          url: "ws://127.0.0.1:18789",
-          token: "remote-token",
-        },
-      },
-    };
-    mocks.persistedDeviceIdentity = null;
-    mocks.callGateway.mockResolvedValueOnce({ decision: "allow-once" });
-
-    await expect(
-      callGatewayTool("exec.approval.waitDecision", {}, { id: "approval-id" }),
-    ).rejects.toThrow("remote approval gateway calls require a stable device identity");
-    expect(mocks.callGateway).not.toHaveBeenCalled();
-  });
-
-  it("fails remote approval calls when requester device identity readback differs", async () => {
-    mocks.configState.value = {
-      gateway: {
-        mode: "remote",
-        remote: {
-          url: "wss://gateway.example",
-          token: "remote-token",
-        },
-      },
-    };
-    mocks.persistedDeviceIdentity = {
-      ...mocks.deviceIdentity,
-      deviceId: "other-device",
-    };
-    mocks.callGateway.mockResolvedValueOnce({ decision: "allow-once" });
-
-    await expect(
-      callGatewayTool("exec.approval.waitDecision", {}, { id: "approval-id" }),
-    ).rejects.toThrow("remote approval gateway calls require a stable device identity");
-    expect(mocks.callGateway).not.toHaveBeenCalled();
-  });
-
-  it("does not send the local approval runtime token to gatewayUrl overrides", async () => {
-    // Approval runtime tokens are local IPC credentials, not bearer tokens for
-    // user-supplied gateway URLs.
-    mocks.callGateway.mockResolvedValueOnce({ decision: "allow-once" });
+  it.each([
+    {
+      name: "unapproved system.run",
+      command: "system.run",
+      params: { approved: false },
+    },
+    {
+      name: "system.run.prepare",
+      command: "system.run.prepare",
+      params: { approved: true, approvalDecision: "allow-once" },
+    },
+    {
+      name: "unrelated node command",
+      command: "system.info",
+      params: { approved: true, approvalDecision: "allow-always" },
+    },
+  ])("keeps ordinary node.invoke device-less for $name", async ({ command, params }) => {
+    mocks.callGateway.mockResolvedValueOnce({ ok: true });
 
     await callGatewayTool(
-      "exec.approval.waitDecision",
-      { gatewayUrl: "ws://127.0.0.1:18789", gatewayToken: "t" },
-      { id: "approval-id" },
+      "node.invoke",
+      {},
+      {
+        nodeId: "node-1",
+        command,
+        params,
+        idempotencyKey: "invoke-1",
+      },
     );
 
     const call = capturedGatewayCall();
-    expect(call.url).toBe("ws://127.0.0.1:18789");
+    expect(call).not.toHaveProperty("deviceIdentity");
     expect(call).not.toHaveProperty("approvalRuntimeToken");
   });
 
-  it("default-denies unknown methods by sending no scopes", async () => {
-    mocks.callGateway.mockResolvedValueOnce({ ok: true });
-    await callGatewayTool("nonexistent.method", {}, {});
-    const call = capturedGatewayCall();
-    expect(call.method).toBe("nonexistent.method");
-    expect(call.params).toEqual({});
-    expect(call.scopes).toEqual([]);
+  it("fails approved node system.run closed without a persisted identity", async () => {
+    mocks.persistedDeviceIdentity = null;
+
+    await expect(
+      callGatewayTool(
+        "node.invoke",
+        {},
+        {
+          nodeId: "node-1",
+          command: "system.run",
+          params: { approved: true, runId: "approval-id" },
+          idempotencyKey: "invoke-1",
+        },
+        { scopes: ["operator.write", "operator.approvals"] },
+      ),
+    ).rejects.toThrow("approved node gateway calls require a stable device identity");
+    expect(mocks.callGateway).not.toHaveBeenCalled();
   });
 
-  it("rejects non-allowlisted overrides (SSRF hardening)", async () => {
-    await expect(
-      callGatewayTool("health", { gatewayUrl: "ws://127.0.0.1:8080", gatewayToken: "t" }, {}),
-    ).rejects.toThrow(/gatewayUrl override rejected/i);
-    await expect(
-      callGatewayTool("health", { gatewayUrl: "ws://169.254.169.254", gatewayToken: "t" }, {}),
-    ).rejects.toThrow(/gatewayUrl override rejected/i);
+  it("uses existing local identity without creating new authority", async () => {
+    mocks.deviceIdentityError = new Error("must not create identity during replay");
+    mocks.callGateway.mockResolvedValueOnce({ ok: true });
+
+    await callGatewayTool(
+      "node.invoke",
+      {},
+      {
+        nodeId: "node-1",
+        command: "system.run",
+        params: { approved: true, runId: "approval-id" },
+        idempotencyKey: "invoke-1",
+      },
+      { scopes: ["operator.write", "operator.approvals"] },
+    );
+
+    expect(capturedGatewayCall().deviceIdentity).toEqual(mocks.deviceIdentity);
+    const turnCapability = "unused";
+    await withGatewayToolCallerIdentity(
+      testGatewayCaller({ agentId: "ops", sessionKey: "agent:ops:telegram:group:room-1" }),
+      async () => {
+        expect(
+          await resolveMessageActionAgentRuntimeIdentityToken({
+            opts: {},
+            target: "remote",
+            turnCapability,
+            runId: "run-1",
+            sessionId: "session-1",
+          }),
+        ).toBeUndefined();
+        expect(
+          await resolveMessageActionAgentRuntimeIdentityToken({
+            opts: { gatewayToken: "explicit" },
+            target: "local",
+            turnCapability,
+            runId: "run-1",
+            sessionId: "session-1",
+          }),
+        ).toBeUndefined();
+      },
+    );
   });
 });

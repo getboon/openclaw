@@ -21,7 +21,6 @@ describe("MCP gateway transport fixture", () => {
     vi.useRealTimers();
   });
 
-
   it("creates unique client temp state and removes token files on cleanup", () => {
     const tempRoot = mkdtempSync(path.join(tmpdir(), "openclaw-mcp-harness-test-"));
     try {
@@ -111,7 +110,7 @@ describe("MCP gateway transport fixture", () => {
   });
 
   it("treats stale pairing request approvals as already handled", async () => {
-    const request = vi.fn<PairingGatewayRpcClient["request"]>(async (method) => {
+    const request = vi.fn(async (method: string, _params?: unknown) => {
       if (method === "device.pair.list") {
         return {
           pending: [{ requestId: "stale-request", role: "operator" }],
@@ -126,7 +125,9 @@ describe("MCP gateway transport fixture", () => {
     await expect(
       maybeApprovePendingBridgePairing({
         formatError: (error) => (error instanceof Error ? error.message : String(error)),
-        gateway: createGateway(request),
+        gateway: createGateway(
+          async <T>(method: string, params?: unknown) => (await request(method, params)) as T,
+        ),
       }),
     ).resolves.toBe(false);
     expect(request).toHaveBeenCalledWith("device.pair.approve", {

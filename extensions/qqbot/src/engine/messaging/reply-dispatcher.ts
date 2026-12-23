@@ -20,8 +20,7 @@ import {
   type MediaPayload,
 } from "../utils/payload.js";
 import { normalizePath } from "../utils/platform.js";
-import { normalizeLowercaseStringOrEmpty } from "../utils/string-normalize.js";
-import { sanitizeFileName } from "../utils/string-normalize.js";
+import { normalizeLowercaseStringOrEmpty, sanitizeFileName } from "../utils/string-normalize.js";
 import { openLocalFile } from "./media-source.js";
 import {
   resolveOutboundMediaLocalRoots,
@@ -208,7 +207,7 @@ export async function handleStructuredPayload(
 type StructuredPayloadMediaType = "image" | "video" | "file";
 
 function formatMediaTypeLabel(mediaType: StructuredPayloadMediaType): string {
-  return mediaType[0].toUpperCase() + mediaType.slice(1);
+  return mediaType.charAt(0).toUpperCase() + mediaType.slice(1);
 }
 
 function validateStructuredPayloadLocalPath(

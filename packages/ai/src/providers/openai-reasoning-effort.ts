@@ -33,12 +33,23 @@ const GPT_5_REASONING_EFFORTS = ["minimal", "low", "medium", "high"] as const;
 const GPT_51_REASONING_EFFORTS = ["none", "low", "medium", "high"] as const;
 const GPT_52_REASONING_EFFORTS = ["none", "low", "medium", "high", "xhigh"] as const;
 const GPT_56_REASONING_EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"] as const;
+const GPT_6_MANDATORY_REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 const GPT_CODEX_REASONING_EFFORTS = ["low", "medium", "high", "xhigh"] as const;
 const GPT_PRO_REASONING_EFFORTS = ["medium", "high", "xhigh"] as const;
 const GPT_5_PRO_REASONING_EFFORTS = ["high"] as const;
 const GPT_51_CODEX_MAX_REASONING_EFFORTS = ["none", "medium", "high", "xhigh"] as const;
 const GPT_51_CODEX_MINI_REASONING_EFFORTS = ["medium"] as const;
 const GENERIC_REASONING_EFFORTS = ["low", "medium", "high"] as const;
+const CANONICAL_REASONING_EFFORTS = new Set([
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+  "off",
+]);
 
 function normalizeModelId(id: string | null | undefined): string {
   return normalizeLowercaseStringOrEmpty(id ?? "").replace(/-\d{4}-\d{2}-\d{2}$/u, "");
@@ -64,9 +75,18 @@ export function isOpenAIGpt56Model(model: OpenAIReasoningModel): boolean {
   return /^gpt-5\.6(?:-|$)/u.test(id) || /^gpt-5\.6(?:\s|\(|-|$)/u.test(name);
 }
 
+/** Return whether a model has a known GPT-6 reasoning and sampling contract. */
+export function isOpenAIGpt6Model(model: OpenAIReasoningModel): boolean {
+  const id = normalizeModelId(typeof model.id === "string" ? model.id : undefined);
+  return id === "gpt-6-astra" || id === "gpt-6-sol" || id === "gpt-6-luna" || id === "gpt-6.1-sol";
+}
+
 /** Normalize user-facing reasoning effort names to API effort names. */
 export function normalizeOpenAIReasoningEffort(effort: string): string {
-  return effort === "minimal" ? "minimal" : effort;
+  const trimmed = effort.trim();
+  const folded = trimmed.toLowerCase();
+  // Only fold canonical names; provider-native values can be case-sensitive.
+  return CANONICAL_REASONING_EFFORTS.has(folded) ? folded : trimmed;
 }
 
 function readCompatReasoningEfforts(compat: unknown): OpenAIApiReasoningEffort[] | undefined {
@@ -100,6 +120,11 @@ export function resolveOpenAISupportedReasoningEfforts(
   }
 
   const id = normalizeModelId(typeof model.id === "string" ? model.id : undefined);
+  if (isOpenAIGpt6Model(model)) {
+    return id === "gpt-6-astra" || id === "gpt-6.1-sol"
+      ? GPT_6_MANDATORY_REASONING_EFFORTS
+      : GPT_56_REASONING_EFFORTS;
+  }
   if (/^gpt-5\.6(?:-|$)/u.test(id)) {
     return GPT_56_REASONING_EFFORTS;
   }
@@ -130,6 +155,22 @@ export function resolveOpenAISupportedReasoningEfforts(
   return GENERIC_REASONING_EFFORTS;
 }
 
+/**
+ * Return whether a model accepts the temperature parameter. The GPT-5.6
+ * family rejects it with a 400; catalog compat can override per model.
+ */
+export function supportsOpenAITemperature(model: OpenAIReasoningModel): boolean {
+  const compat = model.compat;
+  if (compat && typeof compat === "object") {
+    const declared = (compat as { supportsTemperature?: unknown }).supportsTemperature;
+    if (typeof declared === "boolean") {
+      return declared;
+    }
+  }
+  const id = normalizeModelId(typeof model.id === "string" ? model.id : undefined);
+  return !/^gpt-5\.6(?:-|$)/u.test(id);
+}
+
 /** Return whether a model accepts a requested reasoning effort. */
 export function supportsOpenAIReasoningEffort(
   model: OpenAIReasoningModel,
@@ -147,8 +188,16 @@ export function resolveOpenAIReasoningEffortForModel(params: {
   fallbackMap?: Record<string, string>;
 }): OpenAIApiReasoningEffort | undefined {
   const requested = normalizeOpenAIReasoningEffort(params.effort);
-  const mapped = params.fallbackMap?.[requested] ?? requested;
-  const normalized = normalizeOpenAIReasoningEffort(mapped);
+  // Config preserves map-key casing, so only canonical keys get a folded lookup.
+  const mapped =
+    params.fallbackMap?.[requested] ??
+    (params.fallbackMap && CANONICAL_REASONING_EFFORTS.has(requested)
+      ? Object.entries(params.fallbackMap).find(
+          ([effort]) => normalizeOpenAIReasoningEffort(effort) === requested,
+        )?.[1]
+      : undefined);
+  // Fallback maps emit provider-native payload labels; keep their case for exact compat lists.
+  const normalized = mapped === undefined ? requested : mapped.trim();
   const supported = resolveOpenAISupportedReasoningEfforts(params.model);
   if (supported.includes(normalized as OpenAIApiReasoningEffort)) {
     return normalized as OpenAIApiReasoningEffort;
@@ -171,5 +220,7 @@ export function resolveOpenAIReasoningEffortForModel(params: {
   if (requested === "max" && supported.includes("xhigh")) {
     return "xhigh";
   }
-  return supported.find((effort) => effort !== "none");
+  return supported.find(
+    (effort) => !isDisabledReasoningEffort(normalizeOpenAIReasoningEffort(effort)),
+  );
 }

@@ -2,19 +2,19 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import JSZip from "jszip";
 import * as tar from "tar";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { expectSingleNpmPackIgnoreScriptsCall } from "../test-utils/exec-assertions.js";
 import {
+  createSuccessfulSpawnResult,
   expectInstallUsesIgnoreScripts,
   expectIntegrityDriftRejected,
   expectUnsupportedNpmSpec,
   mockNpmPackMetadataResult,
 } from "../test-utils/npm-spec-install-test-helpers.js";
 import { isAddressInUseError } from "./gmail-watcher-errors.js";
+import { createZipBuffer, createZipHookPackBuffer } from "./install-archive.test-support.js";
 
-type InstallHooksFromArchive = typeof import("./install.js").installHooksFromArchive;
 type InstallHooksFromPath = typeof import("./install.js").installHooksFromPath;
 
 const runCommandWithTimeoutMock = vi.fn();
@@ -33,12 +33,8 @@ vi.mock("../plugins/install-security-scan.js", () => ({
 
 vi.resetModules();
 
-const {
-  HOOK_INSTALL_ERROR_CODE,
-  installHooksFromArchive,
-  installHooksFromNpmSpec,
-  installHooksFromPath,
-} = await import("./install.js");
+const { HOOK_INSTALL_ERROR_CODE, installHooksFromNpmSpec, installHooksFromPath } =
+  await import("./install.js");
 const hookInstallRuntime = await import("./install.runtime.js");
 
 const fixtureRoot = path.join(process.cwd(), ".tmp", `openclaw-hook-install-${randomUUID()}`);
@@ -110,7 +106,7 @@ function writeArchiveFixture(params: { fileName: string; contents: Buffer }) {
 }
 
 function expectInstallFailureContains(
-  result: Awaited<ReturnType<InstallHooksFromArchive>>,
+  result: Awaited<ReturnType<InstallHooksFromPath>>,
   snippets: string[],
 ) {
   expect(result.ok).toBe(false);
@@ -126,6 +122,7 @@ function writeHookPackManifest(params: {
   pkgDir: string;
   hooks: string[];
   dependencies?: Record<string, string>;
+  optionalDependencies?: Record<string, string>;
   extensions?: string[];
 }) {
   fs.writeFileSync(
@@ -138,17 +135,10 @@ function writeHookPackManifest(params: {
         ...(params.extensions ? { extensions: params.extensions } : {}),
       },
       ...(params.dependencies ? { dependencies: params.dependencies } : {}),
+      ...(params.optionalDependencies ? { optionalDependencies: params.optionalDependencies } : {}),
     }),
     "utf-8",
   );
-}
-
-async function createZipBuffer(entries: Array<{ path: string; contents: string }>) {
-  const zip = new JSZip();
-  for (const entry of entries) {
-    zip.file(entry.path, entry.contents);
-  }
-  return Buffer.from(await zip.generateAsync({ type: "nodebuffer", compression: "STORE" }));
 }
 
 function writeHookPackFiles(params: {
@@ -157,10 +147,14 @@ function writeHookPackFiles(params: {
   hookName: string;
   hookDescription: string;
   heading: string;
+  dependencies?: Record<string, string>;
+  optionalDependencies?: Record<string, string>;
 }) {
   writeHookPackManifest({
     pkgDir: params.pkgDir,
     hooks: [`./hooks/${params.hookName}`],
+    dependencies: params.dependencies,
+    optionalDependencies: params.optionalDependencies,
   });
   const hookDir = path.join(params.pkgDir, "hooks", params.hookName);
   fs.mkdirSync(hookDir, { recursive: true });
@@ -185,38 +179,6 @@ function writeHookPackFiles(params: {
   fs.writeFileSync(manifestPath, JSON.stringify(manifest), "utf-8");
 }
 
-async function createZipHookPackBuffer(params: {
-  packageName: string;
-  hookName: string;
-  hookDescription: string;
-  heading: string;
-}) {
-  const packageJson = JSON.stringify({
-    name: params.packageName,
-    version: "0.0.1",
-    openclaw: { hooks: [`./hooks/${params.hookName}`] },
-  });
-  return createZipBuffer([
-    { path: "package/package.json", contents: packageJson },
-    {
-      path: `package/hooks/${params.hookName}/HOOK.md`,
-      contents: [
-        "---",
-        `name: ${params.hookName}`,
-        `description: ${params.hookDescription}`,
-        'metadata: {"openclaw":{"events":["command:new"]}}',
-        "---",
-        "",
-        `# ${params.heading}`,
-      ].join("\n"),
-    },
-    {
-      path: `package/hooks/${params.hookName}/handler.ts`,
-      contents: "export default async () => {};\n",
-    },
-  ]);
-}
-
 async function createTarGzHookPackBuffer(params: {
   packageName: string;
   hookName: string;
@@ -234,8 +196,8 @@ async function createTarGzHookPackBuffer(params: {
 
 async function installArchiveFixture(params: { fileName: string; contents: Buffer }) {
   const fixture = writeArchiveFixture(params);
-  const result = await installHooksFromArchive({
-    archivePath: fixture.archivePath,
+  const result = await installHooksFromPath({
+    path: fixture.archivePath,
     hooksDir: fixture.hooksDir,
   });
   return { fixture, result };
@@ -252,7 +214,7 @@ function expectPathInstallFailureContains(
   expect(result.error).toContain(snippet);
 }
 
-describe("installHooksFromArchive", () => {
+describe("installHooksFromPath archives", () => {
   it.each([
     {
       name: "zip",
@@ -348,6 +310,52 @@ describe("installHooksFromPath", () => {
     expect(result).toEqual({ ok: false, error, code });
   });
 
+  it.each([
+    { mode: "install", options: {}, names: ["shared-hook", "shared-hook"] },
+    { mode: "dry run", options: { dryRun: true }, names: ["shared-hook", "shared-hook"] },
+    {
+      mode: "package inspection",
+      options: { inspection: "package-kind" as const },
+      names: ["shared-hook", "shared-hook"],
+    },
+    { mode: "case-sensitive install", options: {}, names: ["shared-hook", "Shared-Hook"] },
+  ])("validates hook-name uniqueness before $mode side effects", async ({ options, names }) => {
+    const pkgDir = makeTempDir();
+    const hooksDir = path.join(makeTempDir(), "managed-hooks");
+    writeHookPackManifest({
+      pkgDir,
+      hooks: names.map((_, index) => `./hooks/${index}`),
+    });
+    for (const [index, name] of names.entries()) {
+      const hookDir = path.join(pkgDir, "hooks", String(index));
+      fs.mkdirSync(hookDir, { recursive: true });
+      fs.writeFileSync(path.join(hookDir, "HOOK.md"), `---\nname: ${name}\n---\n`);
+      fs.writeFileSync(path.join(hookDir, "handler.js"), "export default async () => {};\n");
+    }
+    const targetAvailability = vi.spyOn(hookInstallRuntime, "ensureInstallTargetAvailable");
+
+    try {
+      const result = await installHooksFromPath({ path: pkgDir, hooksDir, ...options });
+      if (names[0] !== names[1]) {
+        expect(result.ok).toBe(true);
+        if (result.ok) {
+          expect(result.hooks).toEqual(names);
+        }
+        return;
+      }
+      expect(result).toEqual({
+        ok: false,
+        error: 'duplicate hook name "shared-hook" in hook package',
+      });
+      expect(targetAvailability).not.toHaveBeenCalled();
+      expect(scanPackageInstallSourceMock).not.toHaveBeenCalled();
+      expect(runCommandWithTimeoutMock).not.toHaveBeenCalled();
+      expect(fs.existsSync(hooksDir)).toBe(false);
+    } finally {
+      targetAvailability.mockRestore();
+    }
+  });
+
   it("uses --ignore-scripts for dependency install", async () => {
     const workDir = makeTempDir();
     const stateDir = makeTempDir();
@@ -387,6 +395,39 @@ describe("installHooksFromPath", () => {
         }),
     });
   });
+
+  it.each(["install", "update"] as const)(
+    "preserves the declared OpenClaw dependency during %s",
+    async (mode) => {
+      const pkgDir = makeTempDir();
+      const hooksDir = path.join(makeTempDir(), "hooks");
+      writeHookPackFiles({
+        pkgDir,
+        packageName: "@openclaw/test-hooks",
+        hookName: "one-hook",
+        hookDescription: "One hook",
+        heading: "One Hook",
+        dependencies: { openclaw: ">=2026.4.5" },
+      });
+      if (mode === "update") {
+        fs.mkdirSync(path.join(hooksDir, "test-hooks"), { recursive: true });
+      }
+      runCommandWithTimeoutMock.mockImplementation(async (_argv, optionsOrTimeout) => {
+        const cwd = typeof optionsOrTimeout === "number" ? undefined : optionsOrTimeout.cwd;
+        if (!cwd) {
+          throw new Error("expected staged hook install cwd");
+        }
+        const manifest = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf8"));
+        expect(manifest.dependencies?.openclaw).toBe(">=2026.4.5");
+        return createSuccessfulSpawnResult();
+      });
+
+      const result = await installHooksFromPath({ path: pkgDir, hooksDir, mode });
+
+      expect(result.ok).toBe(true);
+      expect(runCommandWithTimeoutMock).toHaveBeenCalled();
+    },
+  );
 
   it("installs a single hook directory", async () => {
     const stateDir = makeTempDir();
@@ -721,8 +762,8 @@ describe("installHooksFromPath", () => {
     });
 
     const hooksDir = path.join(stateDir, "hooks");
-    const result = await installHooksFromArchive({
-      archivePath,
+    const result = await installHooksFromPath({
+      path: archivePath,
       hooksDir,
     });
 
