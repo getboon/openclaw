@@ -2,6 +2,15 @@
 
 Docs: https://docs.openclaw.ai
 
+## 2026.7.35-boon.8
+
+Fixes the "it's larger than the size limit" notice for attachments that are under the configured media limit, and updates five dependencies with published security advisories.
+
+- **#366 (ENG-23317):** an attachment above 5 MB that the channel had already accepted was dropped when it was copied into the agent workspace, and the user got "I couldn't read ... it's larger than the size limit. Re-attach it and I'll take another look." The copy step used a fixed 5 MB cap. It now uses the channel or account `mediaMaxMb`, then `agents.defaults.mediaMaxMb`, and falls back to 5 MB only when none is set. Boon Web sends earlier thread uploads again on every turn, so one such file repeated the notice on every message. The `chat.send` RPC path keeps its own fixed cap and is not changed.
+- **#367 (ENG-21762):** a subagent completion that has a registered completion owner but no route target now logs a warning (`subagent completion owner bypassed: reason=route_target_missing`). Log only: delivery is unchanged.
+- **#356, #350, #351, #355, #360:** `ws` 8.23.0, `minimatch` 11.0.8, `glob` 14.0.6, `dompurify` 3.5.0 (Control UI) and `cross-spawn` 7.1.2.
+- Base unchanged at `2026.7.35`. This release is cut from the last `boon` commit before the `2026.8.35` upstream sync (#349), so it does not contain that sync. Fork gateway and every bundled plugin bumped to `2026.7.35-boon.8` in lockstep. Plugin source is unchanged. Plugin dependency changes are limited to the versions above; of the separately released plugins, only `slack` has one (`ws`).
+
 ## 2026.7.35-boon.7
 
 Fixes chat threads that stopped replying on every message after a slow compaction or repeated failures, and restart recovery notices that looped on recipients who cannot receive messages.
