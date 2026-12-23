@@ -31,11 +31,13 @@ describe("getReplyFromConfig media note plumbing", () => {
       "[media attached 1/2: /tmp/a.png (application/octet-stream)]",
       "[media attached 2/2: /tmp/b.png (application/octet-stream)]",
     ].join("\n");
-    expect(prompt).toBe(`${mediaNote}\nhello`);
-    expect(envelope.queuedBody).toBe(`${mediaNote}\nhello`);
+    const mediaReplyHint =
+      "To send an image back, use the message tool with structured media fields such as media, mediaUrl, path, or filePath. Keep caption in the text body.";
+    expect(prompt).toBe(`${mediaNote}\n${mediaReplyHint}\nhello`);
+    expect(envelope.queuedBody).toBe(`${mediaNote}\n${mediaReplyHint}\nhello`);
+    // The transcript variant omits the reply hint: it is a durable record of
+    // what happened, not a live instruction for the next turn.
     expect(envelope.transcriptCommandBody).toBe(`${mediaNote}\nhello`);
-    expect(prompt).not.toContain("message tool");
-    expect(envelope.queuedBody).not.toContain("message tool");
     expect(envelope.media?.map(({ path }) => path)).toEqual(["/tmp/a.png", "/tmp/b.png"]);
     const idxA = prompt.indexOf("[media attached 1/2: /tmp/a.png");
     const idxB = prompt.indexOf("[media attached 2/2: /tmp/b.png");
