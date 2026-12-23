@@ -698,4 +698,58 @@ describe("msteams monitor handler authz", () => {
     expect(ctx.ReplyToBody).toBe("complete quoted message");
     expect(ctx.ReplyToSender).toBe("Bot");
   });
+
+  it("counts a stalled Graph token wait against the quote-fetch deadline", async () => {
+    resetThreadMocks();
+    vi.useFakeTimers();
+    try {
+      const start = Date.UTC(2026, 0, 1);
+      vi.setSystemTime(start);
+      graphThreadMockState.fetchChatMessageText.mockResolvedValueOnce("complete quoted message");
+      const { deps } = createDeps({
+        channels: { msteams: { dmPolicy: "open", allowFrom: ["*"] } },
+      } as OpenClawConfig);
+      // Inbound media resolution acquires its own Graph token first (for the
+      // always-fetch-Graph-message fallback); only the quote path's own token
+      // call — the second — should stall here, for 9 of the 10-second quote
+      // budget.
+      deps.tokenProvider.getAccessToken
+        .mockResolvedValueOnce("token")
+        .mockImplementationOnce(async () => {
+          vi.setSystemTime(start + 9_000);
+          return "token";
+        });
+      const handler = createMSTeamsMessageHandler(deps);
+
+      await handler(
+        createMessageActivity({
+          id: "dm-quote-stall-1",
+          text: "what about this?",
+          from: { id: "user-id", aadObjectId: "user-aad", name: "User" },
+          conversation: { id: "19:dm@thread.v2", conversationType: "personal" },
+          attachments: [
+            {
+              contentType: "text/html",
+              content:
+                '<blockquote itemscope itemtype="http://schema.skype.com/Reply" itemid="message-1">' +
+                '<strong itemprop="mri">Bot</strong>' +
+                '<p itemprop="preview">truncated preview…</p></blockquote>',
+            },
+          ],
+        }),
+      );
+
+      // deadlineAtMs is the absolute expiry; it must still be start + 10s (the
+      // deadline created before the stall), not start + 9s + 10s (a fresh
+      // window created only after token acquisition finally resolved).
+      expect(graphThreadMockState.fetchChatMessageText).toHaveBeenCalledWith(
+        "token",
+        "19:dm@thread.v2",
+        "message-1",
+        expect.objectContaining({ deadlineAtMs: start + 10_000 }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

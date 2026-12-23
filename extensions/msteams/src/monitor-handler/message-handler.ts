@@ -52,7 +52,7 @@ import type { MSTeamsIngressLifecycle } from "../msteams-ingress.js";
 import { resolveMSTeamsAllowlistMatch, resolveMSTeamsReplyPolicy } from "../policy.js";
 import { extractMSTeamsPollVote } from "../polls.js";
 import { createMSTeamsReplyDispatcher } from "../reply-dispatcher.js";
-import { createMSTeamsInboundDeadline } from "../request-timeout.js";
+import { createMSTeamsInboundDeadline, withMSTeamsRequestDeadline } from "../request-timeout.js";
 import { getMSTeamsRuntime } from "../runtime.js";
 import type { MSTeamsTurnContext } from "../sdk-types.js";
 import {
@@ -784,12 +784,20 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
     let quoteBody = quoteInfo?.body;
     if (isDirectMessage && quoteInfo?.id) {
       try {
-        const graphToken = await tokenProvider.getAccessToken("https://graph.microsoft.com");
+        // Start the deadline before the token wait, not after — a stalled token
+        // acquisition must count against the same budget as the Graph fetch it
+        // gates, or the 10s cap never actually bounds total preprocessing time.
+        const quoteDeadline = createMSTeamsInboundDeadline();
+        const graphToken = await withMSTeamsRequestDeadline({
+          deadline: quoteDeadline,
+          label: "MS Teams inbound quote token",
+          work: () => tokenProvider.getAccessToken("https://graph.microsoft.com"),
+        });
         const fullText = await fetchChatMessageText(
           graphToken,
           graphConversationId,
           quoteInfo.id,
-          createMSTeamsInboundDeadline(),
+          quoteDeadline,
         );
         if (fullText) {
           quoteBody = fullText;
