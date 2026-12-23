@@ -83,7 +83,7 @@ export async function dispatchDiscordNativeAgentReply(params: {
             suppression: { reason: "no_visible_result" as const },
           };
         }
-        let payloadDelivered = false;
+        let payloadDelivered: boolean;
         try {
           payloadDelivered = await deliverDiscordInteractionReply({
             interaction: params.interaction,

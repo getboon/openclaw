@@ -336,7 +336,6 @@ describe("google-meet node host bridge sessions", () => {
   });
 
   it("closes once when command-pair streams fail together", async () => {
-    const originalPlatform = process.platform;
     children.length = 0;
 
     Object.defineProperty(process, "platform", { configurable: true, value: "darwin" });
