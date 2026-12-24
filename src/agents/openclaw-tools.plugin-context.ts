@@ -64,19 +64,8 @@ export function resolveOpenClawPluginToolInputs(params: {
   getRuntimeConfig?: () => OpenClawConfig | undefined;
 }) {
   const { options, resolvedConfig, runtimeConfig, getRuntimeConfig } = params;
-  // Two distinct identities travel through this resolver. policySessionKey is
-  // the sandbox/policy identity (agentSessionKey) bundled plugins key
-  // per-tenant state on (e.g. TaskFlow ownership, incognito gates) -- it must
-  // never absorb runSessionKey, or one conversation's state reaches another.
-  // A consumer may still treat runSessionKey as the policy identity when
-  // agentSessionKey is absent, since there is then no sandbox to protect (see
-  // createPluginToolDelivery's policySessionKey).
-  //
-  // identitySessionKey is the execution identity -- which agent's workspace
-  // and credentials this run may touch -- and follows the live run, matching
-  // createOpenClawTools and agent-tools' executionAgentId. A sandbox/policy
-  // key may be absent or never agent-scoped (e.g. a bare sandbox id), so the
-  // run session is authoritative here even when a policy key is present.
+  // Keep the raw agentSessionKey as the policy identity so tenant and sandbox state never absorbs runSessionKey.
+  // Resolve the executing agent and workspace from runSessionKey when present; fall back to agentSessionKey otherwise.
   const policySessionKey = options?.agentSessionKey;
   const identitySessionKey = options?.runSessionKey ?? policySessionKey;
   const { sessionAgentId } = resolveSessionAgentIds({

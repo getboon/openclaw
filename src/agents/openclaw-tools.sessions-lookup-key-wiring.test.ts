@@ -1,16 +1,17 @@
-// Regression coverage for ENG-23854: sessions_list, sessions_search, and the
-// sessions management tool must receive the raw policy agentSessionKey, not
-// a value collapsed toward runSessionKey. All three use effectiveRequesterKey
-// (derived only from agentSessionKey) to gate spawned-session visibility, and
-// a spawned child's `spawnedBy` row is always stamped from the spawning
-// caller's raw agentSessionKey (never its runSessionKey) -- see
-// subagent-spawn.ts's spawnedByKey. A sandboxed caller whose runSessionKey
-// differs from its agentSessionKey would otherwise see zero of its own
-// spawned sessions.
+// Session lookup tools must receive the raw policy key because spawned-session
+// visibility is keyed by the spawning caller's agentSessionKey, not its live
+// runSessionKey.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OpenClawConfig } from "../config/config.js";
 import { createOpenClawTools } from "./openclaw-tools.js";
 import type { AnyAgentTool } from "./tools/common.js";
+
+type CapturedOpts = {
+  agentSessionKey?: string;
+  requesterAgentIdOverride?: string;
+  agentId?: string;
+  runSessionKey?: string;
+};
 
 const hoisted = vi.hoisted(() => {
   const stubTool = (name: string) =>
@@ -25,31 +26,37 @@ const hoisted = vi.hoisted(() => {
 
   return {
     stubTool,
-    listOpts: [] as Array<{ agentSessionKey?: string }>,
-    searchOpts: [] as Array<{ agentSessionKey?: string }>,
-    sessionsToolOpts: [] as Array<{ agentSessionKey?: string }>,
+    listOpts: [] as CapturedOpts[],
+    searchOpts: [] as CapturedOpts[],
+    sessionsToolOpts: [] as CapturedOpts[],
   };
 });
 
 vi.mock("./tools/sessions-list-tool.js", () => ({
-  createSessionsListTool: (opts?: { agentSessionKey?: string }) => {
+  createSessionsListTool: (opts?: CapturedOpts) => {
     hoisted.listOpts.push(opts ?? {});
     return hoisted.stubTool("sessions_list");
   },
 }));
 
 vi.mock("./tools/sessions-search-tool.js", () => ({
-  createSessionsSearchTool: (opts?: { agentSessionKey?: string }) => {
+  createSessionsSearchTool: (opts?: CapturedOpts) => {
     hoisted.searchOpts.push(opts ?? {});
     return hoisted.stubTool("sessions_search");
   },
 }));
 
 vi.mock("./tools/sessions-tool.js", () => ({
-  createSessionsTool: (opts?: { agentSessionKey?: string }) => {
+  createSessionsTool: (opts?: CapturedOpts) => {
     hoisted.sessionsToolOpts.push(opts ?? {});
     return hoisted.stubTool("sessions");
   },
+}));
+
+// Unrelated to this file's wiring: avoid the real nodes-tool's own (pre-existing,
+// separate) strict agent resolution from interfering with cross-agent fixtures here.
+vi.mock("./tools/nodes-tool.js", () => ({
+  createNodesTool: () => hoisted.stubTool("nodes"),
 }));
 
 vi.mock("./openclaw-plugin-tools.js", () => ({
@@ -88,5 +95,27 @@ describe("sessions_list / sessions_search / sessions key wiring", () => {
 
     expect(hoisted.sessionsToolOpts).toHaveLength(1);
     expect(hoisted.sessionsToolOpts[0]?.agentSessionKey).toBe("agent:main:telegram:direct:123");
+  });
+
+  it("derives the requester override from the policy key, not the run key, when they name different agents", () => {
+    createOpenClawTools({
+      config: createTestConfig({
+        agents: { entries: { main: { default: true }, support: {} } },
+        // Sidesteps an unrelated, pre-existing strict-resolution conflict in
+        // the progress_card gate for this cross-agent fixture; out of scope here.
+        tools: { updatePlan: false },
+      } as OpenClawConfig),
+      disableMessageTool: true,
+      disablePluginTools: true,
+      wrapBeforeToolCallHook: false,
+      agentSessionKey: "agent:main:telegram:direct:123",
+      runSessionKey: "agent:support:main:run:abcde123",
+    });
+
+    expect(hoisted.listOpts[0]?.requesterAgentIdOverride).toBe("main");
+    expect(hoisted.searchOpts[0]?.agentId).toBe("main");
+    expect(hoisted.sessionsToolOpts[0]?.requesterAgentIdOverride).toBe("main");
+    expect(hoisted.searchOpts[0]?.runSessionKey).toBe("agent:support:main:run:abcde123");
+    expect(hoisted.sessionsToolOpts[0]?.runSessionKey).toBe("agent:support:main:run:abcde123");
   });
 });

@@ -174,6 +174,8 @@ type SessionsToolOptions = {
   agentSessionKey?: string;
   agentSessionId?: string;
   requesterAgentIdOverride?: string;
+  /** The live run session key, for binding sessionKey:"current" to the actual run instead of the policy/sandbox session. */
+  runSessionKey?: string;
   sandboxed?: boolean;
   config?: OpenClawConfig;
   callGateway?: AgentToolGatewayRequestCaller;
@@ -274,6 +276,7 @@ async function resolvePatchTarget(
     alias: context.alias,
     mainKey: context.mainKey,
     requesterInternalKey: context.effectiveRequesterKey,
+    runSessionKey: opts.runSessionKey,
     restrictToSpawned: context.restrictToSpawned,
     callGateway,
   });

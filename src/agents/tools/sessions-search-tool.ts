@@ -340,6 +340,8 @@ function matchSearchHitCandidate(params: {
 export function createSessionsSearchTool(opts?: {
   agentId?: string;
   agentSessionKey?: string;
+  /** The live run session key, for binding sessionKey:"current" to the actual run instead of the policy/sandbox session. */
+  runSessionKey?: string;
   sandboxed?: boolean;
   config?: OpenClawConfig;
   callGateway?: GatewayCaller;
@@ -416,6 +418,7 @@ export function createSessionsSearchTool(opts?: {
           alias,
           mainKey,
           requesterInternalKey: effectiveRequesterKey,
+          runSessionKey: opts?.runSessionKey,
           restrictToSpawned,
           callGateway: gatewayCall,
         });

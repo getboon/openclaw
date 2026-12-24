@@ -141,14 +141,7 @@ describe("openclaw plugin tool context", () => {
   });
 
   it("resolves agentId from the live run session without throwing when it disagrees with the policy key's agent", () => {
-    // agent-tools.ts always derives requesterAgentIdOverride from
-    // runSessionKey (never the raw agentSessionKey) and forwards it alongside
-    // the unmodified agentSessionKey. Before this fix, resolveSessionAgentIds
-    // compared the override against the agent embedded in the *policy* key
-    // and threw AgentSelectionRequiredError whenever a subagent's run session
-    // belonged to a different agent than its sandbox/policy session -- a
-    // crash on a path that does not actually disagree about which agent is
-    // executing.
+    // The execution-agent override must match the live run, not the policy key; otherwise resolution rejects this valid cross-agent run.
     const config = {
       agents: {
         defaults: { workspace: path.join(process.cwd(), "tmp-default-run-workspace") },
