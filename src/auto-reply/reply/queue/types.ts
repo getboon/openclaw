@@ -37,6 +37,7 @@ import type {
 import type { ReplyPayload } from "../../reply-payload.js";
 import type { OriginatingChannelType } from "../../templating.js";
 import type { ThinkingCatalogEntry } from "../../thinking.js";
+import type { CurrentTurnImages } from "../current-turn-images.js";
 import type { ElevatedLevel, ReasoningLevel, ThinkLevel, VerboseLevel } from "../directives.js";
 import { releaseRecentQueueMessageId } from "./recent-message-ids.js";
 
@@ -282,6 +283,12 @@ export function isFollowupRunAborted(
 ): boolean {
   return run.abortSignal?.aborted === true || run.queueAbortSignal?.aborted === true;
 }
+
+export type InternalFollowupRun = FollowupRun & {
+  /** Keep admission state out of the public plugin-facing FollowupRun contract. */
+  currentTurnImagesPrepared?: true;
+  mediaImageLayout?: CurrentTurnImages["mediaImageLayout"];
+};
 
 export function resolveFollowupAbortSignal(
   run: Pick<FollowupRun, "abortSignal" | "queueAbortSignal">,
