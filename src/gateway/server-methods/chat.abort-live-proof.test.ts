@@ -63,17 +63,9 @@ afterEach(() => {
 const tempDirs = useAutoCleanupTempDirTracker(afterEach);
 
 describe("PR #132123 real Gateway proof", () => {
-  // Skipped: this proof depends on the context-engine durable turn-commit path
-  // (ContextEngineLogicalTurnLease -> onContextEngineTurnCandidate ->
-  // finalizeAcceptedContextEngineTurn -> outbox -> commitTurn), which only the
-  // split run-orchestrator/run-execution/run-loop architecture wires up.
-  // src/agents/embedded-agent-runner/run.ts is still the pre-split monolith:
-  // it resolves the context engine directly via resolveContextEngine() and
-  // never reads its own contextEngineLogicalTurnLease/onContextEngineTurnCandidate
-  // params, so commitTurn() is unreachable from any real run today and this
-  // proof hangs forever waiting for the plugin's /after-turn gate. Unskip once
-  // run.ts is migrated to call into the split orchestrator and the lease is
-  // wired through to a real admission/terminal-anchor pair.
+  // Skipped: the embedded runner does not yet forward the context-engine turn
+  // lease/callback, so commitTurn() never runs and this proof hangs waiting
+  // on the plugin's after-turn gate.
   it.skip(
     "skips a late abort partial after the same run commits its final reply",
     { timeout: 90_000 },
