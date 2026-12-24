@@ -16,9 +16,10 @@ const ALLOWED_PATCHED_DEPENDENCIES = new Map([
   ["baileys@7.0.0-rc13", "patches/baileys@7.0.0-rc13.patch"],
   // Remove once a released picomatch version fixes the extglob ReDoS (GHSA-fc5q-39xc-vjpf,
   // advisory 1247710). micromatch/picomatch#194 is unmerged and its own author confirms it does
-  // not cover this `+(*a)` branch shape, so there is no upstream version to bump to yet.
-  ["picomatch@4.0.4", "patches/picomatch@4.0.4.patch"],
-  ["picomatch@4.0.7", "patches/picomatch@4.0.7.patch"],
+  // not cover this `+(*a)` branch shape, so there is no upstream version to bump to yet. The
+  // upstream v2026.8.35 sync (d13a1a866f95) collapsed the dependency closure onto a single
+  // resolved picomatch version and carried the same patch content forward under its name.
+  ["picomatch@4.0.5", "patches/picomatch@4.0.5.patch"],
   ["matrix-js-sdk@42.2.0", "patches/matrix-js-sdk@42.2.0.patch"],
 ]);
 
