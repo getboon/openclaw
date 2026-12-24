@@ -193,10 +193,7 @@ function resolveSkillsLimits(config?: OpenClawConfig, agentId?: string): Resolve
 }
 
 function filterArchivedSkillEntries(entries: SkillEntry[]): SkillEntry[] {
-  // Skill-lifecycle archiving (skill_lifecycle table, pin/unpin/restore) is
-  // retired upstream (see SKILL_LIFECYCLE_CURATION_RETIRED_MESSAGE in
-  // workshop/curator.ts); there is no longer a source of archived skill files
-  // to filter against.
+  // Skill-lifecycle archiving is retired; no archived skill entries remain to filter.
   return entries;
 }
 

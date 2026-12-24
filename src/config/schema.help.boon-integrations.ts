@@ -64,7 +64,7 @@ export const BOON_INTEGRATIONS_FIELD_HELP: Record<string, string> = {
   "session.reset":
     "Defines the default reset policy object used when no type-specific or channel-specific override applies. Set this first, then layer resetByType or resetByChannel only where behavior must differ.",
   "session.reset.mode":
-    'Selects reset strategy: "daily" resets at a configured hour and "idle" resets after inactivity windows. Keep one clear mode per policy to avoid surprising context turnover patterns.',
+    'Selects reset strategy: "none" disables automatic resets, "daily" resets at a configured hour, and "idle" resets after inactivity windows. Keep one clear mode per policy to avoid surprising context turnover patterns.',
   "session.reset.atHour":
     "Sets local-hour boundary (0-23) for daily reset mode so sessions roll over at predictable times. Use with mode=daily and align to operator timezone expectations for human-readable behavior.",
   "session.reset.idleMinutes":
@@ -177,9 +177,9 @@ export const BOON_INTEGRATIONS_FIELD_HELP: Record<string, string> = {
   "cron.runLog.keepLines":
     "How many trailing run-history rows to retain per cron job (default `2000`). Increase for longer forensic history or lower for smaller disks.",
   transcripts:
-    "Core transcript capture settings for recording-capable agent tools and configured live meeting auto-start sources. Keep disabled unless operators explicitly want agents to capture or import meeting transcripts.",
+    "Core transcript capture settings for recording-capable agent tools and configured live meeting auto-start sources. Enabled by default; disable unless operators explicitly want agents to capture or import meeting transcripts.",
   "transcripts.enabled":
-    "Enables the recording-capable transcripts agent tool and configured auto-start sources. Default: false. Enable only on hosts where operators have reviewed meeting capture policy and provider permissions.",
+    "Enables the recording-capable transcripts agent tool and configured auto-start sources. Enabled unless explicitly set to false. Disable on hosts where operators have not reviewed meeting capture policy and provider permissions.",
   "transcripts.maxUtterances":
     "Maximum utterances retained in a transcript summary operation before truncation. Use lower values to limit prompt/storage footprint, or raise carefully for long meetings where summary completeness matters.",
   "transcripts.autoStart":
