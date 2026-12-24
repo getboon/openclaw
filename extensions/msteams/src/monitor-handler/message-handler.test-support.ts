@@ -67,13 +67,15 @@ export function createMessageHandlerDeps(
     findPreferredDmByUserId: vi.fn(async () => null),
   } satisfies MSTeamsMessageHandlerDeps["conversationStore"];
 
+  const getAccessToken = vi.fn(async () => "token");
+
   const deps: MSTeamsMessageHandlerDeps = {
     cfg,
     runtime: { error: vi.fn() } as unknown as RuntimeEnv,
     appId: "test-app",
     app: {} as MSTeamsMessageHandlerDeps["app"],
     tokenProvider: {
-      getAccessToken: vi.fn(async () => "token"),
+      getAccessToken,
     },
     textLimit: 4000,
     mediaMaxBytes: 1024 * 1024,
@@ -97,6 +99,7 @@ export function createMessageHandlerDeps(
     recordInboundSession,
     resolveAgentRoute,
     getTeamDetails,
+    getAccessToken,
   };
 }
 

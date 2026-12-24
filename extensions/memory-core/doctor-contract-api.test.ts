@@ -185,11 +185,7 @@ async function writeLegacyMemorySidecar(
     ).run(chunkId, filePath, chunkHash, text);
     db.prepare(
       "INSERT INTO embedding_cache VALUES ('openai', 'embed-model', 'key', ?, ?, ?, 40)",
-    ).run(
-      chunkHash,
-      params.cacheEmbedding ?? "[1,0,0]",
-      params.cacheDims === undefined ? 3 : params.cacheDims,
-    );
+    ).run(chunkHash, cacheEmbedding, cacheDims);
     if (params.vector === "vec0") {
       const loaded = await loadSqliteVecExtension({ db });
       expect(loaded.ok, loaded.error).toBe(true);

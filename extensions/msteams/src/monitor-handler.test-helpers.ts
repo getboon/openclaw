@@ -4,6 +4,7 @@ import {
   type PreparedInboundReply,
 } from "openclaw/plugin-sdk/channel-inbound";
 import { createTestInboundDebounceFlush } from "openclaw/plugin-sdk/channel-test-helpers";
+import { finalizeInboundContext } from "openclaw/plugin-sdk/reply-dispatch-runtime";
 import { vi } from "vitest";
 import type { OpenClawConfig, PluginRuntime, RuntimeEnv } from "../runtime-api.js";
 import type { MSTeamsConversationStore } from "./conversation-store.js";
@@ -175,7 +176,7 @@ export function installMSTeamsTestRuntime(options: MSTeamsTestRuntimeOptions = {
           markDispatchIdle: vi.fn(),
         }),
         formatAgentEnvelope: ({ body }: { body: string }) => body,
-        finalizeInboundContext: <T extends Record<string, unknown>>(ctx: T) => ctx,
+        finalizeInboundContext,
         resolveHumanDelayConfig: () => undefined,
       },
       session: {

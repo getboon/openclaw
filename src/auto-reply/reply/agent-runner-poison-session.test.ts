@@ -479,18 +479,18 @@ describe("failed-turn streak persistence", () => {
     const target = { sessionKey: THREAD_KEY, storePath, sessionId: "s1" };
 
     await recordReplyTurnOutcome({ ...target, outcome: "failed" });
-    expect((await readEntry())?.consecutiveFailedTurns).toBe(1);
+    expect(readEntry()?.consecutiveFailedTurns).toBe(1);
     await recordReplyTurnOutcome({ ...target, outcome: "neutral" });
-    expect((await readEntry())?.consecutiveFailedTurns).toBe(1);
+    expect(readEntry()?.consecutiveFailedTurns).toBe(1);
     await recordReplyTurnOutcome({ ...target, outcome: "failed" });
-    expect((await readEntry())?.consecutiveFailedTurns).toBe(2);
+    expect(readEntry()?.consecutiveFailedTurns).toBe(2);
     await recordReplyTurnOutcome({ ...target, outcome: "success" });
-    expect((await readEntry())?.consecutiveFailedTurns).toBe(0);
+    expect(readEntry()?.consecutiveFailedTurns).toBe(0);
   });
 
   it("does not write a success when the streak is already clear", async () => {
     await writeTestSessionStore(storePath, THREAD_KEY, { sessionId: "s1", updatedAt: 1 });
-    const before = await readEntry();
+    const before = readEntry();
 
     await recordReplyTurnOutcome({
       sessionKey: THREAD_KEY,
@@ -499,7 +499,7 @@ describe("failed-turn streak persistence", () => {
       outcome: "success",
     });
 
-    expect(await readEntry()).toEqual(before);
+    expect(readEntry()).toEqual(before);
   });
 
   it("skips the write when the session rotated under the turn", async () => {
@@ -516,7 +516,7 @@ describe("failed-turn streak persistence", () => {
       outcome: "failed",
     });
 
-    expect((await readEntry())?.consecutiveFailedTurns).toBe(2);
+    expect(readEntry()?.consecutiveFailedTurns).toBe(2);
   });
 
   it("never throws when the store cannot be written", async () => {
