@@ -3542,7 +3542,7 @@ printf 'core_failed=%s\n' "$failed"
       "did not return an Actions run URL; refusing to guess from recent workflow_dispatch runs",
     );
     expect(workflow).toContain(
-      "child run used workflow SHA ${head_sha}, expected parent workflow SHA ${PARENT_WORKFLOW_SHA}",
+      "child run used workflow SHA ${child_head_sha}, expected parent workflow SHA ${PARENT_WORKFLOW_SHA}",
     );
     expect(workflow).toContain(
       "Use the SHA-pinned release helper when a moving branch cannot stay fixed",
@@ -7185,7 +7185,6 @@ printf '%s\\n' "$DEEPSEEK_API_KEY" "$DEEPINFRA_API_KEY"`,
     expect(dispatchStep.env).toEqual({
       CHILD_WORKFLOW_KIND: "npm-telegram",
       CHILD_WORKFLOW_REF: "${{ github.ref_name }}",
-      FAIL_FAST: "${{ inputs.fail_fast }}",
       GH_TOKEN: "${{ github.token }}",
       PACKAGE_SPEC: "${{ inputs.npm_telegram_package_spec || inputs.release_package_spec }}",
       PARENT_WORKFLOW_SHA: "${{ github.sha }}",
@@ -8213,6 +8212,10 @@ printf '%s\\n' "$DEEPSEEK_API_KEY" "$DEEPINFRA_API_KEY"`,
       "utf8",
     );
     const fullReleaseWorkflow = readFileSync(FULL_RELEASE_VALIDATION_WORKFLOW, "utf8");
+    const releaseValidationPolicy = readFileSync(
+      "scripts/full-release-validation-policy.mjs",
+      "utf8",
+    );
     const resolveJob = workflowJob(RELEASE_PUBLISH_WORKFLOW, "resolve_release_target");
     const publishJob = workflowJob(RELEASE_PUBLISH_WORKFLOW, "publish");
     const resolveFullRun = workflowStep(resolveJob, "Resolve full release validation run");
@@ -8220,7 +8223,7 @@ printf '%s\\n' "$DEEPSEEK_API_KEY" "$DEEPINFRA_API_KEY"`,
     const trustedTooling = workflowStep(resolveJob, "Download trusted release validation tooling");
     const validateManifest = workflowStep(resolveJob, "Validate full release validation manifest");
     const publishDownload = workflowStep(publishJob, "Download full release validation manifest");
-    const publishOrchestration = workflowStep(publishJob, "Dispatch publish workflows");
+    const publishOrchestration = releasePublishOrchestration(publishJob);
     const npmPublishJob = workflowJob(
       ".github/workflows/openclaw-npm-release.yml",
       "publish_openclaw_npm",
@@ -8309,8 +8312,16 @@ printf '%s\\n' "$DEEPSEEK_API_KEY" "$DEEPINFRA_API_KEY"`,
     expect(fullReleaseWorkflow).not.toContain("/app/src/agents/templates/HEARTBEAT.md");
     expect(fullReleaseWorkflow).toContain("inputs.rerun_group == 'all'");
     // The preflight and product lanes run independently so they can fan out;
-    // the umbrella verifier still makes a failed preflight release-blocking.
-    expect(fullReleaseWorkflow).toContain('"$DOCKER_RUNTIME_ASSETS_PREFLIGHT_RESULT" != "success"');
+    // the umbrella verifier (full-release-validation-policy.mjs's gates array,
+    // not an inline bash check) still makes a failed preflight release-blocking.
+    expect(releaseValidationPolicy).toContain('name: "Verify Docker runtime image assets"');
+    expect(releaseValidationPolicy).toContain("result: stringValue(input.dockerPreflightResult,");
+    expect(fullReleaseWorkflow).toContain(
+      "DOCKER_RUNTIME_ASSETS_PREFLIGHT_RESULT: ${{ needs.docker_runtime_assets_preflight.result }}",
+    );
+    expect(fullReleaseWorkflow).toContain(
+      '--arg dockerPreflightResult "$DOCKER_RUNTIME_ASSETS_PREFLIGHT_RESULT"',
+    );
     expect(npmWorkflow).toContain("full_release_validation_run_id");
     expect(npmWorkflow).toContain("release_publish_run_id");
     expect(npmWorkflow).toContain("Real publish requires full_release_validation_run_id");
@@ -8329,34 +8340,45 @@ printf '%s\\n' "$DEEPSEEK_API_KEY" "$DEEPINFRA_API_KEY"`,
     expect(npmTelegramWorkflow).toContain("package artifact digest mismatch");
     expect(workflow).toContain("Checkout release SHA");
     expect(workflow).toContain('git show "${TARGET_SHA}:CHANGELOG.md" > "${changelog_file}"');
-    expect(workflow).toContain("render_github_release_notes()");
-    expect(workflow).toContain("node --import tsx scripts/render-github-release-notes.mts");
-    expect(workflow).toContain('--tag "${RELEASE_TAG}"');
-    expect(workflow).toContain('--repository "${GITHUB_REPOSITORY}"');
-    expect(workflow).toContain('render_args+=(--verification-file "${verification_file}")');
-    expect(workflow).toContain('render_args+=(--metadata-output "${metadata_file}")');
-    expect(workflow).toContain('--notes-file "${prepared_release_notes_file}"');
+    // Assertions combine the sourced release-publish-children.sh library with
+    // both orchestration steps so moved release-publish behavior remains covered.
+    expect(publishOrchestration.run).toContain("render_github_release_notes()");
+    expect(publishOrchestration.run).toContain(
+      "node --import tsx scripts/render-github-release-notes.mts",
+    );
+    expect(publishOrchestration.run).toContain('--tag "${RELEASE_TAG}"');
+    expect(publishOrchestration.run).toContain('--repository "${GITHUB_REPOSITORY}"');
+    expect(publishOrchestration.run).toContain(
+      'render_args+=(--verification-file "${verification_file}")',
+    );
+    expect(publishOrchestration.run).toContain(
+      'render_args+=(--metadata-output "${metadata_file}")',
+    );
+    expect(publishOrchestration.run).toContain('--notes-file "${prepared_release_notes_file}"');
     expect(workflow).not.toContain("return_run_details: true");
-    expect(workflow).toContain("API 2026-03-10 removed return_run_details");
-    expect(workflow).toContain("Accept: application/vnd.github+json");
-    expect(workflow).toContain("X-GitHub-Api-Version: 2026-03-10");
-    expect(workflow).toContain("'.workflow_run_id'");
-    expect(workflow).toContain("'.html_url'");
+    expect(publishOrchestration.run).toContain("API 2026-03-10 removed return_run_details");
+    expect(publishOrchestration.run).toContain("Accept: application/vnd.github+json");
+    expect(publishOrchestration.run).toContain("X-GitHub-Api-Version: 2026-03-10");
+    expect(publishOrchestration.run).toContain("'.workflow_run_id'");
+    expect(publishOrchestration.run).toContain("'.html_url'");
     expect(workflow).not.toContain("gh workflow run --repo");
-    expect(workflow).toContain("verify_release_tag_target()");
-    expect(workflow).toContain("git ls-remote --tags origin");
-    expect(workflow).toContain("Release tag ${RELEASE_TAG} moved:");
-    expect(workflow).toContain("canonical_release_body_matches()");
-    expect(workflow).toContain('has_canonical_body="true"');
-    expect(workflow).toContain('"${has_canonical_body}" == "true"');
-    expect(workflow).toContain('"${has_sha}" == "true"');
-    expect(workflow).toContain('"${has_proof}" == "true"');
-    expect(workflow).toContain('"${has_asset}" == "true"');
-    expect(workflow).toContain('prerelease_arg="--prerelease=false"');
-    expect(workflow).toContain('latest_arg="--latest=false"');
+    expect(publishOrchestration.run).toContain("verify_release_tag_target()");
+    expect(publishOrchestration.run).toContain("git ls-remote --tags origin");
+    expect(publishOrchestration.run).toContain("Release tag ${RELEASE_TAG} moved:");
+    expect(publishOrchestration.run).toContain("canonical_release_body_matches()");
+    expect(publishOrchestration.run).toContain('has_canonical_body="true"');
+    expect(publishOrchestration.run).toContain('"${has_canonical_body}" == "true"');
+    expect(publishOrchestration.run).toContain('"${has_sha}" == "true"');
+    expect(publishOrchestration.run).toContain('"${has_proof}" == "true"');
+    expect(publishOrchestration.run).toContain('"${has_asset}" == "true"');
+    expect(publishOrchestration.run).toContain('prerelease_arg="--prerelease=false"');
+    expect(publishOrchestration.run).toContain('latest_arg="--latest=false"');
+    // "Publish the verified draft release" is a separate, standalone step
+    // that doesn't source the library; its own simple draft/prerelease
+    // check is inline in the plain YAML.
     expect(workflow).toContain("--json isDraft,isPrerelease");
-    expect(workflow).toContain("verificationIncluded == true");
-    expect(workflow).toContain(
+    expect(publishOrchestration.run).toContain("verificationIncluded == true");
+    expect(publishOrchestration.run).toContain(
       "Release verification proof omitted because the canonical release notes already reach GitHub's body limit.",
     );
     expect(workflow).not.toContain('$0 == "## " version { in_section = 1; next }');

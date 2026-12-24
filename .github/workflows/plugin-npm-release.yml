@@ -165,21 +165,6 @@ jobs:
             --workflow-full-ref "$WORKFLOW_FULL_REF" \
             --workflow-sha "$WORKFLOW_SHA"
 
-      - name: Verify trusted preflight tooling identity
-        if: github.event_name == 'workflow_dispatch' && inputs.preflight_only
-        env:
-          GH_TOKEN: ${{ github.token }}
-          WORKFLOW_FULL_REF: ${{ github.ref }}
-          WORKFLOW_REF: ${{ github.ref_name }}
-          WORKFLOW_SHA: ${{ github.workflow_sha }}
-        run: |
-          set -euo pipefail
-          node .release-tooling/scripts/release-tooling-identity.mjs verify \
-            --repository "$GITHUB_REPOSITORY" \
-            --workflow-ref "$WORKFLOW_REF" \
-            --workflow-full-ref "$WORKFLOW_FULL_REF" \
-            --workflow-sha "$WORKFLOW_SHA"
-
       - name: Validate ref is on a trusted publish branch
         env:
           NPM_DIST_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.npm_dist_tag || 'default' }}

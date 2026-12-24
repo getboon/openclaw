@@ -698,4 +698,54 @@ describe("msteams monitor handler authz", () => {
     expect(ctx.ReplyToBody).toBe("complete quoted message");
     expect(ctx.ReplyToSender).toBe("Bot");
   });
+
+  it("bounds a hung Graph token wait by the quote-fetch deadline, falling back to the preview", async () => {
+    resetThreadMocks();
+    vi.useFakeTimers();
+    try {
+      const { deps, getAccessToken } = createDeps({
+        channels: {
+          msteams: { dmPolicy: "open", allowFrom: ["*"], alwaysFetchGraphMessage: false },
+        },
+      } as OpenClawConfig);
+      // alwaysFetchGraphMessage:false keeps this the only getAccessToken call
+      // in the turn (the Boon-fork default would otherwise also fetch this
+      // "19:..." id's message via Graph media-fallback, unrelated to the
+      // quote path). It never resolves, simulating a hung credential
+      // provider. The deadline must still cut this off: if
+      // withMSTeamsRequestDeadline were removed (or the deadline created only
+      // after this await), nothing would ever race the hang and this handler
+      // call would never settle, timing out the test.
+      getAccessToken.mockImplementation(() => new Promise<string>(() => {}));
+      const handler = createMSTeamsMessageHandler(deps);
+
+      const dispatchPromise = handler(
+        createMessageActivity({
+          id: "dm-quote-stall-1",
+          text: "what about this?",
+          from: { id: "user-id", aadObjectId: "user-aad", name: "User" },
+          conversation: { id: "19:dm@thread.v2", conversationType: "personal" },
+          attachments: [
+            {
+              contentType: "text/html",
+              content:
+                '<blockquote itemscope itemtype="http://schema.skype.com/Reply" itemid="message-1">' +
+                '<strong itemprop="mri">Bot</strong>' +
+                '<p itemprop="preview">truncated preview…</p></blockquote>',
+            },
+          ],
+        }),
+      );
+      // Exceed the 10s inbound-preprocessing deadline to force the bounded
+      // wait's own timeout rejection, not a mock-level time jump.
+      await vi.advanceTimersByTimeAsync(10_000);
+      await dispatchPromise;
+
+      expect(graphThreadMockState.fetchChatMessageText).not.toHaveBeenCalled();
+      const ctx = recordFromMockCall(firstSettledDispatch().ctxPayload);
+      expect(ctx.ReplyToBody).toBe("truncated preview…");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

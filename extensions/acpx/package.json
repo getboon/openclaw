@@ -11,7 +11,7 @@
     "@agentclientprotocol/claude-agent-acp": "0.70.0",
     "@agentclientprotocol/codex-acp": "1.6.2",
     "acpx": "0.13.1",
-    "smol-toml": "1.8.0",
+    "smol-toml": "1.9.0",
     "zod": "4.6.7"
   },
   "devDependencies": {

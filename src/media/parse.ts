@@ -52,11 +52,10 @@ type SplitMediaFromOutputOptions = {
 // left untouched rather than guessed at, since it isn't a recognized alias.
 const FILE_URL_PREFIX_RE = /^file:(?:\/\/(?:localhost(?=[/\\]|$))?)?/i;
 
-// Converts a file:// URL candidate into a plain local path for validation and
-// storage. Native-loader-owned preservation of the original file:// form
-// (scheme, host, percent-encoding) is a separate, larger follow-up; today this
-// still normalizes to a decoded local path rather than passing the URL through.
-function normalizeMediaSource(src: string): string {
+// Converts a file:// URL candidate into a plain decoded local path, for
+// validation and for any consumer that needs a filesystem path or a
+// human-readable name rather than the raw URL splitMediaFromOutput returns.
+export function normalizeMediaSource(src: string): string {
   const stripped = src.replace(FILE_URL_PREFIX_RE, "");
   if (stripped === src) {
     return src;
@@ -71,6 +70,13 @@ function normalizeMediaSource(src: string): string {
   } catch {
     return stripped;
   }
+}
+
+// Detects a file:// authority FILE_URL_PREFIX_RE leaves unsafe to strip,
+// so a caller can keep the raw URL and let the real loader reject it.
+// Keep in sync with that regex's empty-host/"localhost" exception.
+export function hasUntrustedFileUrlAuthority(src: string): boolean {
+  return /^file:\/\/(?!\/|localhost(?:[/\\]|$))/iu.test(src);
 }
 
 const TRAILING_SERIALIZED_JSON_AFTER_EXT_RE = /^(.*\.\w{1,10})\\?"(?=[\]},:]|$).*/s;
@@ -738,19 +744,24 @@ export function splitMediaFromOutput(
       // A quoted path is explicit — never re-split it.
       const glued = unwrapped ? { payload, split: false } : splitGluedMediaExtension(payload);
       const payloadValue = unwrapped ?? glued.payload;
-      const parts = unwrapped ? [unwrapped] : splitUnquotedMediaDirectiveParts(glued.payload);
+      // A glued split's space is a deliberate prose boundary, not a
+      // multi-word path: the merge heuristic below would glue it back on.
+      const parts = unwrapped
+        ? [unwrapped]
+        : glued.split
+          ? glued.payload.split(/\s+/).filter(Boolean)
+          : splitUnquotedMediaDirectiveParts(glued.payload);
       const mediaStartIndex = media.length;
       let validCount = 0;
       const invalidParts: string[] = [];
       let hasValidMedia = false;
       for (const [partIndex, part] of parts.entries()) {
-        const candidate = normalizeMediaSource(cleanCandidate(part));
-        // The media half of a split is a filename we just carved out of the
-        // token, so a bare filename is legitimate there even though it is
-        // rejected elsewhere; the prose half stays invalid and is re-emitted
-        // as text. A part containing whitespace is itself a rejoined
-        // multi-word filename (see splitUnquotedMediaDirectiveParts), so it
-        // needs the same allowance as an explicitly quoted path.
+        const cleaned = cleanCandidate(part);
+        const candidate = normalizeMediaSource(cleaned);
+        // A glued split's media half is a bare filename we just carved out,
+        // legitimate here though rejected elsewhere; a whitespace-containing
+        // part is a rejoined multi-word filename needing the same allowance
+        // as an explicitly quoted path.
         const validateOpts = unwrapped
           ? { allowSpaces: true }
           : glued.split && partIndex === 0
@@ -759,7 +770,9 @@ export function splitMediaFromOutput(
               ? { allowSpaces: true }
               : undefined;
         if (isValidMedia(candidate, validateOpts)) {
-          media.push(candidate);
+          // Store pre-normalization: a file:// candidate keeps the raw
+          // scheme/host/encoding the native loader needs to resolve it.
+          media.push(cleaned);
           hasValidMedia = true;
           foundMediaToken = true;
           validCount += 1;
@@ -794,9 +807,10 @@ export function splitMediaFromOutput(
       }
 
       if (!hasValidMedia && !unwrapped && !glued.split && /\s/.test(payloadValue)) {
-        const spacedFallback = normalizeMediaSource(cleanCandidate(payloadValue));
+        const cleanedFallback = cleanCandidate(payloadValue);
+        const spacedFallback = normalizeMediaSource(cleanedFallback);
         if (isValidMedia(spacedFallback, { allowSpaces: true, allowBareFilename: true })) {
-          media.splice(mediaStartIndex, media.length - mediaStartIndex, spacedFallback);
+          media.splice(mediaStartIndex, media.length - mediaStartIndex, cleanedFallback);
           hasValidMedia = true;
           foundMediaToken = true;
           invalidParts.length = 0;
@@ -809,9 +823,10 @@ export function splitMediaFromOutput(
       // re-assembled here into a "path" containing the prose AND the injected
       // space — a string strictly worse than the unsplit original.
       if (!hasValidMedia && !glued.split) {
-        const fallback = normalizeMediaSource(cleanCandidate(payloadValue));
+        const cleanedFallback = cleanCandidate(payloadValue);
+        const fallback = normalizeMediaSource(cleanedFallback);
         if (isValidMedia(fallback, { allowSpaces: true, allowBareFilename: true })) {
-          media.push(fallback);
+          media.push(cleanedFallback);
           hasValidMedia = true;
           foundMediaToken = true;
           invalidParts.length = 0;
