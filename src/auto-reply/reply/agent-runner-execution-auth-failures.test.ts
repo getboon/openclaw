@@ -735,9 +735,8 @@ describe("runAgentTurnWithFallback: authentication failures", () => {
       status: 401,
       cause: refreshError,
     });
-    const summaryError = new Error("All models failed", { cause: failoverError });
-    summaryError.name = "FallbackSummaryError";
-    Object.assign(summaryError, {
+    const summaryError = createTestFallbackSummaryError({
+      message: "All models failed",
       attempts: [
         {
           provider: "openai",
@@ -747,6 +746,7 @@ describe("runAgentTurnWithFallback: authentication failures", () => {
         },
       ],
       soonestCooldownExpiry: null,
+      cause: failoverError,
     });
     state.runEmbeddedAgentMock.mockRejectedValueOnce(summaryError);
 

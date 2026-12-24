@@ -15,6 +15,7 @@ import {
   TRANSIENT_CODED_FAILURE_TEXT,
   createMockTypingSignaler,
   createMockReplyOperation,
+  createTestFallbackSummaryError,
   requireRecord,
   expectRecordFields,
   requireMockCall,
@@ -105,8 +106,8 @@ describe("runAgentTurnWithFallback: terminal failures", () => {
     const codexMessage =
       "You've reached your Codex subscription usage limit. Next reset in 42 minutes (2026-05-04T21:34:00.000Z). Run /codex account for current usage details.";
     state.runWithModelFallbackMock.mockRejectedValueOnce(
-      Object.assign(new Error(`All models failed (1): openai/gpt-5.5: ${codexMessage}`), {
-        name: "FallbackSummaryError",
+      createTestFallbackSummaryError({
+        message: `All models failed (1): openai/gpt-5.5: ${codexMessage}`,
         attempts: [
           {
             provider: "openai",
@@ -258,13 +259,14 @@ describe("runAgentTurnWithFallback: terminal failures", () => {
   it("surfaces restart text when fallback exhaustion wraps a drain error, keeping fail bookkeeping", async () => {
     const { replyOperation, failMock } = createMockReplyOperation();
     state.runWithModelFallbackMock.mockRejectedValueOnce(
-      Object.assign(new Error("fallback exhausted"), {
-        name: "FallbackSummaryError",
+      createTestFallbackSummaryError({
+        message: "fallback exhausted",
         attempts: [
           {
             provider: "anthropic",
             model: "claude",
-            error: new GatewayDrainingError(),
+            error: new GatewayDrainingError().message,
+            reason: "unknown",
           },
         ],
         soonestCooldownExpiry: null,
@@ -311,13 +313,14 @@ describe("runAgentTurnWithFallback: terminal failures", () => {
   it("surfaces restart text when fallback exhaustion wraps a cleared lane error, keeping fail bookkeeping", async () => {
     const { replyOperation, failMock } = createMockReplyOperation();
     state.runWithModelFallbackMock.mockRejectedValueOnce(
-      Object.assign(new Error("fallback exhausted"), {
-        name: "FallbackSummaryError",
+      createTestFallbackSummaryError({
+        message: "fallback exhausted",
         attempts: [
           {
             provider: "anthropic",
             model: "claude",
-            error: new CommandLaneClearedError("session:main"),
+            error: new CommandLaneClearedError("session:main").message,
+            reason: "unknown",
           },
         ],
         soonestCooldownExpiry: null,

@@ -1,7 +1,7 @@
-// Fixtures and helpers ported from the pre-split `runAgentTurnWithFallback`
-// describe block, kept separate from agent-runner-execution.test-support.ts
-// because their fixed defaults differ from (and must not be mixed with) that
-// file's `executeAgentTurn`-era equivalents — see createFallbackTurnFollowupRun.
+// Fallback-run test fixtures and helpers, kept separate from
+// agent-runner-execution.test-support.ts because their fixed defaults differ
+// from (and must not be mixed with) that file's `executeAgentTurn` equivalents
+// — see createFallbackTurnFollowupRun.
 import {
   createUserTurnTranscriptRecorder,
   type PersistedUserTurnMessage,

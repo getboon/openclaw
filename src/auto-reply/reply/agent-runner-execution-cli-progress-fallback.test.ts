@@ -19,7 +19,7 @@ import {
 const state = setupAgentRunnerExecutionTestState();
 
 describe("runAgentTurnWithFallback: CLI progress bridging", () => {
-  it("bridges CLI assistant agent events into onPartialReply for live preview (#76869)", async () => {
+  it("bridges CLI assistant agent events into onPartialReply for live preview", async () => {
     state.isCliProviderMock.mockReturnValue(true);
     state.runWithModelFallbackMock.mockImplementationOnce(
       async (params: FallbackTurnRunnerParams) => ({
@@ -84,7 +84,7 @@ describe("runAgentTurnWithFallback: CLI progress bridging", () => {
     expect(partialTexts).toEqual(["Hello", "Hello world"]);
   });
 
-  it("serializes and drains bridged CLI assistant previews before completing (#76869)", async () => {
+  it("serializes and drains bridged CLI assistant previews before completing", async () => {
     state.isCliProviderMock.mockReturnValue(true);
     state.runWithModelFallbackMock.mockImplementationOnce(
       async (params: FallbackTurnRunnerParams) => ({
@@ -325,7 +325,7 @@ describe("runAgentTurnWithFallback: CLI progress bridging", () => {
     state.runCliAgentMock.mockImplementationOnce(
       async (params: { runId: string; emitCommentaryText?: boolean }) => {
         // Defined-but-off commentary progress must leave commentary emission off
-        // so pre-tool text stays in the assistant stream (#92092).
+        // so pre-tool text stays in the assistant stream.
         expect(params.emitCommentaryText).toBe(false);
         return { payloads: [{ text: "done" }], meta: {} };
       },
@@ -419,7 +419,7 @@ describe("runAgentTurnWithFallback: CLI progress bridging", () => {
     expect(onToolStart).not.toHaveBeenCalled();
   });
 
-  it("does not bridge CLI assistant deltas when silentExpected is set (#76869)", async () => {
+  it("does not bridge CLI assistant deltas when silentExpected is set", async () => {
     state.isCliProviderMock.mockReturnValue(true);
     state.runWithModelFallbackMock.mockImplementationOnce(
       async (params: FallbackTurnRunnerParams) => ({
@@ -716,7 +716,7 @@ describe("runAgentTurnWithFallback: CLI progress bridging", () => {
       commandBody: "hi",
       followupRun,
       sessionCtx: { Provider: "telegram", MessageSid: "msg" } as unknown as TemplateContext,
-      opts: { onReasoningStream },
+      opts: { onReasoningStream, runId: "api-run" },
       typingSignals: createMockTypingSignaler(),
       blockReplyPipeline: null,
       blockStreamingEnabled: false,
