@@ -31,7 +31,7 @@ export const DeliveryThreadIdFieldSchema = z.union([
 ]);
 
 /** Reply-style override for a cron completion send. */
-export const DeliveryReplyStyleFieldSchema = z.preprocess(
+const DeliveryReplyStyleFieldSchema = z.preprocess(
   trimLowercaseStringPreprocess,
   z.enum(["thread", "top-level"]),
 );
