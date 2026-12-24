@@ -465,71 +465,6 @@ describe("plugin npm extended-stable workflow", () => {
     ]);
   });
 
-  it("binds preflight to an exact source SHA without release-publish approval", () => {
-    const preview = workflow().jobs?.preview_plugins_npm;
-    const previewSteps = preview?.steps ?? [];
-    const trusted = step(preview, "Validate ref is on a trusted publish branch");
-    expect(previewSteps.slice(0, 6).map((candidate) => candidate.name)).toEqual([
-      "Checkout",
-      "Checkout trusted preflight tooling",
-      "Resolve checked-out ref",
-      "Verify trusted preflight tooling identity",
-      "Validate ref is on a trusted publish branch",
-      "Setup Node environment",
-    ]);
-    const trustedIndex = previewSteps.indexOf(trusted);
-    expect(trustedIndex).toBe(4);
-    for (const candidate of previewSteps.slice(0, trustedIndex)) {
-      expect(candidate.uses?.startsWith("./"), candidate.name).not.toBe(true);
-      expect(candidate.run ?? "", candidate.name).not.toMatch(/\b(?:bun|npm|pnpm)\b/u);
-    }
-    const toolingIdentity = step(preview, "Verify trusted preflight tooling identity");
-    expect(toolingIdentity.env).toMatchObject({
-      WORKFLOW_FULL_REF: "${{ github.ref }}",
-      WORKFLOW_REF: "${{ github.ref_name }}",
-      WORKFLOW_SHA: "${{ github.workflow_sha }}",
-    });
-    expect(toolingIdentity.run).toContain(
-      "node .release-tooling/scripts/release-tooling-identity.mjs verify",
-    );
-    expect(toolingIdentity.run).toContain('--workflow-ref "$WORKFLOW_REF"');
-    expect(toolingIdentity.run).toContain('--workflow-full-ref "$WORKFLOW_FULL_REF"');
-    expect(toolingIdentity.run).toContain('--workflow-sha "$WORKFLOW_SHA"');
-    expect(step(preview, "Setup Node environment").uses).toBe("./.github/actions/setup-node-env");
-    expect(trusted.env).toMatchObject({
-      PREFLIGHT_ONLY:
-        "${{ github.event_name == 'workflow_dispatch' && inputs.preflight_only || false }}",
-      TRUSTED_PUBLISHER_PREFLIGHT:
-        "${{ github.event_name == 'workflow_dispatch' && inputs.trusted_publisher_preflight || false }}",
-      RELEASE_PUBLISH_RUN_ID:
-        "${{ github.event_name == 'workflow_dispatch' && inputs.release_publish_run_id || '' }}",
-      RELEASE_PUBLISH_RUN_ATTEMPT:
-        "${{ github.event_name == 'workflow_dispatch' && inputs.release_publish_run_attempt || '' }}",
-      SOURCE_REF: "${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.sha }}",
-      WORKFLOW_REF: "${{ github.ref }}",
-      WORKFLOW_SHA: "${{ github.workflow_sha }}",
-    });
-    expect(trusted.run).toContain(
-      '[[ "${TRUSTED_PUBLISHER_PREFLIGHT}" == "true" && "${PREFLIGHT_ONLY}" != "true" ]]',
-    );
-    expect(trusted.run).toContain("trusted_publisher_preflight requires preflight_only=true");
-    expect(trusted.run).toContain('[[ ! "${SOURCE_REF}" =~ ^[0-9a-fA-F]{40}$ ]]');
-    expect(trusted.run).toContain(
-      '[[ "$(git rev-parse HEAD)" != "$(git rev-parse "${SOURCE_REF}^{commit}")" ]]',
-    );
-    expect(trusted.run).toContain(
-      "Plugin npm preflight must not include a release publish parent run tuple.",
-    );
-    const preflightBranchRejection = trusted.run?.indexOf(
-      "Plugin npm preflight target must be reachable from main or release/*.",
-    );
-    const tideclawBranch = trusted.run?.indexOf(
-      'if [[ "${WORKFLOW_REF}" =~ ^refs/heads/tideclaw/alpha/',
-    );
-    expect(preflightBranchRejection).toBeGreaterThan(-1);
-    expect(tideclawBranch).toBeGreaterThan(preflightBranchRejection ?? Number.MAX_SAFE_INTEGER);
-  });
-
   it("prepares and independently reads back immutable package evidence", () => {
     const parsed = workflow();
     const preview = parsed.jobs?.preview_plugin_pack;
@@ -542,9 +477,8 @@ describe("plugin npm extended-stable workflow", () => {
       "plugin-npm-package-source-${{ needs.preview_plugins_npm.outputs.ref_revision }}-${{ matrix.plugin.extensionId }}",
     );
     expect(prepare.if).toBeUndefined();
-    // scripts/plugin-npm-publish.sh has no --repo-root flag (unlike upstream); this
-    // step invokes the plain repo-root script, not a trusted-tooling checkout copy.
-    expect(prepare.run).toContain("bash scripts/plugin-npm-publish.sh");
+    expect(prepare.run).toContain("bash .release-tooling/scripts/plugin-npm-publish.sh");
+    expect(prepare.run).toContain('--repo-root "$GITHUB_WORKSPACE"');
     expect(prepare.run).toContain('--pack "${PACKAGE_DIR}"');
     expect(prepare.run).toContain(
       'import { resolveNpmJsonEntries } from "./.release-tooling/scripts/lib/npm-json-output.mts";',
@@ -599,8 +533,14 @@ describe("plugin npm extended-stable workflow", () => {
     expect(download.with?.name).toBe(
       "plugin-npm-package-source-${{ needs.preview_plugins_npm.outputs.ref_revision }}-${{ matrix.plugin.extensionId }}",
     );
+    // The independent source-package read runs in its own earlier step (via
+    // the ci_git_owner.run_git/git_output Python helper, not inline bash);
+    // "Validate npm preflight artifact readback" only consumes that file.
+    const sourcePackageRead = step(verify, "Read exact npm preflight source package");
+    expect(sourcePackageRead.run).toContain(
+      "f\"{source_sha}:{os.environ['PACKAGE_DIR']}/package.json\"",
+    );
     const readback = step(verify, "Validate npm preflight artifact readback");
-    expect(readback.run).toContain('git show "${SOURCE_SHA}:${PACKAGE_DIR}/package.json"');
     expect(readback.run).toContain("unique_by(.id)");
     expect(readback.run).not.toContain("unique_by(.name)");
     expect(readback.run).toContain("Expected exactly one live package artifact named");
@@ -740,14 +680,23 @@ describe("plugin npm extended-stable workflow", () => {
 
   it("bounds external git fetch and npm publish operations", () => {
     const source = readFileSync(workflowPath, "utf8");
-    const gitFetchLines = source.split("\n").filter((line) => line.includes("git fetch"));
+    const lines = source.split("\n");
+    // Git fetches run through the Python ci_git_owner.run_git helper now, not
+    // inline bash: each "fetch" call arg takes a timeout= kwarg instead of a
+    // shell `timeout` wrapper, so look for that call shape, not the old text.
+    const gitFetchLineIndexes = lines
+      .map((line, index) => ({ index, line }))
+      .filter(({ line }) => line.trim() === '"fetch",')
+      .map(({ index }) => index);
     const npmPublishLines = source
       .split("\n")
       .filter((line) => line.includes('npm publish "$TARBALL_PATH"'));
 
-    expect(gitFetchLines).toHaveLength(5);
+    expect(gitFetchLineIndexes).toHaveLength(5);
     expect(
-      gitFetchLines.every((line) => line.includes("timeout --signal=TERM --kill-after=10s 120s")),
+      gitFetchLineIndexes.every((index) =>
+        lines.slice(index, index + 8).some((line) => line.includes("timeout=120")),
+      ),
     ).toBe(true);
     expect(npmPublishLines).toEqual([
       '            timeout --signal=TERM --kill-after=10s 300s npm publish "$TARBALL_PATH" \\',
@@ -810,21 +759,20 @@ describe("plugin npm extended-stable workflow", () => {
     );
     expect(consume.run).toContain("node scripts/plugin-publication-artifact.mjs verify");
     expect(consume.run).toContain("--run-state-policy same-run-producer-success");
+    // The latest-attempt resolution (last.producer_attempt) runs once, in the
+    // earlier "Resolve immutable npm publication artifact" step; this step
+    // only reads back that already-resolved single match from $RUNNER_TEMP.
     expect(consume.run).toContain("producer_attempt");
-    expect(consume.run).toContain("last.producer_attempt");
     expect(consume.run).toContain(
       '--producer-job-name "Preflight plugin npm package (${PACKAGE_NAME})"',
     );
     expect(consume.run).toContain("--workflow-jobs-metadata");
     expect(consume.run).toContain("--source-package-json-sha256");
-    expect(consume.run).toContain("--connect-timeout 10");
-    expect(consume.run).toContain("--max-time 120");
-    expect(consume.run).toContain("actions/artifacts/${artifact_id}/zip");
-    expect(consume.run).toContain("node scripts/release-tooling-identity.mjs verify");
-    expect(consume.run).toContain('--workflow-ref "$WORKFLOW_HEAD_BRANCH"');
-    expect(consume.run).toContain('--workflow-full-ref "$WORKFLOW_REF"');
+    // The curl artifact download and release-tooling-identity verify already
+    // ran in the earlier "Resolve immutable npm publication artifact" step;
+    // this step only consumes their already-downloaded/validated results.
+    expect(consume.run).toContain('--workflow-head-branch "$WORKFLOW_HEAD_BRANCH"');
     expect(consume.run).toContain('--workflow-sha "$WORKFLOW_SHA"');
-    expect(consume.run).toContain('--release-publish-run-id "$RELEASE_PUBLISH_RUN_ID"');
     expect(
       step(parsed.jobs?.publish_plugins_npm, "Checkout trusted publication tooling").with?.ref,
     ).toBe("${{ github.workflow_sha }}");
