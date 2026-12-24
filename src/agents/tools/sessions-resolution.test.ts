@@ -226,22 +226,13 @@ describe("resolveSessionReference", () => {
     expect(callGatewayMock).not.toHaveBeenCalled();
   });
 
-  // Upstream names this scenario "does not reinterpret a failed custom-key
-  // lookup as a sessionId miss" (713ba5785d72); the merge renamed it to
-  // "denies a send when spawned-session ownership lookup fails for a custom
-  // key" (below) and left a second test under the old name with an unrelated,
-  // incorrect "current"/4-gateway-call scenario matching neither upstream's
-  // nor boon's actual resolver behavior. Removed as a near-duplicate rather
-  // than restored: the scenario is already covered verbatim by "denies a
-  // send...".
-
-  // "current" with no runSessionKey probes the key-or-sessionId chain for the
-  // requester's own session. A failure on that single probe must fail fast
-  // (never retried) and report an error, not fall back to treating the
-  // requester as its own answer -- confirmed against the current resolver's
-  // actual behavior, since the compat-retry path this test's name describes
-  // only strips `allowMissing` for the narrow "older gateway rejected the
-  // probe" shape, not for an unrelated transient error like this one.
+  // A gateway *error* on the "current" probe is not a miss. A miss falls
+  // through to the requester's own key; an error must surface, because
+  // silently binding to the requester would re-introduce the pre-merge
+  // `catch { return null }` behavior that collapsed every outage into "not
+  // found". The compat retry in requestResolvedSession is scoped to the
+  // "unexpected property 'allowMissing'" shape alone and must not widen to
+  // transient failures.
   it("does not compatibility-retry unrelated gateway failures", async () => {
     callGatewayMock.mockRejectedValueOnce(new Error("gateway timeout")).mockResolvedValueOnce({});
 
