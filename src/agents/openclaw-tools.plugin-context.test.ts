@@ -107,6 +107,81 @@ describe("openclaw plugin tool context", () => {
     expect(result.context.runSessionKey).toBe("agent:main:main");
   });
 
+  it("resolves agentId/workspaceDir from the live run session, not a bare sandbox key", () => {
+    // Codex sandbox runs can fall back to a bare agentId string for
+    // agentSessionKey (see side-question.ts's sandboxSessionKey fallback
+    // chain), which resolveSessionAgentIds cannot parse as agent-scoped. The
+    // run session is still authoritative for which agent's workspace and
+    // credentials this run may touch (see createOpenClawTools and
+    // agent-tools' executionAgentId, which both key off runSessionKey first).
+    const supportWorkspace = path.join(process.cwd(), "tmp-support-run-workspace");
+    const config = {
+      agents: {
+        defaults: { workspace: path.join(process.cwd(), "tmp-default-run-workspace") },
+        list: [
+          { id: "main", default: true },
+          { id: "support", workspace: supportWorkspace },
+        ],
+      },
+    } as never;
+    const result = resolveOpenClawPluginToolInputs({
+      options: {
+        config,
+        agentSessionKey: "main",
+        runSessionKey: "agent:support:main",
+      },
+      resolvedConfig: config,
+    });
+
+    expect(result.context.agentId).toBe("support");
+    expect(result.context.workspaceDir).toBe(supportWorkspace);
+    // The policy identity must still stay the raw agentSessionKey.
+    expect(result.context.sessionKey).toBe("main");
+    expect(result.context.runSessionKey).toBe("agent:support:main");
+  });
+
+  it("resolves agentId from the live run session without throwing when it disagrees with the policy key's agent", () => {
+    // agent-tools.ts always derives requesterAgentIdOverride from
+    // runSessionKey (never the raw agentSessionKey) and forwards it alongside
+    // the unmodified agentSessionKey. Before this fix, resolveSessionAgentIds
+    // compared the override against the agent embedded in the *policy* key
+    // and threw AgentSelectionRequiredError whenever a subagent's run session
+    // belonged to a different agent than its sandbox/policy session -- a
+    // crash on a path that does not actually disagree about which agent is
+    // executing.
+    const config = {
+      agents: {
+        defaults: { workspace: path.join(process.cwd(), "tmp-default-run-workspace") },
+        list: [{ id: "main", default: true }, { id: "support" }],
+      },
+    } as never;
+
+    expect(() =>
+      resolveOpenClawPluginToolInputs({
+        options: {
+          config,
+          agentSessionKey: "agent:main:subagent:worker",
+          runSessionKey: "agent:support:main",
+          requesterAgentIdOverride: "support",
+        },
+        resolvedConfig: config,
+      }),
+    ).not.toThrow();
+
+    const result = resolveOpenClawPluginToolInputs({
+      options: {
+        config,
+        agentSessionKey: "agent:main:subagent:worker",
+        runSessionKey: "agent:support:main",
+        requesterAgentIdOverride: "support",
+      },
+      resolvedConfig: config,
+    });
+
+    expect(result.context.agentId).toBe("support");
+    expect(result.context.sessionKey).toBe("agent:main:subagent:worker");
+  });
+
   it("forwards trusted private conversation recall context", () => {
     const conversationRecall = {
       anchorSessionKey: "agent:main:telegram:direct:owner",

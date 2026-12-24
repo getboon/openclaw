@@ -311,7 +311,14 @@ export function createOpenClawTools(options?: OpenClawToolsOptions): AnyAgentToo
       denylist: explicitFactoryDenylist,
     });
   const sessionLookupToolOptions = {
-    agentSessionKey: options?.runSessionKey ?? options?.agentSessionKey,
+    // The raw policy/sandbox key, not the live run session: sessions_list and
+    // sessions_search filter spawned-session visibility by this value, and a
+    // spawned child's `spawnedBy` row is always stamped from the spawning
+    // caller's raw agentSessionKey (see sessions_spawn below), never its
+    // runSessionKey. Collapsing them here made a sandboxed caller whose run
+    // session differs from its policy key see zero of its own spawned
+    // sessions. Mirrors sessions_history's existing runSessionKey opt-in.
+    agentSessionKey: options?.agentSessionKey,
     sandboxed: options?.sandboxed,
     config: sessionConfig,
     callGateway: embedded ? createEmbeddedCallGateway() : callAgentToolGatewayRequest,
@@ -369,7 +376,11 @@ export function createOpenClawTools(options?: OpenClawToolsOptions): AnyAgentToo
             selfRemoveOnlyJobId: options?.cronSelfRemoveOnlyJobId,
           }),
           createSessionsTool({
-            agentSessionKey: options?.runSessionKey ?? options?.agentSessionKey,
+            // The raw policy key: spawned-session ownership/visibility gating
+            // (resolveSessionToolContext's effectiveRequesterKey) must match
+            // what sessions_spawn stamped on the child, same as sessions_list
+            // and sessions_search above.
+            agentSessionKey: options?.agentSessionKey,
             agentSessionId: options?.sessionId,
             requesterAgentIdOverride: sessionAgentId,
             sandboxed: options?.sandboxed,
@@ -508,12 +519,8 @@ export function createOpenClawTools(options?: OpenClawToolsOptions): AnyAgentToo
     }),
     createSessionsHistoryTool({
       ...sessionLookupToolOptions,
-      // Keep the raw policy agentSessionKey for requester-identity/visibility
-      // resolution; runSessionKey is only for binding sessionKey:"current" to
-      // the durable transcript. Collapsing them (as sessionLookupToolOptions
-      // does for list/search) would make "current" permission checks use the
-      // live run key instead of the caller's actual policy scope.
-      agentSessionKey: options?.agentSessionKey,
+      // runSessionKey additionally binds sessionKey:"current" to the durable
+      // transcript -- see this tool's own runSessionKey doc comment.
       runSessionKey: options?.runSessionKey,
       requesterAgentIdOverride: sessionAgentId,
     }),
