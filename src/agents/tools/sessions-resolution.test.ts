@@ -226,13 +226,9 @@ describe("resolveSessionReference", () => {
     expect(callGatewayMock).not.toHaveBeenCalled();
   });
 
-  // A gateway *error* on the "current" probe is not a miss. A miss falls
-  // through to the requester's own key; an error must surface, because
-  // silently binding to the requester would re-introduce the pre-merge
-  // `catch { return null }` behavior that collapsed every outage into "not
-  // found". The compat retry in requestResolvedSession is scoped to the
-  // "unexpected property 'allowMissing'" shape alone and must not widen to
-  // transient failures.
+  // A gateway error on the "current" probe is not a miss: misses fall through
+  // to the requester's own key, while errors surface. Keep compatibility
+  // retries limited to the unsupported `allowMissing` parameter error.
   it("does not compatibility-retry unrelated gateway failures", async () => {
     callGatewayMock.mockRejectedValueOnce(new Error("gateway timeout")).mockResolvedValueOnce({});
 
