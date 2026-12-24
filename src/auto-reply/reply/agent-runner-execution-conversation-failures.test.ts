@@ -2,6 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import { PROVIDER_CONVERSATION_STATE_ERROR_USER_MESSAGE } from "../../agents/failover/user-copy.js";
 import type { TemplateContext } from "../templating.js";
 import {
+  getRunAgentTurnWithFallback,
+  createFallbackTurnFollowupRun,
+} from "./agent-runner-execution.test-support.fallback.js";
+import {
   setupAgentRunnerExecutionTestState,
   getExecuteAgentTurnForTest,
   createMockTypingSignaler,
@@ -153,6 +157,154 @@ describe("executeAgentTurn: conversation failures", () => {
       expect(result.payload.text).toContain(providerError);
       expect(result.payload.text).toContain("openclaw logs --follow");
       expect(result.payload.text).toMatch(/terminal/i);
+    }
+  });
+});
+
+describe("runAgentTurnWithFallback: conversation failures", () => {
+  it("returns a session reset hint for Bedrock tool mismatch errors on external chat channels", async () => {
+    state.runEmbeddedAgentMock.mockRejectedValueOnce(
+      new Error(
+        "The number of toolResult blocks at messages.186.content exceeds the number of toolUse blocks of previous turn.",
+      ),
+    );
+
+    const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
+    const result = await runAgentTurnWithFallback({
+      commandBody: "hello",
+      followupRun: createFallbackTurnFollowupRun(),
+      sessionCtx: {
+        Provider: "whatsapp",
+        MessageSid: "msg",
+      } as unknown as TemplateContext,
+      opts: {},
+      typingSignals: createMockTypingSignaler(),
+      blockReplyPipeline: null,
+      blockStreamingEnabled: false,
+      resolvedBlockStreamingBreak: "message_end",
+      applyReplyToMode: (payload) => payload,
+      shouldEmitToolResult: () => true,
+      shouldEmitToolOutput: () => false,
+      pendingToolTasks: new Set(),
+      resetSessionAfterRoleOrderingConflict: async () => false,
+      isHeartbeat: false,
+      sessionKey: "main",
+      getActiveSessionEntry: () => undefined,
+      resolvedVerboseLevel: "off",
+    });
+
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toBe(PROVIDER_CONVERSATION_STATE_ERROR_USER_MESSAGE);
+    }
+  });
+
+  it("returns a provider conversation-state error for OpenAI missing custom tool output errors on external chat channels", async () => {
+    state.runEmbeddedAgentMock.mockRejectedValueOnce(
+      new Error("Custom tool call output is missing for call id: call_live_123."),
+    );
+
+    const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
+    const result = await runAgentTurnWithFallback({
+      commandBody: "hello",
+      followupRun: createFallbackTurnFollowupRun(),
+      sessionCtx: {
+        Provider: "slack",
+        ChannelId: "channel-1",
+      } as unknown as TemplateContext,
+      opts: {},
+      typingSignals: createMockTypingSignaler(),
+      blockReplyPipeline: null,
+      blockStreamingEnabled: false,
+      resolvedBlockStreamingBreak: "message_end",
+      applyReplyToMode: (payload) => payload,
+      shouldEmitToolResult: () => true,
+      shouldEmitToolOutput: () => false,
+      pendingToolTasks: new Set(),
+      resetSessionAfterRoleOrderingConflict: async () => false,
+      isHeartbeat: false,
+      sessionKey: "main",
+      getActiveSessionEntry: () => undefined,
+      resolvedVerboseLevel: "off",
+    });
+
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toBe(PROVIDER_CONVERSATION_STATE_ERROR_USER_MESSAGE);
+    }
+  });
+
+  it("does not auto-reset role-ordering provider conversation-state errors", async () => {
+    const resetSessionAfterRoleOrderingConflict = vi.fn(async () => true);
+    state.runEmbeddedAgentMock.mockRejectedValueOnce(new Error("400 Incorrect role information"));
+
+    const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
+    const result = await runAgentTurnWithFallback({
+      commandBody: "hello",
+      followupRun: createFallbackTurnFollowupRun(),
+      sessionCtx: {
+        Provider: "telegram",
+        ChatId: "chat-1",
+      } as unknown as TemplateContext,
+      opts: {},
+      typingSignals: createMockTypingSignaler(),
+      blockReplyPipeline: null,
+      blockStreamingEnabled: false,
+      resolvedBlockStreamingBreak: "message_end",
+      applyReplyToMode: (payload) => payload,
+      shouldEmitToolResult: () => true,
+      shouldEmitToolOutput: () => false,
+      pendingToolTasks: new Set(),
+      resetSessionAfterRoleOrderingConflict,
+      isHeartbeat: false,
+      sessionKey: "main",
+      getActiveSessionEntry: () => undefined,
+      resolvedVerboseLevel: "off",
+    });
+
+    expect(resetSessionAfterRoleOrderingConflict).not.toHaveBeenCalled();
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toBe(PROVIDER_CONVERSATION_STATE_ERROR_USER_MESSAGE);
+    }
+  });
+
+  it("keeps raw generic errors on internal control surfaces", async () => {
+    state.isInternalMessageChannelMock.mockReturnValue(true);
+    state.runEmbeddedAgentMock.mockRejectedValueOnce(
+      new Error("INVALID_ARGUMENT: some other failure"),
+    );
+
+    const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
+    const result = await runAgentTurnWithFallback({
+      commandBody: "hello",
+      followupRun: createFallbackTurnFollowupRun(),
+      sessionCtx: {
+        Provider: "chat",
+        Surface: "chat",
+        MessageSid: "msg",
+      } as unknown as TemplateContext,
+      opts: {},
+      typingSignals: createMockTypingSignaler(),
+      blockReplyPipeline: null,
+      blockStreamingEnabled: false,
+      resolvedBlockStreamingBreak: "message_end",
+      applyReplyToMode: (payload) => payload,
+      shouldEmitToolResult: () => true,
+      shouldEmitToolOutput: () => false,
+      pendingToolTasks: new Set(),
+      resetSessionAfterRoleOrderingConflict: async () => false,
+      isHeartbeat: false,
+      sessionKey: "main",
+      getActiveSessionEntry: () => undefined,
+      resolvedVerboseLevel: "off",
+    });
+
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toContain("Agent failed before reply");
+      expect(result.outcome.payload.text).toContain("INVALID_ARGUMENT: some other failure");
+      expect(result.outcome.payload.text).toContain("openclaw logs --follow");
     }
   });
 });

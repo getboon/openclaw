@@ -150,7 +150,7 @@ export function assertPreparedOpenClawNpmShrinkwrap(params: {
   }
 }
 
-export function readTarballJson(tarballPath: string, entry: string): JsonObject {
+function readTarballJson(tarballPath: string, entry: string): JsonObject {
   const raw = execFileSync("tar", ["-xOf", tarballPath, entry], {
     encoding: "utf8",
     maxBuffer: 1024 * 1024,
@@ -158,7 +158,7 @@ export function readTarballJson(tarballPath: string, entry: string): JsonObject 
   return requireObject(JSON.parse(raw), `${entry} in ${tarballPath}`);
 }
 
-export function npmTarballIntegrity(tarballPath: string): string {
+function npmTarballIntegrity(tarballPath: string): string {
   return `sha512-${createHash("sha512").update(readFileSync(tarballPath)).digest("base64")}`;
 }
 

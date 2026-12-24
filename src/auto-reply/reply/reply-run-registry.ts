@@ -20,11 +20,7 @@ export {
   finalizeReplyMessageInjectionAttempt,
   resolveReplyBackendQueueMessageMismatch,
 } from "./reply-run-registry.message-injection.js";
-export {
-  createReplyOperation,
-  expireStaleReplyOperation,
-  forceClearReplyOperation,
-} from "./reply-run-registry.operation.js";
+export { createReplyOperation } from "./reply-run-registry.operation.js";
 export {
   abortActiveReplyRuns,
   abortReplyRunBySessionId,
@@ -52,6 +48,8 @@ export {
   waitForReplyRunSuccessorAdmission,
 } from "./reply-run-registry.registry.js";
 export {
+  expireStaleReplyOperation,
+  forceClearReplyOperation,
   hasReplyOperationExecutionStarted,
   isReplyRunAbortableForSignal,
   isReplyRunEvidenceStale,

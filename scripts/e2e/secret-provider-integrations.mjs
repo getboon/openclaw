@@ -2165,7 +2165,6 @@ async function main() {
 
 export {
   assertAllowedFailureCommandSucceeded,
-  clampSecretProofTimerTimeoutMs,
   collectBlockingProofResults,
   cleanupEnv,
   expectGatewayStartupFails,

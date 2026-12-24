@@ -14,9 +14,9 @@ const DEFAULT_REGISTRY = "https://registry.npmjs.org";
 const BULK_ADVISORY_PATH = "/-/npm/v1/security/advisories/bulk";
 const MIN_SEVERITY = "high";
 /** Maximum advisory error body characters retained in messages. */
-export const BULK_ADVISORY_ERROR_BODY_MAX_CHARS = 4096;
-export const BULK_ADVISORY_RESPONSE_BODY_MAX_BYTES = 8 * 1024 * 1024;
-export const BULK_ADVISORY_REQUEST_TIMEOUT_MS = 60_000;
+const BULK_ADVISORY_ERROR_BODY_MAX_CHARS = 4096;
+const BULK_ADVISORY_RESPONSE_BODY_MAX_BYTES = 8 * 1024 * 1024;
+const BULK_ADVISORY_REQUEST_TIMEOUT_MS = 60_000;
 /** One retry after a transient failure (timeout/network/5xx) — registry.npmjs.org's
  *  bulk endpoint has been observed to time out on an otherwise-healthy request. */
 export const BULK_ADVISORY_MAX_ATTEMPTS = 2;
@@ -122,7 +122,7 @@ export const BULK_ADVISORY_EXCLUDED_PACKAGES = new Set(["@a2ui/web_core"]);
  * @property {string} [minSeverity]
  */
 
-export function normalizeAuditLevel(level) {
+function normalizeAuditLevel(level) {
   const normalized = String(level ?? "").toLowerCase();
   if (normalized in SEVERITY_RANK) {
     return normalized;

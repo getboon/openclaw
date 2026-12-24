@@ -74,7 +74,7 @@ function hasCronDeliverySessionBasis(job: CronAnnounceRecipientJob): boolean {
  * at run time via session/channel-selection context and is out of scope for
  * this create-time check.
  */
-export function hasExplicitFailureDestinationOverride(
+function hasExplicitFailureDestinationOverride(
   failureDestination: CronFailureDestination | undefined,
 ): boolean {
   return (

@@ -80,6 +80,7 @@ import { prepareChannelRunAdmission } from "./channel-run-admission.js";
 import { shouldNotifyUserAboutCompaction } from "./compaction-notice.js";
 import { type CurrentTurnImages, resolveCurrentTurnImages } from "./current-turn-images.js";
 import type { FollowupRun } from "./queue.js";
+import type { InternalFollowupRun } from "./queue/types.js";
 import type { ReplyMediaContext } from "./reply-media-paths.js";
 import { createReplyMediaContext } from "./reply-media-paths.runtime.js";
 import { resolveReplyOperationAbortReason } from "./reply-operation-abort.js";
@@ -88,12 +89,6 @@ import {
   retainReplyOperationUntilComplete,
 } from "./reply-run-registry.js";
 import { isReplyProfilerEnabled } from "./reply-timing-tracker.js";
-
-type InternalFollowupRun = FollowupRun & {
-  /** Keep admission state out of the public plugin-facing FollowupRun contract. */
-  currentTurnImagesPrepared?: true;
-  mediaImageLayout?: CurrentTurnImages["mediaImageLayout"];
-};
 
 function resolveRunStartupPhase(
   phase: EmbeddedAgentExecutionPhase,
@@ -735,45 +730,4 @@ export async function executeAgentTurn(params: AgentTurnParams): Promise<AgentTu
     recordMessageToolOnlyRunOutcome(executionParams, undefined);
     throw error;
   }
-}
-
-// --- Compatibility surface for callers/tests that still import pure, self-
-// contained helpers from this module's pre-split location. The main
-// orchestration loop these originally supported (`runAgentTurnWithFallback`)
-// was replaced by `executeAgentTurn` above; these are kept because they are
-// still statically imported (no caller-specific framing) and have no new
-// canonical home of their own. Do not add new logic here — extend the owning
-// module instead (agent-runner-failure-reply.ts, agent-runner-auto-fallback.ts,
-// agent-runner-context-recovery.ts, agent-runner-error-handler.ts).
-export { resolveRunAfterAutoFallbackPrimaryProbeRecheck };
-export { buildEmptyInteractiveReplyPayload } from "./agent-runner-failure-reply.js";
-export { buildContextOverflowRecoveryText } from "./agent-runner-context-recovery.js";
-
-// Live model switch retries: a session-model-override selection keeps
-// conflicting with fallback model choices.
-// See: https://github.com/openclaw/openclaw/issues/58348
-export const MAX_LIVE_SWITCH_RETRIES = 2;
-
-export {
-  MAX_TRANSIENT_BUSY_RETRIES,
-  resolveTransientRetryBackoffMs,
-} from "./agent-runner-error-handler.js";
-
-const DEFAULT_RESERVE_TOKENS_FLOOR = 20_000;
-
-/** Minimum reserved output-token headroom, scaled up for larger context windows. */
-export function computeContextAwareReserveTokensFloor(contextWindow: number | undefined): number {
-  if (typeof contextWindow !== "number" || contextWindow <= 0) {
-    return DEFAULT_RESERVE_TOKENS_FLOOR;
-  }
-  if (contextWindow >= 1_000_000) {
-    return 100_000;
-  }
-  if (contextWindow >= 200_000) {
-    return 50_000;
-  }
-  if (contextWindow >= 100_000) {
-    return 35_000;
-  }
-  return DEFAULT_RESERVE_TOKENS_FLOOR;
 }

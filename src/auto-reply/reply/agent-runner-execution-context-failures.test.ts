@@ -4,6 +4,11 @@ import type { SessionEntry } from "../../config/sessions.js";
 import { getReplyPayloadMetadata } from "../reply-payload.js";
 import type { TemplateContext } from "../templating.js";
 import {
+  getRunAgentTurnWithFallback,
+  createFallbackTurnFollowupRun,
+  createMinimalFallbackTurnParams,
+} from "./agent-runner-execution.test-support.fallback.js";
+import {
   setupAgentRunnerExecutionTestState,
   GENERIC_RUN_FAILURE_TEXT,
   makeTestModel,
@@ -218,5 +223,116 @@ describe("executeAgentTurn: context failures", () => {
     if (result.kind === "final") {
       expect(result.payload.text).toContain("fresh session or using a model");
     }
+  });
+});
+
+describe("runAgentTurnWithFallback: context failures", () => {
+  it("preserves the active session when embedded overflow recovery fails", async () => {
+    state.isContextOverflowErrorMock.mockReturnValue(true);
+    state.runEmbeddedAgentMock.mockResolvedValueOnce({
+      payloads: [],
+      meta: {
+        error: {
+          message: "400 The prompt is too long: 203557, model maximum context length: 196607",
+        },
+      },
+    });
+
+    const activeSessionEntry = { sessionId: "session", updatedAt: 1 } as SessionEntry;
+    const activeSessionStore = { "agent:main:main": activeSessionEntry };
+    const { replyOperation, failMock, updateSessionIdMock } = createMockReplyOperation();
+    const followupRun = createFallbackTurnFollowupRun();
+    followupRun.run.agentId = "main";
+    const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
+    const result = await runAgentTurnWithFallback({
+      ...createMinimalFallbackTurnParams({
+        followupRun,
+        sessionCtx: {
+          Provider: "webchat",
+          MessageSid: "msg",
+        } as unknown as TemplateContext,
+      }),
+      replyOperation,
+      sessionKey: "agent:main:main",
+      getActiveSessionEntry: () => activeSessionEntry,
+      activeSessionStore,
+      storePath: "/tmp/sessions.json",
+    });
+
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toContain(
+        "kept this conversation mapped to the current session",
+      );
+      expect(result.outcome.payload.text).toContain(
+        "fresh session or using a model with a larger context window",
+      );
+      expectRecordFields(
+        requireRecord(getReplyPayloadMetadata(result.outcome.payload), "reply metadata"),
+        {
+          deliverDespiteSourceReplySuppression: true,
+        },
+      );
+    }
+    expect(failMock).toHaveBeenCalledWith(
+      "run_failed",
+      expect.objectContaining({
+        message: "400 The prompt is too long: 203557, model maximum context length: 196607",
+      }),
+    );
+    expect(activeSessionStore["agent:main:main"]?.sessionId).toBe("session");
+    expect(updateSessionIdMock).not.toHaveBeenCalled();
+    expect(state.updateSessionStoreMock).not.toHaveBeenCalled();
+  });
+
+  it("preserves the active session when compaction failure is thrown before reply", async () => {
+    state.isCompactionFailureErrorMock.mockReturnValue(true);
+    state.runEmbeddedAgentMock.mockRejectedValueOnce(
+      new Error("Auto-compaction failed: nothing to compact"),
+    );
+
+    const activeSessionEntry = { sessionId: "session", updatedAt: 1 } as SessionEntry;
+    const activeSessionStore = { "agent:main:main": activeSessionEntry };
+    const { replyOperation, failMock, updateSessionIdMock } = createMockReplyOperation();
+    const followupRun = createFallbackTurnFollowupRun();
+    followupRun.run.agentId = "main";
+    const runAgentTurnWithFallback = await getRunAgentTurnWithFallback();
+    const result = await runAgentTurnWithFallback({
+      ...createMinimalFallbackTurnParams({
+        followupRun,
+        sessionCtx: {
+          Provider: "webchat",
+          MessageSid: "msg",
+        } as unknown as TemplateContext,
+      }),
+      replyOperation,
+      sessionKey: "agent:main:main",
+      getActiveSessionEntry: () => activeSessionEntry,
+      activeSessionStore,
+      storePath: "/tmp/sessions.json",
+    });
+
+    expect(result.outcome.kind).toBe("rejected");
+    if (result.outcome.kind === "rejected") {
+      expect(result.outcome.payload.text).toContain(
+        "kept this conversation mapped to the current session",
+      );
+      expect(result.outcome.payload.text).toContain(
+        "fresh session or using a model with a larger context window",
+      );
+      expectRecordFields(
+        requireRecord(getReplyPayloadMetadata(result.outcome.payload), "reply metadata"),
+        {
+          deliverDespiteSourceReplySuppression: true,
+        },
+      );
+    }
+    expect(failMock).toHaveBeenCalledWith(
+      "run_failed",
+      expect.objectContaining({ message: "Auto-compaction failed: nothing to compact" }),
+    );
+    expect(activeSessionStore["agent:main:main"]?.sessionId).toBe("session");
+    expect(updateSessionIdMock).not.toHaveBeenCalled();
+    expect(state.updateSessionStoreMock).not.toHaveBeenCalled();
   });
 });

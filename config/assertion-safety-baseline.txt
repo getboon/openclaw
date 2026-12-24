@@ -3376,7 +3376,6 @@ src/llm/providers/stream-wrappers/openai.ts	15
 src/llm/providers/stream-wrappers/stream-payload-utils.ts	1
 src/llm/utils/node-http-proxy.ts	1
 src/llm/utils/oauth/anthropic.ts	2
-src/llm/utils/oauth/github-copilot.ts	15
 src/llm/utils/oauth/openai-chatgpt.ts	2
 src/logging/config.ts	2
 src/logging/console.ts	5
@@ -3788,7 +3787,6 @@ src/skills/loading/frontmatter.ts	1
 src/skills/loading/source.ts	1
 src/skills/loading/workspace-skill-loader.ts	2
 src/skills/loading/workspace-skill-sync.runtime.ts	1
-src/skills/loading/workspace.ts	9
 src/skills/research/text.ts	6
 src/skills/runtime/refresh.ts	3
 src/skills/runtime/remote-probe-utils.ts	2
