@@ -72,11 +72,9 @@ export function normalizeMediaSource(src: string): string {
   }
 }
 
-// Recognizes a file:// authority FILE_URL_PREFIX_RE does not treat as safe to
-// strip (anything but an empty host or "localhost"); keep this in sync with
-// that regex. normalizeMediaSource strips "file://" regardless, leaving such
-// a host embedded as path-shaped text — a caller that must let the real
-// loader reject an untrusted host checks this before decoding.
+// Detects a file:// authority FILE_URL_PREFIX_RE leaves unsafe to strip,
+// so a caller can keep the raw URL and let the real loader reject it.
+// Keep in sync with that regex's empty-host/"localhost" exception.
 export function hasUntrustedFileUrlAuthority(src: string): boolean {
   return /^file:\/\/(?!\/|localhost(?:[/\\]|$))/iu.test(src);
 }
