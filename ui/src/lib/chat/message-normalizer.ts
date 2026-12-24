@@ -19,6 +19,7 @@ import {
   resolveToolBlockArgs,
 } from "../../../../src/chat/tool-content.js";
 import {
+  hasUntrustedFileUrlAuthority,
   isRelativeAssistantMediaReference,
   normalizeMediaSource,
   splitMediaFromOutput,
@@ -362,8 +363,12 @@ function expandTextContent(
       }
       // splitMediaFromOutput preserves a file:// segment's raw URL (scheme,
       // host, percent-encoding) for native loading; the chat UI instead shows
-      // a filesystem path and a readable filename, so it decodes here.
-      const url = normalizeMediaSource(segment.url);
+      // a filesystem path and a readable filename, so it decodes here — except
+      // an untrusted authority, which must stay a URL so the real attachment
+      // loader (not this display-only decode) rejects it.
+      const url = hasUntrustedFileUrlAuthority(segment.url)
+        ? segment.url
+        : normalizeMediaSource(segment.url);
       const inferred = inferAttachmentKind(url);
       parts.push({
         type: "attachment",
