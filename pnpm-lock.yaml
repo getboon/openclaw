@@ -344,8 +344,8 @@ importers:
         specifier: 0.3.2
         version: 0.3.2
       semver:
-        specifier: 7.8.5
-        version: 7.8.5
+        specifier: 7.8.6
+        version: 7.8.6
       tar:
         specifier: 7.5.22
         version: 7.5.22
@@ -829,8 +829,8 @@ importers:
         specifier: 0.156.1
         version: 0.156.1
       semver:
-        specifier: 7.8.5
-        version: 7.8.5
+        specifier: 7.8.6
+        version: 7.8.6
       smol-toml:
         specifier: 1.8.0
         version: 1.8.0
@@ -1844,8 +1844,8 @@ importers:
         specifier: 1.62.1
         version: 1.62.1
       semver:
-        specifier: 7.8.5
-        version: 7.8.5
+        specifier: 7.8.6
+        version: 7.8.6
       ws:
         specifier: 8.23.0
         version: 8.23.0
@@ -8935,6 +8935,11 @@ packages:
     engines: {node: '>=10'}
     hasBin: true
 
+  semver@7.8.6:
+    resolution: {integrity: sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==}
+    engines: {node: '>=10'}
+    hasBin: true
+
   send@1.2.1:
     resolution: {integrity: sha512-1gnZf7DFcoIcajTjTwjwuDjzuz4PPcY2StKPlsGAQ1+YH20IRVrBaXSWmdjowTJ6u8Rc01PoYOGHXfP1mYcZNQ==}
     engines: {node: '>= 18'}
@@ -11567,7 +11572,7 @@ snapshots:
   '@microsoft/mxc-sdk@0.7.0':
     dependencies:
       node-pty: 1.2.0-beta.14
-      semver: 7.8.5
+      semver: 7.8.6
 
   '@microsoft/teams.api@2.0.15(debug@4.4.3(supports-color@10.2.2))(supports-color@10.2.2)':
     dependencies:
@@ -14961,7 +14966,7 @@ snapshots:
       lodash.isstring: 4.0.1
       lodash.once: 4.1.1
       ms: 2.1.3
-      semver: 7.8.5
+      semver: 7.8.6
 
   jszip@3.10.1:
     dependencies:
@@ -15242,7 +15247,7 @@ snapshots:
 
   make-dir@4.0.0:
     dependencies:
-      semver: 7.8.5
+      semver: 7.8.6
 
   make-fetch-happen@16.0.1(supports-color@10.2.2):
     dependencies:
@@ -16515,6 +16520,8 @@ snapshots:
 
   semver@7.8.5: {}
 
+  semver@7.8.6: {}
+
   send@1.2.1(supports-color@10.2.2):
     dependencies:
       debug: 4.4.3(supports-color@10.2.2)
@@ -16550,7 +16557,7 @@ snapshots:
     dependencies:
       '@img/colour': 1.1.0
       detect-libc: 2.1.2
-      semver: 7.8.5
+      semver: 7.8.6
     optionalDependencies:
       '@img/sharp-darwin-arm64': 0.35.4
       '@img/sharp-darwin-x64': 0.35.4
@@ -17456,7 +17463,7 @@ snapshots:
       form-data: 4.0.6
       json-bigint: 1.0.0
       pako: 2.2.0
-      semver: 7.8.5
+      semver: 7.8.6
       spark-md5: 3.0.2
       tough-cookie: 5.1.2
       ws: 8.23.0
