@@ -106,6 +106,18 @@ export async function writeArchiveStreamToFile(params: {
   let openedIdentity: Stats | undefined;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   let idleTimeoutError: Error | undefined;
+  let rejectIdleDeadline: ((error: Error) => void) | undefined;
+  // destroy()/abort() below only ask the producer to stop; neither can
+  // preempt a filesystem read it is already awaiting (e.g. a stalled or
+  // slow disk), so pipeline()'s promise can stay pending well past this
+  // deadline until that read settles on its own, if it ever does. Race it
+  // against this deadline instead of awaiting it directly, so a stuck
+  // producer still bounds this function's settlement; Promise.race
+  // subscribes to pipelinePromise synchronously, so its eventual settlement
+  // in the background is always handled, never an unhandled rejection.
+  const idleDeadline = new Promise<never>((_resolve, reject) => {
+    rejectIdleDeadline = reject;
+  });
   let lastEntryPath: string | undefined;
   let lastProgress: BackupArchiveProgress | undefined;
   let outputBytes = 0;
@@ -144,6 +156,7 @@ export async function writeArchiveStreamToFile(params: {
         archiveStream.destroy(idleTimeoutError);
       }
       controller.abort(idleTimeoutError);
+      rejectIdleDeadline?.(idleTimeoutError);
     }, idleTimeoutMs);
   };
   const progress = new Transform({
@@ -181,7 +194,7 @@ export async function writeArchiveStreamToFile(params: {
       signal: controller.signal,
     });
     reportProgress();
-    await pipelinePromise;
+    await Promise.race([pipelinePromise, idleDeadline]);
     const currentIdentity = await fs.lstat(params.archivePath);
     if (
       !openedIdentity?.isFile() ||
