@@ -59,6 +59,7 @@ describe("check-package-patches", () => {
       ["baileys@7.0.0-rc13", "patches/baileys@7.0.0-rc13.patch"],
       ["@vitest/runner@4.1.11", "patches/@vitest__runner@4.1.11.patch"],
       ["vitest@4.1.11", "patches/vitest@4.1.11.patch"],
+      ["picomatch@4.0.5", "patches/picomatch@4.0.5.patch"],
       ["matrix-js-sdk@42.2.0", "patches/matrix-js-sdk@42.2.0.patch"],
     ] as const;
     const dir = makeRepo();
