@@ -20,6 +20,7 @@ import {
 } from "../../../../src/chat/tool-content.js";
 import {
   isRelativeAssistantMediaReference,
+  normalizeMediaSource,
   splitMediaFromOutput,
 } from "../../../../src/media/parse.js";
 import { getMediaFileExtension } from "../media-file-extension.ts";
@@ -359,11 +360,15 @@ function expandTextContent(
         parts.push({ type: "text", text: `MEDIA:${segment.url}` });
         continue;
       }
-      const inferred = inferAttachmentKind(segment.url);
+      // splitMediaFromOutput preserves a file:// segment's raw URL (scheme,
+      // host, percent-encoding) for native loading; the chat UI instead shows
+      // a filesystem path and a readable filename, so it decodes here.
+      const url = normalizeMediaSource(segment.url);
+      const inferred = inferAttachmentKind(url);
       parts.push({
         type: "attachment",
         attachment: {
-          url: segment.url,
+          url,
           kind: inferred.kind,
           label: inferred.label,
           mimeType: inferred.mimeType,

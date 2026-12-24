@@ -52,11 +52,10 @@ type SplitMediaFromOutputOptions = {
 // left untouched rather than guessed at, since it isn't a recognized alias.
 const FILE_URL_PREFIX_RE = /^file:(?:\/\/(?:localhost(?=[/\\]|$))?)?/i;
 
-// Converts a file:// URL candidate into a plain local path for validation and
-// storage. Native-loader-owned preservation of the original file:// form
-// (scheme, host, percent-encoding) is a separate, larger follow-up; today this
-// still normalizes to a decoded local path rather than passing the URL through.
-function normalizeMediaSource(src: string): string {
+// Converts a file:// URL candidate into a plain decoded local path, for
+// validation and for any consumer that needs a filesystem path or a
+// human-readable name rather than the raw URL splitMediaFromOutput returns.
+export function normalizeMediaSource(src: string): string {
   const stripped = src.replace(FILE_URL_PREFIX_RE, "");
   if (stripped === src) {
     return src;
