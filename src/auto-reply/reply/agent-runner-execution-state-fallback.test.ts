@@ -22,7 +22,9 @@ describe("runAgentTurnWithFallback: session state", () => {
   it("restarts the active prompt when a live model switch is requested", async () => {
     let fallbackInvocation = 0;
     state.runWithModelFallbackMock.mockImplementation(
-      async (params: { run: (provider: string, model: string) => Promise<unknown> }) => {
+      async (params: {
+        run: (provider: string, model: string, options?: unknown) => Promise<unknown>;
+      }) => {
         const isInitialInvocation = fallbackInvocation++ === 0;
         const provider = isInitialInvocation ? "anthropic" : "openai";
         const model = isInitialInvocation ? "claude" : "gpt-5.4";
@@ -95,7 +97,9 @@ describe("runAgentTurnWithFallback: session state", () => {
     // The outer loop must be bounded to prevent a session death loop.
     let switchCallCount = 0;
     state.runWithModelFallbackMock.mockImplementation(
-      async (params: { run: (provider: string, model: string) => Promise<unknown> }) => {
+      async (params: {
+        run: (provider: string, model: string, options?: unknown) => Promise<unknown>;
+      }) => {
         switchCallCount++;
         return {
           result: await params.run("anthropic", "claude", DEFAULT_MODEL_ROUTING_OPTIONS),
@@ -147,7 +151,9 @@ describe("runAgentTurnWithFallback: session state", () => {
   it("propagates auth profile state on bounded live model switch retries (#58348)", async () => {
     let invocation = 0;
     state.runWithModelFallbackMock.mockImplementation(
-      async (params: { run: (provider: string, model: string) => Promise<unknown> }) => {
+      async (params: {
+        run: (provider: string, model: string, options?: unknown) => Promise<unknown>;
+      }) => {
         invocation++;
         if (invocation <= 2) {
           return {
@@ -232,7 +238,9 @@ describe("runAgentTurnWithFallback: session state", () => {
 
   it("does not roll back newer override changes after a failed fallback candidate", async () => {
     state.runWithModelFallbackMock.mockImplementation(
-      async (params: { run: (provider: string, model: string) => Promise<unknown> }) => {
+      async (params: {
+        run: (provider: string, model: string, options?: unknown) => Promise<unknown>;
+      }) => {
         await expect(
           params.run("openai", "gpt-5.4", DEFAULT_MODEL_ROUTING_OPTIONS),
         ).rejects.toThrow("fallback failed");
@@ -292,7 +300,9 @@ describe("runAgentTurnWithFallback: session state", () => {
 
   it("drops authProfileId when fallback switches providers", async () => {
     state.runWithModelFallbackMock.mockImplementation(
-      async (params: { run: (provider: string, model: string) => Promise<unknown> }) => ({
+      async (params: {
+        run: (provider: string, model: string, options?: unknown) => Promise<unknown>;
+      }) => ({
         result: await params.run("openai", "gpt-5.4", DEFAULT_MODEL_ROUTING_OPTIONS),
         provider: "openai",
         model: "gpt-5.4",
@@ -366,7 +376,9 @@ describe("runAgentTurnWithFallback: session state", () => {
     // fallback overwrite, matching the backward-compat treatment in
     // session-reset-service.
     state.runWithModelFallbackMock.mockImplementation(
-      async (params: { run: (provider: string, model: string) => Promise<unknown> }) => ({
+      async (params: {
+        run: (provider: string, model: string, options?: unknown) => Promise<unknown>;
+      }) => ({
         result: await params.run("openai", "gpt-5.4", DEFAULT_MODEL_ROUTING_OPTIONS),
         provider: "openai",
         model: "gpt-5.4",
@@ -428,7 +440,9 @@ describe("runAgentTurnWithFallback: session state", () => {
 
   it("persists fallback selection for recovered auto overrides without modelOverrideSource", async () => {
     state.runWithModelFallbackMock.mockImplementation(
-      async (params: { run: (provider: string, model: string) => Promise<unknown> }) => ({
+      async (params: {
+        run: (provider: string, model: string, options?: unknown) => Promise<unknown>;
+      }) => ({
         result: await params.run("openai", "gpt-5.4", DEFAULT_MODEL_ROUTING_OPTIONS),
         provider: "openai",
         model: "gpt-5.4",
@@ -505,7 +519,9 @@ describe("runAgentTurnWithFallback: session state", () => {
     // selections.  When the user explicitly picked a model, the fallback
     // should NOT clobber it even when the primary model fails.
     state.runWithModelFallbackMock.mockImplementation(
-      async (params: { run: (provider: string, model: string) => Promise<unknown> }) => ({
+      async (params: {
+        run: (provider: string, model: string, options?: unknown) => Promise<unknown>;
+      }) => ({
         result: await params.run("openai", "gpt-5.4", DEFAULT_MODEL_ROUTING_OPTIONS),
         provider: "openai",
         model: "gpt-5.4",

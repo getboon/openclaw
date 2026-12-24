@@ -10,11 +10,11 @@ import type { TemplateContext } from "../templating.js";
 import { SILENT_REPLY_TOKEN } from "../tokens.js";
 import { buildContextOverflowRecoveryText } from "./agent-runner-context-recovery.js";
 import {
-  DEFAULT_MODEL_ROUTING_OPTIONS,
   MAX_TRANSIENT_BUSY_RETRIES,
   resolveTransientRetryBackoffMs,
 } from "./agent-runner-error-handler.js";
 import {
+  DEFAULT_MODEL_ROUTING_OPTIONS,
   getRunAgentTurnWithFallback,
   createMinimalFallbackTurnParams,
 } from "./agent-runner-execution.test-support.fallback.js";

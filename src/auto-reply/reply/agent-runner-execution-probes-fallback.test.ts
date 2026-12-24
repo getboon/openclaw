@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { SessionEntry } from "../../config/sessions.js";
 import { resolveRunAfterAutoFallbackPrimaryProbeRecheck } from "./agent-runner-auto-fallback.js";
 import {
   DEFAULT_MODEL_ROUTING_OPTIONS,
@@ -6,7 +7,10 @@ import {
   createFallbackTurnFollowupRun,
   createMinimalFallbackTurnParams,
 } from "./agent-runner-execution.test-support.fallback.js";
-import type { FallbackTurnEmbeddedAgentParams } from "./agent-runner-execution.test-support.fallback.js";
+import type {
+  FallbackTurnEmbeddedAgentParams,
+  FallbackTurnRunnerParams,
+} from "./agent-runner-execution.test-support.fallback.js";
 import {
   setupAgentRunnerExecutionTestState,
   createMockReplyOperation,
