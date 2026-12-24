@@ -2130,7 +2130,7 @@
     "qrcode": "1.5.4",
     "quickjs-wasi": "3.5.0",
     "rastermill": "0.3.2",
-    "semver": "7.8.5",
+    "semver": "7.8.6",
     "tar": "8.0.2",
     "tree-sitter-bash": "0.25.1",
     "tslog": "4.11.0",
