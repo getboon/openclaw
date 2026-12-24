@@ -19,7 +19,6 @@ import {
   ReplyRunSuccessorAdmissionBlockedError,
   type ReplyOperation,
   type ReplyOperationPhase,
-  type ReplyToolAuthorityProjector,
   type ReplyTurnKind,
 } from "./reply-run-registry.contracts.js";
 import {
@@ -30,6 +29,7 @@ import {
   evictReplyOperationByOperation,
   expireReplyOperationByOperation,
   flushReplyOperationAfterClear,
+  forceClearReplyOperation,
   getAttachedBackend,
   isReplyOperationAbortable,
   isReplyOperationPreBackendPhase,
@@ -43,11 +43,11 @@ import {
   type ReplyRunAdmissionBarrier,
   runAfterReplyOperationClear,
   startReplyOperationSuccessorBarriers,
-  type ReplyOperationStaleExpiryOptions,
   updateFollowupAdmissionSessionId,
   updateSuccessorAdmissionSessionId,
   waitForReplyBarrierSettlement,
 } from "./reply-run-registry.state.js";
+import { createReplyOperationToolAuthorityBinding } from "./reply-run-registry.tool-authority.js";
 
 type ReplyBackendCancelReason = "user_abort" | "restart" | "superseded";
 type ReplyOperationResult = NonNullable<ReplyOperation["result"]>;
@@ -101,9 +101,7 @@ export function createReplyOperation(params: {
   let retainFailureUntilComplete = false;
   let terminalRecovery = false;
   let acceptedSteeredInboundAudio = false;
-  let toolAuthorityFingerprint: string | undefined;
-  let toolAuthorityProjector: ReplyToolAuthorityProjector | undefined;
-  let toolAuthorityRoute: { provider: string; model: string } | undefined;
+  const toolAuthority = createReplyOperationToolAuthorityBinding(() => result !== null);
   const ownerSettlement = createDeferredCore();
   let ownerSettled = false;
   const settleOwner = () => {
@@ -253,10 +251,10 @@ export function createReplyOperation(params: {
       return acceptedSteeredInboundAudio;
     },
     get toolAuthorityFingerprint() {
-      return toolAuthorityFingerprint;
+      return toolAuthority.fingerprint;
     },
     get toolAuthorityRoute() {
-      return toolAuthorityRoute;
+      return toolAuthority.route;
     },
     get phase() {
       return phase;
@@ -342,38 +340,16 @@ export function createReplyOperation(params: {
       acceptedSteeredInboundAudio = true;
     },
     bindToolAuthorityFingerprint(fingerprint) {
-      const normalized = normalizeOptionalString(fingerprint);
-      if (!normalized) {
-        throw new Error("Reply operation tool authority fingerprint is required");
-      }
-      if (toolAuthorityFingerprint && toolAuthorityFingerprint !== normalized) {
-        throw new Error("Reply operation cannot change tool authority after admission");
-      }
-      toolAuthorityFingerprint = normalized;
+      toolAuthority.bindFingerprint(fingerprint);
     },
     bindToolAuthorityProjector(projector) {
-      if (toolAuthorityProjector && toolAuthorityProjector !== projector) {
-        throw new Error("Reply operation cannot change tool authority projector after admission");
-      }
-      toolAuthorityProjector = projector;
+      toolAuthority.bindProjector(projector);
     },
     projectToolAuthorityFingerprint(overlay) {
-      if (result || !toolAuthorityProjector || !toolAuthorityRoute) {
-        return undefined;
-      }
-      try {
-        return normalizeOptionalString(toolAuthorityProjector(overlay, toolAuthorityRoute));
-      } catch {
-        return undefined;
-      }
+      return toolAuthority.projectFingerprint(overlay);
     },
     bindToolAuthorityRoute(route) {
-      const provider = normalizeOptionalString(route.provider);
-      const model = normalizeOptionalString(route.model);
-      if (!provider || !model) {
-        throw new Error("Reply operation tool authority route is required");
-      }
-      toolAuthorityRoute = { provider, model };
+      toolAuthority.bindRoute(route);
     },
     updateSessionId(nextSessionId) {
       if (result) {
@@ -467,7 +443,7 @@ export function createReplyOperation(params: {
         handle.toolAuthorityFingerprint,
       );
       if (backendToolAuthorityFingerprint) {
-        toolAuthorityFingerprint = backendToolAuthorityFingerprint;
+        toolAuthority.setFingerprint(backendToolAuthorityFingerprint);
       }
       attachedBackendByOperation.set(operation, handle);
       if (controller.signal.aborted) {
@@ -748,21 +724,4 @@ export function createReplyOperation(params: {
   }
 
   return operation;
-}
-
-export function expireStaleReplyOperation(
-  operation: ReplyOperation,
-  reason: replyRunSettle.ReplyOperationStaleReason,
-  options?: ReplyOperationStaleExpiryOptions,
-): boolean {
-  return expireReplyOperationByOperation.get(operation)?.(reason, options) ?? false;
-}
-
-export function forceClearReplyOperation(operation: ReplyOperation, cause?: unknown): boolean {
-  if (replyRunState.activeRunsByKey.get(operation.key) !== operation) {
-    return false;
-  }
-  operation.fail("run_failed", cause);
-  operation.complete();
-  return true;
 }
