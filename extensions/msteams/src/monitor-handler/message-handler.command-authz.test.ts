@@ -699,27 +699,27 @@ describe("msteams monitor handler authz", () => {
     expect(ctx.ReplyToSender).toBe("Bot");
   });
 
-  it("counts a stalled Graph token wait against the quote-fetch deadline", async () => {
+  it("bounds a hung Graph token wait by the quote-fetch deadline, falling back to the preview", async () => {
     resetThreadMocks();
     vi.useFakeTimers();
     try {
-      const start = Date.UTC(2026, 0, 1);
-      vi.setSystemTime(start);
-      graphThreadMockState.fetchChatMessageText.mockResolvedValueOnce("complete quoted message");
       const { deps, getAccessToken } = createDeps({
-        channels: { msteams: { dmPolicy: "open", allowFrom: ["*"] } },
+        channels: {
+          msteams: { dmPolicy: "open", allowFrom: ["*"], alwaysFetchGraphMessage: false },
+        },
       } as OpenClawConfig);
-      // Inbound media resolution acquires its own Graph token first (for the
-      // always-fetch-Graph-message fallback); only the quote path's own token
-      // call — the second — should stall here, for 9 of the 10-second quote
-      // budget.
-      getAccessToken.mockResolvedValueOnce("token").mockImplementationOnce(async () => {
-        vi.setSystemTime(start + 9_000);
-        return "token";
-      });
+      // alwaysFetchGraphMessage:false keeps this the only getAccessToken call
+      // in the turn (the Boon-fork default would otherwise also fetch this
+      // "19:..." id's message via Graph media-fallback, unrelated to the
+      // quote path). It never resolves, simulating a hung credential
+      // provider. The deadline must still cut this off: if
+      // withMSTeamsRequestDeadline were removed (or the deadline created only
+      // after this await), nothing would ever race the hang and this handler
+      // call would never settle, timing out the test.
+      getAccessToken.mockImplementation(() => new Promise<string>(() => {}));
       const handler = createMSTeamsMessageHandler(deps);
 
-      await handler(
+      const dispatchPromise = handler(
         createMessageActivity({
           id: "dm-quote-stall-1",
           text: "what about this?",
@@ -736,16 +736,14 @@ describe("msteams monitor handler authz", () => {
           ],
         }),
       );
+      // Exceed the 10s inbound-preprocessing deadline to force the bounded
+      // wait's own timeout rejection, not a mock-level time jump.
+      await vi.advanceTimersByTimeAsync(10_000);
+      await dispatchPromise;
 
-      // deadlineAtMs is the absolute expiry; it must still be start + 10s (the
-      // deadline created before the stall), not start + 9s + 10s (a fresh
-      // window created only after token acquisition finally resolved).
-      expect(graphThreadMockState.fetchChatMessageText).toHaveBeenCalledWith(
-        "token",
-        "19:dm@thread.v2",
-        "message-1",
-        expect.objectContaining({ deadlineAtMs: start + 10_000 }),
-      );
+      expect(graphThreadMockState.fetchChatMessageText).not.toHaveBeenCalled();
+      const ctx = recordFromMockCall(firstSettledDispatch().ctxPayload);
+      expect(ctx.ReplyToBody).toBe("truncated preview…");
     } finally {
       vi.useRealTimers();
     }
