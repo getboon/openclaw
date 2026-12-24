@@ -738,12 +738,8 @@ export function splitMediaFromOutput(
       // A quoted path is explicit — never re-split it.
       const glued = unwrapped ? { payload, split: false } : splitGluedMediaExtension(payload);
       const payloadValue = unwrapped ?? glued.payload;
-      // A glued split's inserted space is a deliberate, unambiguous prose
-      // boundary (the filename half came from a single \S+ token with no
-      // spaces of its own) — re-running the multi-word-path merge heuristic
-      // on it would glue the split-off prose straight back onto the path.
-      // That heuristic is only for genuine multi-word local paths
-      // ("My File.png", "photo.png copy.png"), which never reach here glued.
+      // A glued split's space is a deliberate prose boundary, not a
+      // multi-word path: the merge heuristic below would glue it back on.
       const parts = unwrapped
         ? [unwrapped]
         : glued.split
@@ -756,12 +752,10 @@ export function splitMediaFromOutput(
       for (const [partIndex, part] of parts.entries()) {
         const cleaned = cleanCandidate(part);
         const candidate = normalizeMediaSource(cleaned);
-        // The media half of a split is a filename we just carved out of the
-        // token, so a bare filename is legitimate there even though it is
-        // rejected elsewhere; the prose half stays invalid and is re-emitted
-        // as text. A part containing whitespace is itself a rejoined
-        // multi-word filename (see splitUnquotedMediaDirectiveParts), so it
-        // needs the same allowance as an explicitly quoted path.
+        // A glued split's media half is a bare filename we just carved out,
+        // legitimate here though rejected elsewhere; a whitespace-containing
+        // part is a rejoined multi-word filename needing the same allowance
+        // as an explicitly quoted path.
         const validateOpts = unwrapped
           ? { allowSpaces: true }
           : glued.split && partIndex === 0
@@ -770,11 +764,8 @@ export function splitMediaFromOutput(
               ? { allowSpaces: true }
               : undefined;
         if (isValidMedia(candidate, validateOpts)) {
-          // Store the pre-normalization form: for a file:// candidate this is
-          // the original scheme/host/percent-encoding the native loader needs
-          // to resolve the resource; for every other candidate it is
-          // identical to the normalized one (normalizeMediaSource is a no-op
-          // unless the source matched FILE_URL_PREFIX_RE).
+          // Store pre-normalization: a file:// candidate keeps the raw
+          // scheme/host/encoding the native loader needs to resolve it.
           media.push(cleaned);
           hasValidMedia = true;
           foundMediaToken = true;

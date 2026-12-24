@@ -8316,6 +8316,12 @@ printf '%s\\n' "$DEEPSEEK_API_KEY" "$DEEPINFRA_API_KEY"`,
     // not an inline bash check) still makes a failed preflight release-blocking.
     expect(releaseValidationPolicy).toContain('name: "Verify Docker runtime image assets"');
     expect(releaseValidationPolicy).toContain("result: stringValue(input.dockerPreflightResult,");
+    expect(fullReleaseWorkflow).toContain(
+      "DOCKER_RUNTIME_ASSETS_PREFLIGHT_RESULT: ${{ needs.docker_runtime_assets_preflight.result }}",
+    );
+    expect(fullReleaseWorkflow).toContain(
+      '--arg dockerPreflightResult "$DOCKER_RUNTIME_ASSETS_PREFLIGHT_RESULT"',
+    );
     expect(npmWorkflow).toContain("full_release_validation_run_id");
     expect(npmWorkflow).toContain("release_publish_run_id");
     expect(npmWorkflow).toContain("Real publish requires full_release_validation_run_id");
@@ -8334,10 +8340,8 @@ printf '%s\\n' "$DEEPSEEK_API_KEY" "$DEEPINFRA_API_KEY"`,
     expect(npmTelegramWorkflow).toContain("package artifact digest mismatch");
     expect(workflow).toContain("Checkout release SHA");
     expect(workflow).toContain('git show "${TARGET_SHA}:CHANGELOG.md" > "${changelog_file}"');
-    // These function bodies (render_github_release_notes, verify_release_tag_target,
-    // canonical_release_body_matches) live in the sourced release-publish-children.sh
-    // library now, not inline in the workflow YAML; publishOrchestration.run merges
-    // that library's text with the dispatch/complete steps that source it.
+    // Assertions combine the sourced release-publish-children.sh library with
+    // both orchestration steps so moved release-publish behavior remains covered.
     expect(publishOrchestration.run).toContain("render_github_release_notes()");
     expect(publishOrchestration.run).toContain(
       "node --import tsx scripts/render-github-release-notes.mts",
