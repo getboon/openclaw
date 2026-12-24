@@ -38,7 +38,11 @@ repos:
   # GitHub Actions security audit
   - repo: https://github.com/zizmorcore/zizmor-pre-commit
     # v1.22.0 crashes when auditing YAML anchors; v1.29.0 fixes the template-injection audit.
-    # Keep this pin updated so anchor-using workflows remain auditable.
+    # Keep this pin updated so anchor-using workflows remain auditable. The trailing
+    # "# vX.Y.Z" comment on the rev line below is parsed by
+    # test/scripts/ci-workflow-guards.test.ts, which asserts it matches the zizmor
+    # pip pin that ci.yml's security-fast job installs separately (that job can't
+    # consume this file as a remote hook repo). Bump both together.
     rev: 451b56af716f9f0d0c2b816503a3fd0cf8b036fa # v1.29.0
     hooks:
       - id: zizmor

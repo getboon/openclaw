@@ -104,6 +104,38 @@ const readCiWorkflow = (() => {
   return () => structuredClone(workflow);
 })();
 
+// security-fast's "Install security scanners" step pip-installs zizmor and
+// pre-commit-hooks outside .pre-commit-config.yaml (GIT_ALLOW_PROTOCOL=file blocks
+// that step from cloning hook repos, so it can't consume the file directly). This
+// derives the version each tool's repo block in .pre-commit-config.yaml is actually
+// pinned to -- from either a bare "rev: vX.Y.Z" tag or a SHA pin with a trailing
+// "# vX.Y.Z" comment -- so the two pins are asserted equal instead of the test
+// hardcoding a version that can silently drift from the trusted config.
+function readPreCommitPinnedVersion(repoUrlFragment: string, repoLabel: string): string {
+  const configPath = ".pre-commit-config.yaml";
+  const text = readFileSync(configPath, "utf8");
+  const repoLineMatch = new RegExp(`- repo:\\s*\\S*${repoUrlFragment}\\S*`, "u").exec(text);
+  if (!repoLineMatch) {
+    throw new Error(
+      `${configPath}: no "- repo:" block found for ${repoLabel} (${repoUrlFragment})`,
+    );
+  }
+  const afterRepoLine = text.slice(repoLineMatch.index + repoLineMatch[0].length);
+  const nextRepoIndex = afterRepoLine.search(/\n\s*- repo:/u);
+  const block = nextRepoIndex === -1 ? afterRepoLine : afterRepoLine.slice(0, nextRepoIndex);
+  const revMatch = /^\s*rev:\s*(.+)$/mu.exec(block);
+  if (!revMatch) {
+    throw new Error(`${configPath}: ${repoLabel}'s "- repo:" block has no "rev:" line`);
+  }
+  const versionMatch = /v(\d+\.\d+\.\d+)/u.exec(revMatch[1]);
+  if (!versionMatch) {
+    throw new Error(
+      `${configPath}: could not parse a "vX.Y.Z" version from ${repoLabel}'s rev line: ${revMatch[1]}`,
+    );
+  }
+  return versionMatch[1];
+}
+
 function evaluateWorkflowExpression(
   expression: unknown,
   context: {
@@ -6431,7 +6463,19 @@ server.listen(0, "127.0.0.1", () => {
     expect(prepareStep.run).toContain("entry: detect-private-key");
     expect(prepareStep.run).toContain("entry: zizmor");
     expect(prepareStep.run).not.toContain(".pre-commit-config.yaml");
-    expect(installStep.run).toContain("pre-commit==4.6.2 pre-commit-hooks==6.0.0 zizmor==1.22.0");
+    // The non-pull_request branch (cp .github/zizmor.yml ...) only runs if this
+    // step itself runs on push/workflow_dispatch too; a step-level
+    // if: github.event_name == 'pull_request' would make that branch dead code
+    // and leave PRE_COMMIT_CONFIG_PATH unset for the following scanner steps.
+    expect(prepareStep.if).toBeUndefined();
+    const zizmorVersion = readPreCommitPinnedVersion("zizmor-pre-commit", "zizmor");
+    const preCommitHooksVersion = readPreCommitPinnedVersion(
+      "pre-commit-hooks",
+      "pre-commit-hooks",
+    );
+    expect(installStep.run).toContain(
+      `pre-commit==4.6.2 pre-commit-hooks==${preCommitHooksVersion} zizmor==${zizmorVersion}`,
+    );
     expect(privateKeyStep.run).toContain("GIT_ALLOW_PROTOCOL=file GIT_CONFIG_COUNT=0");
     expect(zizmorStep.run).toContain("GIT_ALLOW_PROTOCOL=file GIT_CONFIG_COUNT=0");
   });
