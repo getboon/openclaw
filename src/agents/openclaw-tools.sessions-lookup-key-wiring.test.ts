@@ -10,45 +10,47 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OpenClawConfig } from "../config/config.js";
 import { createOpenClawTools } from "./openclaw-tools.js";
+import type { AnyAgentTool } from "./tools/common.js";
 
-const hoisted = vi.hoisted(() => ({
-  listOpts: [] as Array<{ agentSessionKey?: string }>,
-  searchOpts: [] as Array<{ agentSessionKey?: string }>,
-  sessionsToolOpts: [] as Array<{ agentSessionKey?: string }>,
+const hoisted = vi.hoisted(() => {
+  const stubTool = (name: string) =>
+    ({
+      name,
+      label: name,
+      displaySummary: name,
+      description: name,
+      parameters: { type: "object", properties: {} },
+      execute: vi.fn(),
+    }) satisfies AnyAgentTool;
+
+  return {
+    stubTool,
+    listOpts: [] as Array<{ agentSessionKey?: string }>,
+    searchOpts: [] as Array<{ agentSessionKey?: string }>,
+    sessionsToolOpts: [] as Array<{ agentSessionKey?: string }>,
+  };
+});
+
+vi.mock("./tools/sessions-list-tool.js", () => ({
+  createSessionsListTool: (opts?: { agentSessionKey?: string }) => {
+    hoisted.listOpts.push(opts ?? {});
+    return hoisted.stubTool("sessions_list");
+  },
 }));
 
-vi.mock("./tools/sessions-list-tool.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./tools/sessions-list-tool.js")>();
-  return {
-    ...actual,
-    createSessionsListTool: (opts?: { agentSessionKey?: string }) => {
-      hoisted.listOpts.push(opts ?? {});
-      return actual.createSessionsListTool(opts);
-    },
-  };
-});
+vi.mock("./tools/sessions-search-tool.js", () => ({
+  createSessionsSearchTool: (opts?: { agentSessionKey?: string }) => {
+    hoisted.searchOpts.push(opts ?? {});
+    return hoisted.stubTool("sessions_search");
+  },
+}));
 
-vi.mock("./tools/sessions-search-tool.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./tools/sessions-search-tool.js")>();
-  return {
-    ...actual,
-    createSessionsSearchTool: (opts?: { agentSessionKey?: string }) => {
-      hoisted.searchOpts.push(opts ?? {});
-      return actual.createSessionsSearchTool(opts);
-    },
-  };
-});
-
-vi.mock("./tools/sessions-tool.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./tools/sessions-tool.js")>();
-  return {
-    ...actual,
-    createSessionsTool: (opts?: { agentSessionKey?: string }) => {
-      hoisted.sessionsToolOpts.push(opts ?? {});
-      return actual.createSessionsTool(opts);
-    },
-  };
-});
+vi.mock("./tools/sessions-tool.js", () => ({
+  createSessionsTool: (opts?: { agentSessionKey?: string }) => {
+    hoisted.sessionsToolOpts.push(opts ?? {});
+    return hoisted.stubTool("sessions");
+  },
+}));
 
 vi.mock("./openclaw-plugin-tools.js", () => ({
   resolveOpenClawPluginToolsForOptions: () => [],
