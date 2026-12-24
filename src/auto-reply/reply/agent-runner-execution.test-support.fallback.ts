@@ -36,7 +36,11 @@ export type FallbackTurnRunnerParams = {
   model: string;
   sessionId?: string;
   abortSignal?: AbortSignal;
-  run: (provider: string, model: string, options?: unknown) => Promise<unknown>;
+  run: (
+    provider: string,
+    model: string,
+    options: { modelRoutingProvenance: unknown },
+  ) => Promise<unknown>;
   classifyResult?: (params: {
     // run-entry.ts instantiates `runWithModelFallback<RunEntryCandidate<T>>`, so the
     // real `classifyResult`/outer-result contract nests the candidate payload one
