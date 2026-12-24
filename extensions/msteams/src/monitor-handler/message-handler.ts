@@ -31,6 +31,7 @@ import { tryNormalizeBotFrameworkServiceUrl } from "../bot-framework-service-url
 import type { StoredConversationReference } from "../conversation-store.js";
 import { formatUnknownError } from "../errors.js";
 import {
+  fetchChatMessageText,
   fetchThreadReplies,
   formatThreadContext,
   resolveTeamGroupId,
@@ -51,6 +52,7 @@ import type { MSTeamsIngressLifecycle } from "../msteams-ingress.js";
 import { resolveMSTeamsAllowlistMatch, resolveMSTeamsReplyPolicy } from "../policy.js";
 import { extractMSTeamsPollVote } from "../polls.js";
 import { createMSTeamsReplyDispatcher } from "../reply-dispatcher.js";
+import { createMSTeamsInboundDeadline, withMSTeamsRequestDeadline } from "../request-timeout.js";
 import { getMSTeamsRuntime } from "../runtime.js";
 import type { MSTeamsTurnContext } from "../sdk-types.js";
 import {
@@ -151,7 +153,6 @@ function buildStoredConversationReference(params: {
     activityId: activity.id,
     user: from ? { id: from.id, name: from.name, aadObjectId: from.aadObjectId } : undefined,
     agent,
-    bot: agent ? { id: agent.id, name: agent.name } : undefined,
     conversation: {
       id: conversationId,
       conversationType,
@@ -375,29 +376,32 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
         return;
       }
 
-      if (!senderAccess.allowed && senderAccess.reasonCode === "group_policy_disabled") {
-        log.info("dropping group message (groupPolicy: disabled)", {
-          conversationId,
-        });
-        log.debug?.("dropping group message (groupPolicy: disabled)", {
-          conversationId,
-        });
-        return;
-      }
-      if (
-        !senderAccess.allowed &&
-        (senderAccess.reasonCode === "group_policy_empty_allowlist" ||
-          senderAccess.reasonCode === "route_sender_empty")
-      ) {
-        log.info("dropping group message (groupPolicy: allowlist, no allowlist)", {
-          conversationId,
-        });
-        log.debug?.("dropping group message (groupPolicy: allowlist, no allowlist)", {
-          conversationId,
-        });
-        return;
-      }
-      if (!senderAccess.allowed && senderAccess.reasonCode === "group_policy_not_allowlisted") {
+      if (!senderAccess.allowed) {
+        if (senderAccess.reasonCode === "group_policy_disabled") {
+          log.info("dropping group message (groupPolicy: disabled)", {
+            conversationId,
+          });
+          log.debug?.("dropping group message (groupPolicy: disabled)", {
+            conversationId,
+          });
+          return;
+        }
+        if (
+          senderAccess.reasonCode === "group_policy_empty_allowlist" ||
+          senderAccess.reasonCode === "route_sender_empty"
+        ) {
+          log.info("dropping group message (groupPolicy: allowlist, no allowlist)", {
+            conversationId,
+          });
+          log.debug?.("dropping group message (groupPolicy: allowlist, no allowlist)", {
+            conversationId,
+          });
+          return;
+        }
+        // Fail closed for every other block reason too — including an unresolved or
+        // unsupported access-group reference in groupAllowFrom. A reason code this
+        // handler has no bespoke log line for is not permission to let the sender
+        // through; it must still drop the message the same as "not allowlisted".
         const allowMatch = resolveMSTeamsAllowlistMatch({
           allowFrom: effectiveGroupAllowFrom,
           senderId,
@@ -773,6 +777,39 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
       ? `[Thread history]\n${threadContext}\n[/Thread history]\n\n${agentBody}`
       : agentBody;
 
+    // The inbound blockquote only carries a Teams-truncated `preview` snippet. Replace
+    // it with the complete quoted message via the app-only Graph chatMessage endpoint —
+    // restricted to 1:1 DMs because the fetched body would otherwise bypass the
+    // supplemental-quote visibility allowlist in a group chat or channel.
+    let quoteBody = quoteInfo?.body;
+    if (isDirectMessage && quoteInfo?.id) {
+      try {
+        // Start the deadline before the token wait, not after — a stalled token
+        // acquisition must count against the same budget as the Graph fetch it
+        // gates, or the 10s cap never actually bounds total preprocessing time.
+        const quoteDeadline = createMSTeamsInboundDeadline();
+        const graphToken = await withMSTeamsRequestDeadline({
+          deadline: quoteDeadline,
+          label: "MS Teams inbound quote token",
+          work: () => tokenProvider.getAccessToken("https://graph.microsoft.com"),
+        });
+        const fullText = await fetchChatMessageText(
+          graphToken,
+          graphConversationId,
+          quoteInfo.id,
+          quoteDeadline,
+        );
+        if (fullText) {
+          quoteBody = fullText;
+        }
+      } catch (err) {
+        log.debug?.("failed to fetch full quote text via Graph", {
+          error: formatUnknownError(err),
+        });
+        // Graceful degradation: the truncated preview is still a usable quote body.
+      }
+    }
+
     // For Teams *channel* messages (not group chats / DMs), preserve the
     // `teamId/channelId` pair on NativeChannelId so downstream action handlers
     // can route through `/teams/{teamId}/channels/{channelId}` via Graph API.
@@ -787,8 +824,8 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
       supplemental: {
         quote: quoteInfo
           ? {
-              id: activity.replyToId ?? undefined,
-              body: quoteInfo.body,
+              id: quoteInfo.id ?? activity.replyToId ?? undefined,
+              body: quoteBody,
               sender: quoteInfo.sender,
               senderAllowed: quoteSenderAllowed,
               isQuote: true,
@@ -816,7 +853,10 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
       },
       reply: {
         to: teamsTo,
-        replyToId: activity.replyToId ?? undefined,
+        // `to` is a mutable user-lookup alias; the conversation id is the stable,
+        // authoritative route a DM reply must key reply-suppression on.
+        originatingTo: isDirectMessage ? `conversation:${conversationId}` : undefined,
+        replyToId: quoteInfo?.id ?? activity.replyToId ?? undefined,
         nativeChannelId,
       },
       message: {
