@@ -13,20 +13,16 @@ import type { FollowupRun } from "./queue.js";
 import type { ReplyOperation } from "./reply-run-registry.js";
 import type { TypingSignaler } from "./typing-mode.js";
 
-// `runAgentTurnWithFallback` was replaced by `executeAgentTurn` in the
-// agent-runner-execution split; keep the historical local name so the large
-// number of call sites ported from the pre-split monolith test file don't
-// need touching.
+// Local alias: tests call this `runAgentTurnWithFallback`; the production
+// export is `executeAgentTurn`.
 export async function getRunAgentTurnWithFallback() {
   return (await import("./agent-runner-execution.js")).executeAgentTurn;
 }
 
-// run-entry.ts's own `run` candidate callback requires a truthy 3rd `options`
-// argument (it throws "missing routing provenance" otherwise). The pre-split
-// monolith's own local model-fallback-runner mock defaulted this
-// transparently for every `params.run(provider, model)` call site; this
-// shared mock (agent-runner-execution.test-support.ts) does not, so ported
-// call sites must supply it explicitly.
+// run-entry.ts's `run` candidate callback requires a truthy 3rd `options`
+// argument (it throws "missing routing provenance" otherwise); the shared
+// mock in agent-runner-execution.test-support.ts does not default it, so
+// callers must supply it explicitly.
 export const DEFAULT_MODEL_ROUTING_OPTIONS = {
   modelRoutingProvenance: {
     requestedProvider: "anthropic",
@@ -116,11 +112,10 @@ export type FallbackTurnEmbeddedAgentParams = {
 };
 
 /**
- * Fixture ported from the pre-split `runAgentTurnWithFallback` describe
- * block. Its fixed `/tmp`-style paths and `agentId: "agent"` default are
- * load-bearing for several ported tests' literal assertions — do not fold
- * this into `createFollowupRun`, whose isolated temp dir and
- * `thinkingCatalog` default change downstream catalog-discovery behavior.
+ * Its fixed `/tmp`-style paths and `agentId: "agent"` default are
+ * load-bearing for literal test assertions — do not fold this into
+ * `createFollowupRun`, whose isolated temp dir and `thinkingCatalog` default
+ * change downstream catalog-discovery behavior.
  */
 export function createFallbackTurnFollowupRun(): FollowupRun {
   return {
@@ -153,9 +148,9 @@ export function createFallbackTurnFollowupRun(): FollowupRun {
   } as unknown as FollowupRun;
 }
 
-// Pairs with createFallbackTurnFollowupRun: ported from the pre-split
-// monolith, which resolved no transcript target (`() => undefined`) rather
-// than the concrete fixture target `createTestUserTurnRecorder` supplies.
+// Pairs with createFallbackTurnFollowupRun: resolves no transcript target
+// (`() => undefined`), unlike the concrete fixture target
+// `createTestUserTurnRecorder` supplies.
 export function createFallbackTurnUserRecorder(message: PersistedUserTurnMessage) {
   return createUserTurnTranscriptRecorder({
     message,
