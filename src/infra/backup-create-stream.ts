@@ -1,7 +1,8 @@
 import fsSync, { createWriteStream, type Stats } from "node:fs";
 import fs from "node:fs/promises";
-import { Transform } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { sameFileIdentity } from "./fs-safe-advanced.js";
 
 const BACKUP_ARCHIVE_IDLE_TIMEOUT_MS = 5 * 60_000;
@@ -139,12 +140,8 @@ export async function writeArchiveStreamToFile(params: {
       idleTimeoutError = new Error(
         `Backup archive write stalled: no progress observed for ${idleTimeoutMs}ms (phase=${lastProgress?.phase ?? "starting"}${entrySuffix}, rawBytes=${producerBytes}, outputBytes=${outputBytes})`,
       );
-      if (archiveStream) {
-        if ("destroy" in archiveStream) {
-          archiveStream.destroy(idleTimeoutError);
-        } else if ("cancel" in archiveStream) {
-          void archiveStream.cancel(idleTimeoutError);
-        }
+      if (archiveStream && "destroy" in archiveStream) {
+        archiveStream.destroy(idleTimeoutError);
       }
       controller.abort(idleTimeoutError);
     }, idleTimeoutMs);
@@ -169,7 +166,17 @@ export async function writeArchiveStreamToFile(params: {
     }
   });
   try {
-    archiveStream = params.createArchiveStream(reportProgress);
+    const createdArchiveStream = params.createArchiveStream(reportProgress);
+    // pipeline()'s `signal` option only cancels a raw WHATWG ReadableStream
+    // source by first racing it through the Node Readable it builds
+    // internally; given the WHATWG stream directly, abort() never reaches
+    // its reader and the pipeline promise hangs forever past the idle
+    // timeout. Readable.fromWeb() gives it that reader up front, so our own
+    // destroy() below and pipeline's own abort handling both take effect.
+    archiveStream =
+      !("destroy" in createdArchiveStream) && "cancel" in createdArchiveStream
+        ? Readable.fromWeb(createdArchiveStream as WebReadableStream<Uint8Array>)
+        : createdArchiveStream;
     const pipelinePromise = pipeline(archiveStream, progress, archiveWriteStream, {
       signal: controller.signal,
     });
