@@ -691,15 +691,15 @@ describe("runAgentTurnWithFallback: CLI progress bridging", () => {
         const realAgentEvents = await vi.importActual<typeof import("../../infra/agent-events.js")>(
           "../../infra/agent-events.js",
         );
+        // Competing bridge path: createCliReasoningStreamBridge only subscribes
+        // while the CLI candidate runs, so this raw "thinking" event must not
+        // also surface through onReasoningStream while the API/native path is active.
         realAgentEvents.emitAgentEvent({
           runId: "api-run",
-          stream: "assistant",
-          data: { text: "assistant text from API run", delta: "assistant text from API run" },
+          stream: "thinking",
+          data: { text: "reasoning from API run", delta: "reasoning from API run" },
         });
-        await params.onAgentEvent?.({
-          stream: "assistant",
-          data: { text: "assistant text from API run", delta: "assistant text from API run" },
-        });
+        await params.onReasoningStream?.({ text: "reasoning from API run" });
         return { payloads: [{ text: "final" }], meta: {} };
       },
     );
@@ -735,7 +735,7 @@ describe("runAgentTurnWithFallback: CLI progress bridging", () => {
       setImmediate(resolve);
     });
 
-    expect(onReasoningStream).not.toHaveBeenCalled();
+    expect(onReasoningStream).toHaveBeenCalledTimes(1);
   });
 
   it("preserves embedded reasoning stream opt-in markers", async () => {
