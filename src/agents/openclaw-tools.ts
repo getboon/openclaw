@@ -104,6 +104,14 @@ export function createOpenClawTools(options?: OpenClawToolsOptions): AnyAgentToo
     config: resolvedConfig,
     agentId: options?.requesterAgentIdOverride,
   });
+  // Derived from the same key as the policy agentSessionKey passed to the
+  // session lookup tools below, so it can never disagree with it and trip
+  // their strict agent-selection check; use the execution override only as a fallback for unscoped keys.
+  const { sessionAgentId: policySessionAgentId } = resolveSessionAgentIds({
+    sessionKey: options?.agentSessionKey,
+    config: resolvedConfig,
+    fallbackAgentId: options?.requesterAgentIdOverride,
+  });
   const swarmToolGroups = createOpenClawSwarmToolGroups({
     config: resolvedConfig,
     effectiveRequesterAgentId: sessionAgentId,
@@ -311,7 +319,10 @@ export function createOpenClawTools(options?: OpenClawToolsOptions): AnyAgentToo
       denylist: explicitFactoryDenylist,
     });
   const sessionLookupToolOptions = {
-    agentSessionKey: options?.runSessionKey ?? options?.agentSessionKey,
+    // Raw policy/sandbox key, not the live run session: spawned-session
+    // visibility and ownership are keyed on this value, matching what
+    // sessions_spawn stamps on children.
+    agentSessionKey: options?.agentSessionKey,
     sandboxed: options?.sandboxed,
     config: sessionConfig,
     callGateway: embedded ? createEmbeddedCallGateway() : callAgentToolGatewayRequest,
@@ -369,9 +380,11 @@ export function createOpenClawTools(options?: OpenClawToolsOptions): AnyAgentToo
             selfRemoveOnlyJobId: options?.cronSelfRemoveOnlyJobId,
           }),
           createSessionsTool({
-            agentSessionKey: options?.runSessionKey ?? options?.agentSessionKey,
+            // Raw policy key, matching sessions_list and sessions_search above.
+            agentSessionKey: options?.agentSessionKey,
             agentSessionId: options?.sessionId,
-            requesterAgentIdOverride: sessionAgentId,
+            requesterAgentIdOverride: policySessionAgentId,
+            runSessionKey: options?.runSessionKey,
             sandboxed: options?.sandboxed,
             config: sessionConfig,
           }),
@@ -504,20 +517,20 @@ export function createOpenClawTools(options?: OpenClawToolsOptions): AnyAgentToo
       : []),
     createSessionsListTool({
       ...sessionLookupToolOptions,
-      requesterAgentIdOverride: sessionAgentId,
+      requesterAgentIdOverride: policySessionAgentId,
     }),
     createSessionsHistoryTool({
       ...sessionLookupToolOptions,
-      // Keep the raw policy agentSessionKey for requester-identity/visibility
-      // resolution; runSessionKey is only for binding sessionKey:"current" to
-      // the durable transcript. Collapsing them (as sessionLookupToolOptions
-      // does for list/search) would make "current" permission checks use the
-      // live run key instead of the caller's actual policy scope.
-      agentSessionKey: options?.agentSessionKey,
+      // runSessionKey additionally binds sessionKey:"current" to the durable
+      // transcript -- see this tool's own runSessionKey doc comment.
       runSessionKey: options?.runSessionKey,
       requesterAgentIdOverride: sessionAgentId,
     }),
-    createSessionsSearchTool({ ...sessionLookupToolOptions, agentId: sessionAgentId }),
+    createSessionsSearchTool({
+      ...sessionLookupToolOptions,
+      agentId: policySessionAgentId,
+      runSessionKey: options?.runSessionKey,
+    }),
     ...(embedded
       ? []
       : [

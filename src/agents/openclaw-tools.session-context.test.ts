@@ -39,10 +39,18 @@ vi.mock("./openclaw-plugin-tools.js", () => ({
 
 function createTools(
   config: OpenClawToolsOptions["config"],
-  options: { sandboxed?: boolean; sessionConfigSource?: "runtime" | "pinned" } = {},
+  options: {
+    sandboxed?: boolean;
+    sessionConfigSource?: "runtime" | "pinned";
+    // Defaults to the same caller as runSessionKey: most tests in this file
+    // exercise visibility policy (self/all), not the policy-vs-run-session
+    // split, so the realistic shape is one caller acting on its own session.
+    // Pass an explicit divergent value only to test that split itself.
+    agentSessionKey?: string;
+  } = {},
 ) {
   return createOpenClawTools({
-    agentSessionKey: "global",
+    agentSessionKey: options.agentSessionKey ?? "agent:research:main",
     runSessionKey: "agent:research:main",
     sandboxed: options.sandboxed,
     config,
@@ -69,12 +77,18 @@ afterEach(() => {
 });
 
 describe("openclaw session lookup context", () => {
-  it("binds nested session lookups to the durable caller", async () => {
+  it("scopes list/search ownership to the caller's own policy key while history's 'current' binds to the durable run", async () => {
+    const policySessionKey = "global";
     const runSessionKey = "agent:research:main";
-    // sessions_history's "current" resolution proves spawned-session ownership
-    // via sessions.resolve(spawnedBy: effectiveRequesterKey) before honoring a
-    // sandboxed caller's history read; confirm that the durable run session is
-    // reachable from its minting caller so the read isn't denied as out-of-tree.
+    // sessions_list and sessions_search gate spawned-session ownership on the
+    // caller's own policy/sandbox key (agentSessionKey) -- the same key a
+    // spawned child's `spawnedBy` row is stamped with at creation (ENG-23854).
+    // sessions_history's "current" resolution is the one deliberate exception:
+    // it proves spawned-session ownership via sessions.resolve(spawnedBy:
+    // effectiveRequesterKey) using the policy key, then binds the actual
+    // read to the durable run session (runSessionKey) so "current" resumes
+    // the real transcript rather than a sandbox key that was never itself
+    // persisted as a session.
     embeddedGatewayResponseMock.mockImplementation((request: GatewayRequest) => {
       if (request.method === "sessions.resolve") {
         return { key: request.params?.key, agentId: request.params?.agentId };
@@ -84,7 +98,7 @@ describe("openclaw session lookup context", () => {
     setEmbeddedMode(true);
     const tools = createTools(
       { agents: { list: [{ id: "main", default: true }, { id: "research" }] } },
-      { sandboxed: true },
+      { sandboxed: true, agentSessionKey: policySessionKey },
     );
 
     await requireTool(tools, "sessions_list").execute("list", {});
@@ -95,13 +109,22 @@ describe("openclaw session lookup context", () => {
     expect(embeddedGatewayCalls).toHaveBeenCalledWith(
       expect.objectContaining({
         method: "sessions.list",
-        params: expect.objectContaining({ spawnedBy: runSessionKey }),
+        params: expect.objectContaining({ spawnedBy: policySessionKey }),
       }),
     );
     expect(embeddedGatewayCalls).toHaveBeenCalledWith(
       expect.objectContaining({
         method: "sessions.search",
-        params: expect.objectContaining({ sessionKeys: [runSessionKey] }),
+        params: expect.objectContaining({ sessionKeys: [policySessionKey] }),
+      }),
+    );
+    expect(embeddedGatewayCalls).toHaveBeenCalledWith(
+      expect.objectContaining({
+        method: "sessions.resolve",
+        params: expect.objectContaining({
+          key: runSessionKey,
+          spawnedBy: policySessionKey,
+        }),
       }),
     );
     expect(embeddedGatewayCalls).toHaveBeenCalledWith(

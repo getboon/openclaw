@@ -174,6 +174,8 @@ type SessionsToolOptions = {
   agentSessionKey?: string;
   agentSessionId?: string;
   requesterAgentIdOverride?: string;
+  /** The live run session key, for binding sessionKey:"current" to the actual run instead of the policy/sandbox session. */
+  runSessionKey?: string;
   sandboxed?: boolean;
   config?: OpenClawConfig;
   callGateway?: AgentToolGatewayRequestCaller;
@@ -244,7 +246,11 @@ async function resolvePatchTarget(
   requesterSessionKey: string;
 }> {
   const context = resolveSessionToolContext(opts);
-  const rawKey = sessionKey ?? context.effectiveRequesterKey;
+  // Omitted targets default to "current"; bind that alias to the live run when
+  // available, but preserve the direct policy-key path otherwise to avoid the
+  // gateway probe used by "current" without a run session.
+  const rawKey = sessionKey ?? (opts.runSessionKey ? "current" : context.effectiveRequesterKey);
+  const liveSelfSessionKey = opts.runSessionKey ?? context.effectiveRequesterKey;
   const requesterAgentId = resolveSessionAgentId({
     config: context.cfg,
     sessionKey: context.effectiveRequesterKey,
@@ -258,7 +264,7 @@ async function resolvePatchTarget(
     normalizedRawKey === context.mainKey ||
     normalizedRawKey === context.alias;
   const inputAgentId = isCurrentSession
-    ? requesterAgentId
+    ? undefined
     : shouldResolveSessionIdInput(rawKey) && !isConfiguredMainAlias
       ? undefined
       : resolveSessionToolTargetAgentId({
@@ -274,6 +280,7 @@ async function resolvePatchTarget(
     alias: context.alias,
     mainKey: context.mainKey,
     requesterInternalKey: context.effectiveRequesterKey,
+    runSessionKey: opts.runSessionKey,
     restrictToSpawned: context.restrictToSpawned,
     callGateway,
   });
@@ -289,8 +296,10 @@ async function resolvePatchTarget(
     resolvedAgentId: resolved.agentId,
     requesterAgentId,
   });
-  const isRequesterSession =
-    resolved.key === context.effectiveRequesterKey && agentId === requesterAgentId;
+  // Self-identity for lifecycle checks (reset refusal, archive's own-session
+  // identity fallback) follows the live run, not the policy/sandbox key used
+  // for ownership authorization below.
+  const isRequesterSession = resolved.key === liveSelfSessionKey && agentId === requesterAgentId;
   if (!isRequesterSession) {
     // Session visibility is the configured read/write scope for session tools;
     // the action only selects error copy. Owner gating remains separate.

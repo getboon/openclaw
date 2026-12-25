@@ -64,15 +64,12 @@ export function resolveOpenClawPluginToolInputs(params: {
   getRuntimeConfig?: () => OpenClawConfig | undefined;
 }) {
   const { options, resolvedConfig, runtimeConfig, getRuntimeConfig } = params;
-  // sessionKey is the sandbox/policy identity (agentSessionKey); runSessionKey
-  // is forwarded separately below for the real live run a plugin may need to
-  // resume. A present agentSessionKey is never overridden by runSessionKey
-  // here; a consumer may still treat runSessionKey as the policy identity when
-  // agentSessionKey is absent, since there is then no sandbox to protect (see
-  // createPluginToolDelivery's policySessionKey).
-  const sessionKey = options?.agentSessionKey;
+  // Keep the raw agentSessionKey as the policy identity so tenant and sandbox state never absorbs runSessionKey.
+  // Resolve the executing agent and workspace from runSessionKey when present; fall back to agentSessionKey otherwise.
+  const policySessionKey = options?.agentSessionKey;
+  const identitySessionKey = options?.runSessionKey ?? policySessionKey;
   const { sessionAgentId } = resolveSessionAgentIds({
-    sessionKey,
+    sessionKey: identitySessionKey,
     config: resolvedConfig,
     agentId: options?.requesterAgentIdOverride,
   });
@@ -109,7 +106,7 @@ export function resolveOpenClawPluginToolInputs(params: {
       workspaceDir,
       agentDir: options?.agentDir,
       agentId: sessionAgentId,
-      sessionKey,
+      sessionKey: policySessionKey,
       runSessionKey: options?.runSessionKey,
       sessionId: options?.sessionId,
       toolBindings: options?.toolBindings,

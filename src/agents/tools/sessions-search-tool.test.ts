@@ -36,6 +36,7 @@ function createTool(params: {
   config?: Record<string, unknown>;
   agentId?: string;
   agentSessionKey?: string;
+  runSessionKey?: string;
   sandboxed?: boolean;
   requests?: CallGatewayRequest[];
   sessionLinkBase?: string;
@@ -53,6 +54,7 @@ function createTool(params: {
     },
     agentId: params.agentId,
     agentSessionKey: params.agentSessionKey,
+    runSessionKey: params.runSessionKey,
     sandboxed: params.sandboxed,
     sessionLinkBase: params.sessionLinkBase,
     callGateway: async <T = Record<string, unknown>>(request: CallGatewayRequest): Promise<T> => {
@@ -303,6 +305,30 @@ describe("sessions_search tool", () => {
         query: "text",
         limit: 25,
         sessionKeys: ["agent:work:other", "global"],
+      },
+    });
+  });
+
+  it('binds sessionKey:"current" to the live run session, not the policy/sandbox session', async () => {
+    const requests: CallGatewayRequest[] = [];
+    const tool = createTool({
+      requests,
+      agentId: "main",
+      agentSessionKey: "agent:main:telegram:direct:123",
+      runSessionKey: "agent:main:main:run:abcde123",
+      config: { tools: { sessions: { visibility: "agent" } } },
+      results: [hit({ sessionKey: "agent:main:main:run:abcde123", agentId: "main" })],
+    });
+
+    await tool.execute("call-1", { query: "text", sessionKey: "current" });
+
+    expect(requests).toContainEqual({
+      method: "sessions.search",
+      params: {
+        agentId: "main",
+        query: "text",
+        limit: 25,
+        sessionKeys: ["agent:main:main:run:abcde123"],
       },
     });
   });
