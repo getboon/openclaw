@@ -331,13 +331,8 @@ export function buildExternalRunFailureReply(
   if (codexAppServerFailure) {
     return { text: codexAppServerFailure, isGenericRunnerFailure: false };
   }
-  // A "format" reason has its own deterministic, more actionable
-  // gateway-failure-code mapping (provider_malformed_history, "start a fresh
-  // session") below; renderAssistantRequestFailureCopy's generic reason table
-  // has no comparably specific copy for it, so this function defers to that
-  // mapping (or, in verbose mode, raw forwarding) for every format failure
-  // rather than asking the shared copy table to special-case it — that table
-  // has other callers with no gateway-failure-code fallback of their own.
+  // "format" defers to resolveGatewayFailureCode's malformed-history mapping
+  // below instead of this generic reason table, which has no copy that specific.
   const classifiedFailure =
     failoverFacts.reason === "format"
       ? undefined
@@ -357,7 +352,10 @@ export function buildExternalRunFailureReply(
     text: options?.includeDetails
       ? formatForwardedExternalRunFailureText(normalizedMessage)
       : messageOriginCodeCopy(resolveGatewayFailureCode(error ?? normalizedMessage)),
-    isGenericRunnerFailure: true,
+    // A non-verbose format failure resolves to the specific, actionable
+    // provider_malformed_history code, not the truly-generic unclassified
+    // fallback — don't let group/channel silence policy treat it as one.
+    isGenericRunnerFailure: !(failoverFacts.reason === "format" && !options?.includeDetails),
   };
 }
 
