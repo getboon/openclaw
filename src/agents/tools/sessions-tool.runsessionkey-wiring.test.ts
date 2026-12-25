@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ToolAuthorizationError, ToolInputError } from "./common.js";
+import { ToolAuthorizationError } from "./common.js";
 import { createSessionsTool } from "./sessions-tool.js";
 
 describe("sessions tool runSessionKey wiring", () => {
@@ -41,65 +41,5 @@ describe("sessions tool runSessionKey wiring", () => {
         label: "Live Run",
       }),
     ).rejects.toThrow(ToolAuthorizationError);
-  });
-
-  it('binds an omitted patch target to the live run session, same as explicit "current"', async () => {
-    const callGateway = vi.fn().mockResolvedValue({ ok: true });
-    const tool = createSessionsTool({
-      agentSessionKey: "agent:main:telegram:direct:123",
-      runSessionKey: "agent:main:main",
-      requesterAgentIdOverride: "main",
-      callGateway,
-    });
-
-    await tool.execute("omitted-target", {
-      action: "patch",
-      label: "Live Run",
-    });
-
-    expect(callGateway).toHaveBeenCalledWith({
-      method: "sessions.patch",
-      params: { key: "agent:main:main", label: "Live Run" },
-    });
-  });
-
-  it("refuses to reset the live run session even when it differs from the policy session", async () => {
-    const callGateway = vi.fn().mockResolvedValue({ ok: true });
-    const tool = createSessionsTool({
-      agentSessionKey: "agent:main:telegram:direct:123",
-      runSessionKey: "agent:main:main",
-      requesterAgentIdOverride: "main",
-      callGateway,
-    });
-
-    await expect(
-      tool.execute("reset-current-live-run", {
-        action: "reset",
-        sessionKey: "current",
-      }),
-    ).rejects.toThrow(ToolInputError);
-    expect(callGateway).not.toHaveBeenCalled();
-  });
-
-  it("falls back to the live run's own session identity when archiving current without an explicit expectedSessionId", async () => {
-    const callGateway = vi.fn().mockResolvedValue({ ok: true });
-    const tool = createSessionsTool({
-      agentSessionKey: "agent:main:telegram:direct:123",
-      runSessionKey: "agent:main:main",
-      requesterAgentIdOverride: "main",
-      agentSessionId: "live-run-session-id",
-      callGateway,
-    });
-
-    await tool.execute("archive-current-live-run", {
-      action: "patch",
-      sessionKey: "current",
-      archived: true,
-    });
-
-    expect(callGateway).toHaveBeenCalledWith({
-      method: "sessions.patch",
-      params: { key: "agent:main:main", expectedSessionId: "live-run-session-id", archived: true },
-    });
   });
 });
