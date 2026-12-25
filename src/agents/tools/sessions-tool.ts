@@ -246,10 +246,8 @@ async function resolvePatchTarget(
   requesterSessionKey: string;
 }> {
   const context = resolveSessionToolContext(opts);
-  // An omitted target means the documented default, "current", which must go
-  // through the same live-run binding as an explicit "current" below -- not
-  // straight to the policy/sandbox key, which may never itself be the live
-  // run's transcript session.
+  // An omitted target is the documented "current" default; resolve it through
+  // the same live-run binding as an explicit "current" below.
   const rawKey = sessionKey ?? "current";
   const liveSelfSessionKey = opts.runSessionKey ?? context.effectiveRequesterKey;
   const requesterAgentId = resolveSessionAgentId({
