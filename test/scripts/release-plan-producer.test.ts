@@ -1184,7 +1184,7 @@ mutateModule.syncBuiltinESMExports();
     );
   });
 
-  it("matches the exact current publisher inventory: 92 npm and 88 ClawHub packages", () => {
+  it("matches the exact current publisher inventory: 91 npm and 87 ClawHub packages", () => {
     const root = tempDirs.make("openclaw-release-plan-current-");
     const candidateSha = execFileSync("git", ["rev-parse", "HEAD"], {
       cwd: resolve("."),
@@ -1237,8 +1237,12 @@ mutateModule.syncBuiltinESMExports();
     const clawHubPackages = plan.inventory.packages.filter((entry) =>
       entry.targets.includes("clawhub"),
     );
-    expect(npmPackages).toHaveLength(92);
-    expect(clawHubPackages).toHaveLength(88);
+    expect(npmPackages).toHaveLength(91);
+    expect(clawHubPackages).toHaveLength(87);
+    // The bundled qqbot plugin was externalized to @tencent-connect/openclaw-qqbot,
+    // so this repo must never publish its old bundled package name again.
+    expect(npmPackages.map((entry) => entry.name)).not.toContain("@openclaw/qqbot");
+    expect(clawHubPackages.map((entry) => entry.name)).not.toContain("@openclaw/qqbot");
     const coreNpmPackages = new Set([
       "@openclaw/ai",
       "@openclaw/gateway-client",

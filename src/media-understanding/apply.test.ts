@@ -32,7 +32,7 @@ const readRemoteMediaBufferMock = vi.hoisted(() => vi.fn());
 const runFfmpegMock = vi.hoisted(() => vi.fn());
 const convertHeicToJpegMock = vi.hoisted(() => vi.fn());
 const runExecMock = vi.hoisted(() => vi.fn());
-const extractFileContentFromSourceMock = vi.hoisted(() => vi.fn());
+const extractFileContentFromBufferMock = vi.hoisted(() => vi.fn());
 
 let applyMediaUnderstanding: typeof import("./apply.js").applyMediaUnderstanding;
 let clearMediaUnderstandingBinaryCacheForTests: typeof import("./runner.test-support.js").clearMediaUnderstandingBinaryCacheForTests;
@@ -360,11 +360,11 @@ describe("applyMediaUnderstanding", () => {
     vi.doMock("../media/input-files.js", async () => {
       const actual =
         await vi.importActual<typeof import("../media/input-files.js")>("../media/input-files.js");
-      extractFileContentFromSourceMock.mockImplementation(actual.extractFileContentFromSource);
+      extractFileContentFromBufferMock.mockImplementation(actual.extractFileContentFromBuffer);
       return {
         ...actual,
-        extractFileContentFromSource: (...args: unknown[]) =>
-          extractFileContentFromSourceMock(...args),
+        extractFileContentFromBuffer: (...args: unknown[]) =>
+          extractFileContentFromBufferMock(...args),
       };
     });
     vi.doMock("./provider-registry.js", async () => {
@@ -2432,13 +2432,13 @@ describe("applyMediaUnderstanding", () => {
     {
       label: "the images placeholder",
       images: [{ type: "image", data: "aGk=", mimeType: "image/png" }],
-      placeholder: "[PDF content rendered to images; images not forwarded to model]",
+      placeholder: "[PDF content rendered to images]",
     },
     { label: "the no-text placeholder", images: [], placeholder: "[No extractable text]" },
   ])("puts the incomplete-text notice after $label", async ({ images, placeholder }) => {
     const notice =
       "[Incomplete text: only part of this 243-page PDF was extracted. Read the rest from the file before you say what the document contains or lacks.]";
-    extractFileContentFromSourceMock.mockResolvedValueOnce({
+    extractFileContentFromBufferMock.mockResolvedValueOnce({
       filename: "set.pdf",
       text: "",
       textNotice: notice,

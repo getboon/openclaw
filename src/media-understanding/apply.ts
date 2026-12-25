@@ -251,22 +251,25 @@ async function classifyFileAttachment(params: {
   }
   const text = extracted?.text?.trim() ?? "";
   const extractedImages = extracted?.images ?? [];
+  // A coverage notice (e.g. "only part of this N-page PDF was extracted") is a
+  // fact about the extraction, not the text outcome, so every branch below
+  // carries it forward regardless of which placeholder ends up on screen.
+  const textNotice = extracted?.textNotice ? { textNotice: extracted.textNotice } : {};
   if (text) {
     return {
-      outcome: {
-        kind: "extracted",
-        text,
-        images: extractedImages,
-        ...(extracted?.textNotice ? { textNotice: extracted.textNotice } : {}),
-      },
+      outcome: { kind: "extracted", text, images: extractedImages, ...textNotice },
       filename,
       mimeType,
     };
   }
   if (extractedImages.length > 0) {
-    return { outcome: { kind: "rendered-to-images", images: extractedImages }, filename, mimeType };
+    return {
+      outcome: { kind: "rendered-to-images", images: extractedImages, ...textNotice },
+      filename,
+      mimeType,
+    };
   }
-  return { outcome: { kind: "no-extractable-text" }, filename, mimeType };
+  return { outcome: { kind: "no-extractable-text", ...textNotice }, filename, mimeType };
 }
 
 async function extractFileContext(params: {
