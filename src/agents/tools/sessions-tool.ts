@@ -260,7 +260,7 @@ async function resolvePatchTarget(
     normalizedRawKey === context.mainKey ||
     normalizedRawKey === context.alias;
   const inputAgentId = isCurrentSession
-    ? requesterAgentId
+    ? undefined
     : shouldResolveSessionIdInput(rawKey) && !isConfiguredMainAlias
       ? undefined
       : resolveSessionToolTargetAgentId({
