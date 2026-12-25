@@ -295,7 +295,11 @@ export function buildExternalRunFailureReply(
   const providerRequestError = failoverFacts.providerRequestError;
   if (providerRequestError) {
     return {
-      text: providerRequestError.userMessage ?? renderAssistantRequestFailureCopy(failoverFacts),
+      text:
+        providerRequestError.userMessage ??
+        renderAssistantRequestFailureCopy(failoverFacts, {
+          preferRawDetails: options?.includeDetails,
+        }),
       isGenericRunnerFailure: false,
     };
   }
@@ -327,17 +331,28 @@ export function buildExternalRunFailureReply(
   if (codexAppServerFailure) {
     return { text: codexAppServerFailure, isGenericRunnerFailure: false };
   }
-  const classifiedFailure = renderAssistantRequestFailureCopy(failoverFacts, {
-    preferRawDetails: options?.includeDetails,
-  });
+  // A "format" reason has its own deterministic, more actionable
+  // gateway-failure-code mapping (provider_malformed_history, "start a fresh
+  // session") below; renderAssistantRequestFailureCopy's generic reason table
+  // has no comparably specific copy for it, so this function defers to that
+  // mapping (or, in verbose mode, raw forwarding) for every format failure
+  // rather than asking the shared copy table to special-case it — that table
+  // has other callers with no gateway-failure-code fallback of their own.
+  const classifiedFailure =
+    failoverFacts.reason === "format"
+      ? undefined
+      : renderAssistantRequestFailureCopy(failoverFacts, {
+          preferRawDetails: options?.includeDetails,
+        });
   if (classifiedFailure) {
     return { text: classifiedFailure, isGenericRunnerFailure: false };
   }
-  // Below this point the failure is unclassified (no reason/provider/model/status
-  // facts at all) — the deterministic gateway-failure-code class
-  // (resolveGatewayFailureCode) owns that copy for a direct conversation; verbose
-  // mode is the explicit opt-in for forwarding raw provider text, because
-  // sanitization does not make raw provider bodies safe.
+  // Below this point the failure is a format failure or unclassified (no
+  // reason/provider/model/status facts at all) — the deterministic
+  // gateway-failure-code class (resolveGatewayFailureCode) owns that copy for
+  // a direct conversation; verbose mode is the explicit opt-in for forwarding
+  // raw provider text, because sanitization does not make raw provider
+  // bodies safe.
   return {
     text: options?.includeDetails
       ? formatForwardedExternalRunFailureText(normalizedMessage)

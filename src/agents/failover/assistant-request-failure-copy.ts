@@ -10,10 +10,7 @@ type AssistantRequestFailureCopyFacts = {
 const ASSISTANT_REQUEST_FAILURE_REASON = {
   auth: "authentication failed",
   auth_permanent: "authentication was rejected",
-  // Empty: a bare format failure (no provider/model target) defers to
-  // resolveGatewayFailureCode's richer "provider_malformed_history" guidance
-  // in buildExternalRunFailureReply, which this generic table can't express.
-  format: "",
+  format: "request format rejected",
   rate_limit: "rate limited",
   overloaded: "provider overloaded",
   billing: "provider billing issue",
