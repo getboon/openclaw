@@ -48,7 +48,7 @@ function zip(name: string, bytes: Buffer) {
   return Buffer.concat([local, fileName, bytes, central, fileName, end]);
 }
 
-function fixture(parentOnMain = false) {
+async function fixture(parentOnMain = false) {
   const parentRef = parentOnMain ? "main" : ref;
   const parentFullRef = parentOnMain ? "refs/heads/main" : `refs/tags/${ref}`;
   const directory = mkdtempSync(join(tmpdir(), "clawhub-postpublish-"));
@@ -63,9 +63,8 @@ function fixture(parentOnMain = false) {
   );
   writeFileSync(join(packageDir, "openclaw.plugin.json"), JSON.stringify({ id: "example" }));
   const tarballPath = join(artifactDir, "example.tgz");
-  tar.create(
+  await tar.create(
     {
-      sync: true,
       cwd: directory,
       file: tarballPath,
       gzip: true,
@@ -221,13 +220,17 @@ function fixture(parentOnMain = false) {
     if (url.hostname === "api.github.com") {
       const path = `${url.pathname.replace(`/repos/${repository}/`, "")}${url.search}`;
       const download = /^actions\/artifacts\/(\d+)\/zip$/u.exec(path);
-      if (download) return new Response(new Uint8Array(archives.get(Number(download[1]))!));
-      if (!metadata.has(path)) throw new Error(`Unexpected GitHub request: ${path}`);
+      if (download) {
+        return new Response(new Uint8Array(archives.get(Number(download[1]))!));
+      }
+      if (!metadata.has(path)) {
+        throw new Error(`Unexpected GitHub request: ${path}`);
+      }
       return Response.json(metadata.get(path));
     }
     expect(new Headers(init?.headers).has("authorization")).toBe(false);
     registryReads.push(url.pathname);
-    if (url.pathname.endsWith("/trusted-publisher"))
+    if (url.pathname.endsWith("/trusted-publisher")) {
       return Response.json({
         trustedPublisher: {
           provider: "github-actions",
@@ -235,7 +238,8 @@ function fixture(parentOnMain = false) {
           workflowFilename: "plugin-clawhub-release.yml",
         },
       });
-    if (url.pathname.endsWith("/artifact/download"))
+    }
+    if (url.pathname.endsWith("/artifact/download")) {
       return new Response(new Uint8Array(tarball), {
         headers: {
           "x-clawhub-artifact-sha256": archiveIdentity.sha256,
@@ -243,12 +247,14 @@ function fixture(parentOnMain = false) {
           "x-clawhub-npm-shasum": archiveIdentity.npmShasum,
         },
       });
-    if (url.pathname.endsWith("/artifact"))
+    }
+    if (url.pathname.endsWith("/artifact")) {
       return Response.json({
         package: { name: entry.name },
         version: entry.version,
         artifact: { kind: "npm-pack", ...archiveIdentity },
       });
+    }
     return Response.json({ package: { tags: { latest: entry.version } } });
   };
   const options = {
@@ -259,9 +265,13 @@ function fixture(parentOnMain = false) {
     fetchImpl,
     runGh: (args: string[]) => {
       const apiPath = args[1];
-      if (apiPath === undefined) throw new Error("Missing GitHub API path.");
+      if (apiPath === undefined) {
+        throw new Error("Missing GitHub API path.");
+      }
       const key = apiPath.replace(`repos/${repository}/`, "");
-      if (!metadata.has(key)) throw new Error(`Unexpected gh request: ${key}`);
+      if (!metadata.has(key)) {
+        throw new Error(`Unexpected gh request: ${key}`);
+      }
       return JSON.stringify(metadata.get(key));
     },
   };
@@ -288,7 +298,7 @@ describe("ClawHub detached postpublish verification", () => {
   ])(
     "reads the exact authorized bytes after both attempts succeed for $label",
     async ({ parentOnMain }) => {
-      const f = fixture(parentOnMain);
+      const f = await fixture(parentOnMain);
       const result = await verifyClawHubPostpublish(f.options);
       expect(result.complete).toBe(true);
       expect(result.packages).toHaveLength(1);
@@ -303,7 +313,7 @@ describe("ClawHub detached postpublish verification", () => {
   it.each(["failure", "cancelled"])(
     "does not contact the registry for a %s child",
     async (conclusion) => {
-      const f = fixture();
+      const f = await fixture();
       f.child.conclusion = conclusion;
       await expect(verifyClawHubPostpublish(f.options)).rejects.toThrow(/authorized state/u);
       expect(f.registryReads).toEqual([]);
@@ -311,14 +321,14 @@ describe("ClawHub detached postpublish verification", () => {
   );
 
   it("rejects a replayed successful parent event before downloading artifacts", async () => {
-    const f = fixture();
+    const f = await fixture();
     f.metadata.set("actions/runs/10/attempts/1", { ...f.parent, run_attempt: 2 });
     await expect(verifyClawHubPostpublish(f.options)).rejects.toThrow(/runAttempt mismatch/u);
     expect(f.registryReads).toEqual([]);
   });
 
   it("records an explicit no-child outcome without claiming registry verification", async () => {
-    const f = fixture();
+    const f = await fixture();
     const archive = zip(
       "dispatch.json",
       Buffer.from(
@@ -340,7 +350,7 @@ describe("ClawHub detached postpublish verification", () => {
   });
 
   it("does not mistake a missing dispatch record for an empty release", async () => {
-    const f = fixture();
+    const f = await fixture();
     f.metadata.set("actions/runs/10/artifacts?per_page=100&page=1", {
       total_count: 0,
       artifacts: [],
@@ -350,7 +360,7 @@ describe("ClawHub detached postpublish verification", () => {
   });
 
   it("rejects a different parent-approved inventory even when all archive digests verify", async () => {
-    const f = fixture();
+    const f = await fixture();
     const receipt = {
       ...f.receipt,
       packages: [{ ...f.receipt.packages[0], inventoryDigest: "f".repeat(64) }],
@@ -368,7 +378,7 @@ describe("ClawHub detached postpublish verification", () => {
   });
 
   it("rejects package archive substitution before contacting the registry", async () => {
-    const f = fixture();
+    const f = await fixture();
     f.archives.set(3, zip("example.tgz", Buffer.from("substituted")));
     await expect(verifyClawHubPostpublish(f.options)).rejects.toThrow(/(size|digest|bytes)/u);
     expect(f.registryReads).toEqual([]);

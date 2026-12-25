@@ -3,7 +3,6 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { toStringifiedError } from "@openclaw/normalization-core/error-coercion";
 import * as tar from "tar";
 import { loadSqliteVecExtension } from "../../packages/memory-host-sdk/src/engine-storage.js";
 import {
@@ -80,7 +79,6 @@ async function listArchiveEntries(archivePath: string) {
   let invalidReason: string | undefined;
   await tar.t({
     file: archivePath,
-    gzip: true,
     maxDecompressionRatio: BACKUP_MAX_DECOMPRESSION_RATIO,
     onwarn: (code, message) => {
       if (code === "TAR_BAD_ARCHIVE" && invalidReason === undefined) {
@@ -103,29 +101,36 @@ async function extractManifest(params: {
   archivePath: string;
   manifestEntryPath: string;
 }): Promise<string> {
-  const limitError = new Error(`Backup manifest exceeds ${MAX_MANIFEST_BYTES} byte limit.`);
-  let manifestContentPromise: Promise<Buffer | Error> | undefined;
+  let manifestContent: string | undefined;
+  let manifestError: Error | undefined;
   await tar.t({
     file: params.archivePath,
-    gzip: true,
     maxDecompressionRatio: BACKUP_MAX_DECOMPRESSION_RATIO,
     filter: (entryPath) => entryPath === params.manifestEntryPath,
-    onReadEntry: (entry) => {
-      manifestContentPromise =
-        entry.size > MAX_MANIFEST_BYTES
-          ? Promise.resolve(limitError)
-          : entry.concat().catch((error: unknown) => toStringifiedError(error));
+    onReadEntry: async (entry) => {
+      // tar v8's ReadEntry body must be read before the parser advances
+      // (unread bodies are discarded between entries), so checking the
+      // header's declared size up front avoids buffering an oversized
+      // manifest just to reject it afterward.
+      if (entry.size > MAX_MANIFEST_BYTES) {
+        manifestError = new Error(`Backup manifest exceeds ${MAX_MANIFEST_BYTES} byte limit.`);
+        return;
+      }
+      try {
+        manifestContent = await entry.text();
+      } catch (err) {
+        manifestError = err instanceof Error ? err : new Error(String(err));
+      }
     },
   });
 
-  if (!manifestContentPromise) {
+  if (manifestContent === undefined && !manifestError) {
     throw new Error(`Archive is missing manifest entry: ${params.manifestEntryPath}`);
   }
-  const content = await manifestContentPromise;
-  if (content instanceof Error) {
-    throw content;
+  if (manifestError) {
+    throw manifestError;
   }
-  return content.toString("utf8");
+  return manifestContent ?? "";
 }
 
 function formatResult(result: BackupVerifyResult): string {
@@ -483,8 +488,7 @@ async function verifySqliteSnapshots(params: {
     const sqliteEntriesByRawPath = new Map(sqliteEntries.map((entry) => [entry.raw, entry]));
     await tar.x({
       file: params.archivePath,
-      gzip: true,
-      maxDecompressionRatio: BACKUP_MAX_DECOMPRESSION_RATIO,
+        maxDecompressionRatio: BACKUP_MAX_DECOMPRESSION_RATIO,
       cwd: tempDir,
       strict: true,
       preserveOwner: false,

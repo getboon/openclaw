@@ -1311,7 +1311,7 @@ describe("plugin publication artifact", () => {
     );
   });
 
-  it("rejects regular-file paths that the consumer coerces into directories", () => {
+  it("rejects regular-file paths that the consumer coerces into directories", async () => {
     const root = tempDir();
     const artifactDir = path.join(root, "artifact");
     const markerPath = path.join(root, "marker");
@@ -1329,7 +1329,7 @@ describe("plugin publication artifact", () => {
     );
 
     const consumerEntries: Array<{ path: string; size: number; type: string }> = [];
-    tar.t({
+    await tar.t({
       file: tarballPath,
       onReadEntry: (entry) => {
         consumerEntries.push({
@@ -1339,7 +1339,6 @@ describe("plugin publication artifact", () => {
         });
       },
       onwarn: () => undefined,
-      sync: true,
     });
     expect(consumerEntries.at(-1)).toMatchObject({
       path: "package/package.json/",
@@ -1385,7 +1384,7 @@ describe("plugin publication artifact", () => {
     expect(existsSync(markerPath)).toBe(false);
   });
 
-  it("rejects V7 headers whose prefix bytes disagree with node-tar path semantics", () => {
+  it("rejects V7 headers whose prefix bytes disagree with node-tar path semantics", async () => {
     const root = tempDir();
     const artifactDir = path.join(root, "artifact");
     const markerPath = path.join(root, "marker");
@@ -1405,11 +1404,10 @@ describe("plugin publication artifact", () => {
     );
 
     const consumerPaths: string[] = [];
-    tar.t({
+    await tar.t({
       file: tarballPath,
       onReadEntry: (entry) => consumerPaths.push(entry.path),
       onwarn: () => undefined,
-      sync: true,
     });
     expect(consumerPaths).toContain("package.json");
     expect(consumerPaths).not.toContain("package/package.json");
@@ -1432,6 +1430,12 @@ describe("plugin publication artifact", () => {
         header.fill(0, 157, 257);
         Buffer.from("\0\nhidden-link", "utf8").copy(header, 157);
       },
+      // tar v8's linkpath decoding stops at the NUL terminator without the
+      // trailing-byte alignment confusion v7 had, so its own consumer no
+      // longer misreads the decoy's embedded nested manifest as a second
+      // top-level entry; the production parser's independent raw-header
+      // check below still catches the corruption regardless.
+      expectedDecoyOccurrences: 1,
       message: /tar entry link path has non-zero bytes after its NUL terminator/u,
     },
     {
@@ -1460,7 +1464,7 @@ describe("plugin publication artifact", () => {
       },
       message: new RegExp(`${field} must not use base-256 encoding`, "u"),
     })),
-  ])("rejects $label headers that make npm consume a nested manifest", (testCase) => {
+  ])("rejects $label headers that make npm consume a nested manifest", async (testCase) => {
     const root = tempDir();
     const artifactDir = path.join(root, "artifact");
     const markerPath = path.join(root, "marker");
@@ -1497,14 +1501,13 @@ describe("plugin publication artifact", () => {
     );
 
     const consumerPaths: string[] = [];
-    tar.t({
+    await tar.t({
       file: tarballPath,
       onReadEntry: (entry) => consumerPaths.push(entry.path),
       onwarn: () => undefined,
-      sync: true,
     });
     expect(consumerPaths.filter((entryPath) => entryPath === "package/package.json")).toHaveLength(
-      2,
+      testCase.expectedDecoyOccurrences ?? 2,
     );
     expect(() => createPluginPublicationArtifact(publicationParams(artifactDir))).toThrow(
       testCase.message,
@@ -1512,7 +1515,7 @@ describe("plugin publication artifact", () => {
     expect(existsSync(markerPath)).toBe(false);
   });
 
-  it("rejects PAX metadata containing control characters", () => {
+  it("rejects PAX metadata containing control characters", async () => {
     const root = tempDir();
     const artifactDir = path.join(root, "artifact");
     const markerPath = path.join(root, "marker");
@@ -1540,11 +1543,10 @@ describe("plugin publication artifact", () => {
     );
 
     const consumerPaths: string[] = [];
-    tar.t({
+    await tar.t({
       file: tarballPath,
       onReadEntry: (entry) => consumerPaths.push(entry.path),
       onwarn: () => undefined,
-      sync: true,
     });
     expect(consumerPaths.filter((entryPath) => entryPath === "package/package.json")).toHaveLength(
       1,

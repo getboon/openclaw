@@ -104,7 +104,7 @@ describe("standalone bundled channel smoke", () => {
 });
 
 describe("collectSourcePackWorkspaceDependencyErrors", () => {
-  it("rejects the plain source pack that pnpm rewrites without bundling @openclaw/ai", () => {
+  it("rejects the plain source pack that pnpm rewrites without bundling @openclaw/ai", async () => {
     const rootDir = tempDirs.make("openclaw-source-pack-workspace-");
     const aiDir = path.join(rootDir, "packages", "ai");
     const packDir = path.join(rootDir, "pack");
@@ -153,7 +153,7 @@ describe("collectSourcePackWorkspaceDependencyErrors", () => {
     const filename = Array.isArray(packResult) ? packResult[0]?.filename : packResult.filename;
     expect(filename).toBeTruthy();
     const tarballPath = path.resolve(packDir, path.basename(filename ?? ""));
-    tar.x({ cwd: extractDir, file: tarballPath, sync: true });
+    await tar.x({ cwd: extractDir, file: tarballPath });
 
     const packedPackageJson = JSON.parse(
       readFileSync(path.join(extractDir, "package", "package.json"), "utf8"),
@@ -207,7 +207,7 @@ describe("collectSourcePackWorkspaceDependencyErrors", () => {
     ).toHaveLength(2);
   });
 
-  it("omits build-only workspace dependencies from direct pnpm pack manifests", () => {
+  it("omits build-only workspace dependencies from direct pnpm pack manifests", async () => {
     const rootDir = tempDirs.make("openclaw-direct-pack-manifest-");
     const packDir = path.join(rootDir, "pack");
     const extractDir = path.join(rootDir, "extract");
@@ -251,7 +251,7 @@ describe("collectSourcePackWorkspaceDependencyErrors", () => {
     if (!tarballName) {
       throw new Error("pnpm pack did not produce the expected tarball");
     }
-    tar.x({ cwd: extractDir, file: path.join(packDir, tarballName), sync: true });
+    await tar.x({ cwd: extractDir, file: path.join(packDir, tarballName) });
 
     const packedPackageJson = JSON.parse(
       readFileSync(path.join(extractDir, "package", "package.json"), "utf8"),

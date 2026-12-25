@@ -357,9 +357,9 @@ async function writeTarball(params: {
         noMtime: true,
         portable: true,
         strict: true,
-        onWriteEntry: ({ stat }) => {
-          if (stat) {
-            stat.mode = (stat.mode & ~0o777) | WORKER_BUNDLE_ARTIFACT_MODE;
+        onWriteEntry: (entry) => {
+          if (entry.mode !== undefined) {
+            entry.mode = (entry.mode & ~0o777) | WORKER_BUNDLE_ARTIFACT_MODE;
           }
         },
       },

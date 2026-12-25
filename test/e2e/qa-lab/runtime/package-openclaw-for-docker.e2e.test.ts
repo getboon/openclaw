@@ -1,11 +1,11 @@
 // Package OpenClaw For Docker tests cover QA Lab package artifact evidence.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import zlib from "node:zlib";
 import { MAX_TIMER_TIMEOUT_MS } from "@openclaw/normalization-core/number-coercion";
 import * as tar from "tar";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -857,25 +857,27 @@ describe("package-openclaw-for-docker", () => {
 
       const entryModes = new Map<string, number>();
       const files: Array<{ path: string; size: number; mode: number }> = [];
-      const extendedAttributeHeaders: string[] = [];
-      const parser = new tar.Parser({
+      const bytes = fs.readFileSync(tarball);
+      await tar.t({
+        file: tarball,
         onReadEntry: (entry) => {
           const mode = (entry.mode ?? 0) & 0o777;
           entryModes.set(entry.path, mode);
           files.push({ path: entry.path.replace(/^package\//u, ""), size: entry.size, mode });
-          entry.resume();
         },
       });
-      // ReadEntry drops unknown PAX fields, so inspect the raw header keys.
-      parser.on("meta", (metadata: string) => {
-        extendedAttributeHeaders.push(
-          ...(metadata.match(/(?:LIBARCHIVE|SCHILY)\.xattr\.[^=\n]+(?==)/gu) ?? []),
-        );
-      });
-      const parsed = once(parser, "end");
-      const bytes = fs.readFileSync(tarball);
-      parser.end(bytes);
-      await parsed;
+      // tar v8's Parser stopped surfacing raw PAX header text (ReadEntry's
+      // parsed `extended`/`globalExtended` fields drop unknown keys the same
+      // way), so scan the decompressed archive bytes directly for the xattr
+      // key prefixes instead of a per-entry "meta" event.
+      const extendedAttributeHeaders = [
+        ...new Set(
+          zlib
+            .gunzipSync(bytes)
+            .toString("latin1")
+            .match(/(?:LIBARCHIVE|SCHILY)\.xattr\.[^=\n]+(?==)/gu) ?? [],
+        ),
+      ];
       expect(extendedAttributeHeaders).toEqual([]);
       expect(entryModes.get("package/dist/index.js")).toBe(0o644);
       expect(entryModes.get("package/openclaw.mjs")).toBe(0o755);

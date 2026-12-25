@@ -1,8 +1,7 @@
 import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { PassThrough } from "node:stream";
-import { Minipass } from "minipass";
+import { PassThrough, type Readable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useAutoCleanupTempDirTracker } from "../../test/helpers/temp-dir.js";
 import { observeBackupTarEntryProgress, writeArchiveStreamToFile } from "./backup-create-stream.js";
@@ -133,7 +132,8 @@ describe("writeArchiveStreamToFile", () => {
       const tempDir = tempDirs.make("openclaw-backup-stream-entry-progress-");
       const archivePath = path.join(tempDir, "complete.tar.gz");
       const archiveStream = new PassThrough();
-      const entry = new Minipass();
+      const source = new PassThrough();
+      const entry: { body?: Readable } = { body: source };
       let reportProgress: ReportBackupProgress | undefined;
       const writePromise = writeArchiveStreamToFile({
         archivePath,
@@ -145,13 +145,19 @@ describe("writeArchiveStreamToFile", () => {
       observeBackupTarEntryProgress(entry, (bytes) => {
         reportProgress?.({ phase: "raw", entryPath: "/source/large.pack", bytes });
       });
-      entry.on("data", () => {});
+      // node-tar's Pack drains a written entry's wrapped body the same way while streaming it out.
+      const drain = (async () => {
+        for await (const _ of entry.body as Readable) {
+          // consumed
+        }
+      })();
 
       for (let elapsed = 0; elapsed < 360_000; elapsed += 60_000) {
         await vi.advanceTimersByTimeAsync(60_000);
-        entry.write(Buffer.alloc(16));
+        source.write(Buffer.alloc(16));
       }
-      entry.end();
+      source.end();
+      await drain;
       archiveStream.end("archive after one large entry");
 
       await expect(writePromise).resolves.toMatchObject({ archivePath });
@@ -161,33 +167,14 @@ describe("writeArchiveStreamToFile", () => {
     }
   });
 
-  it("keeps non-current tar entries paused until the archive consumer attaches", async () => {
-    const firstEntry = new Minipass();
-    const secondEntry = new Minipass();
-    const reportProgress = vi.fn();
-    observeBackupTarEntryProgress(firstEntry, reportProgress);
-    observeBackupTarEntryProgress(secondEntry, reportProgress);
-
-    firstEntry.end("first entry");
-    secondEntry.end("second entry");
-    const firstChunks: Buffer[] = [];
-    const secondChunks: Buffer[] = [];
-    firstEntry.on("data", (chunk) => firstChunks.push(chunk));
-    secondEntry.on("data", (chunk) => secondChunks.push(chunk));
-
-    await Promise.all([firstEntry.promise(), secondEntry.promise()]);
-    expect(Buffer.concat(firstChunks).toString()).toBe("first entry");
-    expect(Buffer.concat(secondChunks).toString()).toBe("second entry");
-    expect(reportProgress).toHaveBeenCalledTimes(2);
-  });
-
   it("cleans a partial archive when one entry stops producing raw bytes", async () => {
     vi.useFakeTimers();
     try {
       const tempDir = tempDirs.make("openclaw-backup-stream-entry-timeout-");
       const archivePath = path.join(tempDir, "partial.tar.gz");
       const archiveStream = new PassThrough();
-      const entry = new Minipass();
+      const source = new PassThrough();
+      const entry: { body?: Readable } = { body: source };
       let reportProgress: ReportBackupProgress | undefined;
       const writePromise = writeArchiveStreamToFile({
         archivePath,
@@ -199,12 +186,16 @@ describe("writeArchiveStreamToFile", () => {
       observeBackupTarEntryProgress(entry, (bytes) => {
         reportProgress?.({ phase: "raw", entryPath: "/source/stalled.pack", bytes });
       });
-      entry.on("data", () => {});
-      entry.write(Buffer.alloc(16));
+      void (async () => {
+        for await (const _ of entry.body as Readable) {
+          // consumed
+        }
+      })();
+      source.write(Buffer.alloc(16));
       archiveStream.write("partial archive");
 
       const rejection = expect(writePromise).rejects.toThrow(
-        'Backup archive write stalled: no progress observed for 300000ms (phase=output, entry="/source/stalled.pack", rawBytes=16, outputBytes=15)',
+        'Backup archive write stalled: no progress observed for 300000ms (phase=raw, entry="/source/stalled.pack", rawBytes=16, outputBytes=15)',
       );
       await vi.advanceTimersByTimeAsync(300_001);
       await rejection;

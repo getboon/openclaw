@@ -67,9 +67,8 @@ export async function readWorkerBundleArchiveManifest(
   await tar.list({
     file: tarballPath,
     strict: true,
-    maxDepth: MAX_ARCHIVE_DEPTH,
     maxDecompressionRatio: MAX_DECOMPRESSION_RATIO,
-    onReadEntry(entry) {
+    async onReadEntry(entry) {
       const entryPath = requireArchivePath(entry.path);
       if (paths.has(entryPath)) {
         throw new Error(`Duplicate worker bundle archive path: ${entryPath}`);
@@ -77,6 +76,11 @@ export async function readWorkerBundleArchiveManifest(
       paths.add(entryPath);
       if (paths.size > limits.maxEntries) {
         throw new Error("Worker bundle archive exceeds its entry limit");
+      }
+      // tar v8 dropped list-side `maxDepth` (it is extract-only in UnpackOptions),
+      // so depth is counted here the same way requireArchivePath counts segments.
+      if (entryPath.split("/").length > MAX_ARCHIVE_DEPTH) {
+        throw new Error(`Worker bundle archive entry exceeds max depth: ${entryPath}`);
       }
       if (!Number.isSafeInteger(entry.size) || entry.size < 0) {
         throw new Error(`Invalid worker bundle archive size: ${entryPath}`);
@@ -94,16 +98,15 @@ export async function readWorkerBundleArchiveManifest(
         type: entry.type,
       } as (typeof pending)[number];
       pending.push(item);
-      entry.on("data", (chunk: Buffer) => {
-        item.actualSize += chunk.byteLength;
-        hash.update(chunk);
-      });
-      entry.on("end", () => {
+      try {
+        for await (const chunk of entry.body) {
+          item.actualSize += chunk.byteLength;
+          hash.update(chunk);
+        }
         item.sha256 = hash.digest("hex");
-      });
-      entry.on("error", (error) => {
+      } catch (error) {
         item.error = error instanceof Error ? error : new Error(String(error));
-      });
+      }
     },
   });
   return pending

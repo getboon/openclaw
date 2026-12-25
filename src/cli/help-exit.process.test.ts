@@ -37,10 +37,8 @@ async function listBackupArchiveEntries(archivePath: string): Promise<string[]> 
   const entries: string[] = [];
   await tar.t({
     file: archivePath,
-    gzip: true,
     onentry: (entry) => {
       entries.push(entry.path);
-      entry.resume();
     },
   });
   return entries;

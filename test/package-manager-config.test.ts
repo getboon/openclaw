@@ -112,8 +112,11 @@ describe("package manager build policy", () => {
     const packages = collectPnpmLockPackages();
 
     expect(overrides["lru-cache"]).toBeUndefined();
+    // yallist no longer needs its own nested scope here: tar@8 dropped its
+    // yallist@5 dependency, so yallist@4 (lru-cache's own dependency) is now
+    // the only version in the graph and resolves without a forked pin.
     expect(overrides["lru-memoizer@2.3.0"]).toMatchObject({
-      "lru-cache": { ".": "6.0.0", yallist: "4.0.0" },
+      "lru-cache": "6.0.0",
     });
     if (packages.has("lru-memoizer@3.0.0")) {
       const lruCacheVersion = (overrides["lru-memoizer@3.0.0"] as Record<string, string>)[

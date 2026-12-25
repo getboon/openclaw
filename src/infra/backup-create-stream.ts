@@ -1,20 +1,29 @@
 import fsSync, { createWriteStream, type Stats } from "node:fs";
 import fs from "node:fs/promises";
-import { Transform } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { sameFileIdentity } from "./fs-safe-advanced.js";
 
 const BACKUP_ARCHIVE_IDLE_TIMEOUT_MS = 5 * 60_000;
 
-type DestroyableArchiveStream = (NodeJS.ReadableStream | AsyncIterable<Uint8Array>) & {
-  destroy(error?: Error): unknown;
-};
+type DestroyableArchiveStream =
+  | (NodeJS.ReadableStream & { destroy(error?: Error): unknown })
+  | (ReadableStream<Uint8Array> & { cancel(reason?: unknown): unknown })
+  | AsyncIterable<Uint8Array>;
 
-type BackupTarEntryProgressStream = {
-  flowing: boolean;
-  on(event: "data", listener: (chunk: Buffer | string) => void): unknown;
-  pause(): unknown;
-};
+// tar v8's WriteEntry is a plain data object, not a stream: a file-system Pack
+// already assigns its body before `onWriteEntry` fires (whole-file `Uint8Array`
+// for small files, or a lazy `AsyncIterable<Uint8Array>` for large ones read in
+// chunks). Wrapping that body is the only way left to observe raw bytes as the
+// entry streams out, mirroring what a v7 Minipass `"data"` listener gave for
+// free.
+type BackupTarEntryBody =
+  | Uint8Array
+  | Blob
+  | ReadableStream<Uint8Array>
+  | AsyncIterable<Uint8Array>
+  | Iterable<Uint8Array>;
 
 type BackupArchiveProgress = {
   bytes?: number;
@@ -32,18 +41,31 @@ export type PreparedBackupArchive = BackupArchiveCleanupReceipt & {
 };
 
 export function observeBackupTarEntryProgress(
-  entry: BackupTarEntryProgressStream,
+  entry: { body?: BackupTarEntryBody },
   reportProgress: (bytes: number) => void,
 ): void {
-  const wasFlowing = entry.flowing;
-  entry.on("data", (chunk) => {
-    reportProgress(typeof chunk === "string" ? Buffer.byteLength(chunk) : chunk.length);
-  });
-  if (!wasFlowing) {
-    // node-tar calls onWriteEntry before emitting the header. Adding a Minipass
-    // data listener starts flow, so pause until Pack attaches its own consumer.
-    entry.pause();
+  const body = entry.body;
+  if (body === undefined) {
+    return;
   }
+  if (body instanceof Uint8Array) {
+    // A whole small file already arrived in one chunk before this callback
+    // ran, so there is nothing to observe mid-stream; report it as done.
+    reportProgress(body.byteLength);
+    return;
+  }
+  if (Symbol.asyncIterator in body) {
+    const source = body;
+    entry.body = (async function* observedBackupTarEntryBody() {
+      for await (const chunk of source) {
+        reportProgress(chunk.byteLength);
+        yield chunk;
+      }
+    })();
+  }
+  // A Blob, a Web ReadableStream, or a sync Iterable body is not produced by
+  // node-tar's own file-system Pack, so progress for it goes unobserved
+  // rather than guessed.
 }
 
 // OpenClaw's one-user trust model treats hostile same-UID pathname rewrites as
@@ -84,6 +106,18 @@ export async function writeArchiveStreamToFile(params: {
   let openedIdentity: Stats | undefined;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   let idleTimeoutError: Error | undefined;
+  let rejectIdleDeadline: ((error: Error) => void) | undefined;
+  // destroy()/abort() below only ask the producer to stop; neither can
+  // preempt a filesystem read it is already awaiting (e.g. a stalled or
+  // slow disk), so pipeline()'s promise can stay pending well past this
+  // deadline until that read settles on its own, if it ever does. Race it
+  // against this deadline instead of awaiting it directly, so a stuck
+  // producer still bounds this function's settlement; Promise.race
+  // subscribes to pipelinePromise synchronously, so its eventual settlement
+  // in the background is always handled, never an unhandled rejection.
+  const idleDeadline = new Promise<never>((_resolve, reject) => {
+    rejectIdleDeadline = reject;
+  });
   let lastEntryPath: string | undefined;
   let lastProgress: BackupArchiveProgress | undefined;
   let outputBytes = 0;
@@ -118,8 +152,11 @@ export async function writeArchiveStreamToFile(params: {
       idleTimeoutError = new Error(
         `Backup archive write stalled: no progress observed for ${idleTimeoutMs}ms (phase=${lastProgress?.phase ?? "starting"}${entrySuffix}, rawBytes=${producerBytes}, outputBytes=${outputBytes})`,
       );
-      archiveStream?.destroy(idleTimeoutError);
+      if (archiveStream && "destroy" in archiveStream) {
+        archiveStream.destroy(idleTimeoutError);
+      }
       controller.abort(idleTimeoutError);
+      rejectIdleDeadline?.(idleTimeoutError);
     }, idleTimeoutMs);
   };
   const progress = new Transform({
@@ -142,12 +179,22 @@ export async function writeArchiveStreamToFile(params: {
     }
   });
   try {
-    archiveStream = params.createArchiveStream(reportProgress);
+    const createdArchiveStream = params.createArchiveStream(reportProgress);
+    // pipeline()'s `signal` option only cancels a raw WHATWG ReadableStream
+    // source by first racing it through the Node Readable it builds
+    // internally; given the WHATWG stream directly, abort() never reaches
+    // its reader and the pipeline promise hangs forever past the idle
+    // timeout. Readable.fromWeb() gives it that reader up front, so our own
+    // destroy() below and pipeline's own abort handling both take effect.
+    archiveStream =
+      !("destroy" in createdArchiveStream) && "cancel" in createdArchiveStream
+        ? Readable.fromWeb(createdArchiveStream as WebReadableStream<Uint8Array>)
+        : createdArchiveStream;
     const pipelinePromise = pipeline(archiveStream, progress, archiveWriteStream, {
       signal: controller.signal,
     });
     reportProgress();
-    await pipelinePromise;
+    await Promise.race([pipelinePromise, idleDeadline]);
     const currentIdentity = await fs.lstat(params.archivePath);
     if (
       !openedIdentity?.isFile() ||
