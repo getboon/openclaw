@@ -246,10 +246,9 @@ async function resolvePatchTarget(
   requesterSessionKey: string;
 }> {
   const context = resolveSessionToolContext(opts);
-  // An omitted target is the documented "current" default. Route it through
-  // the same live-run binding as an explicit "current" only when a distinct
-  // run session exists to bind to; otherwise keep the direct policy-key path
-  // so callers without a sandboxed run never pick up "current"'s gateway probe.
+  // Omitted targets default to "current"; bind that alias to the live run when
+  // available, but preserve the direct policy-key path otherwise to avoid the
+  // gateway probe used by "current" without a run session.
   const rawKey = sessionKey ?? (opts.runSessionKey ? "current" : context.effectiveRequesterKey);
   const liveSelfSessionKey = opts.runSessionKey ?? context.effectiveRequesterKey;
   const requesterAgentId = resolveSessionAgentId({
