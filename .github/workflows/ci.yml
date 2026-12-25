@@ -1730,12 +1730,8 @@ jobs:
       - name: Install security scanners
         # pre-commit-hooks and zizmor are consumed as `language: system` hooks above
         # (detect-private-key, zizmor binaries on PATH); upstream's pre-commit-only
-        # install would leave both hooks with no executable to run. These versions
-        # must track .pre-commit-config.yaml's zizmor/pre-commit-hooks revs -- this
-        # job can't read that file as a remote hook repo (GIT_ALLOW_PROTOCOL=file
-        # blocks the clone), so it carries its own pin instead. Guarded by
-        # test/scripts/ci-workflow-guards.test.ts, which derives the expected
-        # versions from .pre-commit-config.yaml and fails if they diverge.
+        # install would leave both hooks with no executable to run. Versions here
+        # must track .pre-commit-config.yaml's pins; a guard test fails if they diverge.
         run: python3 --version && python3 -m pip install --disable-pip-version-check pre-commit==4.6.2 pre-commit-hooks==6.0.0 zizmor==1.29.0
 
       - name: Detect committed private keys

@@ -114,26 +114,23 @@ const readCiWorkflow = (() => {
 function readPreCommitPinnedVersion(repoUrlFragment: string, repoLabel: string): string {
   const configPath = ".pre-commit-config.yaml";
   const text = readFileSync(configPath, "utf8");
-  const repoLineMatch = new RegExp(`- repo:\\s*\\S*${repoUrlFragment}\\S*`, "u").exec(text);
-  if (!repoLineMatch) {
-    throw new Error(
-      `${configPath}: no "- repo:" block found for ${repoLabel} (${repoUrlFragment})`,
-    );
-  }
+  const repoLineMatch = expectDefined(
+    new RegExp(`- repo:\\s*\\S*${repoUrlFragment}\\S*`, "u").exec(text),
+    `${configPath} "- repo:" block for ${repoLabel} (${repoUrlFragment})`,
+  );
   const afterRepoLine = text.slice(repoLineMatch.index + repoLineMatch[0].length);
   const nextRepoIndex = afterRepoLine.search(/\n\s*- repo:/u);
   const block = nextRepoIndex === -1 ? afterRepoLine : afterRepoLine.slice(0, nextRepoIndex);
-  const revMatch = /^\s*rev:\s*(.+)$/mu.exec(block);
-  if (!revMatch) {
-    throw new Error(`${configPath}: ${repoLabel}'s "- repo:" block has no "rev:" line`);
-  }
-  const versionMatch = /v(\d+\.\d+\.\d+)/u.exec(revMatch[1]);
-  if (!versionMatch) {
-    throw new Error(
-      `${configPath}: could not parse a "vX.Y.Z" version from ${repoLabel}'s rev line: ${revMatch[1]}`,
-    );
-  }
-  return versionMatch[1];
+  const revMatch = expectDefined(
+    /^\s*rev:\s*(.+)$/mu.exec(block),
+    `${configPath} ${repoLabel}'s "- repo:" block "rev:" line`,
+  );
+  const revValue = expectDefined(revMatch[1], `${configPath} ${repoLabel}'s "rev:" capture group`);
+  const versionMatch = expectDefined(
+    /v(\d+\.\d+\.\d+)/u.exec(revValue),
+    `${configPath} a "vX.Y.Z" version in ${repoLabel}'s rev line (${revValue})`,
+  );
+  return expectDefined(versionMatch[1], `${configPath} ${repoLabel}'s version capture group`);
 }
 
 function evaluateWorkflowExpression(
@@ -6473,8 +6470,10 @@ server.listen(0, "127.0.0.1", () => {
       "pre-commit-hooks",
       "pre-commit-hooks",
     );
-    expect(installStep.run).toContain(
-      `pre-commit==4.6.2 pre-commit-hooks==${preCommitHooksVersion} zizmor==${zizmorVersion}`,
+    // Padded with boundary spaces so a point release (zizmor==1.29.0.post1) can't
+    // satisfy this as a mere substring of the expected exact pin.
+    expect(` ${installStep.run} `).toContain(
+      ` pre-commit==4.6.2 pre-commit-hooks==${preCommitHooksVersion} zizmor==${zizmorVersion} `,
     );
     expect(privateKeyStep.run).toContain("GIT_ALLOW_PROTOCOL=file GIT_CONFIG_COUNT=0");
     expect(zizmorStep.run).toContain("GIT_ALLOW_PROTOCOL=file GIT_CONFIG_COUNT=0");
