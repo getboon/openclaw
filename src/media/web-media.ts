@@ -1238,9 +1238,12 @@ async function loadWebMediaInternal(
     } catch (err) {
       if (err instanceof FsSafeError) {
         if (err.code === "too-large") {
-          throw new Error(`Media exceeds ${formatMb(sourceReadCap, 0)}MB limit`, {
-            cause: err,
-          });
+          throw new Error(
+            `Local media file too large: ${mediaUrl} (limit of ${sourceReadCap} bytes)`,
+            {
+              cause: err,
+            },
+          );
         }
         if (err.code === "not-found") {
           throw new LocalMediaAccessError("not-found", `Local media file not found: ${mediaUrl}`, {
