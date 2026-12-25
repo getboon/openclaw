@@ -1049,7 +1049,7 @@ describe("executeAgentTurn: provider failures", () => {
     }
   });
 
-  it("redacts classified raw Codex API payloads in verbose external errors", async () => {
+  it("formats raw Codex API payloads before forwarding verbose external errors", async () => {
     const raw =
       'Codex error: {"type":"error","error":{"type":"server_error","message":"Something exploded"},"sequence_number":2}';
     state.runEmbeddedAgentMock.mockRejectedValueOnce(new Error(raw));
@@ -1062,10 +1062,9 @@ describe("executeAgentTurn: provider failures", () => {
     expect(result.kind).toBe("final");
     if (result.kind === "final") {
       expect(result.payload.text).toBe(
-        "⚠️ LLM request failed (provider internal error). " +
-          "This is usually temporary — try again shortly.",
+        "⚠️ Agent failed before reply: LLM error server_error: Something exploded. " +
+          "Please try again, or use /new to start a fresh session.",
       );
-      expect(result.payload.text).not.toContain("Something exploded");
     }
   });
 });

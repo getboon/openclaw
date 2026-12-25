@@ -30,6 +30,15 @@ const ASSISTANT_REQUEST_FAILURE_REASON = {
 /** Render classified facts without exposing raw provider response text. */
 export function renderAssistantRequestFailureCopy(
   facts: AssistantRequestFailureCopyFacts,
+  options?: {
+    /**
+     * The caller's verbose opt-in for forwarding raw provider text
+     * (agent-runner-failure-reply.ts). The "usually temporary" copy below is
+     * the same opaque sentence for every reason in that group, so verbose
+     * mode defers to the raw-forwarding fallback instead of repeating it.
+     */
+    preferRawDetails?: boolean;
+  },
 ): string | undefined {
   const provider = facts.provider?.trim();
   const model = facts.model?.trim();
@@ -54,6 +63,9 @@ export function renderAssistantRequestFailureCopy(
     facts.reason === "timeout" ||
     facts.reason === "rate_limit"
   ) {
+    if (options?.preferRawDetails) {
+      return undefined;
+    }
     return `${summary} This is usually temporary — try again shortly.`;
   }
   if (facts.reason === "auth" || facts.reason === "auth_permanent") {

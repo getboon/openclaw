@@ -295,7 +295,11 @@ export function buildExternalRunFailureReply(
   const providerRequestError = failoverFacts.providerRequestError;
   if (providerRequestError) {
     return {
-      text: providerRequestError.userMessage ?? renderAssistantRequestFailureCopy(failoverFacts),
+      text:
+        providerRequestError.userMessage ??
+        renderAssistantRequestFailureCopy(failoverFacts, {
+          preferRawDetails: options?.includeDetails,
+        }),
       isGenericRunnerFailure: false,
     };
   }
@@ -327,20 +331,31 @@ export function buildExternalRunFailureReply(
   if (codexAppServerFailure) {
     return { text: codexAppServerFailure, isGenericRunnerFailure: false };
   }
-  const classifiedFailure = renderAssistantRequestFailureCopy(failoverFacts);
+  // "format" defers to resolveGatewayFailureCode's malformed-history mapping
+  // below instead of this generic reason table, which has no copy that specific.
+  const classifiedFailure =
+    failoverFacts.reason === "format"
+      ? undefined
+      : renderAssistantRequestFailureCopy(failoverFacts, {
+          preferRawDetails: options?.includeDetails,
+        });
   if (classifiedFailure) {
     return { text: classifiedFailure, isGenericRunnerFailure: false };
   }
-  // Below this point the failure is unclassified (no reason/provider/model/status
-  // facts at all) — the deterministic gateway-failure-code class
-  // (resolveGatewayFailureCode) owns that copy for a direct conversation; verbose
-  // mode is the explicit opt-in for forwarding raw provider text, because
-  // sanitization does not make raw provider bodies safe.
+  // Below this point the failure is a format failure or unclassified (no
+  // reason/provider/model/status facts at all) — the deterministic
+  // gateway-failure-code class (resolveGatewayFailureCode) owns that copy for
+  // a direct conversation; verbose mode is the explicit opt-in for forwarding
+  // raw provider text, because sanitization does not make raw provider
+  // bodies safe.
   return {
     text: options?.includeDetails
       ? formatForwardedExternalRunFailureText(normalizedMessage)
       : messageOriginCodeCopy(resolveGatewayFailureCode(error ?? normalizedMessage)),
-    isGenericRunnerFailure: true,
+    // A non-verbose format failure resolves to the specific, actionable
+    // provider_malformed_history code, not the truly-generic unclassified
+    // fallback — don't let group/channel silence policy treat it as one.
+    isGenericRunnerFailure: !(failoverFacts.reason === "format" && !options?.includeDetails),
   };
 }
 
