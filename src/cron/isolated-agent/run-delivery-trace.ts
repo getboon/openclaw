@@ -232,23 +232,12 @@ export async function resolveCronDeliveryContext(params: {
       sourceDelivery: resolveCronSourceDeliveryPlan({ deliveryPlan, resolvedDelivery }),
     };
   }
-  if (deliveryPlan.mode === "none" && !hasExplicitCronDeliveryTarget(deliveryPlan)) {
-    const resolvedDelivery = {
-      ok: false as const,
-      channel: undefined,
-      to: undefined,
-      accountId: undefined,
-      threadId: undefined,
-      mode: "implicit" as const,
-      error: new Error("delivery is disabled"),
-    };
-    return {
-      deliveryPlan,
-      deliveryRequested: false,
-      resolvedDelivery,
-      sourceDelivery: resolveCronSourceDeliveryPlan({ deliveryPlan, resolvedDelivery }),
-    };
-  }
+  // mode "none" with no explicit target still resolves through the job's own
+  // session identity below rather than short-circuiting here: an
+  // agent-initiated message-tool send needs a real target even when
+  // automatic delivery is off, and the #91613 keyless-inherited refusal
+  // already lives inside resolveDeliveryTarget (see its call below), so a
+  // genuinely keyless cron still fails closed there instead of here.
   const { resolveDeliveryTarget } = await loadCronDeliveryRuntime();
   const resolvedDelivery = await resolveDeliveryTarget(params.cfg, params.agentId, {
     channel: deliveryPlan.channel ?? "last",
