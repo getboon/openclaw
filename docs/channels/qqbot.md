@@ -145,12 +145,14 @@ Notes:
 - "Auth: allowlist" slash commands require an explicit non-wildcard entry in
   `allowFrom` (or `groupAllowFrom` for group invocations) regardless of
   `dmPolicy` / `groupPolicy` — see [Slash commands](#slash-commands).
-- Unlike channels that support an open/wildcard DM policy, QQ Bot's external
-  plugin config schema always requires a concrete, non-wildcard `allowFrom`
-  entry — on the top-level account and on every entry under `accounts` — even
-  before you otherwise need an allowlist. `openclaw channels add` and
-  `openclaw doctor --fix` populate this for you; hand-written config must set
-  it explicitly.
+- QQ Bot's external plugin schema requires a non-wildcard `allowFrom` entry
+  on the top-level account and on every entry under `accounts`, even before
+  you otherwise need an allowlist. `openclaw channels add` and
+  `openclaw doctor --fix` satisfy this with the special
+  `openclaw:approval-disabled` marker when no concrete OpenID is known yet,
+  which keeps DMs open (`dmPolicy: "open"`) while locking native approval
+  actions; use a concrete OpenID in hand-written config when you want to
+  restrict access.
 
 ### Multi-account setup
 
