@@ -69,6 +69,9 @@ Minimal config:
       enabled: true,
       appId: "YOUR_APP_ID",
       clientSecret: "YOUR_APP_SECRET",
+      // Required: the external plugin has no open/wildcard DM policy, so at
+      // least one concrete, non-wildcard OpenID must be listed up front.
+      allowFrom: ["YOUR_QQ_OPENID"],
     },
   },
 }
@@ -88,6 +91,7 @@ File-backed AppSecret:
       enabled: true,
       appId: "YOUR_APP_ID",
       clientSecretFile: "/path/to/qqbot-secret.txt",
+      allowFrom: ["YOUR_QQ_OPENID"],
     },
   },
 }
@@ -141,6 +145,12 @@ Notes:
 - "Auth: allowlist" slash commands require an explicit non-wildcard entry in
   `allowFrom` (or `groupAllowFrom` for group invocations) regardless of
   `dmPolicy` / `groupPolicy` — see [Slash commands](#slash-commands).
+- Unlike channels that support an open/wildcard DM policy, QQ Bot's external
+  plugin config schema always requires a concrete, non-wildcard `allowFrom`
+  entry — on the top-level account and on every entry under `accounts` — even
+  before you otherwise need an allowlist. `openclaw channels add` and
+  `openclaw doctor --fix` populate this for you; hand-written config must set
+  it explicitly.
 
 ### Multi-account setup
 
@@ -153,11 +163,15 @@ Run multiple QQ bots under a single OpenClaw instance:
       enabled: true,
       appId: "111111111",
       clientSecret: "secret-of-bot-1",
+      // Each account, including the top-level one, needs its own non-wildcard
+      // allowFrom — the external plugin requires it per account, not just once.
+      allowFrom: ["BOT1_OWNER_OPENID"],
       accounts: {
         bot2: {
           enabled: true,
           appId: "222222222",
           clientSecret: "secret-of-bot-2",
+          allowFrom: ["BOT2_OWNER_OPENID"],
         },
       },
     },
