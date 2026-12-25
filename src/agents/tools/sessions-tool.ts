@@ -246,7 +246,12 @@ async function resolvePatchTarget(
   requesterSessionKey: string;
 }> {
   const context = resolveSessionToolContext(opts);
-  const rawKey = sessionKey ?? context.effectiveRequesterKey;
+  // An omitted target means the documented default, "current", which must go
+  // through the same live-run binding as an explicit "current" below -- not
+  // straight to the policy/sandbox key, which may never itself be the live
+  // run's transcript session.
+  const rawKey = sessionKey ?? "current";
+  const liveSelfSessionKey = opts.runSessionKey ?? context.effectiveRequesterKey;
   const requesterAgentId = resolveSessionAgentId({
     config: context.cfg,
     sessionKey: context.effectiveRequesterKey,
@@ -292,8 +297,10 @@ async function resolvePatchTarget(
     resolvedAgentId: resolved.agentId,
     requesterAgentId,
   });
-  const isRequesterSession =
-    resolved.key === context.effectiveRequesterKey && agentId === requesterAgentId;
+  // Self-identity for lifecycle checks (reset refusal, archive's own-session
+  // identity fallback) follows the live run, not the policy/sandbox key used
+  // for ownership authorization below.
+  const isRequesterSession = resolved.key === liveSelfSessionKey && agentId === requesterAgentId;
   if (!isRequesterSession) {
     // Session visibility is the configured read/write scope for session tools;
     // the action only selects error copy. Owner gating remains separate.

@@ -106,11 +106,14 @@ export function createOpenClawTools(options?: OpenClawToolsOptions): AnyAgentToo
   });
   // Derived from the same key as the policy agentSessionKey passed to the
   // session lookup tools below, so it can never disagree with it and trip
-  // their strict agent-selection check.
+  // their strict agent-selection check. The execution-run override (which can
+  // legitimately name a different agent than the policy key, e.g. a sandboxed
+  // run) is kept as a fallback for unscoped keys only, never as an explicit
+  // override that could conflict with the policy key's own agent.
   const { sessionAgentId: policySessionAgentId } = resolveSessionAgentIds({
     sessionKey: options?.agentSessionKey,
     config: resolvedConfig,
-    agentId: options?.requesterAgentIdOverride,
+    fallbackAgentId: options?.requesterAgentIdOverride,
   });
   const swarmToolGroups = createOpenClawSwarmToolGroups({
     config: resolvedConfig,

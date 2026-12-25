@@ -118,4 +118,27 @@ describe("sessions_list / sessions_search / sessions key wiring", () => {
     expect(hoisted.searchOpts[0]?.runSessionKey).toBe("agent:support:main:run:abcde123");
     expect(hoisted.sessionsToolOpts[0]?.runSessionKey).toBe("agent:support:main:run:abcde123");
   });
+
+  it("does not throw and still derives the policy-key agent when the production execution override names a different agent", () => {
+    // Mirrors agent-tools.ts's production shape: requesterAgentIdOverride is
+    // the run's executionAgentId (derived from runSessionKey), which can
+    // legitimately name a different agent than the policy agentSessionKey.
+    expect(() =>
+      createOpenClawTools({
+        config: createTestConfig({
+          agents: { entries: { main: { default: true }, support: {} } },
+          tools: { updatePlan: false },
+        } as OpenClawConfig),
+        disableMessageTool: true,
+        disablePluginTools: true,
+        wrapBeforeToolCallHook: false,
+        agentSessionKey: "agent:main:telegram:direct:123",
+        runSessionKey: "agent:support:main",
+        requesterAgentIdOverride: "support",
+      }),
+    ).not.toThrow();
+
+    expect(hoisted.listOpts[0]?.requesterAgentIdOverride).toBe("main");
+    expect(hoisted.sessionsToolOpts[0]?.requesterAgentIdOverride).toBe("main");
+  });
 });
