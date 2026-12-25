@@ -79,8 +79,6 @@ export const CHAINED_ASSERTION_EXCLUDED_ROOTS = [
   "extensions/msteams/src/sdk.ts", // Teams SDK public and deep-import types disagree across package boundaries
   "extensions/qa-lab/src/harness-runtime.ts", // test harness runtime implements the public PluginRuntime surface
   "extensions/qa-lab/src/suite-runtime-agent-session.ts", // symbol-keyed session metadata extends transcript entries
-  "extensions/qqbot/src/bridge/commands/result-dispatcher.ts", // ResolvedQQBotAccount's config shape doesn't structurally overlap GatewayAccount's; the media-target contract only reads common fields at runtime.
-  "extensions/qqbot/src/bridge/runtime.ts", // deliberately trimmed GatewayPluginRuntime view narrows unknown-typed params against the host's precisely-typed PluginRuntime channel functions
   "extensions/reef/protocol/envelope.ts", // signed version fields authenticate before unsupported versions are rejected
   "extensions/signal/src/approval-native.ts", // approval runtime dynamically implements the public channel adapter seam
   "extensions/slack/src/approval-native.ts", // approval runtime dynamically implements the public channel adapter seam

@@ -23,7 +23,26 @@ describe("renderFileAttachmentOutcome", () => {
       outcome: { kind: "rendered-to-images", images: [image] },
       expected: "[PDF content rendered to images]",
     },
+    {
+      // Coverage notices are facts about the extraction, not the text outcome:
+      // they must survive onto the placeholder branches too, not just "extracted".
+      outcome: {
+        kind: "rendered-to-images",
+        images: [image],
+        textNotice: "[Incomplete text: only part of this 3-page PDF was extracted.]",
+      },
+      expected:
+        "[PDF content rendered to images]\n[Incomplete text: only part of this 3-page PDF was extracted.]",
+    },
     { outcome: { kind: "no-extractable-text" }, expected: "[No extractable text]" },
+    {
+      outcome: {
+        kind: "no-extractable-text",
+        textNotice: "[Incomplete text: only part of this 3-page PDF was extracted.]",
+      },
+      expected:
+        "[No extractable text]\n[Incomplete text: only part of this 3-page PDF was extracted.]",
+    },
     {
       outcome: { kind: "unsupported-format", mime: "application/msword" },
       expected:

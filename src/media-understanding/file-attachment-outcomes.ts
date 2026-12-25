@@ -37,8 +37,8 @@ function markerSafeMime(value?: string): string | undefined {
 // New gates require a union variant so the renderer must handle them.
 export type FileAttachmentOutcome =
   | { kind: "extracted"; text: string; images: DocumentExtractedImage[]; textNotice?: string }
-  | { kind: "rendered-to-images"; images: DocumentExtractedImage[] }
-  | { kind: "no-extractable-text" }
+  | { kind: "rendered-to-images"; images: DocumentExtractedImage[]; textNotice?: string }
+  | { kind: "no-extractable-text"; textNotice?: string }
   // localPath is set only after a root-approved cache read. The reply runtime
   // separately decides whether its final tool surface can reveal that path.
   | { kind: "unsupported-format"; mime?: string; localPath?: string }
@@ -90,21 +90,23 @@ export function isSkippedFileOutcome(outcome: FileAttachmentOutcome): boolean {
   return SKIPPED_FILE_OUTCOME_KINDS.has(outcome.kind);
 }
 
+// Outside the untrusted wrapper, so the model reads an extraction-coverage
+// notice as a fact about the file, not as file content.
+function withTextNotice(content: string, textNotice?: string): string {
+  return textNotice ? `${content}\n${textNotice}` : content;
+}
+
 export function renderFileAttachmentOutcome(
   outcome: FileAttachmentOutcome,
   options?: { selfServeLocalPath?: string | false },
 ): string | null {
   switch (outcome.kind) {
-    case "extracted": {
-      const wrapped = wrapUntrustedAttachmentContent(outcome.text);
-      // Outside the untrusted wrapper, so the model reads it as a fact about
-      // the file, not file content.
-      return outcome.textNotice ? `${wrapped}\n${outcome.textNotice}` : wrapped;
-    }
+    case "extracted":
+      return withTextNotice(wrapUntrustedAttachmentContent(outcome.text), outcome.textNotice);
     case "rendered-to-images":
-      return "[PDF content rendered to images]";
+      return withTextNotice("[PDF content rendered to images]", outcome.textNotice);
     case "no-extractable-text":
-      return "[No extractable text]";
+      return withTextNotice("[No extractable text]", outcome.textNotice);
     case "unsupported-format": {
       const mime = markerSafeMime(outcome.mime);
       const formatClause = mime
