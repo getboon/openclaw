@@ -6466,18 +6466,17 @@ server.listen(0, "127.0.0.1", () => {
     // and leave PRE_COMMIT_CONFIG_PATH unset for the following scanner steps.
     expect(prepareStep.if).toBeUndefined();
     const zizmorVersion = readPreCommitPinnedVersion("zizmor-pre-commit", "zizmor");
-    // zizmor v1.22.0 crashes auditing ci.yml's YAML anchors (template-injection
-    // audit: "failed to locate subfeature"); v1.29.0 fixed anchor handling.
-    // ci.yml relies on anchors permanently (owned_checkout_run, etc.), so a
-    // lockstep re-pin of both hooks below this floor would pass the
-    // equal-to-each-other assertion above while silently reintroducing the
-    // crash on every PR.
+    // Keep zizmor at or above v1.29.0, which fixed its YAML-anchor audit crash.
+    // ci.yml relies on anchors permanently, so a downgrade below this floor
+    // (e.g. a lockstep re-pin with the assertion below) reintroduces the crash.
     const zizmorVersionParts = zizmorVersion.split(".");
     const zizmorMajor = Number(expectDefined(zizmorVersionParts[0], "zizmor major version part"));
     const zizmorMinor = Number(expectDefined(zizmorVersionParts[1], "zizmor minor version part"));
     const zizmorPatch = Number(expectDefined(zizmorVersionParts[2], "zizmor patch version part"));
-    const zizmorVersionOrdinal = zizmorMajor * 1_000_000 + zizmorMinor * 1_000 + zizmorPatch;
-    expect(zizmorVersionOrdinal).toBeGreaterThanOrEqual(1_029_000);
+    const zizmorMeetsAnchorSafeFloor =
+      zizmorMajor > 1 ||
+      (zizmorMajor === 1 && (zizmorMinor > 29 || (zizmorMinor === 29 && zizmorPatch >= 0)));
+    expect(zizmorMeetsAnchorSafeFloor).toBe(true);
     const preCommitHooksVersion = readPreCommitPinnedVersion(
       "pre-commit-hooks",
       "pre-commit-hooks",
