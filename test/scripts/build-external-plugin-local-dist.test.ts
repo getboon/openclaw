@@ -13,9 +13,10 @@ describe("external plugin local dist build", () => {
     const packageDirs = listExternalPluginLocalDistPackageDirs();
     const excludedPluginIds = collectRootPackageExcludedExtensionDirs();
 
-    expect(packageDirs).toHaveLength(64);
+    expect(packageDirs).toHaveLength(65);
     expect(packageDirs).toEqual(
       expect.arrayContaining([
+        "extensions/cohere",
         "extensions/diffs",
         "extensions/diffs-language-pack",
         "extensions/slack",
