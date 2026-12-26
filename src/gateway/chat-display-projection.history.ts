@@ -266,6 +266,15 @@ function shouldHideProjectedHistoryMessage(
   return heartbeatUser || isHeartbeatOkResponse(roleContent);
 }
 
+/** Checks one persisted message with chat history's visibility rules so internal prompts cannot leak into previews. */
+export function isHiddenProjectedHistoryMessage(message: Record<string, unknown>): boolean {
+  const roleContent = asRoleContentMessage(message);
+  const heartbeatUser = Boolean(
+    roleContent && isHeartbeatUserMessage(roleContent, HEARTBEAT_PROMPT),
+  );
+  return shouldHideProjectedHistoryMessage(message, roleContent, heartbeatUser);
+}
+
 /** Identifies the hidden native input that starts a heartbeat-driven turn. */
 export function isHeartbeatHistoryTurnBoundaryMessage(message: unknown): boolean {
   const record = readRecord(message);

@@ -303,6 +303,56 @@ describe("resolveDeliveryTarget — issue #91613 cross-room drain fix", () => {
     }
   });
 
+  it("requireOwnSessionRoute REFUSES the same keyed-but-unmaterialized fallback a default caller accepts", async () => {
+    // Same setup as the KEYED-cron case above (own sessionKey, no stored route of its own, falls
+    // back to the shared bucket) — but a caller with no automatic announce to surface a wrong
+    // recipient (e.g. a mode:"none" message-tool-only cron) opts into the stricter contract and
+    // must be refused instead of silently inheriting a stranger's conversation.
+    setLastSessionEntry({
+      sessionId: "sess-other-conversation",
+      lastChannel: "alpha",
+      lastTo: "room:keyed-fallback",
+    });
+
+    const result = await resolveDeliveryTarget(
+      makeCfg({ channels: { alpha: {} } }),
+      AGENT_ID,
+      { channel: "last", to: undefined, sessionKey: "agent:test:thread:missing" },
+      { requireOwnSessionRoute: true },
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.message).toContain("shared");
+    }
+  });
+
+  it("requireOwnSessionRoute still resolves when turn-source origin is captured", async () => {
+    setLastSessionEntry({
+      sessionId: "sess-other-conversation",
+      lastChannel: "alpha",
+      lastTo: "room:keyed-fallback",
+    });
+
+    const result = await resolveDeliveryTarget(
+      makeCfg({ channels: { alpha: {} } }),
+      AGENT_ID,
+      {
+        channel: "last",
+        to: undefined,
+        sessionKey: "agent:test:thread:missing",
+        turnSourceChannel: "alpha",
+        turnSourceTo: "room:own-origin",
+      },
+      { requireOwnSessionRoute: true },
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.to).toBe("room:own-origin");
+    }
+  });
+
   it('REFUSES a cron whose OWN sessionKey canonicalizes to the shared agent-main bucket (dmScope:"main")', async () => {
     // Under dmScope:"main", every DM peer's runSessionKey collapses onto the identical
     // `agent:<id>:main` key — a NON-empty sessionKey (unlike the keyless cases above), but
@@ -400,6 +450,58 @@ describe("resolveDeliveryTarget — issue #91613 cross-room drain fix", () => {
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.to).toBe("room:allowed");
+    }
+  });
+
+  it("requireOwnSessionRoute REFUSES a stored-context parent fallback that lands on the shared agent-main bucket", async () => {
+    // A thread/topic session with no route of its own recovers its route from extractDeliveryInfo's
+    // base/parent fallback. storedDeliveryEntry's sessionId is the THREAD key, never literally ===
+    // mainEntry, so usedSharedMainFallback alone misses this: mainEntry is undefined here (no
+    // session file at all), yet the stored route is peer B's, sourced from the literal shared
+    // agent-main bucket -- the identical cross-conversation drain the keyed-fallback case above
+    // guards against, just reached through the stored-context resolver instead of a direct session
+    // read.
+    setSessionStore({});
+    extractDeliveryInfoMock.mockReturnValue({
+      deliveryContext: { channel: "alpha", to: "room:peer-b" },
+      threadId: undefined,
+      sourceSessionKey: "agent:test:main",
+    });
+
+    const result = await resolveDeliveryTarget(
+      makeCfg({ channels: { alpha: {} } }),
+      AGENT_ID,
+      { channel: "last", to: undefined, sessionKey: "agent:test:thread:42" },
+      { requireOwnSessionRoute: true },
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.message).toContain("shared");
+    }
+  });
+
+  it("requireOwnSessionRoute does NOT refuse a stored-context parent fallback to a genuinely distinct per-conversation session", async () => {
+    // Control for the fix above: a thread whose base/parent is its OWN distinct conversation
+    // session (not the literal shared agent-main bucket) is a legitimate, non-ambiguous fallback
+    // and must still resolve.
+    setSessionStore({});
+    extractDeliveryInfoMock.mockReturnValue({
+      deliveryContext: { channel: "alpha", to: "room:own-parent" },
+      threadId: undefined,
+      sourceSessionKey: "agent:test:telegram:channel:555",
+    });
+
+    const result = await resolveDeliveryTarget(
+      makeCfg({ channels: { alpha: {} } }),
+      AGENT_ID,
+      { channel: "last", to: undefined, sessionKey: "agent:test:thread:42" },
+      { requireOwnSessionRoute: true },
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.to).toBe("room:own-parent");
     }
   });
 });

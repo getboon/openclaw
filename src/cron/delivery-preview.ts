@@ -73,7 +73,12 @@ async function resolveCronDeliveryPreview(params: {
       turnSourceAccountId: plan.turnSourceAccountId,
       turnSourceThreadId: plan.turnSourceThreadId,
     },
-    { dryRun: true },
+    {
+      dryRun: true,
+      // Mirror runtime's stricter mode:"none" gate so the preview never shows a target the
+      // actual delivery would refuse.
+      requireOwnSessionRoute: plan.mode === "none",
+    },
   );
   if (!resolved.ok) {
     if (

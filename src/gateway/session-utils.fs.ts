@@ -6,11 +6,13 @@ import {
   resolveIntegerOption,
   resolveNonNegativeIntegerOption,
 } from "@openclaw/normalization-core/number-coercion";
+import { isRecord } from "@openclaw/normalization-core/record-coerce";
 import { materializeSessionArchiveForRead } from "../config/sessions/archive-compression.js";
 import type { TranscriptEvent } from "../config/sessions/session-accessor.js";
 import { streamSessionTranscriptLines } from "../config/sessions/transcript-stream.js";
 import { readFileWindowFully } from "../infra/file-read.js";
 import { jsonUtf8Bytes } from "../infra/json-utf8-bytes.js";
+import { isHiddenProjectedHistoryMessage } from "./chat-display-projection.history.js";
 import { projectSessionDisplayMessage } from "./session-display-projection.js";
 import {
   aggregateSessionTranscriptUsage,
@@ -545,6 +547,12 @@ export function buildSessionPreviewItems(
 ): SessionPreviewItem[] {
   const items: SessionPreviewItem[] = [];
   for (const message of messages) {
+    // Internal handoff/completion-report prompts carry the same visibility contract as the
+    // session title/history readers; skip them here too so a sidebar session-list preview never
+    // surfaces a subagent-announce or completion prompt a user never sent and never sees in chat.
+    if (isRecord(message) && isHiddenProjectedHistoryMessage(message)) {
+      continue;
+    }
     const projected = projectSessionDisplayMessage(message, { maxChars });
     if (!projected) {
       continue;

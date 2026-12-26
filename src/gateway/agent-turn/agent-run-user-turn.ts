@@ -32,11 +32,7 @@ import { resolveSessionRuntimeCwd } from "../server-methods/agent-session-reset.
 import { gatewayClientSenderFields } from "../server-methods/gateway-client-identity.js";
 import { loadSessionEntry } from "../session-utils.js";
 import { formatForLog } from "../ws-log.js";
-import {
-  clientHasAdminScope,
-  shouldSuppressAgentPromptPersistence,
-  type RestoredCronContinuation,
-} from "./agent-handler-helpers.js";
+import { clientHasAdminScope, type RestoredCronContinuation } from "./agent-handler-helpers.js";
 import type { AgentTurnContext, AgentTurnPrincipal } from "./types.js";
 
 export type PreparedAgentRunUserTurn = {
@@ -130,12 +126,7 @@ export async function prepareAgentRunUserTurn(params: {
     const senderIsOwner = params.restoredCronContinuation
       ? true
       : clientHasAdminScope(params.client);
-    const suppressPromptPersistence =
-      params.requestedPromptPersistenceSuppression ||
-      shouldSuppressAgentPromptPersistence({
-        inputProvenance: params.inputProvenance,
-        internalEvents: params.request.internalEvents,
-      });
+    const suppressPromptPersistence = params.requestedPromptPersistenceSuppression;
     let recorder: UserTurnTranscriptRecorder | undefined;
     if (
       params.resolvedSessionKey &&

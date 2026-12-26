@@ -9,6 +9,7 @@ import { resolveSessionStorePathCore } from "../../config/sessions/paths.js";
 import { loadSessionEntryReadOnly } from "../../config/sessions/session-accessor.js";
 import type { SessionEntry } from "../../config/sessions/types.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
+import { resolveSessionStoreKey } from "../../gateway/session-store-key.js";
 import { formatErrorMessage } from "../../infra/errors.js";
 import { stripTargetProviderPrefix } from "../../infra/outbound/channel-target-prefix.js";
 import type { OutboundSessionRoute } from "../../infra/outbound/outbound-session.js";
@@ -151,7 +152,7 @@ export async function resolveDeliveryTarget(
     /** Originating thread for cross-channel contamination prevention. */
     turnSourceThreadId?: string | number;
   },
-  options?: { dryRun?: boolean; inheritSessionThread?: boolean },
+  options?: { dryRun?: boolean; inheritSessionThread?: boolean; requireOwnSessionRoute?: boolean },
 ): Promise<DeliveryTargetResolution> {
   const requestedChannel = typeof jobPayload.channel === "string" ? jobPayload.channel : "last";
   const explicitTo = typeof jobPayload.to === "string" ? jobPayload.to : undefined;
@@ -181,10 +182,11 @@ export async function resolveDeliveryTarget(
         cfg,
       })
     : undefined;
-  const storedDeliveryContext = resolveCronStoredDeliveryContext({
+  const storedDelivery = resolveCronStoredDeliveryContext({
     cfg,
     sessionKey: threadSessionKey,
   });
+  const storedDeliveryContext = storedDelivery.context;
   const storedDeliveryEntry = storedDeliveryContext
     ? ({
         sessionId: threadSessionKey ?? mainSessionKey,
@@ -192,6 +194,15 @@ export async function resolveDeliveryTarget(
         delivery: normalizeSessionDeliveryState({ context: storedDeliveryContext }),
       } satisfies SessionEntry)
     : undefined;
+  // A thread/topic session with no routable route of its own recovers context from its base
+  // session (extractDeliveryInfo's parent fallback) -- legitimate for a real per-conversation
+  // parent, but when that base canonicalizes to the literal shared agent-main bucket the
+  // recovered route is the same mutable, last-writer-wins file usedSharedMainFallback guards
+  // against below; storedDeliveryEntry's sessionId differs from mainEntry's, so that check alone
+  // would miss it.
+  const storedContextFromSharedMainBucket =
+    storedDelivery.sourceSessionKey !== undefined &&
+    storedDelivery.sourceSessionKey === resolveSessionStoreKey({ cfg, sessionKey: mainSessionKey });
   const threadEntry = threadSessionKey
     ? loadSessionEntryReadOnly({ agentId, sessionKey: threadSessionKey, storePath })
     : undefined;
@@ -218,6 +229,42 @@ export async function resolveDeliveryTarget(
     threadSessionKey !== undefined && threadSessionKey === mainSessionKey;
   const resolvesToSharedMainBucket =
     (!rawSessionKey && usedSharedMainFallback) || sessionKeyIsSharedMainBucket;
+
+  // A caller that cannot tolerate the keyed-but-unmaterialized-session exemption above (see
+  // "KEYED cron... falls back to the main entry") opts in here instead of widening
+  // resolvesToSharedMainBucket itself, which stays narrow for the #91613 gate below and every
+  // existing caller's tested contract (announce mode accepts this ambiguity as a visible,
+  // operator-configured tradeoff). A mode:"none" job's only delivery surface is an
+  // agent-initiated message-tool send with no automatic announce to surface a wrong recipient,
+  // so it fails closed on ANY shared-main-bucket fallback — keyed or not, and regardless of
+  // whether it arrived via usedSharedMainFallback or storedContextFromSharedMainBucket (the
+  // stored-context parent fallback landing on that identical bucket) — unless an explicit target
+  // or captured turn-source origin justifies it.
+  if (
+    options?.requireOwnSessionRoute &&
+    (usedSharedMainFallback || storedContextFromSharedMainBucket) &&
+    !explicitTo &&
+    !jobPayload.turnSourceChannel
+  ) {
+    return {
+      ok: false,
+      channel: undefined,
+      to: undefined,
+      accountId:
+        typeof jobPayload.accountId === "string"
+          ? jobPayload.accountId.trim() || undefined
+          : undefined,
+      threadId: undefined,
+      mode: "implicit",
+      error: new Error(
+        "Refusing cron delivery target resolution: this job has no delivery target, turn-source " +
+          "origin, or own-session route of its own, and this caller does not allow inheriting the " +
+          "shared agent-main session bucket's last recipient, which is ambiguous across " +
+          "conversations and can target the wrong one. Set delivery.channel and delivery.to " +
+          "explicitly, or run the cron from a session that carries its own delivery context.",
+      ),
+    };
+  }
 
   const preliminary = resolveSessionDeliveryTarget({
     entry: main,

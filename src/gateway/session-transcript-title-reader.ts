@@ -1,6 +1,7 @@
 // Session-list title reads: bounded transcript probes plus a watermark-validated
 // cache so list rendering never rescans transcripts that have not changed.
 import { expectDefined } from "@openclaw/normalization-core";
+import { isRecord } from "@openclaw/normalization-core/record-coerce";
 import {
   isSessionTranscriptProjectionUnavailableError,
   readSessionTranscriptMessageEventPage,
@@ -13,6 +14,7 @@ import {
 } from "../config/sessions/session-accessor.js";
 import { pruneMapToMaxSize } from "../infra/map-size.js";
 import { hasInterSessionUserProvenance } from "../sessions/input-provenance.js";
+import { isHiddenProjectedHistoryMessage } from "./chat-display-projection.history.js";
 import { projectSessionDisplayMessage } from "./session-display-projection.js";
 import {
   resolveTranscriptReadTarget,
@@ -104,6 +106,12 @@ function findLastMessageText(
   let text: string | null = null;
   entries.findLast((entry) => {
     const message = sqliteMessageEventWithSeq(entry);
+    // Same hidden-message contract as chat history: a persisted internal prompt (subagent_announce
+    // handoff, completion report, heartbeat noise) a user never sees in chat must not surface here
+    // either, even though it is now durably recorded.
+    if (isRecord(message) && isHiddenProjectedHistoryMessage(message)) {
+      return false;
+    }
     text = projectSessionDisplayMessage(message, { flattenMarkdown: true })?.text ?? null;
     return text !== null;
   });

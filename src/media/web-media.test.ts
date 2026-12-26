@@ -755,7 +755,7 @@ describe("loadWebMedia", () => {
         maxBytes,
         localRoots: [fixtureRoot],
       }),
-    ).rejects.toThrow("Media exceeds 1MB limit");
+    ).rejects.toThrow(/too large:.*oversized\.bin.*limit of 1048576 bytes/);
     expect(unboundedReadCalled).toBe(false);
   });
 

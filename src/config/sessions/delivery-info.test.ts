@@ -158,6 +158,7 @@ describe("extractDeliveryInfo", () => {
     const result = extractDeliveryInfo(sessionKey);
 
     expect(result).toEqual({
+      sourceSessionKey: "agent:main:telegram:dm:user-123",
       deliveryContext: createTelegramUserDelivery(),
       threadId: undefined,
     });
@@ -170,6 +171,7 @@ describe("extractDeliveryInfo", () => {
     const result = extractDeliveryInfo(sessionKey);
 
     expect(result).toEqual({
+      sourceSessionKey: "agent:main:telegram:dm:user-123",
       deliveryContext: createTelegramUserDelivery(),
       threadId: undefined,
     });
@@ -187,6 +189,7 @@ describe("extractDeliveryInfo", () => {
     const result = extractDeliveryInfo(threadKey);
 
     expect(result).toEqual({
+      sourceSessionKey: "agent:main:slack:channel:c0123abc",
       deliveryContext: {
         channel: "slack",
         to: "slack:C0123ABC",
@@ -210,6 +213,7 @@ describe("extractDeliveryInfo", () => {
     const result = extractDeliveryInfo(sessionKey);
 
     expect(result).toEqual({
+      sourceSessionKey: "agent:worker:telegram:dm:user-456",
       deliveryContext: {
         channel: "telegram",
         to: "telegram:user-456",
@@ -238,6 +242,7 @@ describe("extractDeliveryInfo", () => {
     const result = extractDeliveryInfo(sessionKey);
 
     expect(result).toEqual({
+      sourceSessionKey: "agent:shadow:telegram:dm:user-789",
       deliveryContext: {
         channel: "telegram",
         to: "telegram:user-789",
@@ -260,6 +265,7 @@ describe("extractDeliveryInfo", () => {
     const result = extractDeliveryInfo(topicKey);
 
     expect(result).toEqual({
+      sourceSessionKey: "agent:main:telegram:group:98765",
       deliveryContext: {
         channel: "telegram",
         to: "group:98765",
@@ -284,6 +290,7 @@ describe("extractDeliveryInfo", () => {
     const result = extractDeliveryInfo(sessionKey);
 
     expect(result).toEqual({
+      sourceSessionKey: "agent:main:telegram:group:98765",
       deliveryContext: {
         channel: "telegram",
         to: "group:98765",
@@ -310,6 +317,7 @@ describe("extractDeliveryInfo", () => {
     const result = extractDeliveryInfo(sessionKey);
 
     expect(result).toEqual({
+      sourceSessionKey: "agent:main:matrix:channel:!MixedCase:example.org",
       deliveryContext: {
         channel: "matrix",
         to: "room:!MixedCase:example.org",
@@ -339,6 +347,7 @@ describe("extractDeliveryInfo", () => {
     const result = extractDeliveryInfo(sessionKey);
 
     expect(result).toEqual({
+      sourceSessionKey: "agent:main:matrix:channel:!MixedCase:Example.Org",
       deliveryContext: {
         channel: "matrix",
         to: "room:!MixedCase:Example.Org",
@@ -367,6 +376,7 @@ describe("extractDeliveryInfo", () => {
     const result = extractDeliveryInfo(sessionKey);
 
     expect(result).toEqual({
+      sourceSessionKey: "agent:main:matrix:channel:!MixedCase:Example.Org",
       deliveryContext: createMixedCaseMatrixDelivery(),
       threadId: undefined,
     });
@@ -396,6 +406,7 @@ describe("extractDeliveryInfo", () => {
     const result = extractDeliveryInfo(queriedKey);
 
     expect(result).toEqual({
+      sourceSessionKey: "agent:main:telegram:group:mixedcase",
       deliveryContext: {
         channel: "telegram",
         to: "telegram:MixedCase",
@@ -431,6 +442,7 @@ describe("extractDeliveryInfo", () => {
     const result = extractDeliveryInfo(queriedKey);
 
     expect(result).toEqual({
+      sourceSessionKey: "agent:main:telegram:group:mixedcase",
       deliveryContext: {
         channel: "telegram",
         to: "telegram:fresh-route",
@@ -453,6 +465,7 @@ describe("extractDeliveryInfo", () => {
     const result = extractDeliveryInfo(queriedKey);
 
     expect(result).toEqual({
+      sourceSessionKey: "agent:main:signal:group:VWATodkf2hc8zdOS76q9Tb0+5Bi522E03qLdaQ/9ypg=",
       deliveryContext: {
         channel: "signal",
         to: `signal:group:${mixedGroupId}`,
@@ -487,6 +500,7 @@ describe("extractDeliveryInfo", () => {
     const result = extractDeliveryInfo(queriedKey);
 
     expect(result).toEqual({
+      sourceSessionKey: "agent:main:matrix:channel:!MixedCase:Example.Org",
       deliveryContext: createMixedCaseMatrixDelivery(),
       threadId: undefined,
     });
@@ -511,6 +525,8 @@ describe("extractDeliveryInfo", () => {
     const result = extractDeliveryInfo(queriedKey);
 
     expect(result).toEqual({
+      sourceSessionKey:
+        "agent:main:matrix:channel:!MixedCase:Example.Org:thread:$RootEvent:Example.Org",
       deliveryContext: {
         channel: "matrix",
         to: "room:!MixedCase:Example.Org",
@@ -571,6 +587,7 @@ describe("extractDeliveryInfo", () => {
     const result = extractDeliveryInfo(queriedKey);
 
     expect(result).toEqual({
+      sourceSessionKey: "agent:main:matrix:channel:!MixedCase:Example.Org",
       deliveryContext: createMixedCaseMatrixDelivery(),
       threadId: undefined,
     });
@@ -588,6 +605,7 @@ describe("extractDeliveryInfo", () => {
     const result = extractDeliveryInfo(queriedKey);
 
     expect(result).toEqual({
+      sourceSessionKey: "agent:main:matrix:channel:#MixedAlias:Example.Org",
       deliveryContext: {
         channel: "matrix",
         to: "room:#MixedAlias:Example.Org",
@@ -637,6 +655,7 @@ describe("extractDeliveryInfo", () => {
     const result = extractDeliveryInfo(threadKey);
 
     expect(result).toEqual({
+      sourceSessionKey: "agent:main:matrix:channel:!MixedCase:example.org",
       deliveryContext: {
         channel: "matrix",
         to: "room:!MixedCase:example.org",

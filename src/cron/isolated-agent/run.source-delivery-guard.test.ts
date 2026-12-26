@@ -391,7 +391,7 @@ describe("executeCronRun sourceDelivery mapping", () => {
       },
       liveSelection: { provider: "openai", model: "gpt-5.6-luna" },
       cronSession,
-      thinkLevel: "ultra",
+      immutableThinkLevel: "ultra",
     });
 
     await executor.runPrompt("run an Ultra task");

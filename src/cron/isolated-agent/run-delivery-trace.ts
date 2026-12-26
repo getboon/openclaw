@@ -232,37 +232,43 @@ export async function resolveCronDeliveryContext(params: {
       sourceDelivery: resolveCronSourceDeliveryPlan({ deliveryPlan, resolvedDelivery }),
     };
   }
-  if (deliveryPlan.mode === "none" && !hasExplicitCronDeliveryTarget(deliveryPlan)) {
-    const resolvedDelivery = {
-      ok: false as const,
-      channel: undefined,
-      to: undefined,
-      accountId: undefined,
-      threadId: undefined,
-      mode: "implicit" as const,
-      error: new Error("delivery is disabled"),
-    };
-    return {
-      deliveryPlan,
-      deliveryRequested: false,
-      resolvedDelivery,
-      sourceDelivery: resolveCronSourceDeliveryPlan({ deliveryPlan, resolvedDelivery }),
-    };
-  }
+  // mode "none" with no explicit target still resolves through the job's own
+  // session identity below rather than short-circuiting here: an
+  // agent-initiated message-tool send needs a real target even when
+  // automatic delivery is off, and the #91613 keyless-inherited refusal
+  // already lives inside resolveDeliveryTarget (see its call below), so a
+  // genuinely keyless cron still fails closed there instead of here.
   const { resolveDeliveryTarget } = await loadCronDeliveryRuntime();
-  const resolvedDelivery = await resolveDeliveryTarget(params.cfg, params.agentId, {
-    channel: deliveryPlan.channel ?? "last",
-    to: deliveryPlan.to,
-    threadId: deliveryPlan.threadId,
-    accountId: deliveryPlan.accountId,
-    // Resolve the job's own session identity (sessionTarget takes precedence over sessionKey, the
-    // same as delivery preview) so a session-scoped cron is not misread as keyless by the #91613
-    // keyless-inherited refusal inside resolveDeliveryTarget. The refusal itself now lives in the
-    // resolver (returns ok:false), so the delivery dispatch !ok gate, the failure-notification
-    // path, and the delivery preview all honor it uniformly (the dispatch gate refuses the send and
-    // never enqueues, so a restart has nothing to replay; the agent turn still runs before that).
-    sessionKey: resolveCronDeliverySessionKey(params.job),
-  });
+  const resolvedDelivery = await resolveDeliveryTarget(
+    params.cfg,
+    params.agentId,
+    {
+      channel: deliveryPlan.channel ?? "last",
+      to: deliveryPlan.to,
+      threadId: deliveryPlan.threadId,
+      accountId: deliveryPlan.accountId,
+      // Resolve the job's own session identity (sessionTarget takes precedence over sessionKey, the
+      // same as delivery preview) so a session-scoped cron is not misread as keyless by the #91613
+      // keyless-inherited refusal inside resolveDeliveryTarget. The refusal itself now lives in the
+      // resolver (returns ok:false), so the delivery dispatch !ok gate, the failure-notification
+      // path, and the delivery preview all honor it uniformly (the dispatch gate refuses the send and
+      // never enqueues, so a restart has nothing to replay; the agent turn still runs before that).
+      sessionKey: resolveCronDeliverySessionKey(params.job),
+      // Mirror delivery preview's origin pinning: without it, a cron with captured turn-source
+      // context (e.g. dmScope:"main") could resolve against the shared last-session target instead
+      // of its originating conversation, or be refused where the preview would have allowed it.
+      turnSourceChannel: deliveryPlan.turnSourceChannel,
+      turnSourceTo: deliveryPlan.turnSourceTo,
+      turnSourceAccountId: deliveryPlan.turnSourceAccountId,
+      turnSourceThreadId: deliveryPlan.turnSourceThreadId,
+    },
+    {
+      // mode:"none" has no automatic announce to surface a misdirected send, unlike the
+      // announce/explicit callers this resolver already serves (preview, delivery dispatch): fail
+      // closed on the shared-bucket fallback instead of silently inheriting a stranger's target.
+      requireOwnSessionRoute: deliveryPlan.mode === "none",
+    },
+  );
   return {
     deliveryPlan,
     deliveryRequested: deliveryPlan.requested,

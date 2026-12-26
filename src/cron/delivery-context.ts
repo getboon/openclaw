@@ -29,21 +29,30 @@ function cronDeliveryFromContext(context?: DeliveryContext): CronDelivery | null
   return delivery;
 }
 
-/** Recovers delivery context from a stored session key captured when the cron job was created. */
+/**
+ * Recovers delivery context from a stored session key captured when the cron job was created.
+ * `sourceSessionKey` names the canonical session whose stored route actually supplied `context` --
+ * the session key itself, or (on fallback) its base/parent -- so callers that must tell a genuine
+ * per-conversation parent apart from a route that happens to land on the shared agent-main bucket
+ * don't have to re-derive canonicalization themselves.
+ */
 export function resolveCronStoredDeliveryContext(params: {
   cfg: OpenClawConfig;
   sessionKey?: string;
-}): DeliveryContext | undefined {
+}): { context: DeliveryContext | undefined; sourceSessionKey: string | undefined } {
   const sessionKey = params.sessionKey?.trim();
   if (!sessionKey) {
-    return undefined;
+    return { context: undefined, sourceSessionKey: undefined };
   }
-  const { deliveryContext, threadId } = extractDeliveryInfo(sessionKey, { cfg: params.cfg });
-  if (deliveryContext && threadId) {
+  const info = extractDeliveryInfo(sessionKey, { cfg: params.cfg });
+  if (info.deliveryContext && info.threadId) {
     // Parsed session-key thread ids are canonical; replace any stale thread value in stored context.
-    return { ...deliveryContext, threadId };
+    return {
+      context: { ...info.deliveryContext, threadId: info.threadId },
+      sourceSessionKey: info.sourceSessionKey,
+    };
   }
-  return deliveryContext;
+  return { context: info.deliveryContext, sourceSessionKey: info.sourceSessionKey };
 }
 
 /** Resolves initial cron delivery, preferring the live context before falling back to session storage. */
@@ -58,7 +67,7 @@ export function resolveCronCreationDelivery(params: {
       resolveCronStoredDeliveryContext({
         cfg: params.cfg,
         sessionKey: params.agentSessionKey,
-      }),
+      }).context,
     )
   );
 }
