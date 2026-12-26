@@ -172,10 +172,13 @@ function extractCodexUsageLimitReplyText(err: unknown, message: string): string 
  * A CDN/WAF edge block (Cloudflare, Render) relayed by the gateway 429s/408s
  * every fallback hop identically because they share one upstream host, so
  * model-level fallback cannot help. Detected from a fallback-chain summary
- * whose every attempt is rate_limit/overloaded, or a timeout attempt whose
- * preserved HTML body matches a known edge-block signature. A known cooldown
- * expiry or a Codex usage-limit detail is excluded so its actionable copy
- * surfaces immediately instead of being retried away.
+ * whose every attempt is rate_limit, or an overloaded/timeout attempt whose
+ * preserved HTML body matches a known edge-block signature. A plain
+ * "overloaded" with no such body is a real provider overload, not an edge
+ * block — it belongs to the overload-retry loop below, which owns the
+ * delayed status notice this loop does not send. A known cooldown expiry or
+ * a Codex usage-limit detail is excluded so its actionable copy surfaces
+ * immediately instead of being retried away.
  */
 function isUnexplainedTransientEdgeBlock(err: unknown, message: string): boolean {
   if (!isFallbackSummaryError(err) || err.attempts.length === 0) {
@@ -184,8 +187,7 @@ function isUnexplainedTransientEdgeBlock(err: unknown, message: string): boolean
   const allAttemptsLookTransient = err.attempts.every(
     (attempt) =>
       attempt.reason === "rate_limit" ||
-      attempt.reason === "overloaded" ||
-      (attempt.reason === "timeout" &&
+      ((attempt.reason === "overloaded" || attempt.reason === "timeout") &&
         Boolean(attempt.error) &&
         (isCloudflareOrHtmlErrorPage(attempt.error ?? "") ||
           isEdgeWafBlockPage(attempt.error ?? ""))),

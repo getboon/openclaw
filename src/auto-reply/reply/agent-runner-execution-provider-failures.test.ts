@@ -667,7 +667,17 @@ describe("executeAgentTurn: provider failures", () => {
         resolveRetry = resolve;
       });
       state.runEmbeddedAgentMock
-        .mockRejectedValueOnce(new Error("model is overloaded"))
+        .mockRejectedValueOnce(
+          // A bare untyped Error carries no structured evidence and, by this
+          // fork's deliberate Fork (#28) policy, never retries (see
+          // agent-runner-execution.test.ts). A typed FailoverError is the
+          // minimum evidence the overload-retry loop requires.
+          new FailoverError("model is overloaded", {
+            reason: "overloaded",
+            provider: "anthropic",
+            model: "claude-opus-4-1",
+          }),
+        )
         .mockImplementationOnce((params: EmbeddedAgentParams) => {
           params.onExecutionPhase?.({ phase });
           return retryResult;
@@ -753,7 +763,17 @@ describe("executeAgentTurn: provider failures", () => {
   it("interrupts overload backoff on abort and cancels the pending status notice", async () => {
     const executeAgentTurn = await getExecuteAgentTurnForTest();
     vi.useFakeTimers();
-    state.runEmbeddedAgentMock.mockRejectedValue(new Error("model is overloaded"));
+    // A bare untyped Error carries no structured evidence and, by this
+    // fork's deliberate Fork (#28) policy, never enters backoff to begin
+    // with (see agent-runner-execution.test.ts). A typed FailoverError is
+    // the minimum evidence the overload-retry loop requires.
+    state.runEmbeddedAgentMock.mockRejectedValue(
+      new FailoverError("model is overloaded", {
+        reason: "overloaded",
+        provider: "anthropic",
+        model: "claude-opus-4-1",
+      }),
+    );
     const abortController = new AbortController();
     const { replyOperation } = createMockReplyOperation({ abortSignal: abortController.signal });
     const onBlockReply = vi.fn();

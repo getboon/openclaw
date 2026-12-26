@@ -90,7 +90,12 @@ describe("runAgentTurnWithFallback: provider failures", () => {
         sessionKey: "main",
         getActiveSessionEntry: () => undefined,
       });
-      await vi.runAllTimersAsync();
+      // A bounded advance, not runAllTimersAsync: the plugin terminal-event-
+      // handler wait (src/plugins/host-hook-runtime.ts) races a real settle
+      // against its own 5s safety timeout and clears the loser, which the
+      // fake clock's loop-detection (sinonjs/fake-timers#250) can
+      // misidentify as never-ending. Two retries max 5_000ms + 10_000ms.
+      await vi.advanceTimersByTimeAsync(20_000);
       const result = await resultPromise;
 
       expect(state.runWithModelFallbackMock).toHaveBeenCalledTimes(3);
