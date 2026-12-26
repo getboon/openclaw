@@ -24,8 +24,10 @@
  *   Path 2 (src/agents/cli-runner/execute.ts) — implicit: same gate as Path 3,
  *     and gated by `resolveSystemPromptUsage` which is tested below.
  *   Path 3 (src/agents/cli-runner/helpers.ts — buildCliArgs) — covered here.
- *   Path 4 (src/agents/cli-runner/claude-live-session.ts) — covered by
- *     claude-live-session.test.ts.
+ *   Path 4 (formerly src/agents/cli-runner/claude-live-session.ts) — that core
+ *     live-session owner was retired when Claude live sessions moved to the
+ *     plugin-owned path (extensions/anthropic/agent-sdk.runtime.ts); it no
+ *     longer builds CLI argv the way Paths 1-3 do.
  */
 import { describe, expect, it } from "vitest";
 import type { CliBackendConfig } from "../../plugins/cli-backend.types.js";

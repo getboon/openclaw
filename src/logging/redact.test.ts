@@ -1653,6 +1653,17 @@ describe("redactSensitiveText", () => {
     }
   });
 
+  it("preserves an fc- fragment embedded inside a UUID instead of redacting it as a vendor token", () => {
+    // "...91fc-ff88c022d50b" contains fc-ff88c022d50b, which matches the bare
+    // Firecrawl `fc-` pattern above. IDENTIFIER_SAFE_TOKEN_BOUNDARY
+    // (redact-patterns.ts) requires a non-identifier character before the
+    // match, so a hex digit right before "fc-" (as inside this UUID) leaves it
+    // alone; see src/gateway/live-tool-probe-nonce.test.ts for the sibling
+    // dash-stripped nonce case, which cannot exercise this dashed-UUID collision.
+    const uuid = "81ec0f76-1bcb-41d5-91fc-ff88c022d50b";
+    expect(redactSensitiveText(uuid, { mode: "tools" })).toBe(uuid);
+  });
+
   it("masks additional GitLab token prefixes through the default fast path", () => {
     const dashToken = (prefix: string, suffix: string): string => [prefix, suffix].join("-");
     const repeatedDashToken = (prefix: string, length: number): string =>
