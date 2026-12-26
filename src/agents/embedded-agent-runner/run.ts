@@ -2399,6 +2399,12 @@ async function runEmbeddedAgentInternal(
             prompt,
             transcriptPrompt: params.transcriptPrompt,
             userTurnTranscriptRecorder: params.userTurnTranscriptRecorder,
+            // Forward the outer logical-turn owner's lease/callback so a durable
+            // context-engine plugin's commitTurn() runs on this primary attempt
+            // path too; selection.ts only engages the durable branch when a
+            // lease is present, so callers without one see no behavior change.
+            contextEngineLogicalTurnLease: params.contextEngineLogicalTurnLease,
+            onContextEngineTurnCandidate: params.onContextEngineTurnCandidate,
             currentInboundEventKind: params.currentInboundEventKind,
             currentInboundContext: params.currentInboundContext,
             images: params.images,
