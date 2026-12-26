@@ -251,6 +251,13 @@ export async function resolveCronDeliveryContext(params: {
     // path, and the delivery preview all honor it uniformly (the dispatch gate refuses the send and
     // never enqueues, so a restart has nothing to replay; the agent turn still runs before that).
     sessionKey: resolveCronDeliverySessionKey(params.job),
+    // Mirror delivery preview's origin pinning: without it, a cron with captured turn-source
+    // context (e.g. dmScope:"main") could resolve against the shared last-session target instead
+    // of its originating conversation, or be refused where the preview would have allowed it.
+    turnSourceChannel: deliveryPlan.turnSourceChannel,
+    turnSourceTo: deliveryPlan.turnSourceTo,
+    turnSourceAccountId: deliveryPlan.turnSourceAccountId,
+    turnSourceThreadId: deliveryPlan.turnSourceThreadId,
   });
   return {
     deliveryPlan,
