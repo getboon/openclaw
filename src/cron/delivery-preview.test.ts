@@ -50,7 +50,7 @@ describe("resolveCronDeliveryPreview", () => {
         accountId: undefined,
         sessionKey: "agent:avery:telegram:direct:direct-123",
       },
-      { dryRun: true },
+      { dryRun: true, requireOwnSessionRoute: false },
     );
     expect(preview.detail).toBe(
       "resolved from last, session agent:avery:telegram:direct:direct-123",
@@ -67,6 +67,30 @@ describe("resolveCronDeliveryPreview", () => {
 
     expect(preview).toEqual({ label: "not requested", detail: "not requested" });
     expect(mocks.resolveDeliveryTarget).not.toHaveBeenCalled();
+  });
+
+  it("surfaces the runtime's stricter mode:none refusal instead of showing a stale resolved target", async () => {
+    // A partially specified mode:"none" job (channel set, no explicit `to`) passes the
+    // early-return check but still has no explicit target -- the preview must mirror
+    // runtime's requireOwnSessionRoute gate and report the refusal, not a route the
+    // real send would never take.
+    mocks.resolveDeliveryTarget.mockResolvedValue({
+      ok: false,
+      error: new Error("Refusing cron delivery target resolution: ..."),
+    });
+    const job = makeCronJob({
+      agentId: "avery",
+      delivery: { mode: "none", channel: "telegram" },
+      sessionTarget: "isolated",
+    });
+
+    const preview = await previewForJob(job);
+
+    expect(mocks.resolveDeliveryTarget).toHaveBeenCalledWith({}, "avery", expect.anything(), {
+      dryRun: true,
+      requireOwnSessionRoute: true,
+    });
+    expect(preview.detail).toContain("message tool target unresolved");
   });
 
   it("previews explicit message-tool targets on no-delivery jobs", async () => {
@@ -94,7 +118,7 @@ describe("resolveCronDeliveryPreview", () => {
         accountId: "ops",
         sessionKey: undefined,
       },
-      { dryRun: true },
+      { dryRun: true, requireOwnSessionRoute: true },
     );
     expect(preview).toEqual({
       label: "none -> telegram:direct-123",
@@ -208,7 +232,7 @@ describe("resolveCronDeliveryPreview", () => {
         accountId: undefined,
         sessionKey: undefined,
       },
-      { dryRun: true },
+      { dryRun: true, requireOwnSessionRoute: true },
     );
     expect(preview).toEqual({
       label: "none -> last",
