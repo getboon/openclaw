@@ -47,11 +47,6 @@ function normalizePath(filePath) {
   return filePath.split(path.sep).join("/");
 }
 
-/** Returns whether a path should participate in the A2UI bundle input hash. */
-export function isBundleHashInputPath(filePath, repoRoot = rootDir) {
-  return Boolean(filePath && repoRoot);
-}
-
 /** Returns local Rolldown CLI candidates for the current install layout. */
 export function getLocalRolldownCliCandidates(repoRoot = rootDir) {
   return [
@@ -70,11 +65,16 @@ export function getLocalRolldownCliCandidates(repoRoot = rootDir) {
   ];
 }
 
-/** Returns repository paths that define the A2UI bundle hash inputs. */
+/**
+ * Returns repository paths that define the A2UI bundle hash inputs.
+ *
+ * Scoped to this plugin's own manifest and A2UI sources only, so unrelated
+ * monorepo-wide dependency churn (e.g. root pnpm-lock.yaml) can't invalidate
+ * this committed artifact.
+ */
 export function getBundleHashRepoInputPaths(repoRoot = rootDir) {
   return [
-    path.join(repoRoot, "package.json"),
-    path.join(repoRoot, "pnpm-lock.yaml"),
+    path.join(repoRoot, "extensions", "canvas", "package.json"),
     path.join(repoRoot, "extensions", "canvas", "src", "host", "a2ui-app"),
   ];
 }
@@ -93,9 +93,6 @@ export function compareNormalizedPaths(left, right) {
 }
 
 async function walkFiles(entryPath, files) {
-  if (!isBundleHashInputPath(entryPath)) {
-    return;
-  }
   const stat = await fs.stat(entryPath);
   if (!stat.isDirectory()) {
     files.push(entryPath);
@@ -125,8 +122,7 @@ export function listTrackedInputFiles(runGit, repoRoot = rootDir) {
     .split("\n")
     .filter(Boolean)
     .map((filePath) => path.join(repoRoot, filePath))
-    .filter((filePath) => existsSync(filePath))
-    .filter((filePath) => isBundleHashInputPath(filePath));
+    .filter((filePath) => existsSync(filePath));
   return trackedFiles;
 }
 

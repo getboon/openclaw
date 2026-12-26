@@ -8,22 +8,24 @@ import {
   compareNormalizedPaths,
   getBundleHashRepoInputPaths,
   getLocalRolldownCliCandidates,
-  isBundleHashInputPath,
   listTrackedInputFiles,
 } from "./bundle-a2ui.mjs";
 
 describe("scripts/bundle-a2ui.mjs", () => {
-  it("uses package metadata and plugin-owned A2UI sources as bundle hash inputs", () => {
+  it("uses the canvas plugin's own manifest and A2UI sources as bundle hash inputs", () => {
     const repoRoot = path.resolve("repo-root");
     const inputPaths = getBundleHashRepoInputPaths(repoRoot);
 
-    expect(inputPaths).toContain(path.join(repoRoot, "package.json"));
-    expect(inputPaths).toContain(path.join(repoRoot, "pnpm-lock.yaml"));
+    expect(inputPaths).toContain(path.join(repoRoot, "extensions", "canvas", "package.json"));
     expect(inputPaths).toContain(
       path.join(repoRoot, "extensions", "canvas", "src", "host", "a2ui-app"),
     );
     expect(inputPaths).not.toContain(path.join(repoRoot, "vendor", "a2ui", "renderers", "lit"));
-    expect(isBundleHashInputPath(path.join(repoRoot, "package.json"), repoRoot)).toBe(true);
+    // Root package.json/pnpm-lock.yaml are deliberately excluded: any
+    // monorepo-wide dependency bump would otherwise invalidate this
+    // committed artifact even when nothing the bundle contains changed.
+    expect(inputPaths).not.toContain(path.join(repoRoot, "package.json"));
+    expect(inputPaths).not.toContain(path.join(repoRoot, "pnpm-lock.yaml"));
   });
 
   it("prefers the installed rolldown CLI over a network dlx fallback", () => {
@@ -70,7 +72,7 @@ describe("scripts/bundle-a2ui.mjs", () => {
     expect(listTrackedInputFiles(runGit, repoRoot)).toBeNull();
     expect(runGit).toHaveBeenCalledWith(
       "git",
-      ["ls-files", "--", "package.json", "pnpm-lock.yaml", "extensions/canvas/src/host/a2ui-app"],
+      ["ls-files", "--", "extensions/canvas/package.json", "extensions/canvas/src/host/a2ui-app"],
       {
         cwd: repoRoot,
         encoding: "utf8",
