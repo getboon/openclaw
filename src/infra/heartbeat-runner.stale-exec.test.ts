@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetConfigRuntimeState } from "../config/config.js";
 import type { OpenClawConfig } from "../config/config.js";
 import { resetGatewayWorkAdmission } from "../process/gateway-work-admission.js";
+import { closeOpenClawAgentDatabasesForTest } from "../state/openclaw-agent-db.js";
 import { closeOpenClawStateDatabaseForTest } from "../state/openclaw-state-db.js";
 import { captureEnv, setTestEnvValue } from "../test-utils/env.js";
 import { resetHeartbeatEventsForTest } from "./heartbeat-events.js";
@@ -54,11 +55,22 @@ describe("stale exec heartbeat wakes", () => {
         status: "skipped",
         reason: "disabled",
       }));
-      await vi.runAllTimersAsync();
+      // Bounded, not vi.runAllTimersAsync(): session resolution can open the
+      // state and/or a per-agent SQLite DB (resolveHeartbeatSession ->
+      // openOpenClawAgentDatabase), each arming a 30-minute WAL-maintenance
+      // setInterval (sqlite-wal.ts) that never clears itself. runAllTimersAsync
+      // only returns once the fake clock's timer set is empty, so any such
+      // interval - this test's own, or one newly opened by a retry during the
+      // drain - makes it spin until the 10000-timer safety abort. All real
+      // wake-retry/backoff windows in this suite stay at or under
+      // HEARTBEAT_IDLE_RETRY_GRACE_MS (60s); this comfortably covers them
+      // while staying far short of the 30-minute WAL interval.
+      await vi.advanceTimersByTimeAsync(600_000);
     }
     currentHandlerDisposer?.();
     currentHandlerDisposer = undefined;
     closeOpenClawStateDatabaseForTest();
+    closeOpenClawAgentDatabasesForTest();
     resetConfigRuntimeState();
     resetGatewayWorkAdmission();
     resetHeartbeatEventsForTest();

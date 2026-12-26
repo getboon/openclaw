@@ -15,6 +15,7 @@ import { writeCronJobScratch } from "../cron/scratch-store.js";
 import { CronService } from "../cron/service.js";
 import { resolveCronJobsStorePath } from "../cron/store.js";
 import { setActivePluginRegistry } from "../plugins/runtime.js";
+import { closeOpenClawAgentDatabasesForTest } from "../state/openclaw-agent-db.js";
 import { closeOpenClawStateDatabaseForTest } from "../state/openclaw-state-db.js";
 import { createTestRegistry } from "../test-utils/channel-plugins.js";
 import { normalizeSessionDeliveryState } from "../utils/delivery-context.shared.js";
@@ -154,6 +155,11 @@ export async function withTempHeartbeatSandbox<T>(
   } finally {
     replySpy.mockReset();
     closeOpenClawStateDatabaseForTest();
+    // This sandbox's OPENCLAW_STATE_DIR also owns any per-agent SQLite DBs a
+    // test opened under it; those hold 30-minute WAL-maintenance setIntervals
+    // (sqlite-wal.ts) that a leaked handle keeps alive past this sandbox's
+    // teardown and into later tests running under fake timers.
+    closeOpenClawAgentDatabasesForTest();
     for (const [envName, previousValue] of previousEnv.entries()) {
       if (previousValue === undefined) {
         delete process.env[envName];
