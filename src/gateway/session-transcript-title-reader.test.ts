@@ -217,6 +217,34 @@ describe("session transcript title hydration", () => {
     expect(readSessionTitleFieldsFromTranscript(scope).lastMessagePreview).toBe("Latest answer");
   });
 
+  test("keeps a persisted subagent_announce handoff prompt out of the last-message preview", async () => {
+    const scope = await writeSqliteMessages("reader-title-hides-announce-handoff", [
+      { role: "user", content: "Human question" },
+      { role: "assistant", content: "visible reply" },
+      {
+        role: "user",
+        content: "internal instructions and result text",
+        provenance: { kind: "inter_session", sourceTool: "subagent_announce" },
+      },
+    ]);
+
+    expect(readSessionTitleFieldsFromTranscript(scope).lastMessagePreview).toBe("visible reply");
+  });
+
+  test("keeps a silent NO_REPLY completion report out of the last-message preview", async () => {
+    const scope = await writeSqliteMessages("reader-title-hides-completion-report", [
+      { role: "user", content: "Human question" },
+      { role: "assistant", content: "visible reply" },
+      {
+        role: "user",
+        content: "NO_REPLY",
+        provenance: { kind: "inter_session", sourceTool: "agent_harness_task" },
+      },
+    ]);
+
+    expect(readSessionTitleFieldsFromTranscript(scope).lastMessagePreview).toBe("visible reply");
+  });
+
   test("falls back to the canonical visible window for reset transcripts", async () => {
     const sessionId = "reader-title-reset-window";
     const scope = await writeTranscript(sessionId, [

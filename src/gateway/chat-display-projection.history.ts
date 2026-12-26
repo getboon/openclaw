@@ -266,6 +266,20 @@ function shouldHideProjectedHistoryMessage(
   return heartbeatUser || isHeartbeatOkResponse(roleContent);
 }
 
+/**
+ * Single-message visibility check for readers that do not render the full projected history
+ * (e.g. session-list title/preview probes). Reuses the same hidden-message contract as chat
+ * history — completion reports, subagent_announce handoff prompts, heartbeat noise — so a
+ * persisted internal prompt a user never sees in chat cannot leak into a preview instead.
+ */
+export function isHiddenProjectedHistoryMessage(message: Record<string, unknown>): boolean {
+  const roleContent = asRoleContentMessage(message);
+  const heartbeatUser = Boolean(
+    roleContent && isHeartbeatUserMessage(roleContent, HEARTBEAT_PROMPT),
+  );
+  return shouldHideProjectedHistoryMessage(message, roleContent, heartbeatUser);
+}
+
 /** Identifies the hidden native input that starts a heartbeat-driven turn. */
 export function isHeartbeatHistoryTurnBoundaryMessage(message: unknown): boolean {
   const record = readRecord(message);
