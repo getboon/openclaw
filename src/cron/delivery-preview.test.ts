@@ -70,10 +70,8 @@ describe("resolveCronDeliveryPreview", () => {
   });
 
   it("surfaces the runtime's stricter mode:none refusal instead of showing a stale resolved target", async () => {
-    // A partially specified mode:"none" job (channel set, no explicit `to`) passes the
-    // early-return check but still has no explicit target -- the preview must mirror
-    // runtime's requireOwnSessionRoute gate and report the refusal, not a route the
-    // real send would never take.
+    // Partially specified mode:"none" jobs must mirror runtime's own-session gate
+    // instead of showing a shared-bucket route that the real send would refuse.
     mocks.resolveDeliveryTarget.mockResolvedValue({
       ok: false,
       error: new Error("Refusing cron delivery target resolution: ..."),
