@@ -891,7 +891,7 @@ export function buildGatewayCronService(params: {
       if (!sessionKey) {
         return undefined;
       }
-      return resolveCronStoredDeliveryContext({ cfg: runtimeConfig, sessionKey });
+      return resolveCronStoredDeliveryContext({ cfg: runtimeConfig, sessionKey }).context;
     },
     runSchedulerOwned,
     requestHeartbeat: (opts, retry) => {

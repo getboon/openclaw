@@ -9,6 +9,7 @@ import { resolveSessionStorePathCore } from "../../config/sessions/paths.js";
 import { loadSessionEntryReadOnly } from "../../config/sessions/session-accessor.js";
 import type { SessionEntry } from "../../config/sessions/types.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
+import { resolveSessionStoreKey } from "../../gateway/session-store-key.js";
 import { formatErrorMessage } from "../../infra/errors.js";
 import { stripTargetProviderPrefix } from "../../infra/outbound/channel-target-prefix.js";
 import type { OutboundSessionRoute } from "../../infra/outbound/outbound-session.js";
@@ -181,10 +182,11 @@ export async function resolveDeliveryTarget(
         cfg,
       })
     : undefined;
-  const storedDeliveryContext = resolveCronStoredDeliveryContext({
+  const storedDelivery = resolveCronStoredDeliveryContext({
     cfg,
     sessionKey: threadSessionKey,
   });
+  const storedDeliveryContext = storedDelivery.context;
   const storedDeliveryEntry = storedDeliveryContext
     ? ({
         sessionId: threadSessionKey ?? mainSessionKey,
@@ -192,6 +194,15 @@ export async function resolveDeliveryTarget(
         delivery: normalizeSessionDeliveryState({ context: storedDeliveryContext }),
       } satisfies SessionEntry)
     : undefined;
+  // A thread/topic session with no routable route of its own recovers context from its base
+  // session (extractDeliveryInfo's parent fallback) -- legitimate for a real per-conversation
+  // parent, but when that base canonicalizes to the literal shared agent-main bucket the
+  // recovered route is the same mutable, last-writer-wins file usedSharedMainFallback guards
+  // against below; storedDeliveryEntry's sessionId differs from mainEntry's, so that check alone
+  // would miss it.
+  const storedContextFromSharedMainBucket =
+    storedDelivery.sourceSessionKey !== undefined &&
+    storedDelivery.sourceSessionKey === resolveSessionStoreKey({ cfg, sessionKey: mainSessionKey });
   const threadEntry = threadSessionKey
     ? loadSessionEntryReadOnly({ agentId, sessionKey: threadSessionKey, storePath })
     : undefined;
@@ -225,11 +236,13 @@ export async function resolveDeliveryTarget(
   // existing caller's tested contract (announce mode accepts this ambiguity as a visible,
   // operator-configured tradeoff). A mode:"none" job's only delivery surface is an
   // agent-initiated message-tool send with no automatic announce to surface a wrong recipient,
-  // so it fails closed on ANY shared-main-bucket fallback — keyed or not — unless an explicit
-  // target or captured turn-source origin justifies it.
+  // so it fails closed on ANY shared-main-bucket fallback — keyed or not, and regardless of
+  // whether it arrived via usedSharedMainFallback or storedContextFromSharedMainBucket (the
+  // stored-context parent fallback landing on that identical bucket) — unless an explicit target
+  // or captured turn-source origin justifies it.
   if (
     options?.requireOwnSessionRoute &&
-    usedSharedMainFallback &&
+    (usedSharedMainFallback || storedContextFromSharedMainBucket) &&
     !explicitTo &&
     !jobPayload.turnSourceChannel
   ) {

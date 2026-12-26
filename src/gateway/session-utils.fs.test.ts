@@ -1449,6 +1449,44 @@ describe("buildSessionPreviewItems", () => {
     const line = JSON.stringify({ message: { role: "assistant", content } });
     expect(readPreview([line], 1, maxChars)).toEqual(expected);
   });
+
+  test("keeps a persisted subagent_announce handoff prompt out of the compact preview", () => {
+    const lines = [
+      { message: { role: "user", content: "Human question" } },
+      { message: { role: "assistant", content: "visible reply" } },
+      {
+        message: {
+          role: "user",
+          content: "internal instructions and result text",
+          provenance: { kind: "inter_session", sourceTool: "subagent_announce" },
+        },
+      },
+    ].map((entry) => JSON.stringify(entry));
+
+    expect(readPreview(lines)).toEqual([
+      { role: "user", text: "Human question" },
+      { role: "assistant", text: "visible reply" },
+    ]);
+  });
+
+  test("keeps a silent NO_REPLY completion report out of the compact preview", () => {
+    const lines = [
+      { message: { role: "user", content: "Human question" } },
+      { message: { role: "assistant", content: "visible reply" } },
+      {
+        message: {
+          role: "user",
+          content: "NO_REPLY",
+          provenance: { kind: "inter_session", sourceTool: "agent_harness_task" },
+        },
+      },
+    ].map((entry) => JSON.stringify(entry));
+
+    expect(readPreview(lines)).toEqual([
+      { role: "user", text: "Human question" },
+      { role: "assistant", text: "visible reply" },
+    ]);
+  });
 });
 
 describe("readLatestSessionUsageFromTranscript", () => {

@@ -48,22 +48,30 @@ export function extractDeliveryInfo(
     | { channel?: string; to?: string; accountId?: string; threadId?: string | number }
     | undefined;
   threadId: string | undefined;
+  // Canonical store key of the entry that actually supplied deliveryContext -- the thread's own
+  // entry, or (when that had no routable route) the base/parent entry it fell back to. Lets
+  // callers tell a real per-conversation parent route apart from one that happens to land on the
+  // literal shared agent-main bucket, without re-deriving canonicalization themselves.
+  sourceSessionKey: string | undefined;
 } {
   const { baseSessionKey, threadId } = parseSessionThreadInfo(sessionKey);
   if (!sessionKey || !baseSessionKey) {
-    return { deliveryContext: undefined, threadId };
+    return { deliveryContext: undefined, threadId, sourceSessionKey: undefined };
   }
 
   let deliveryContext:
     | { channel?: string; to?: string; accountId?: string; threadId?: string | number }
     | undefined;
+  let sourceSessionKey: string | undefined;
   try {
     const cfg = options?.cfg ?? getRuntimeConfig();
     const lookup = loadDeliverySessionEntry({ cfg, sessionKey, baseSessionKey });
     let entry = lookup.entry;
+    let usedBaseEntry = false;
     let storedDeliveryContext = deliveryContextFromSession(entry);
     if (!hasRoutableDeliveryContext(storedDeliveryContext) && baseSessionKey !== sessionKey) {
       entry = lookup.baseEntry;
+      usedBaseEntry = true;
       storedDeliveryContext = deliveryContextFromSession(entry);
     }
     if (hasRoutableDeliveryContext(storedDeliveryContext)) {
@@ -73,11 +81,12 @@ export function extractDeliveryInfo(
         accountId: storedDeliveryContext.accountId,
         threadId: storedDeliveryContext.threadId,
       };
+      sourceSessionKey = usedBaseEntry ? lookup.canonicalBaseKey : lookup.canonicalKey;
     }
   } catch {
     // ignore: best-effort
   }
-  return { deliveryContext, threadId };
+  return { deliveryContext, threadId, sourceSessionKey };
 }
 
 function resolveDeliveryStorePaths(cfg: OpenClawConfig, agentId: string): string[] {
@@ -247,8 +256,12 @@ function loadDeliverySessionEntry(params: {
       hasRoutableDeliveryContext(deliveryContextFromSession(entry)) ||
       hasRoutableDeliveryContext(deliveryContextFromSession(baseEntry))
     ) {
-      return { entry, baseEntry };
+      return { entry, baseEntry, canonicalKey, canonicalBaseKey };
     }
   }
-  return fallback ?? { entry: undefined, baseEntry: undefined };
+  return {
+    ...(fallback ?? { entry: undefined, baseEntry: undefined }),
+    canonicalKey,
+    canonicalBaseKey,
+  };
 }
