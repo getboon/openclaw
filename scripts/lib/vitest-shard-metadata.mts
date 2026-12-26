@@ -58,8 +58,7 @@ const STRIPE_FILE_SECONDS_HINTS = new Map<string, number>([
   ["src/agents/cli-runner.context-engine.test.ts", 6],
   // Fresh profile: 5.1s total, 3.8s import; retain a conservative packing hint.
   ["src/agents/cli-runner.reliability.test.ts", 8],
-  // Fresh profile after deleting the retired claude-live-session.ts owner and
-  // its ~40 orphaned tests (ENG-23541): 21s total, 3.3s tests; was 45s before.
+  // Fresh profile: 21s total, 3.3s tests; retain a conservative packing hint.
   ["src/agents/cli-runner.spawn.test.ts", 25],
   // Median serial file-boundary walls from main runs 33441176559/33441320436;
   // case sums overcount the help file's concurrent cases.
