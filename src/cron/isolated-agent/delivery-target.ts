@@ -151,7 +151,7 @@ export async function resolveDeliveryTarget(
     /** Originating thread for cross-channel contamination prevention. */
     turnSourceThreadId?: string | number;
   },
-  options?: { dryRun?: boolean; inheritSessionThread?: boolean },
+  options?: { dryRun?: boolean; inheritSessionThread?: boolean; requireOwnSessionRoute?: boolean },
 ): Promise<DeliveryTargetResolution> {
   const requestedChannel = typeof jobPayload.channel === "string" ? jobPayload.channel : "last";
   const explicitTo = typeof jobPayload.to === "string" ? jobPayload.to : undefined;
@@ -218,6 +218,40 @@ export async function resolveDeliveryTarget(
     threadSessionKey !== undefined && threadSessionKey === mainSessionKey;
   const resolvesToSharedMainBucket =
     (!rawSessionKey && usedSharedMainFallback) || sessionKeyIsSharedMainBucket;
+
+  // A caller that cannot tolerate the keyed-but-unmaterialized-session exemption above (see
+  // "KEYED cron... falls back to the main entry") opts in here instead of widening
+  // resolvesToSharedMainBucket itself, which stays narrow for the #91613 gate below and every
+  // existing caller's tested contract (announce mode accepts this ambiguity as a visible,
+  // operator-configured tradeoff). A mode:"none" job's only delivery surface is an
+  // agent-initiated message-tool send with no automatic announce to surface a wrong recipient,
+  // so it fails closed on ANY shared-main-bucket fallback — keyed or not — unless an explicit
+  // target or captured turn-source origin justifies it.
+  if (
+    options?.requireOwnSessionRoute &&
+    usedSharedMainFallback &&
+    !explicitTo &&
+    !jobPayload.turnSourceChannel
+  ) {
+    return {
+      ok: false,
+      channel: undefined,
+      to: undefined,
+      accountId:
+        typeof jobPayload.accountId === "string"
+          ? jobPayload.accountId.trim() || undefined
+          : undefined,
+      threadId: undefined,
+      mode: "implicit",
+      error: new Error(
+        "Refusing cron delivery target resolution: this job has no delivery target, turn-source " +
+          "origin, or own-session route of its own, and this caller does not allow inheriting the " +
+          "shared agent-main session bucket's last recipient, which is ambiguous across " +
+          "conversations and can target the wrong one. Set delivery.channel and delivery.to " +
+          "explicitly, or run the cron from a session that carries its own delivery context.",
+      ),
+    };
+  }
 
   const preliminary = resolveSessionDeliveryTarget({
     entry: main,

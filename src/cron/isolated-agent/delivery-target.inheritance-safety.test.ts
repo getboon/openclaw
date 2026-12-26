@@ -303,6 +303,56 @@ describe("resolveDeliveryTarget — issue #91613 cross-room drain fix", () => {
     }
   });
 
+  it("requireOwnSessionRoute REFUSES the same keyed-but-unmaterialized fallback a default caller accepts", async () => {
+    // Same setup as the KEYED-cron case above (own sessionKey, no stored route of its own, falls
+    // back to the shared bucket) — but a caller with no automatic announce to surface a wrong
+    // recipient (e.g. a mode:"none" message-tool-only cron) opts into the stricter contract and
+    // must be refused instead of silently inheriting a stranger's conversation.
+    setLastSessionEntry({
+      sessionId: "sess-other-conversation",
+      lastChannel: "alpha",
+      lastTo: "room:keyed-fallback",
+    });
+
+    const result = await resolveDeliveryTarget(
+      makeCfg({ channels: { alpha: {} } }),
+      AGENT_ID,
+      { channel: "last", to: undefined, sessionKey: "agent:test:thread:missing" },
+      { requireOwnSessionRoute: true },
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.message).toContain("shared");
+    }
+  });
+
+  it("requireOwnSessionRoute still resolves when turn-source origin is captured", async () => {
+    setLastSessionEntry({
+      sessionId: "sess-other-conversation",
+      lastChannel: "alpha",
+      lastTo: "room:keyed-fallback",
+    });
+
+    const result = await resolveDeliveryTarget(
+      makeCfg({ channels: { alpha: {} } }),
+      AGENT_ID,
+      {
+        channel: "last",
+        to: undefined,
+        sessionKey: "agent:test:thread:missing",
+        turnSourceChannel: "alpha",
+        turnSourceTo: "room:own-origin",
+      },
+      { requireOwnSessionRoute: true },
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.to).toBe("room:own-origin");
+    }
+  });
+
   it('REFUSES a cron whose OWN sessionKey canonicalizes to the shared agent-main bucket (dmScope:"main")', async () => {
     // Under dmScope:"main", every DM peer's runSessionKey collapses onto the identical
     // `agent:<id>:main` key — a NON-empty sessionKey (unlike the keyless cases above), but

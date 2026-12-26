@@ -454,6 +454,7 @@ describe("runCronIsolatedAgentTurn message tool policy", () => {
       expect.anything(),
       expect.anything(),
       expect.objectContaining({ channel: "last", sessionKey }),
+      expect.objectContaining({ requireOwnSessionRoute: true }),
     );
     expect(runEmbeddedAgentMock).toHaveBeenCalledTimes(1);
     const embeddedRun = expectEmbeddedRunFields({
@@ -1621,6 +1622,7 @@ describe("runCronIsolatedAgentTurn message tool policy", () => {
       expect.anything(),
       expect.anything(),
       expect.objectContaining({ channel: "last", sessionKey }),
+      expect.objectContaining({ requireOwnSessionRoute: true }),
     );
     expect(dispatchCronDeliveryMock).toHaveBeenCalledTimes(1);
     expectDispatchFields({
