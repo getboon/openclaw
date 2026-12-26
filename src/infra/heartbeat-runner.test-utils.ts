@@ -154,12 +154,9 @@ export async function withTempHeartbeatSandbox<T>(
     return await fn({ tmpDir, storePath, replySpy });
   } finally {
     replySpy.mockReset();
-    closeOpenClawStateDatabaseForTest();
-    // This sandbox's OPENCLAW_STATE_DIR also owns any per-agent SQLite DBs a
-    // test opened under it; those hold 30-minute WAL-maintenance setIntervals
-    // (sqlite-wal.ts) that a leaked handle keeps alive past this sandbox's
-    // teardown and into later tests running under fake timers.
+    // Lease release writes through the shared state DB, reopening it if closed first.
     closeOpenClawAgentDatabasesForTest();
+    closeOpenClawStateDatabaseForTest();
     for (const [envName, previousValue] of previousEnv.entries()) {
       if (previousValue === undefined) {
         delete process.env[envName];

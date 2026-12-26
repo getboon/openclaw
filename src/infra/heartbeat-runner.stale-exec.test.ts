@@ -69,8 +69,10 @@ describe("stale exec heartbeat wakes", () => {
     }
     currentHandlerDisposer?.();
     currentHandlerDisposer = undefined;
-    closeOpenClawStateDatabaseForTest();
+    // Agent-handle disposal releases its lease through a state write
+    // transaction, which reopens the state DB if closed first.
     closeOpenClawAgentDatabasesForTest();
+    closeOpenClawStateDatabaseForTest();
     resetConfigRuntimeState();
     resetGatewayWorkAdmission();
     resetHeartbeatEventsForTest();
