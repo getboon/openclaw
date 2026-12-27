@@ -20,6 +20,7 @@ import {
 import { truncateUtf16Safe } from "openclaw/plugin-sdk/text-utility-runtime";
 import { fetchChannelMessage, stripHtmlFromTeamsMessage } from "./graph-thread.js";
 import type { GraphThreadMessage } from "./graph-thread.js";
+import type { MSTeamsRequestDeadline } from "./request-timeout.js";
 
 // LRU cache for parent message fetches. Keyed by `teamId:channelId:parentId`.
 // 5-minute TTL and 100-entry cap keep active-thread chatter fast without
@@ -47,6 +48,7 @@ type ThreadParentContextFetcher = (
   groupId: string,
   channelId: string,
   messageId: string,
+  deadline?: MSTeamsRequestDeadline,
 ) => Promise<GraphThreadMessage | undefined>;
 
 function touchLru<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
@@ -85,6 +87,7 @@ export async function fetchParentMessageCached(
   channelId: string,
   parentId: string,
   fetchParent: ThreadParentContextFetcher = fetchChannelMessage,
+  deadline?: MSTeamsRequestDeadline,
 ): Promise<GraphThreadMessage | undefined> {
   const key = buildParentCacheKey(groupId, channelId, parentId);
   const now = asDateTimestampMs(Date.now());
@@ -99,7 +102,10 @@ export async function fetchParentMessageCached(
   if (cached) {
     parentCache.delete(key);
   }
-  const message = await fetchParent(token, groupId, channelId, parentId);
+  const message =
+    deadline === undefined
+      ? await fetchParent(token, groupId, channelId, parentId)
+      : await fetchParent(token, groupId, channelId, parentId, deadline);
   const expiresAt = resolveParentCacheExpiresAt(Date.now());
   if (expiresAt !== undefined) {
     touchLru(parentCache, key, { message, expiresAt }, PARENT_CACHE_MAX);

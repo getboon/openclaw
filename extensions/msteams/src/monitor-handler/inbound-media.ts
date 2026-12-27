@@ -30,7 +30,10 @@ export function resolveMSTeamsInboundMediaBody(params: {
 }): string {
   const unavailableCount = Math.max(0, params.expectedMediaCount - params.mediaCount);
   if (unavailableCount === 0) {
-    return params.body;
+    // Everything resolved. If the body was nothing but the auto-generated
+    // marker text (no real user-typed content), drop it — the `media` array
+    // already conveys the attachment, so repeating a placeholder is noise.
+    return params.body === params.mediaPlaceholder ? "" : params.body;
   }
   const body =
     params.mediaCount > 0 && params.body === params.mediaPlaceholder
@@ -69,11 +72,33 @@ export async function resolveMSTeamsInboundMedia(params: {
    * stub. Workaround for tenants where Bot Framework strips file refs from
    * inbound activities. Has no effect on personal-chat
    * conversations. This param is the resolved runtime value; the message
-   * handler applies `resolveMSTeamsAlwaysFetchGraphMessage` before calling
-   * in. Upstream fork default: `false`. Boon fork default: `true` (see
+   * handler applies `resolveMSTeamsGraphMediaFallback` before calling
+   * in. Upstream default: `false`. Boon fork default: `true` (see
    * `graph-fallback-default.ts`).
    */
-  alwaysFetchGraphMessage?: boolean;
+  graphMediaFallback?: boolean;
+  /**
+   * Known AAD group id for the activity's team, and a lazy resolver for it,
+   * forwarded from the message handler's own single-resolution-per-activity
+   * call. `buildMSTeamsGraphMessageUrls` below already reads
+   * `channelData.team.aadGroupId` directly, so these are not re-consumed
+   * here; they exist on this signature so a future Graph-URL path that needs
+   * a *resolved* (not just raw) group id can reuse the caller's already-made
+   * resolution instead of adding a second one.
+   */
+  teamAadGroupId?: string;
+  resolveTeamAadGroupId?: () => Promise<string | undefined>;
+  /**
+   * Graph-compatible chat id for a personal/group-chat conversation, when the
+   * caller already resolved one (e.g. a Bot Framework `a:...` DM id
+   * translated to `19:{userId}_{appId}@unq.gbl.spaces`, or the real Graph
+   * chat id looked up via the API). `conversationId` must stay the raw Bot
+   * Framework id so `isBotFrameworkPersonalChatId` below still recognizes a
+   * personal chat and routes it through the Bot Framework attachment
+   * endpoint; only the Graph message-url branch needs the translated id, so
+   * it falls back to `conversationId` when this is not supplied.
+   */
+  graphConversationId?: string;
 }): Promise<{ media: MSTeamsInboundMedia[]; failures: MSTeamsAttachmentFailure[] }> {
   const {
     attachments,
@@ -88,7 +113,8 @@ export async function resolveMSTeamsInboundMedia(params: {
     activity,
     log,
     preserveFilenames,
-    alwaysFetchGraphMessage,
+    graphMediaFallback,
+    graphConversationId,
   } = params;
 
   // Failures ACCUMULATE across every path (unlike `mediaList`): direct
@@ -175,17 +201,17 @@ export async function resolveMSTeamsInboundMedia(params: {
     // channel-message activities that carry a file. Some tenants strip those
     // stubs from delivery despite RSC consent, leaving the bot blind to
     // attachments that DO exist server-side. The opt-in
-    // `alwaysFetchGraphMessage` flag forces the Graph re-fetch path even
+    // `graphMediaFallback` flag forces the Graph re-fetch path even
     // without a stub, recovering the file refs through Graph's view of the
     // message.
     if (
-      (hasHtmlFileAttachment || alwaysFetchGraphMessage === true) &&
+      (hasHtmlFileAttachment || graphMediaFallback === true) &&
       mediaList.length === 0 &&
       !isBotFrameworkPersonalChatId(conversationId)
     ) {
       const messageUrls = buildMSTeamsGraphMessageUrls({
         conversationType,
-        conversationId,
+        conversationId: graphConversationId ?? conversationId,
         messageId: activity.id ?? undefined,
         replyToId: activity.replyToId ?? undefined,
         conversationMessageId,

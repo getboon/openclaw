@@ -34,7 +34,6 @@ import {
   fetchChatMessageText,
   fetchThreadReplies,
   formatThreadContext,
-  resolveTeamGroupId,
   type GraphThreadMessage,
 } from "../graph-thread.js";
 import { resolveGraphChatId } from "../graph-upload.js";
@@ -59,6 +58,7 @@ import {
   recordMSTeamsSentMessage,
   wasMSTeamsMessageSentWithPersistence,
 } from "../sent-message-cache.js";
+import { resolveTeamGroupId } from "../team-identity.js";
 import {
   fetchParentMessageCached,
   formatParentContextEvent,
@@ -67,7 +67,7 @@ import {
   summarizeParentMessage,
 } from "../thread-parent-context.js";
 import { resolveMSTeamsSenderAccess } from "./access.js";
-import { resolveMSTeamsAlwaysFetchGraphMessage } from "./graph-fallback-default.js";
+import { resolveMSTeamsGraphMediaFallback } from "./graph-fallback-default.js";
 import { resolveMSTeamsInboundMedia, resolveMSTeamsInboundMediaBody } from "./inbound-media.js";
 import { resolveMSTeamsRouteSessionKey } from "./thread-session.js";
 
@@ -305,6 +305,9 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
     const effectiveDmAllowFrom = senderAccess.effectiveAllowFrom;
     const effectiveGroupAllowFrom = senderAccess.effectiveGroupAllowFrom;
     const isChannel = conversationType === "channel";
+    const graphMediaFallbackResolved = resolveMSTeamsGraphMediaFallback(
+      msteamsCfg?.graphMediaFallback,
+    );
 
     if (isDirectMessage && msteamsCfg && senderAccess.decision !== "allow") {
       if (senderAccess.reasonCode === "dm_policy_disabled") {
@@ -595,6 +598,27 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
       }
     }
 
+    // Team identity: `channelData.team.id` is the raw Bot Framework team id,
+    // not a valid Graph AAD group GUID. Resolve the AAD group id once per
+    // activity — directly off `channelData.team.aadGroupId` when the
+    // activity already carries it, else lazily via Graph `getTeamDetails`
+    // (cached by `team-identity.ts`, so every downstream consumer below that
+    // calls `resolveTeamAadGroupId` shares the same single Graph round-trip).
+    const activityTeamAadGroupId = activity.channelData?.team?.aadGroupId;
+    const teamIdentityDeadline = createMSTeamsInboundDeadline();
+    // Always a function (never `undefined`) so callers can invoke it
+    // unconditionally; non-channel activities have no team to resolve, so it
+    // resolves to `undefined` without ever reaching Graph.
+    const resolveTeamAadGroupId = (): Promise<string | undefined> =>
+      teamId
+        ? resolveTeamGroupId({
+            conversationTeamId: teamId,
+            aadGroupId: activityTeamAadGroupId,
+            getTeamDetails: context.getTeamDetails,
+            deadline: teamIdentityDeadline,
+          })
+        : Promise.resolve(undefined);
+
     const { media: mediaList, failures: mediaFailures } = await resolveMSTeamsInboundMedia({
       attachments,
       htmlSummary: htmlSummary ?? undefined,
@@ -603,7 +627,8 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
       allowHosts: msteamsCfg?.mediaAllowHosts,
       authAllowHosts: msteamsCfg?.mediaAuthAllowHosts,
       conversationType,
-      conversationId: graphConversationId,
+      conversationId,
+      graphConversationId,
       conversationMessageId: conversationMessageId ?? undefined,
       serviceUrl: activity.serviceUrl,
       activity: {
@@ -612,9 +637,9 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
         channelData: activity.channelData,
       },
       log,
-      alwaysFetchGraphMessage: resolveMSTeamsAlwaysFetchGraphMessage(
-        msteamsCfg?.alwaysFetchGraphMessage,
-      ),
+      graphMediaFallback: graphMediaFallbackResolved,
+      teamAadGroupId: activityTeamAadGroupId,
+      resolveTeamAadGroupId,
       preserveFilenames: (cfg as { media?: { preserveFilenames?: boolean } }).media
         ?.preserveFilenames,
     });
@@ -645,15 +670,36 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
     // Parent fetches are cached (5 min LRU, 100 entries) and per-session deduped so
     // consecutive replies in the same thread do not re-inject identical context.
     let threadContext: string | undefined;
-    if (activity.replyToId && isChannel && teamId) {
+    // `threadId !== activity.id` excludes a top-level post: when the current
+    // message IS the thread root (no actual parent), there is nothing to
+    // hydrate.
+    if (threadId && threadId !== activity.id && isChannel && teamId) {
       try {
         const graphToken = await tokenProvider.getAccessToken("https://graph.microsoft.com");
-        const groupId = await resolveTeamGroupId(graphToken, teamId);
+        const groupId = await resolveTeamAadGroupId();
+        if (!groupId) {
+          throw new Error("team AAD group id unresolved; refusing to use raw team id for Graph");
+        }
+        const threadFetchDeadline = createMSTeamsInboundDeadline();
         // Use allSettled so a failure in one fetch does not discard the other.
         // For example, reply-fetch 403 should not throw away a successful parent fetch.
         const [parentResult, repliesResult] = await Promise.allSettled([
-          fetchParentMessageCached(graphToken, groupId, conversationId, activity.replyToId),
-          fetchThreadReplies(graphToken, groupId, conversationId, activity.replyToId),
+          fetchParentMessageCached(
+            graphToken,
+            groupId,
+            conversationId,
+            threadId,
+            undefined,
+            threadFetchDeadline,
+          ),
+          fetchThreadReplies(
+            graphToken,
+            groupId,
+            conversationId,
+            threadId,
+            50,
+            threadFetchDeadline,
+          ),
         ]);
         const parentMsg = parentResult.status === "fulfilled" ? parentResult.value : undefined;
         const replies = repliesResult.status === "fulfilled" ? repliesResult.value : [];
@@ -688,13 +734,13 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
         if (
           parentSummary &&
           visibleParentMessages.length > 0 &&
-          shouldInjectParentContext(route.sessionKey, activity.replyToId)
+          shouldInjectParentContext(route.sessionKey, threadId)
         ) {
           core.system.enqueueSystemEvent(formatParentContextEvent(parentSummary), {
             sessionKey: route.sessionKey,
-            contextKey: `msteams:thread-parent:${conversationId}:${activity.replyToId}`,
+            contextKey: `msteams:thread-parent:${conversationId}:${threadId}`,
           });
-          markParentContextInjected(route.sessionKey, activity.replyToId);
+          markParentContextInjected(route.sessionKey, threadId);
         }
         const allMessages = parentMsg ? [parentMsg, ...replies] : replies;
         quoteSenderId = parentMsg?.from?.user?.id ?? parentMsg?.from?.application?.id ?? undefined;
@@ -811,11 +857,20 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
     }
 
     // For Teams *channel* messages (not group chats / DMs), preserve the
-    // `teamId/channelId` pair on NativeChannelId so downstream action handlers
-    // can route through `/teams/{teamId}/channels/{channelId}` via Graph API.
-    // The bare conversation id (`19:...@thread.tacv2`) is insufficient on its
-    // own because channel Graph endpoints require the owning team id too.
-    const nativeChannelId = isChannel && teamId ? `${teamId}/${conversationId}` : undefined;
+    // `aadGroupId/channelId` pair on NativeChannelId so downstream action
+    // handlers can route through `/teams/{aadGroupId}/channels/{channelId}`
+    // via Graph API. Graph rejects the Bot Framework team id
+    // (`19:...@thread.skype`) there — it needs the AAD group GUID, which
+    // `resolveTeamAadGroupId` resolves (and the inbound-media call above may
+    // have already cached). A failed resolution degrades to `undefined`
+    // rather than leaking the raw, Graph-incompatible team id.
+    const resolvedChannelTeamAadGroupId = isChannel
+      ? (activityTeamAadGroupId ?? (await resolveTeamAadGroupId().catch(() => undefined)))
+      : undefined;
+    const nativeChannelId =
+      resolvedChannelTeamAadGroupId && activity.channelData?.channel?.id
+        ? `${resolvedChannelTeamAadGroupId}/${activity.channelData.channel.id}`
+        : undefined;
     const ctxPayload = buildChannelInboundEventContext({
       channelIngress,
       channel: "msteams",

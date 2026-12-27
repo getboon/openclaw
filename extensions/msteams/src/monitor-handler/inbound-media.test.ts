@@ -209,7 +209,7 @@ describe("resolveMSTeamsInboundMedia graph fallback trigger", () => {
     });
   });
 
-  it("triggers Graph fallback even with no <attachment> tags when alwaysFetchGraphMessage is true", async () => {
+  it("triggers Graph fallback even with no <attachment> tags when graphMediaFallback is true", async () => {
     // Workaround for tenants where Bot Framework strips file refs from inbound
     // activities. The opt-in flag forces the Graph re-fetch
     // path so the bot can recover the file refs through Graph's view.
@@ -239,7 +239,7 @@ describe("resolveMSTeamsInboundMedia graph fallback trigger", () => {
           content: '<div><at id="0">Bot</at> can you see my file?</div>',
         },
       ],
-      alwaysFetchGraphMessage: true,
+      graphMediaFallback: true,
     });
 
     expect(buildMSTeamsGraphMessageUrls).toHaveBeenCalled();
@@ -254,10 +254,10 @@ describe("resolveMSTeamsInboundMedia graph fallback trigger", () => {
     ]);
   });
 
-  it("does NOT trigger Graph fallback when alwaysFetchGraphMessage is true but conversation is a personal BF chat", async () => {
+  it("does NOT trigger Graph fallback when graphMediaFallback is true but conversation is a personal BF chat", async () => {
     // The flag is a workaround for channel/group delivery quirks; personal
     // chats use the Bot Framework v3 attachments endpoint (Graph rejects 'a:'
-    // chat IDs anyway), so the alwaysFetchGraphMessage gate must remain
+    // chat IDs anyway), so the graphMediaFallback gate must remain
     // scoped to non-personal conversations.
     vi.mocked(downloadMSTeamsAttachments).mockResolvedValue([]);
     vi.mocked(extractMSTeamsHtmlAttachmentIds).mockReturnValueOnce([]);
@@ -274,14 +274,14 @@ describe("resolveMSTeamsInboundMedia graph fallback trigger", () => {
           content: "<div>Hello</div>",
         },
       ],
-      alwaysFetchGraphMessage: true,
+      graphMediaFallback: true,
     });
 
     expect(downloadMSTeamsGraphMedia).not.toHaveBeenCalled();
     expect(buildMSTeamsGraphMessageUrls).not.toHaveBeenCalled();
   });
 
-  it("does NOT trigger Graph fallback when alwaysFetchGraphMessage is undefined at this call boundary", async () => {
+  it("does NOT trigger Graph fallback when graphMediaFallback is undefined at this call boundary", async () => {
     // Callee-level contract: `resolveMSTeamsInboundMedia` treats an
     // explicitly-`undefined` flag as off. The message handler is what applies
     // the default (upstream: off; Boon fork: on via
@@ -302,7 +302,7 @@ describe("resolveMSTeamsInboundMedia graph fallback trigger", () => {
           content: '<div><at id="0">Bot</at> hello</div>',
         },
       ],
-      // alwaysFetchGraphMessage omitted intentionally
+      // graphMediaFallback omitted intentionally
     });
 
     expect(downloadMSTeamsGraphMedia).not.toHaveBeenCalled();

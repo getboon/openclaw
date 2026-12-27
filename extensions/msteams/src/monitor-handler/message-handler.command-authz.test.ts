@@ -705,10 +705,10 @@ describe("msteams monitor handler authz", () => {
     try {
       const { deps, getAccessToken } = createDeps({
         channels: {
-          msteams: { dmPolicy: "open", allowFrom: ["*"], alwaysFetchGraphMessage: false },
+          msteams: { dmPolicy: "open", allowFrom: ["*"], graphMediaFallback: false },
         },
       } as OpenClawConfig);
-      // alwaysFetchGraphMessage:false keeps this the only getAccessToken call
+      // graphMediaFallback:false keeps this the only getAccessToken call
       // in the turn (the Boon-fork default would otherwise also fetch this
       // "19:..." id's message via Graph media-fallback, unrelated to the
       // quote path). It never resolves, simulating a hung credential

@@ -149,8 +149,10 @@ describe("msteams message handler Graph media recovery", () => {
       sendActivity: vi.fn(async () => undefined),
     } as unknown as Parameters<typeof handler>[0]);
 
+    // Boon fork default-on (graph-fallback-default.ts): an unset config key
+    // still resolves to `true` fleet-wide, unlike upstream's opt-in `false`.
     expect(inboundMediaMockState.resolve).toHaveBeenCalledWith(
-      expect.objectContaining({ graphMediaFallback: undefined }),
+      expect.objectContaining({ graphMediaFallback: true }),
     );
     expect(firstDispatchedContext()).toMatchObject({
       BodyForAgent: "",
