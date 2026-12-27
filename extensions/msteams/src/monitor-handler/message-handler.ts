@@ -610,11 +610,8 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
     // (cached by `team-identity.ts`, so every downstream consumer below that
     // calls `resolveTeamAadGroupId` shares the same single Graph round-trip).
     const activityTeamAadGroupId = activity.channelData?.team?.aadGroupId;
-    // Created lazily on first actual use, not here: media preprocessing and
-    // other work below can run first and consume a meaningful share of the
-    // 10s inbound budget before identity resolution's first real consumer,
-    // and an eagerly-created deadline would count that unrelated time against
-    // it.
+    // Created lazily on first use: an eager deadline would count unrelated
+    // preprocessing time below against identity resolution's 10s budget.
     let teamIdentityDeadline: MSTeamsRequestDeadline | undefined;
     // Always a function (never `undefined`) so callers can invoke it
     // unconditionally; non-channel activities have no team to resolve, so it
@@ -657,13 +654,9 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
         ?.preserveFilenames,
     });
 
-    // A failed-download placeholder (`{ kind, sourceId }`, no `path`) carries
-    // operator-diagnostic identity only; it never reaches the agent as actual
-    // content since `buildMSTeamsMediaPayload` below only accepts path-bearing
-    // entries. Counting it toward `mediaCount` would make an attachment that
-    // fully failed look fully resolved, suppressing its own unavailable
-    // notice — so the resolved-media count (here and for the materialized
-    // placeholder) is path-bearing entries only.
+    // Path-less placeholders carry diagnostic identity only and never reach
+    // the agent as content; counting them would mask a fully-failed
+    // attachment's own unavailable notice.
     const resolvedMedia = mediaList.filter(
       (media): media is MSTeamsInboundMedia & { path: string } => Boolean(media.path),
     );
@@ -888,11 +881,9 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
     const resolvedChannelTeamAadGroupId = isChannel
       ? (activityTeamAadGroupId ?? (await resolveTeamAadGroupId().catch(() => undefined)))
       : undefined;
-    // No `conversationId` fallback when `channelData.channel.id` is missing:
-    // `conversationId` is NOT reliably the channel id (it can carry a
-    // `;messageid=` suffix, or differ from `channelData.channel.id` entirely
-    // on some payloads) — falling back to it would reintroduce the exact
-    // conversationId-double-duty bug this handler was fixed to remove.
+    // No `conversationId` fallback: it can carry a `;messageid=` suffix or
+    // otherwise differ from `channelData.channel.id`, so it is not a safe
+    // channel-id substitute.
     const nativeChannelId =
       resolvedChannelTeamAadGroupId && activity.channelData?.channel?.id
         ? `${resolvedChannelTeamAadGroupId}/${activity.channelData.channel.id}`

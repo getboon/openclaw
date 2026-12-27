@@ -215,7 +215,11 @@ export async function resolveMSTeamsInboundMedia(params: {
       // single Graph round-trip via `team-identity.ts`'s cache) instead of
       // letting the URL builder fall back to a raw, Graph-incompatible team
       // id whenever the activity has no inline `channelData.team.aadGroupId`.
-      const resolvedTeamAadGroupId = teamAadGroupId ?? (await resolveTeamAadGroupId?.());
+      // Identity is an optional enhancement here, not a precondition for
+      // attachment recovery, so a failed/expired lookup degrades to
+      // `undefined` rather than aborting the whole inbound turn.
+      const resolvedTeamAadGroupId =
+        teamAadGroupId ?? (await resolveTeamAadGroupId?.().catch(() => undefined));
       const messageUrls = buildMSTeamsGraphMessageUrls({
         conversationType,
         conversationId: graphConversationId ?? conversationId,
