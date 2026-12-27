@@ -653,20 +653,20 @@ vi.mock("../wait-for-idle-before-flush.js", () => ({
 }));
 
 vi.mock("../runs.js", async () => {
-  // attempt-stream-prepare.ts's nested-tool onTerminal guard rejects transcript
-  // writes whose session slot in ACTIVE_EMBEDDED_RUNS doesn't hold the live
-  // queueHandle, to fail closed on a superseded run. This harness skips the
-  // real setActiveEmbeddedRun (lifecycle-generation checks, diagnostic owners,
-  // gateway caller identity) but must still occupy that slot, or the guard
-  // treats every attempt here as stale and silently drops every nested tool
-  // activity push.
-  const { ACTIVE_EMBEDDED_RUNS } = await import("../run-state.js");
+  // attempt-stream-prepare.ts's onTerminal and applyPermissionMode guards fail
+  // closed on a superseded run, keyed on ACTIVE_EMBEDDED_RUNS and
+  // ACTIVE_EMBEDDED_RUNS_BY_RUN_ID respectively; this harness must occupy both
+  // slots or every attempt here reads as stale.
+  const { ACTIVE_EMBEDDED_RUNS, ACTIVE_EMBEDDED_RUNS_BY_RUN_ID } = await import("../run-state.js");
   return {
     setActiveEmbeddedRun: (
       sessionId: string,
       handle: import("../runs.js").EmbeddedAgentQueueHandle,
     ) => {
       ACTIVE_EMBEDDED_RUNS.set(sessionId, handle);
+      if (handle.runId) {
+        ACTIVE_EMBEDDED_RUNS_BY_RUN_ID.set(handle.runId, handle);
+      }
     },
     clearActiveEmbeddedRun: (
       sessionId: string,
@@ -674,6 +674,9 @@ vi.mock("../runs.js", async () => {
     ) => {
       if (ACTIVE_EMBEDDED_RUNS.get(sessionId) === handle) {
         ACTIVE_EMBEDDED_RUNS.delete(sessionId);
+      }
+      if (handle.runId && ACTIVE_EMBEDDED_RUNS_BY_RUN_ID.get(handle.runId) === handle) {
+        ACTIVE_EMBEDDED_RUNS_BY_RUN_ID.delete(handle.runId);
       }
     },
     markActiveEmbeddedRunAbandoned: () => {},
