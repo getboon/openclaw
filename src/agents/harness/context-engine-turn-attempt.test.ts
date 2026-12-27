@@ -438,6 +438,107 @@ describe("accepted context-engine turn finalization", () => {
     }
   });
 
+  it("commits exactly once when run.ts's retry loop re-dispatches the same admission", async () => {
+    // run.ts's attempt loop can re-enter the selected harness multiple times for
+    // one logical turn (compaction retry, settled-tool continuation, code-mode
+    // recovery, stream cutoff) before any terminal is ever accepted. Each
+    // re-dispatch calls drainPendingContextEngineTurnsBeforeRun again with the
+    // same admission. This proves that re-admission is a safe no-op and that
+    // the eventual accept still commits exactly once.
+    const tempDir = tempDirs.make("openclaw-context-turn-retry-");
+    const target = {
+      agentId: "main",
+      sessionId: "retry-turn",
+      sessionKey: "agent:main:retry-turn",
+      storePath: path.join(tempDir, "sessions.json"),
+    };
+    await upsertSessionEntryCore(target, { sessionId: target.sessionId, updatedAt: 1 });
+    const prior = await appendTranscriptMessage(target, {
+      message: { role: "assistant", content: "prior" },
+      now: 1_000,
+    });
+    const admitted = await appendTranscriptMessage(target, {
+      message: { role: "user", content: "current" },
+      parentId: prior?.messageId,
+      now: 2_000,
+    });
+    if (!admitted?.anchor) {
+      throw new Error("expected admitted turn transcript");
+    }
+    const admission = {
+      ...admitted.anchor,
+      logicalTurnId: "logical-turn-retry",
+      role: "user" as const,
+    };
+    const { commitTurn, lease } = createDurableLease();
+    const warn = vi.fn();
+
+    // Three physical dispatch attempts for the same logical turn, none of them
+    // yet accepted. run.ts's loop would re-enter the harness this many times
+    // on compaction retry / settled-tool continuation / code-mode recovery.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await drainPendingContextEngineTurnsBeforeRun({ admission, lease, warn });
+    }
+    expect(lease.degradeBeforeStart).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+    expect(
+      JSON.parse(
+        (
+          openOpenClawAgentDatabase({ agentId: target.agentId, path: admission.storePath })
+            .db.prepare(
+              "SELECT payload_json FROM context_engine_turn_outbox WHERE advancement_key = ?",
+            )
+            .get(admission.logicalTurnId) as { payload_json: string }
+        ).payload_json,
+      ),
+    ).toMatchObject({ state: "admitted" });
+
+    // Only the final retry's reply becomes the accepted terminal.
+    const terminal = await appendTranscriptMessage(target, {
+      message: { role: "assistant", content: "final reply" },
+      parentId: admitted.messageId,
+      now: 3_000,
+    });
+    if (!terminal?.anchor) {
+      throw new Error("expected accepted turn terminal");
+    }
+
+    await finalizeAcceptedContextEngineTurn({
+      facts: {
+        boundary: { admission, terminal: terminal.anchor },
+        sessionIdUsed: target.sessionId,
+        sessionKey: target.sessionKey,
+        sessionTarget: target,
+        promptError: false,
+        aborted: false,
+        yieldAborted: false,
+      },
+      lease,
+      warn,
+    });
+
+    expect(commitTurn).toHaveBeenCalledOnce();
+    expect(commitTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messages: [
+          expect.objectContaining({ role: "user", content: "current" }),
+          expect.objectContaining({ role: "assistant", content: "final reply" }),
+        ],
+      }),
+    );
+    // A committed turn removes its outbox row; no earlier retry's admission
+    // leaks into the outbox as a lingering row under a stale shape.
+    const database = openOpenClawAgentDatabase({
+      agentId: target.agentId,
+      path: admission.storePath,
+    });
+    expect(
+      database.db
+        .prepare("SELECT 1 FROM context_engine_turn_outbox WHERE advancement_key = ?")
+        .get(admission.logicalTurnId),
+    ).toBeUndefined();
+  });
+
   it.each([
     { name: "physical session", change: { sessionIdUsed: "other-session" } },
     { name: "caller key", change: { sessionKey: "other-key" } },

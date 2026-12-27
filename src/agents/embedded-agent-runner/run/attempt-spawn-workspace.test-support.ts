@@ -652,12 +652,37 @@ vi.mock("../wait-for-idle-before-flush.js", () => ({
     (hoisted.flushPendingToolResultsAfterIdleMock as (...args: unknown[]) => unknown)(...args),
 }));
 
-vi.mock("../runs.js", () => ({
-  setActiveEmbeddedRun: () => {},
-  clearActiveEmbeddedRun: () => {},
-  markActiveEmbeddedRunAbandoned: () => {},
-  updateActiveEmbeddedRunSnapshot: () => {},
-}));
+vi.mock("../runs.js", async () => {
+  // attempt-stream-prepare.ts's onTerminal and applyPermissionMode guards fail
+  // closed on a superseded run, keyed on ACTIVE_EMBEDDED_RUNS and
+  // ACTIVE_EMBEDDED_RUNS_BY_RUN_ID respectively; this harness must occupy both
+  // slots or every attempt here reads as stale.
+  const { ACTIVE_EMBEDDED_RUNS, ACTIVE_EMBEDDED_RUNS_BY_RUN_ID } = await import("../run-state.js");
+  return {
+    setActiveEmbeddedRun: (
+      sessionId: string,
+      handle: import("../runs.js").EmbeddedAgentQueueHandle,
+    ) => {
+      ACTIVE_EMBEDDED_RUNS.set(sessionId, handle);
+      if (handle.runId) {
+        ACTIVE_EMBEDDED_RUNS_BY_RUN_ID.set(handle.runId, handle);
+      }
+    },
+    clearActiveEmbeddedRun: (
+      sessionId: string,
+      handle: import("../runs.js").EmbeddedAgentQueueHandle,
+    ) => {
+      if (ACTIVE_EMBEDDED_RUNS.get(sessionId) === handle) {
+        ACTIVE_EMBEDDED_RUNS.delete(sessionId);
+      }
+      if (handle.runId && ACTIVE_EMBEDDED_RUNS_BY_RUN_ID.get(handle.runId) === handle) {
+        ACTIVE_EMBEDDED_RUNS_BY_RUN_ID.delete(handle.runId);
+      }
+    },
+    markActiveEmbeddedRunAbandoned: () => {},
+    updateActiveEmbeddedRunSnapshot: () => {},
+  };
+});
 
 vi.mock("./images.js", () => ({
   detectAndLoadPromptImages: (...args: unknown[]) =>

@@ -63,10 +63,7 @@ afterEach(() => {
 const tempDirs = useAutoCleanupTempDirTracker(afterEach);
 
 describe("PR #132123 real Gateway proof", () => {
-  // Skipped: the embedded runner does not yet forward the context-engine turn
-  // lease/callback, so commitTurn() never runs and this proof hangs waiting
-  // on the plugin's after-turn gate.
-  it.skip(
+  it(
     "skips a late abort partial after the same run commits its final reply",
     { timeout: 90_000 },
     async () => {
@@ -177,7 +174,7 @@ describe("PR #132123 real Gateway proof", () => {
               "      async assemble({ messages }) { return { messages, estimatedTokens: 0 }; },",
               "      async compact() { return { ok: true, compacted: false }; },",
               `      async commitTurn() { const response = await fetch(${JSON.stringify(`${providerBaseUrl}/after-turn`)}, { method: "POST" }); if (!response.ok) throw new Error(`,
-              "        `after-turn gate failed: ${response.status}`); },",
+              '        `after-turn gate failed: ${response.status}`); return { status: "committed" }; },',
               "    }));",
               "  },",
               "};",
