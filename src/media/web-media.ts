@@ -1258,8 +1258,11 @@ async function loadWebMediaInternal(
           );
         }
         if (err.code === "path-mismatch") {
-          // fs-safe reports pre-open identity drift as path-mismatch; keep the
-          // product-facing classification as an access denial, not a bad path.
+          // readLocalMediaFile already reclassifies a benign swap-during-open
+          // race (still under an allowed root) into invalid-path before this
+          // catch ever sees it; a path-mismatch reaching here is a genuine
+          // containment violation (symlink/hardlink retarget outside the
+          // allowed roots), so it stays an access denial, not a bad path.
           throw new LocalMediaAccessError(
             "path-not-allowed",
             `Local media path is not under an allowed directory: ${mediaUrl}`,

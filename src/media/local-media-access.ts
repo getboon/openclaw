@@ -234,7 +234,42 @@ export async function readLocalMediaFile(
   },
 ): Promise<Buffer> {
   const boundary = await resolveLocalMediaBoundary(mediaPath, localRoots, "reject", options);
-  const opened = await openLocalFileSafely({ filePath: mediaPath });
+  let opened: Awaited<ReturnType<typeof openLocalFileSafely>>;
+  try {
+    opened = await openLocalFileSafely({ filePath: mediaPath });
+  } catch (err) {
+    if (
+      err instanceof FsSafeError &&
+      err.code === "path-mismatch" &&
+      boundary.roots !== "any" &&
+      !boundary.rejectHardlinks
+    ) {
+      // fs-safe's pre-open identity check can't tell a benign swap-during-open
+      // race (the path still resolves under an allowed root) from a real
+      // symlink retarget outside it -- both fail its lstat-vs-open identity
+      // comparison identically. Re-resolve the path's *current* on-disk
+      // location against the boundary this function already owns: still
+      // contained means retry the transient race (invalid-path), not
+      // contained means the containment violation this denial exists for
+      // (falls through to the original FsSafeError, which the caller maps to
+      // path-not-allowed). Skipped entirely when this boundary rejects
+      // hardlinks: a hardlink swap keeps the *path* looking contained (a
+      // hardlink has no distinct target to resolve), so path containment
+      // alone can't clear it -- and the post-open nlink check below never
+      // runs here since the mismatch means no handle was opened. Staying
+      // denied is the only safe call for a boundary that bans hardlinks
+      // outright, matching the "swap to a hardlink on guarded open" proof.
+      const recheckedPath = await resolveLocalMediaPathForContainment(mediaPath);
+      if (boundary.roots.some((root) => isPathInside(root, recheckedPath))) {
+        throw new LocalMediaAccessError(
+          "invalid-path",
+          `Local media path changed while it was being opened; retry: ${mediaPath}`,
+          { cause: err },
+        );
+      }
+    }
+    throw err;
+  }
   try {
     if (
       boundary.roots !== "any" &&

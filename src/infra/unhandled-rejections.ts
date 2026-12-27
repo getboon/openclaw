@@ -368,7 +368,14 @@ export function isUncaughtExceptionHandled(error: unknown): boolean {
   return false;
 }
 
-export function installUnhandledRejectionHandler(): void {
+/**
+ * Installs the process-wide unhandledRejection safety net and returns its
+ * uninstaller. The real CLI process never calls the uninstaller (the process
+ * exits anyway), but a repeated in-process invocation (tests, an embedding
+ * host) must remove it on completion or a later, unrelated rejection in the
+ * same process triggers this stale handler's process.exit.
+ */
+export function installUnhandledRejectionHandler(): () => void {
   const exitWithTerminalRestore = (
     reason: string,
     error?: unknown,
@@ -382,7 +389,7 @@ export function installUnhandledRejectionHandler(): void {
     process.exit(exitCode);
   };
 
-  process.on("unhandledRejection", (reason, _promise) => {
+  const onUnhandledRejection = (reason: unknown) => {
     if (isUnhandledRejectionHandled(reason)) {
       return;
     }
@@ -418,5 +425,8 @@ export function installUnhandledRejectionHandler(): void {
 
     console.error("[openclaw] Unhandled promise rejection:", formatUncaughtError(reason));
     exitWithTerminalRestore("unhandled rejection", reason, "unhandled_rejection");
-  });
+  };
+
+  process.on("unhandledRejection", onUnhandledRejection);
+  return () => process.off("unhandledRejection", onUnhandledRejection);
 }
