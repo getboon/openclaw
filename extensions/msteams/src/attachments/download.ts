@@ -35,6 +35,14 @@ type DownloadCandidate = {
   fileHint?: string;
   contentTypeHint?: string;
   placeholder: string;
+  /**
+   * Forces the saved media's `kind` regardless of the server's reported
+   * content type. Only set for candidates whose origin already proves the
+   * kind (e.g. an HTML `<img src>` reference), since a server can answer an
+   * opaque or wrong content type (`application/octet-stream`) for a file
+   * that is genuinely an image.
+   */
+  mediaKind?: MSTeamsInboundMedia["kind"];
 };
 
 function resolveDownloadCandidate(att: MSTeamsAttachmentLike): DownloadCandidate | null {
@@ -152,7 +160,11 @@ async function fetchWithAuthFallback(params: {
   if (!isUrlAllowed(params.url, params.policy.authAllowHosts)) {
     return firstAttempt;
   }
-  await firstAttempt.body?.cancel();
+  // `fallbackAttempt` is whichever attempt the caller will ultimately read
+  // (or discard) once every scope has been tried; only ever cancel an
+  // attempt we are REPLACING, never the one we are about to return, so the
+  // final result's body always stays readable.
+  let fallbackAttempt = firstAttempt;
 
   const scopes = scopeCandidatesForUrl(params.url);
   const fetchFn = params.fetchFn ?? fetch;
@@ -172,25 +184,23 @@ async function fetchWithAuthFallback(params: {
         },
         resolveFn: params.resolveFn,
       });
-      if (authAttempt.ok) {
-        return authAttempt;
-      }
-      if (isRedirectStatus(authAttempt.status)) {
+      if (authAttempt.ok || isRedirectStatus(authAttempt.status)) {
         // Redirects in guarded fetch mode must propagate to the outer guard.
+        await fallbackAttempt.body?.cancel().catch(() => undefined);
         return authAttempt;
       }
+      await fallbackAttempt.body?.cancel().catch(() => undefined);
+      fallbackAttempt = authAttempt;
       if (authAttempt.status !== 401 && authAttempt.status !== 403) {
         // Preserve scope fallback semantics for non-auth failures.
-        await authAttempt.body?.cancel();
         continue;
       }
-      await authAttempt.body?.cancel();
     } catch {
       // Try the next scope.
     }
   }
 
-  return firstAttempt;
+  return fallbackAttempt;
 }
 
 /**
@@ -282,6 +292,7 @@ export async function downloadMSTeamsAttachments(params: {
         fileHint: inline.fileHint,
         contentTypeHint: inline.contentType,
         placeholder: inline.placeholder,
+        mediaKind: "image",
       });
     }
   }
@@ -352,6 +363,7 @@ export async function downloadMSTeamsAttachments(params: {
         maxBytes: params.maxBytes,
         contentTypeHint: candidate.contentTypeHint,
         placeholder: candidate.placeholder,
+        kind: candidate.mediaKind,
         preserveFilenames: params.preserveFilenames,
         ssrfPolicy,
         // `fetchImpl` below owns Teams auth fallback and enforces the

@@ -133,12 +133,14 @@ export function estimateBase64DecodedBytes(base64: string): number {
  * pages unless encoded as a Graph share id. See
  * https://learn.microsoft.com/en-us/graph/api/shares-get for the encoding.
  */
+// Bare domains, matched as an exact host or a proper subdomain (never a bare
+// suffix) below — "notonedrive.com" must not match "onedrive.com".
 const GRAPH_SHARED_LINK_HOST_SUFFIXES = [
-  ".sharepoint.com",
-  ".sharepoint.us",
-  ".sharepoint.de",
-  ".sharepoint.cn",
-  ".sharepoint-df.com",
+  "sharepoint.com",
+  "sharepoint.us",
+  "sharepoint.de",
+  "sharepoint.cn",
+  "sharepoint-df.com",
   "1drv.ms",
   "onedrive.live.com",
   "onedrive.com",
@@ -150,16 +152,24 @@ const GRAPH_SHARED_LINK_HOST_SUFFIXES = [
  * than directly.
  */
 export function isGraphSharedLinkUrl(url: string): boolean {
-  let host: string;
+  let parsed: URL;
   try {
-    host = normalizeLowercaseStringOrEmpty(new URL(url).hostname);
+    parsed = new URL(url);
   } catch {
     return false;
   }
+  // A non-https URL must never be laundered into an allowed Graph shares
+  // request just because its hostname matches a shared-link suffix.
+  if (parsed.protocol !== "https:") {
+    return false;
+  }
+  const host = normalizeLowercaseStringOrEmpty(parsed.hostname);
   if (!host) {
     return false;
   }
-  return GRAPH_SHARED_LINK_HOST_SUFFIXES.some((suffix) => host === suffix || host.endsWith(suffix));
+  return GRAPH_SHARED_LINK_HOST_SUFFIXES.some(
+    (suffix) => host === suffix || host.endsWith(`.${suffix}`),
+  );
 }
 
 /**

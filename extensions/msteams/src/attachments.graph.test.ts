@@ -436,7 +436,7 @@ describe("msteams graph attachments", () => {
       },
     );
 
-    expect(media.media).toEqual([{ kind: "document", sourceId: "ref-1" }]);
+    expect(media.media).toEqual([]);
     const calledUrls = fetchMock.mock.calls.map((call) => call[0]);
     const expectedSharesUrl = `${GRAPH_SHARES_URL_PREFIX}${encodeGraphShareId(DEFAULT_SHARE_REFERENCE_URL)}/driveItem/content`;
     // The failed reference attachment is excluded from the generic retry
@@ -465,8 +465,9 @@ describe("msteams graph attachments", () => {
       { maxBytes: 4 },
     );
 
-    expect(media.media).toStrictEqual([
-      { kind: "image", contentType: "image/png", sourceId: "hosted-oversized" },
+    expect(media.media).toStrictEqual([]);
+    expect(media.failures).toEqual([
+      { name: undefined, contentType: "image/png", reason: "fetch_failed" },
     ]);
     expect(saveResponseMediaMock).toHaveBeenCalledTimes(1);
   });
