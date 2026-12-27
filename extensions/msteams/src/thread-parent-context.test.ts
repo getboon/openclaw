@@ -160,6 +160,29 @@ describe("fetchParentMessageCached", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
+  it("does not cache a miss caused by an already-exhausted deadline", async () => {
+    const fetcher = vi.fn(async () => undefined);
+    const exhaustedDeadline = { deadlineAtMs: Date.now() - 1, label: "test deadline" };
+
+    const first = await fetchParentMessageCached(
+      "tok",
+      "g1",
+      "c1",
+      "p1",
+      fetcher,
+      exhaustedDeadline,
+    );
+    // A second request with its own (healthy) deadline must still reach
+    // Graph: the first miss was the deadline running out during unrelated
+    // preprocessing, not a genuine "parent not found", so it must not poison
+    // the cache for the full TTL.
+    const second = await fetchParentMessageCached("tok", "g1", "c1", "p1", fetcher);
+
+    expect(first).toBeUndefined();
+    expect(second).toBeUndefined();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
   it("scopes cache by groupId/channelId/parentId", async () => {
     const fetcher = vi.fn(async (_tok, _g, _c, parentId) => ({
       id: parentId,

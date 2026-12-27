@@ -80,11 +80,11 @@ export async function resolveMSTeamsInboundMedia(params: {
   /**
    * Known AAD group id for the activity's team, and a lazy resolver for it,
    * forwarded from the message handler's own single-resolution-per-activity
-   * call. `buildMSTeamsGraphMessageUrls` below already reads
-   * `channelData.team.aadGroupId` directly, so these are not re-consumed
-   * here; they exist on this signature so a future Graph-URL path that needs
-   * a *resolved* (not just raw) group id can reuse the caller's already-made
-   * resolution instead of adding a second one.
+   * call. `buildMSTeamsGraphMessageUrls` below reads `channelData.team.aadGroupId`
+   * directly when the activity already carries it inline; when it does not
+   * (common for channel activities Graph `getTeamDetails` must resolve),
+   * these let the Graph-URL path reuse that same resolution instead of
+   * falling back to the raw, Graph-incompatible Bot Framework team id.
    */
   teamAadGroupId?: string;
   resolveTeamAadGroupId?: () => Promise<string | undefined>;
@@ -115,6 +115,8 @@ export async function resolveMSTeamsInboundMedia(params: {
     preserveFilenames,
     graphMediaFallback,
     graphConversationId,
+    teamAadGroupId,
+    resolveTeamAadGroupId,
   } = params;
 
   // Failures ACCUMULATE across every path (unlike `mediaList`): direct
@@ -209,6 +211,11 @@ export async function resolveMSTeamsInboundMedia(params: {
       mediaList.length === 0 &&
       !isBotFrameworkPersonalChatId(conversationId)
     ) {
+      // Reuse the caller's already-made team-identity resolution (shares its
+      // single Graph round-trip via `team-identity.ts`'s cache) instead of
+      // letting the URL builder fall back to a raw, Graph-incompatible team
+      // id whenever the activity has no inline `channelData.team.aadGroupId`.
+      const resolvedTeamAadGroupId = teamAadGroupId ?? (await resolveTeamAadGroupId?.());
       const messageUrls = buildMSTeamsGraphMessageUrls({
         conversationType,
         conversationId: graphConversationId ?? conversationId,
@@ -216,6 +223,7 @@ export async function resolveMSTeamsInboundMedia(params: {
         replyToId: activity.replyToId ?? undefined,
         conversationMessageId,
         channelData: activity.channelData,
+        teamAadGroupId: resolvedTeamAadGroupId,
       });
       if (messageUrls.length === 0) {
         log.debug?.("graph message url unavailable", {

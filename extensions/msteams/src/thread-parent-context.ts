@@ -106,8 +106,17 @@ export async function fetchParentMessageCached(
     deadline === undefined
       ? await fetchParent(token, groupId, channelId, parentId)
       : await fetchParent(token, groupId, channelId, parentId, deadline);
+  // `fetchParent` swallows every failure (404, auth, network, deadline
+  // exceeded) into `undefined`, so a miss caused by THIS call's deadline
+  // running out (e.g. unrelated media preprocessing consumed the budget)
+  // looks identical to a genuine "parent not found". Caching the former for
+  // the full TTL would block a later reply with its own fresh deadline from
+  // ever recovering a parent that actually exists. Only cache a miss when the
+  // deadline that bounded this fetch (if any) still had time left.
+  const deadlineExhausted =
+    deadline?.deadlineAtMs !== undefined && deadline.deadlineAtMs <= Date.now();
   const expiresAt = resolveParentCacheExpiresAt(Date.now());
-  if (expiresAt !== undefined) {
+  if (expiresAt !== undefined && !(message === undefined && deadlineExhausted)) {
     touchLru(parentCache, key, { message, expiresAt }, PARENT_CACHE_MAX);
   }
   return message;

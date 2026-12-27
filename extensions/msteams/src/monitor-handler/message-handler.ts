@@ -25,6 +25,7 @@ import {
   resolveMSTeamsInboundAttachmentPresentation,
   summarizeMSTeamsHtmlAttachments,
   type MSTeamsAttachmentLike,
+  type MSTeamsInboundMedia,
 } from "../attachments.js";
 import { extractHtmlFromAttachment } from "../attachments/shared.js";
 import { tryNormalizeBotFrameworkServiceUrl } from "../bot-framework-service-url.js";
@@ -51,7 +52,11 @@ import type { MSTeamsIngressLifecycle } from "../msteams-ingress.js";
 import { resolveMSTeamsAllowlistMatch, resolveMSTeamsReplyPolicy } from "../policy.js";
 import { extractMSTeamsPollVote } from "../polls.js";
 import { createMSTeamsReplyDispatcher } from "../reply-dispatcher.js";
-import { createMSTeamsInboundDeadline, withMSTeamsRequestDeadline } from "../request-timeout.js";
+import {
+  createMSTeamsInboundDeadline,
+  withMSTeamsRequestDeadline,
+  type MSTeamsRequestDeadline,
+} from "../request-timeout.js";
 import { getMSTeamsRuntime } from "../runtime.js";
 import type { MSTeamsTurnContext } from "../sdk-types.js";
 import {
@@ -605,19 +610,27 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
     // (cached by `team-identity.ts`, so every downstream consumer below that
     // calls `resolveTeamAadGroupId` shares the same single Graph round-trip).
     const activityTeamAadGroupId = activity.channelData?.team?.aadGroupId;
-    const teamIdentityDeadline = createMSTeamsInboundDeadline();
+    // Created lazily on first actual use, not here: media preprocessing and
+    // other work below can run first and consume a meaningful share of the
+    // 10s inbound budget before identity resolution's first real consumer,
+    // and an eagerly-created deadline would count that unrelated time against
+    // it.
+    let teamIdentityDeadline: MSTeamsRequestDeadline | undefined;
     // Always a function (never `undefined`) so callers can invoke it
     // unconditionally; non-channel activities have no team to resolve, so it
     // resolves to `undefined` without ever reaching Graph.
-    const resolveTeamAadGroupId = (): Promise<string | undefined> =>
-      teamId
-        ? resolveTeamGroupId({
-            conversationTeamId: teamId,
-            aadGroupId: activityTeamAadGroupId,
-            getTeamDetails: context.getTeamDetails,
-            deadline: teamIdentityDeadline,
-          })
-        : Promise.resolve(undefined);
+    const resolveTeamAadGroupId = (): Promise<string | undefined> => {
+      if (!teamId) {
+        return Promise.resolve(undefined);
+      }
+      teamIdentityDeadline ??= createMSTeamsInboundDeadline();
+      return resolveTeamGroupId({
+        conversationTeamId: teamId,
+        aadGroupId: activityTeamAadGroupId,
+        getTeamDetails: context.getTeamDetails,
+        deadline: teamIdentityDeadline,
+      });
+    };
 
     const { media: mediaList, failures: mediaFailures } = await resolveMSTeamsInboundMedia({
       attachments,
@@ -644,21 +657,29 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
         ?.preserveFilenames,
     });
 
+    // A failed-download placeholder (`{ kind, sourceId }`, no `path`) carries
+    // operator-diagnostic identity only; it never reaches the agent as actual
+    // content since `buildMSTeamsMediaPayload` below only accepts path-bearing
+    // entries. Counting it toward `mediaCount` would make an attachment that
+    // fully failed look fully resolved, suppressing its own unavailable
+    // notice — so the resolved-media count (here and for the materialized
+    // placeholder) is path-bearing entries only.
+    const resolvedMedia = mediaList.filter(
+      (media): media is MSTeamsInboundMedia & { path: string } => Boolean(media.path),
+    );
     const mediaPayload = buildMSTeamsMediaPayload(
-      mediaList.flatMap((media) =>
-        media.path ? [{ path: media.path, contentType: media.contentType }] : [],
-      ),
+      resolvedMedia.map((media) => ({ path: media.path, contentType: media.contentType })),
       mediaFailures,
     );
     const materializedMediaPlaceholder = resolveMSTeamsInboundAttachmentPresentation(
-      mediaList.map((media) => ({ contentType: media.contentType, name: media.path })),
+      resolvedMedia.map((media) => ({ contentType: media.contentType, name: media.path })),
     ).placeholder;
     const agentBody = resolveMSTeamsInboundMediaBody({
       body: rawBody,
       mediaPlaceholder: attachmentPlaceholder,
       materializedMediaPlaceholder,
       expectedMediaCount: attachmentPresentation.expectedMediaCount,
-      mediaCount: mediaList.length,
+      mediaCount: resolvedMedia.length,
     });
 
     // Fetch thread history when the message is a reply inside a Teams channel thread.
@@ -867,6 +888,11 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
     const resolvedChannelTeamAadGroupId = isChannel
       ? (activityTeamAadGroupId ?? (await resolveTeamAadGroupId().catch(() => undefined)))
       : undefined;
+    // No `conversationId` fallback when `channelData.channel.id` is missing:
+    // `conversationId` is NOT reliably the channel id (it can carry a
+    // `;messageid=` suffix, or differ from `channelData.channel.id` entirely
+    // on some payloads) — falling back to it would reintroduce the exact
+    // conversationId-double-duty bug this handler was fixed to remove.
     const nativeChannelId =
       resolvedChannelTeamAadGroupId && activity.channelData?.channel?.id
         ? `${resolvedChannelTeamAadGroupId}/${activity.channelData.channel.id}`
