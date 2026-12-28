@@ -368,7 +368,11 @@ export function isUncaughtExceptionHandled(error: unknown): boolean {
   return false;
 }
 
-export function installUnhandledRejectionHandler(): void {
+/**
+ * Installs the process-wide unhandledRejection safety net and returns a cleanup function.
+ * Call it when the owning invocation completes to avoid stale process exits.
+ */
+export function installUnhandledRejectionHandler(): () => void {
   const exitWithTerminalRestore = (
     reason: string,
     error?: unknown,
@@ -382,7 +386,7 @@ export function installUnhandledRejectionHandler(): void {
     process.exit(exitCode);
   };
 
-  process.on("unhandledRejection", (reason, _promise) => {
+  const onUnhandledRejection = (reason: unknown) => {
     if (isUnhandledRejectionHandled(reason)) {
       return;
     }
@@ -418,5 +422,8 @@ export function installUnhandledRejectionHandler(): void {
 
     console.error("[openclaw] Unhandled promise rejection:", formatUncaughtError(reason));
     exitWithTerminalRestore("unhandled rejection", reason, "unhandled_rejection");
-  });
+  };
+
+  process.on("unhandledRejection", onUnhandledRejection);
+  return () => process.off("unhandledRejection", onUnhandledRejection);
 }

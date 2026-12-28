@@ -339,12 +339,26 @@ describe("runAgentTurnWithFallback: session state", () => {
     followupRun.run.model = "claude-opus";
     followupRun.run.authProfileId = "anthropic:openclaw";
     followupRun.run.authProfileIdSource = "user";
+    // Recreate a recovered auto-fallback override so this test exercises
+    // persistence and clearing the stale auth profile.
+    followupRun.run.autoFallbackPrimaryProbe = {
+      provider: "minimax",
+      model: "MiniMax-M2.7",
+      fallbackProvider: "anthropic",
+      fallbackModel: "claude-opus",
+    };
 
     const sessionEntry: SessionEntry = {
       sessionId: "session",
       updatedAt: Date.now(),
       totalTokens: 1,
       compactionCount: 0,
+      providerOverride: "anthropic",
+      modelOverride: "claude-opus",
+      modelOverrideFallbackOriginProvider: "minimax",
+      modelOverrideFallbackOriginModel: "MiniMax-M2.7",
+      // modelOverrideSource intentionally absent, matching a recovered
+      // auto-fallback override predating that field.
     };
     const sessionStore = { main: sessionEntry };
 

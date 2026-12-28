@@ -249,11 +249,15 @@ vi.mock("../../infra/gateway-active-work.js", () => ({
   ) => waitForGatewayActiveWork(timeoutMs, options),
 }));
 
-vi.mock("../../cron/active-jobs.js", () => ({
-  advanceCronActiveJobGeneration: () => advanceCronActiveJobGeneration(),
-  resetCronActiveJobs: () => resetCronActiveJobs(),
-  waitForActiveCronJobs: (timeoutMs: number) => waitForActiveCronJobs(timeoutMs),
-}));
+vi.mock("../../cron/active-jobs.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../cron/active-jobs.js")>();
+  return {
+    ...actual,
+    advanceCronActiveJobGeneration: () => advanceCronActiveJobGeneration(),
+    resetCronActiveJobs: () => resetCronActiveJobs(),
+    waitForActiveCronJobs: (timeoutMs: number) => waitForActiveCronJobs(timeoutMs),
+  };
+});
 
 vi.mock("../../cron/service/active-run-cancellation.js", () => ({
   abortActiveCronTaskRuns: (reason?: string) => abortActiveCronTaskRuns(reason),
@@ -263,6 +267,20 @@ vi.mock("../../cron/service/active-run-cancellation.js", () => ({
 
 vi.mock("../../tasks/runtime-internal.js", () => ({
   reloadTaskRuntimeStateFromStore: () => reloadTaskRuntimeStateFromStore(),
+  // lifecycle.runtime.ts evaluates task-registry.maintenance.js, whose runtime object
+  // requires these bindings even though run-loop tests never exercise the registry.
+  cancelTaskById: () =>
+    Promise.resolve({ found: false, cancelled: false, reason: "Task not found." }),
+  deleteTaskRecordById: () => {},
+  ensureTaskRegistryReady: () => {},
+  getTaskById: () => undefined,
+  hasActiveTaskForChildSessionKey: () => false,
+  listTaskRecords: () => [],
+  markTaskLostById: () => {},
+  markTaskTerminalById: () => {},
+  maybeDeliverTaskTerminalUpdate: async () => null,
+  resolveTaskForLookupToken: () => undefined,
+  setTaskCleanupAfterById: () => {},
 }));
 
 vi.mock("../../config/runtime-snapshot.js", () => ({

@@ -1344,6 +1344,12 @@ async function runCliWithPreparedOutputMode(
     installProxySignalHandlers();
   };
   let uninstallGatewayRunRuntimeHooks: (() => void) | null = null;
+  // Set once the global unhandledRejection/uncaughtException safety nets below are
+  // installed; the outer finally removes them so a later, unrelated rejection or
+  // exception in a process that invokes runCli() repeatedly (tests, an embedding
+  // host) can't trigger this stale invocation's process.exit.
+  let uninstallUnhandledRejectionHandler: (() => void) | null = null;
+  let onUncaughtException: ((error: unknown) => void) | null = null;
 
   try {
     const startupTraces = [startupTrace, options.additionalStartupTrace].filter(
@@ -1623,10 +1629,14 @@ async function runCliWithPreparedOutputMode(
       const program = await startupTrace.measure("build-program", () => buildProgram());
 
       // Global error handlers to prevent silent crashes from unhandled rejections/exceptions.
-      // These log the error and exit gracefully instead of crashing without trace.
-      installUnhandledRejectionHandler();
+      // These log the error and exit gracefully instead of crashing without trace. The real
+      // CLI process never reaches the matching uninstall below (the process exits anyway),
+      // but runCli() can be invoked repeatedly in one long-lived process (tests, an embedding
+      // host); the outer finally removes both so a later, unrelated rejection/exception in
+      // that same process can't trigger this stale invocation's process.exit.
+      uninstallUnhandledRejectionHandler = installUnhandledRejectionHandler();
 
-      process.on("uncaughtException", (error) => {
+      onUncaughtException = (error) => {
         if (isUncaughtExceptionHandled(error)) {
           return;
         }
@@ -1652,7 +1662,8 @@ async function runCliWithPreparedOutputMode(
         }
         restoreRuntimeTerminalState("uncaught exception", { resumeStdinIfPaused: false });
         process.exit(1);
-      });
+      };
+      process.on("uncaughtException", onUncaughtException);
 
       const invocation = resolveCliArgvInvocation(parseArgv);
       // Register the primary command (builtin or subcli) so help and command parsing
@@ -1762,8 +1773,15 @@ async function runCliWithPreparedOutputMode(
   } finally {
     pluginCliSession?.close();
     uninstallGatewayRunRuntimeHooks?.();
-    await stopStartedProxy();
-    await closeCliResources();
+    try {
+      await stopStartedProxy();
+      await closeCliResources();
+    } finally {
+      uninstallUnhandledRejectionHandler?.();
+      if (onUncaughtException) {
+        process.off("uncaughtException", onUncaughtException);
+      }
+    }
     pauseNonTtyStdinForCliExit();
   }
 }
