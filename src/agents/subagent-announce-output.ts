@@ -26,7 +26,7 @@ import { isAnnounceSkip } from "./tools/sessions-send-tokens.js";
 
 const FAST_TEST_RETRY_INTERVAL_MS = 8;
 // maxChars caps each block, but the gateway replaces a message whole when all its blocks together
-// exceed its byte limit. Step down to the gateway default so a larger cap never loses the report.
+// exceed its byte limit. Step down to the gateway default, which can still be cut or replaced.
 const SUBAGENT_OUTPUT_HISTORY_TEXT_CAPS = [{ maxChars: 32_000 }, { maxChars: 16_000 }, {}];
 
 type SubagentAnnounceOutputDeps = {
