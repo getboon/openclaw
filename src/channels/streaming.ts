@@ -3,7 +3,7 @@ import { expectDefined } from "@openclaw/normalization-core";
 import { asNullableRecord as asObjectRecord } from "@openclaw/normalization-core/record-coerce";
 import { normalizeOptionalLowercaseString } from "@openclaw/normalization-core/string-coerce";
 import { normalizeTrimmedStringList } from "@openclaw/normalization-core/string-normalization";
-import { isBenignHousekeepingShellCommand } from "../agents/tool-display-exec-shell.js";
+import { isBenignHousekeepingShellCommand } from "../agents/tool-display-exec-benign-housekeeping.js";
 import {
   formatToolDetail,
   isCommandBearingToolCall,

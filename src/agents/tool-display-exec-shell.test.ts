@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isBenignHousekeepingShellCommand } from "./tool-display-exec-shell.js";
+import { isBenignHousekeepingShellCommand } from "./tool-display-exec-benign-housekeeping.js";
 
 describe("isBenignHousekeepingShellCommand", () => {
   it("returns true when every stage is benign housekeeping", () => {
