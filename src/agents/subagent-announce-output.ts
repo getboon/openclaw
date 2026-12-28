@@ -25,9 +25,9 @@ import { extractAssistantText, sanitizeTextContent } from "./tools/chat-history-
 import { isAnnounceSkip } from "./tools/sessions-send-tokens.js";
 
 const FAST_TEST_RETRY_INTERVAL_MS = 8;
-// Bounded so a multibyte report stays under the gateway's CHAT_HISTORY_MAX_SINGLE_MESSAGE_BYTES;
-// a message over that limit is replaced whole by a placeholder instead of being cut.
-const SUBAGENT_OUTPUT_HISTORY_MAX_CHARS = 32_000;
+// maxChars caps each block, but the gateway replaces a message whole when all its blocks together
+// exceed its byte limit. Step down to the gateway default so a larger cap never loses the report.
+const SUBAGENT_OUTPUT_HISTORY_TEXT_CAPS = [{ maxChars: 32_000 }, { maxChars: 16_000 }, {}];
 
 type SubagentAnnounceOutputDeps = {
   callGateway: typeof callGateway;
@@ -54,7 +54,7 @@ function isFastTestMode() {
 }
 
 type SubagentOutputSnapshot = {
-  latestAssistantText?: string;
+  latestAssistant?: { text: string; oversized: boolean };
   latestSilentText?: string;
   latestToolCallCount?: number;
   waitingForContinuation?: boolean;
@@ -138,6 +138,11 @@ function countAssistantToolCalls(message: unknown): number {
   return contentToolCalls + (Array.isArray(toolCalls) ? toolCalls.length : 0);
 }
 
+function isOversizedHistoryPlaceholder(message: object): boolean {
+  const metadata = (message as { __openclaw?: { reason?: unknown } })["__openclaw"];
+  return metadata?.reason === "oversized";
+}
+
 function summarizeSubagentOutputHistory(messages: Array<unknown>): SubagentOutputSnapshot {
   const snapshot: SubagentOutputSnapshot = {};
   let previousAssistantCalledYield = false;
@@ -148,7 +153,7 @@ function summarizeSubagentOutputHistory(messages: Array<unknown>): SubagentOutpu
     const role = (message as { role?: unknown }).role;
     if (role === "assistant") {
       if (assistantCallsSessionsYield(message)) {
-        snapshot.latestAssistantText = undefined;
+        snapshot.latestAssistant = undefined;
         snapshot.latestSilentText = undefined;
         snapshot.waitingForContinuation = true;
         previousAssistantCalledYield = true;
@@ -164,19 +169,19 @@ function summarizeSubagentOutputHistory(messages: Array<unknown>): SubagentOutpu
       }
       if (isAnnounceSkip(text) || isSilentReplyText(text, SILENT_REPLY_TOKEN)) {
         snapshot.latestSilentText = text;
-        snapshot.latestAssistantText = undefined;
+        snapshot.latestAssistant = undefined;
         snapshot.waitingForContinuation = false;
         previousAssistantCalledYield = false;
         continue;
       }
       snapshot.latestSilentText = undefined;
-      snapshot.latestAssistantText = text;
+      snapshot.latestAssistant = { text, oversized: isOversizedHistoryPlaceholder(message) };
       snapshot.waitingForContinuation = false;
       previousAssistantCalledYield = false;
       continue;
     }
     if (isSessionsYieldToolResult(message, previousAssistantCalledYield)) {
-      snapshot.latestAssistantText = undefined;
+      snapshot.latestAssistant = undefined;
       snapshot.latestSilentText = undefined;
       snapshot.waitingForContinuation = true;
       previousAssistantCalledYield = false;
@@ -217,13 +222,30 @@ function selectSubagentOutputText(snapshot: SubagentOutputSnapshot): string | un
   if (snapshot.latestSilentText) {
     return snapshot.latestSilentText;
   }
-  if (snapshot.latestAssistantText) {
-    return snapshot.latestAssistantText;
+  if (snapshot.latestAssistant) {
+    return snapshot.latestAssistant.text;
   }
   if (snapshot.latestToolCallCount && snapshot.latestToolCallCount > 0) {
     return formatToolCallsWithoutOutput(snapshot.latestToolCallCount);
   }
   return undefined;
+}
+
+async function readSubagentHistorySnapshot(sessionKey: string): Promise<SubagentOutputSnapshot> {
+  let snapshot: SubagentOutputSnapshot = {};
+  for (const textCap of SUBAGENT_OUTPUT_HISTORY_TEXT_CAPS) {
+    const history = await subagentAnnounceOutputDeps.callGateway({
+      method: "chat.history",
+      params: { sessionKey, limit: 100, ...textCap },
+    });
+    snapshot = summarizeSubagentOutputHistory(
+      Array.isArray(history?.messages) ? history.messages : [],
+    );
+    if (!snapshot.latestAssistant?.oversized) {
+      break;
+    }
+  }
+  return snapshot;
 }
 
 export async function readSubagentOutput(
@@ -246,15 +268,10 @@ export async function readSubagentOutput(
     );
     messages = transcriptMessages;
   }
-  const history =
+  const snapshot =
     messages === undefined
-      ? await subagentAnnounceOutputDeps.callGateway({
-          method: "chat.history",
-          params: { sessionKey, limit: 100, maxChars: SUBAGENT_OUTPUT_HISTORY_MAX_CHARS },
-        })
-      : undefined;
-  const sourceMessages = messages ?? (Array.isArray(history?.messages) ? history.messages : []);
-  const snapshot = summarizeSubagentOutputHistory(sourceMessages);
+      ? await readSubagentHistorySnapshot(sessionKey)
+      : summarizeSubagentOutputHistory(messages);
   const selected = selectSubagentOutputText(snapshot);
   if (selected?.trim()) {
     return selected;
