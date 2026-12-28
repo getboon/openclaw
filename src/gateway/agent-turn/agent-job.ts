@@ -151,6 +151,8 @@ function terminalOutcomeFromSnapshot(
   snapshot: AgentJobTerminalSnapshot,
 ): AgentRunTerminalOutcome | undefined {
   if (snapshot.pendingError) {
+    // Pending errors are still inside retry grace; a lifecycle start can cancel
+    // them, so they must not participate in sticky terminal precedence.
     return undefined;
   }
   return buildAgentRunTerminalOutcome(snapshot);
@@ -280,6 +282,8 @@ function schedulePendingAgentRunTerminal(
 function createPendingErrorTimeoutSnapshot(
   snapshot: AgentJobTerminalSnapshot,
 ): AgentJobTerminalSnapshot {
+  // Keep this non-terminal: the retry grace can still be canceled by a later
+  // lifecycle start, so omit terminal fields such as endedAt and stopReason.
   return {
     status: "timeout",
     startedAt: snapshot.startedAt,
