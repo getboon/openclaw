@@ -55,6 +55,14 @@ function firstBotFrameworkAttachmentCall() {
   return call[0];
 }
 
+function firstBuildGraphMessageUrlsCall() {
+  const [call] = vi.mocked(buildMSTeamsGraphMessageUrls).mock.calls;
+  if (!call) {
+    throw new Error("expected buildMSTeamsGraphMessageUrls call");
+  }
+  return call[0];
+}
+
 describe("resolveMSTeamsInboundMedia graph fallback trigger", () => {
   it("replaces a failed attachment placeholder without marking mention-only HTML", () => {
     expect(
@@ -906,6 +914,7 @@ describe("resolveMSTeamsInboundMedia bot framework DM routing", () => {
 
     expect(downloadMSTeamsBotFrameworkAttachments).not.toHaveBeenCalled();
     expect(buildMSTeamsGraphMessageUrls).toHaveBeenCalled();
+    expect(firstBuildGraphMessageUrlsCall().conversationId).toBe("19:realchat@unq.gbl.spaces");
     expect(downloadMSTeamsGraphMedia).toHaveBeenCalled();
     expect(result.media[0]?.path).toBe("/tmp/doc.pdf");
   });
@@ -945,6 +954,7 @@ describe("resolveMSTeamsInboundMedia bot framework DM routing", () => {
 
     expect(downloadMSTeamsBotFrameworkAttachments).toHaveBeenCalled();
     expect(downloadMSTeamsGraphMedia).toHaveBeenCalled();
+    expect(firstBuildGraphMessageUrlsCall().conversationId).toBe("19:realchat@unq.gbl.spaces");
     expect(result.media).toEqual([
       {
         path: "/tmp/report.pdf",
@@ -953,6 +963,11 @@ describe("resolveMSTeamsInboundMedia bot framework DM routing", () => {
         placeholder: "[file]",
       },
     ]);
+    // The Bot Framework attempt's failure placeholder for this same
+    // attachment must not survive alongside the Graph recovery (PR review
+    // finding) — otherwise the agent gets a false MediaFailures diagnostic
+    // for a file it actually received.
+    expect(result.failures).toEqual([]);
   });
 
   it("does NOT call the Bot Framework endpoint for Graph-compatible '19:' IDs", async () => {

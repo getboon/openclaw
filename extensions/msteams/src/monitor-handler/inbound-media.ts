@@ -166,6 +166,14 @@ export async function resolveMSTeamsInboundMedia(params: {
   // real path, not just array length.
   const hasResolvedMedia = () => mediaList.some((media) => Boolean(media.path));
 
+  // Range of `trackedFailures` entries pushed for a Bot Framework attempt
+  // that materialized nothing real. Those failures have no `sourceUrl` (the
+  // Bot Framework endpoint carries no such identity), so the sourceUrl-based
+  // dedup below can never evict them on its own; a Graph retry for the SAME
+  // message that recovers real media makes them stale and must drop them
+  // explicitly instead of reporting a success and a failure for one file.
+  let bfFailureRange: { start: number; end: number } | undefined;
+
   if (!hasResolvedMedia()) {
     // Gate the Graph/Bot Framework media fallback on the presence of real
     // `<attachment id="...">` tags inside any `text/html` attachment. Teams
@@ -203,8 +211,12 @@ export async function resolveMSTeamsInboundMedia(params: {
             attachmentCount: bfMedia.attachmentCount ?? attachmentIds.length,
           });
         }
-        for (const failure of bfMedia.failures) {
-          trackedFailures.push({ failure, sourceUrl: undefined });
+        if (bfMedia.failures.length > 0) {
+          const start = trackedFailures.length;
+          for (const failure of bfMedia.failures) {
+            trackedFailures.push({ failure, sourceUrl: undefined });
+          }
+          bfFailureRange = { start, end: trackedFailures.length };
         }
       }
     }
@@ -310,6 +322,16 @@ export async function resolveMSTeamsInboundMedia(params: {
           }
           if (graphMedia.media.length > 0) {
             mediaList = graphMedia.media;
+            if (bfFailureRange) {
+              // Graph recovered real media for this message, so the earlier
+              // Bot Framework placeholder failures for it are stale — drop
+              // them instead of reporting a success and a failure for the
+              // same attachment.
+              trackedFailures.splice(
+                bfFailureRange.start,
+                bfFailureRange.end - bfFailureRange.start,
+              );
+            }
             break;
           }
           if (graphMedia.tokenError) {
