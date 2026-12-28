@@ -339,16 +339,8 @@ describe("runAgentTurnWithFallback: session state", () => {
     followupRun.run.model = "claude-opus";
     followupRun.run.authProfileId = "anthropic:openclaw";
     followupRun.run.authProfileIdSource = "user";
-    // The effective run already targets the recovered override (anthropic):
-    // get-reply.ts substitutes the stored override for the nominal primary
-    // before a primary is ever attempted, and resolves the probe below from
-    // that override's origin matching the nominal primary (minimax). Without
-    // a probe that `resolveAutoFallbackPrimaryProbe` can revalidate against
-    // matching session-entry provenance, persistFallbackCandidateSelection()
-    // treats this as a cold, turn-local divergence and never persists (see
-    // 978daacc9f53) — this fixture mirrors the recovered-override pattern
-    // from "persists fallback selection for recovered auto overrides" so the
-    // persisted-authProfileOverride assertions below actually exercise it.
+    // Recreate a recovered auto-fallback override so this test exercises
+    // persistence and clearing the stale auth profile.
     followupRun.run.autoFallbackPrimaryProbe = {
       provider: "minimax",
       model: "MiniMax-M2.7",

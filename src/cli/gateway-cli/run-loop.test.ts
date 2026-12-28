@@ -267,13 +267,8 @@ vi.mock("../../cron/service/active-run-cancellation.js", () => ({
 
 vi.mock("../../tasks/runtime-internal.js", () => ({
   reloadTaskRuntimeStateFromStore: () => reloadTaskRuntimeStateFromStore(),
-  // lifecycle.runtime.ts eagerly re-exports getInspectableActiveTaskRestartBlockers from
-  // tasks/task-registry.maintenance.js, whose own top-level runtime-object literal reads
-  // every one of these exports merely to build itself -- module evaluation throws before
-  // any test code runs if even one is missing. These never execute in a run-loop test (no
-  // test here exercises task-registry behavior), so they stay inert rather than real: the
-  // real ensureTaskRegistryReady/getTaskById/etc. touch the actual SQLite-backed task
-  // registry, which this file's harness never sets up.
+  // lifecycle.runtime.ts evaluates task-registry.maintenance.js, whose runtime object
+  // requires these bindings even though run-loop tests never exercise the registry.
   cancelTaskById: () =>
     Promise.resolve({ found: false, cancelled: false, reason: "Task not found." }),
   deleteTaskRecordById: () => {},

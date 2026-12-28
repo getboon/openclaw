@@ -1773,12 +1773,15 @@ async function runCliWithPreparedOutputMode(
   } finally {
     pluginCliSession?.close();
     uninstallGatewayRunRuntimeHooks?.();
-    uninstallUnhandledRejectionHandler?.();
-    if (onUncaughtException) {
-      process.off("uncaughtException", onUncaughtException);
+    try {
+      await stopStartedProxy();
+      await closeCliResources();
+    } finally {
+      uninstallUnhandledRejectionHandler?.();
+      if (onUncaughtException) {
+        process.off("uncaughtException", onUncaughtException);
+      }
     }
-    await stopStartedProxy();
-    await closeCliResources();
     pauseNonTtyStdinForCliExit();
   }
 }

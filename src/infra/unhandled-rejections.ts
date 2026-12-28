@@ -369,11 +369,8 @@ export function isUncaughtExceptionHandled(error: unknown): boolean {
 }
 
 /**
- * Installs the process-wide unhandledRejection safety net and returns its
- * uninstaller. The real CLI process never calls the uninstaller (the process
- * exits anyway), but a repeated in-process invocation (tests, an embedding
- * host) must remove it on completion or a later, unrelated rejection in the
- * same process triggers this stale handler's process.exit.
+ * Installs the process-wide unhandledRejection safety net and returns a cleanup function.
+ * Call it when the owning invocation completes to avoid stale process exits.
  */
 export function installUnhandledRejectionHandler(): () => void {
   const exitWithTerminalRestore = (

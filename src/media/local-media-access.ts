@@ -247,20 +247,31 @@ export async function readLocalMediaFile(
       // fs-safe's pre-open identity check can't tell a benign swap-during-open
       // race (the path still resolves under an allowed root) from a real
       // symlink retarget outside it -- both fail its lstat-vs-open identity
-      // comparison identically. Re-resolve the path's *current* on-disk
-      // location against the boundary this function already owns: still
-      // contained means retry the transient race (invalid-path), not
-      // contained means the containment violation this denial exists for
-      // (falls through to the original FsSafeError, which the caller maps to
-      // path-not-allowed). Skipped entirely when this boundary rejects
-      // hardlinks: a hardlink swap keeps the *path* looking contained (a
-      // hardlink has no distinct target to resolve), so path containment
+      // comparison identically. Re-run the full boundary predicate against the
+      // path's *current* on-disk location (not just root containment, so a
+      // workspace-sibling swap that lands under a broad shared root is still
+      // caught): still authorized means retry the transient race
+      // (invalid-path), denied means the containment violation this denial
+      // exists for (falls through to the original FsSafeError, which the
+      // caller maps to path-not-allowed). Skipped entirely when this boundary
+      // rejects hardlinks: a hardlink swap keeps the *path* looking contained
+      // (a hardlink has no distinct target to resolve), so path containment
       // alone can't clear it -- and the post-open nlink check below never
       // runs here since the mismatch means no handle was opened. Staying
       // denied is the only safe call for a boundary that bans hardlinks
       // outright, matching the "swap to a hardlink on guarded open" proof.
       const recheckedPath = await resolveLocalMediaPathForContainment(mediaPath);
-      if (boundary.roots.some((root) => isPathInside(root, recheckedPath))) {
+      let stillAuthorized: boolean;
+      try {
+        await resolveLocalMediaBoundary(recheckedPath, localRoots, "reject", options);
+        stillAuthorized = true;
+      } catch (boundaryErr) {
+        if (!(boundaryErr instanceof LocalMediaAccessError)) {
+          throw boundaryErr;
+        }
+        stillAuthorized = false;
+      }
+      if (stillAuthorized) {
         throw new LocalMediaAccessError(
           "invalid-path",
           `Local media path changed while it was being opened; retry: ${mediaPath}`,
