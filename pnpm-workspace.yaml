@@ -131,7 +131,9 @@ overrides:
   # GHSA-3pq3-5fj3-cg6v / GHSA-542g-h47m-68v8: axios <1.20.0 — ReDoS in the
   # data: URL parser and proxy-bypass host normalization, prototype pollution
   # via toFormData, and two HTTP/2-adapter DoS/bypass issues.
-  axios: 1.20.0
+  # GHSA-6746-99mh-37fc: axios <1.21.0 — prototype-polluted unsubscribe
+  # raises an uncaught exception during fetch-adapter signal cleanup.
+  axios: 1.21.0
   request: "npm:@cypress/request@4.0.1"
   request-promise: "npm:@cypress/request-promise@5.0.0"
   basic-ftp: 6.2.0
@@ -139,12 +141,22 @@ overrides:
   # Keep the cooled HTML converter security fix while Mailparser is rolled back.
   "mailparser@3.9.15>html-to-text": 10.0.1
   "mailauth@5.0.2>nodemailer": 10.0.8
-  "mailauth@5.0.2>joi": 18.2.9
-  "mailauth@5.0.2>undici": 8.10.2
+  # GHSA-4528-x5fx-h6hg: joi <18.3.1 has a quadratic-time split in
+  # string().email({ multiple: true }), allowing denial of service.
+  "mailauth@5.0.2>joi": 18.3.1
+  # GHSA-xjj6-f33q-929c / GHSA-4w7w-5xrc-9h26 / GHSA-2m5v-pch6-74hx /
+  # GHSA-qrxm-fqhp-jwvm: undici <8.12.2 has an unhandled-error DoS on
+  # excessive content-encodings, cross-origin redirect cache
+  # poisoning/disclosure, dropped-TLS-option cert validation bypass, and a
+  # TLS 1.2 renegotiation DoS. Matches the already-patched "undici@8" pin
+  # below so mailauth's own undici dependency converges on the same version
+  # instead of pinning a separate, independently-tracked one.
+  "mailauth@5.0.2>undici": 8.12.3
   "mailparser@3.9.15>nodemailer": 10.0.8
   "tsdown>rolldown-plugin-dts": 0.28.2
   yauzl: 3.4.0
-  sharp: 0.35.4
+  # GHSA-wq5f-xc86-pv6w: sharp's bundled librsvg <0.35.5 (CVE-2026-96889).
+  sharp: 0.35.5
   # GHSA-5jgf-p345-68v8 / GHSA-f65p-4m7j-42xc / GHSA-fph4-wmhf-6fwf /
   # GHSA-jqff-g426-hqxp: fast-uri <4.1.3 has host-confusion/SSRF bugs in IDN,
   # IPv6, and percent-decoding normalization. Fixed at 4.1.3.
@@ -164,6 +176,24 @@ overrides:
   defu: 6.1.7
   fast-xml-parser: 5.11.0
   file-type: 22.0.2
+  # GHSA-wp8c-jm64-5g84: parse5 <8.1.1 denial of service through incorrect
+  # low-surrogate pairing (no patched 7.x line exists). Scoped to the two
+  # consumers actually in the vulnerable range (>=7.0.0 <8.1.1) instead of a
+  # flat override: lit-analyzer pins parse5 5.1.0, which predates 7.0.0 and
+  # is unaffected, and jsdom/@types/jsdom already declare ^8.x ranges that
+  # resolve to the patched version on their own.
+  "@lit-labs/ssr>parse5": 8.1.1
+  "@parse5/tools>parse5": 8.1.1
+  # GHSA-gg6h-894w-4m9c: re2js <2.8.7 quadratic-time denial of service in
+  # lookbehind matching.
+  re2js: 2.8.7
+  # GHSA-42h4-gpjh-8xhf / GHSA-67qx-9g9r-35qr: domutils <=4.0.2 — excessive
+  # CPU use in removeSubsets() on deeply nested/wide documents, and nested
+  # feed items multiplying media objects in getFeed(). No patched 3.x line
+  # exists; htmlparser2 (declares ^3.2.2) is the only consumer that needs
+  # forcing -- css-select already declares ^4.0.2 and resolves to the fix
+  # unaided.
+  "htmlparser2>domutils": 4.1.2
   form-data: 4.0.6
   # CVE-2026-111997: ip-address <10.7.4 (Medium, Amazon Inspector on the
   # boon-agent-signup-container image). Fixed at 10.7.4.
@@ -290,7 +320,11 @@ overrides:
   "nanoid@5": 5.1.16
   # GHSA-587h-7wmj-h5pm: vite's bundled launch-editor <=8.1.5 has an
   # fs.existsSync() check that can be bypassed on Windows. Fixed at 8.1.6.
-  vite: 8.1.6
+  # GHSA-p4f5-76q4-ffq7 (Critical): vite's dev server <8.1.7 allows remote
+  # code execution when exposed to the network. Only reached through the
+  # vitest/@vitest/* test-tooling chain here, not a runtime dependency, but
+  # fixed anyway rather than left at a known-critical version.
+  vite: 8.1.7
   # GHSA-gfr2-rv44-r23c: markdown-it quadratic-time rendering of multi-line
   # link reference definitions has independent vulnerable ranges per major
   # line (>=14.1.0,<14.3.3 and >=15.0.0,<15.0.3); GHSA-r7fv-28h4-cvq7's
