@@ -204,6 +204,9 @@ export async function writeConfigFileFromContext(
   }
 
   persistCandidate = applyUnsetPathsForWrite(persistCandidate as OpenClawConfig, unsetPaths);
+  // Use env snapshot from when config was loaded (if available) to avoid
+  // TOCTOU issues where env changes between load and write. Falls back to
+  // live env if no snapshot exists (e.g., first write before any load).
   const envForRestore = options.envSnapshotForRestore ?? deps.env;
   const resolveValidationCandidate = (candidate: unknown) =>
     containsConfigIncludeDirective(candidate)
