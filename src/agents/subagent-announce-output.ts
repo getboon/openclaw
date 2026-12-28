@@ -25,6 +25,9 @@ import { extractAssistantText, sanitizeTextContent } from "./tools/chat-history-
 import { isAnnounceSkip } from "./tools/sessions-send-tokens.js";
 
 const FAST_TEST_RETRY_INTERVAL_MS = 8;
+// Bounded so a multibyte report stays under the gateway's CHAT_HISTORY_MAX_SINGLE_MESSAGE_BYTES;
+// a message over that limit is replaced whole by a placeholder instead of being cut.
+const SUBAGENT_OUTPUT_HISTORY_MAX_CHARS = 32_000;
 
 type SubagentAnnounceOutputDeps = {
   callGateway: typeof callGateway;
@@ -247,7 +250,7 @@ export async function readSubagentOutput(
     messages === undefined
       ? await subagentAnnounceOutputDeps.callGateway({
           method: "chat.history",
-          params: { sessionKey, limit: 100 },
+          params: { sessionKey, limit: 100, maxChars: SUBAGENT_OUTPUT_HISTORY_MAX_CHARS },
         })
       : undefined;
   const sourceMessages = messages ?? (Array.isArray(history?.messages) ? history.messages : []);

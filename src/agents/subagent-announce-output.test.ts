@@ -2,6 +2,14 @@
 // compact stats, and wait-outcome text used in announce messages.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  projectRecentChatDisplayMessages,
+  resolveEffectiveChatHistoryMaxChars,
+} from "../gateway/chat-display-projection.js";
+import {
+  CHAT_HISTORY_MAX_SINGLE_MESSAGE_BYTES,
+  replaceOversizedChatHistoryMessages,
+} from "../gateway/server-methods/chat.js";
+import {
   testing,
   applySubagentWaitOutcome,
   buildCompactAnnounceStatsLine,
@@ -31,6 +39,31 @@ function installOutputDeps(params: {
     readSessionMessagesAsync: readSessionMessagesAsync as unknown as ReadSessionMessagesAsync,
   });
   return { callGateway, readSessionMessagesAsync };
+}
+
+function installGatewayHistoryDeps(report: string) {
+  const rawMessages = [
+    { role: "assistant", stopReason: "stop", content: [{ type: "text", text: report }] },
+  ];
+  const callGateway = async (request: {
+    method: string;
+    params: { sessionKey: string; limit?: number; maxChars?: number };
+  }) => {
+    const { sessionKey, limit, maxChars } = request.params;
+    if (request.method !== "chat.history" || sessionKey !== "agent:main:subagent:child") {
+      return { messages: [] };
+    }
+    const projected = projectRecentChatDisplayMessages(rawMessages, {
+      maxChars: resolveEffectiveChatHistoryMaxChars(undefined, maxChars),
+      maxMessages: limit,
+    });
+    const { messages } = replaceOversizedChatHistoryMessages({
+      messages: projected,
+      maxSingleMessageBytes: CHAT_HISTORY_MAX_SINGLE_MESSAGE_BYTES,
+    });
+    return { messages };
+  };
+  testing.setDepsForTest({ callGateway: callGateway as unknown as CallGateway });
 }
 
 function sessionsYieldTurn(message = "Waiting for subagent completion.") {
@@ -207,6 +240,34 @@ describe("readSubagentOutput", () => {
     });
 
     await expect(readSubagentOutput("agent:main:subagent:child")).resolves.toBeUndefined();
+  });
+
+  it("returns a report longer than the default gateway history text cap whole", async () => {
+    const lastLine = "\nFINAL-LINE: 42 doors, 17 windows";
+    const report = "r".repeat(28_000 - lastLine.length) + lastLine;
+    installGatewayHistoryDeps(report);
+
+    const output = await readSubagentOutput("agent:main:subagent:child");
+
+    expect(output?.slice(-lastLine.length)).toBe(lastLine);
+    expect(output).toBe(report);
+  });
+
+  it("cuts a report over the subagent output cap and marks it as truncated", async () => {
+    installGatewayHistoryDeps("r".repeat(32_001));
+
+    const output = await readSubagentOutput("agent:main:subagent:child");
+
+    expect(output).toBe(`${"r".repeat(32_000)}\n...(truncated)...`);
+  });
+
+  it("keeps a multibyte report at the cap under the gateway message byte limit", async () => {
+    const report = "漢".repeat(32_000);
+    installGatewayHistoryDeps(report);
+
+    const output = await readSubagentOutput("agent:main:subagent:child");
+
+    expect(output).toBe(report);
   });
 
   it("reads recovered output from the private transcript before gateway history", async () => {
