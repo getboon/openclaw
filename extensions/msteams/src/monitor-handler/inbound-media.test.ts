@@ -879,6 +879,82 @@ describe("resolveMSTeamsInboundMedia bot framework DM routing", () => {
     expect(downloadMSTeamsGraphMedia).not.toHaveBeenCalled();
   });
 
+  it("recovers a tagless DM attachment through Graph once a usable Graph chat id is resolved (regression)", async () => {
+    vi.mocked(downloadMSTeamsAttachments).mockResolvedValue([]);
+    vi.mocked(downloadMSTeamsBotFrameworkAttachments).mockClear();
+    vi.mocked(extractMSTeamsHtmlAttachmentIds).mockReturnValueOnce([]);
+    vi.mocked(downloadMSTeamsGraphMedia).mockClear();
+    vi.mocked(buildMSTeamsGraphMessageUrls).mockClear();
+    vi.mocked(downloadMSTeamsGraphMedia).mockResolvedValue({
+      media: [
+        {
+          path: "/tmp/doc.pdf",
+          contentType: "application/pdf",
+          kind: "document",
+          placeholder: "[file]",
+        },
+      ],
+      failures: [],
+    });
+
+    const result = await resolveMSTeamsInboundMedia({
+      ...dmParams,
+      attachments: [{ contentType: "text/html", content: "<div>Hello</div>" }],
+      graphMediaFallback: true,
+      graphConversationId: "19:realchat@unq.gbl.spaces",
+    });
+
+    expect(downloadMSTeamsBotFrameworkAttachments).not.toHaveBeenCalled();
+    expect(buildMSTeamsGraphMessageUrls).toHaveBeenCalled();
+    expect(downloadMSTeamsGraphMedia).toHaveBeenCalled();
+    expect(result.media[0]?.path).toBe("/tmp/doc.pdf");
+  });
+
+  it("recovers a DM attachment through Graph when the Bot Framework download leaves only a failure placeholder (regression)", async () => {
+    vi.mocked(downloadMSTeamsAttachments).mockResolvedValue([]);
+    vi.mocked(downloadMSTeamsBotFrameworkAttachments).mockClear();
+    vi.mocked(downloadMSTeamsBotFrameworkAttachments).mockResolvedValue({
+      media: [{ kind: "document", sourceId: "att-0" }],
+      failures: [{ reason: "fetch_failed" }],
+      attachmentCount: 1,
+    });
+    vi.mocked(downloadMSTeamsGraphMedia).mockClear();
+    vi.mocked(buildMSTeamsGraphMessageUrls).mockClear();
+    vi.mocked(downloadMSTeamsGraphMedia).mockResolvedValue({
+      media: [
+        {
+          path: "/tmp/report.pdf",
+          contentType: "application/pdf",
+          kind: "document",
+          placeholder: "[file]",
+        },
+      ],
+      failures: [],
+    });
+
+    const result = await resolveMSTeamsInboundMedia({
+      ...dmParams,
+      attachments: [
+        {
+          contentType: "text/html",
+          content: '<div><attachment id="att-0"></attachment></div>',
+        },
+      ],
+      graphConversationId: "19:realchat@unq.gbl.spaces",
+    });
+
+    expect(downloadMSTeamsBotFrameworkAttachments).toHaveBeenCalled();
+    expect(downloadMSTeamsGraphMedia).toHaveBeenCalled();
+    expect(result.media).toEqual([
+      {
+        path: "/tmp/report.pdf",
+        contentType: "application/pdf",
+        kind: "document",
+        placeholder: "[file]",
+      },
+    ]);
+  });
+
   it("does NOT call the Bot Framework endpoint for Graph-compatible '19:' IDs", async () => {
     vi.mocked(downloadMSTeamsAttachments).mockResolvedValue([]);
     vi.mocked(downloadMSTeamsBotFrameworkAttachments).mockClear();
