@@ -177,15 +177,23 @@ overrides:
   fast-xml-parser: 5.11.0
   file-type: 22.0.2
   # GHSA-wp8c-jm64-5g84: parse5 <8.1.1 denial of service through incorrect
-  # low-surrogate pairing.
-  parse5: 8.1.1
+  # low-surrogate pairing (no patched 7.x line exists). Scoped to the two
+  # consumers actually in the vulnerable range (>=7.0.0 <8.1.1) instead of a
+  # flat override: lit-analyzer pins parse5 5.1.0, which predates 7.0.0 and
+  # is unaffected, and jsdom/@types/jsdom already declare ^8.x ranges that
+  # resolve to the patched version on their own.
+  "@lit-labs/ssr>parse5": 8.1.1
+  "@parse5/tools>parse5": 8.1.1
   # GHSA-gg6h-894w-4m9c: re2js <2.8.7 quadratic-time denial of service in
   # lookbehind matching.
   re2js: 2.8.7
   # GHSA-42h4-gpjh-8xhf / GHSA-67qx-9g9r-35qr: domutils <=4.0.2 — excessive
   # CPU use in removeSubsets() on deeply nested/wide documents, and nested
-  # feed items multiplying media objects in getFeed().
-  domutils: 4.1.2
+  # feed items multiplying media objects in getFeed(). No patched 3.x line
+  # exists; htmlparser2 (declares ^3.2.2) is the only consumer that needs
+  # forcing -- css-select already declares ^4.0.2 and resolves to the fix
+  # unaided.
+  "htmlparser2>domutils": 4.1.2
   form-data: 4.0.6
   # CVE-2026-111997: ip-address <10.7.4 (Medium, Amazon Inspector on the
   # boon-agent-signup-container image). Fixed at 10.7.4.

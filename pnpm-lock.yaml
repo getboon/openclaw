@@ -135,9 +135,10 @@ overrides:
   defu: 6.1.7
   fast-xml-parser: 5.11.0
   file-type: 22.0.2
-  parse5: 8.1.1
+  '@lit-labs/ssr>parse5': 8.1.1
+  '@parse5/tools>parse5': 8.1.1
   re2js: 2.8.7
-  domutils: 4.1.2
+  htmlparser2>domutils: 4.1.2
   form-data: 4.0.6
   ip-address: 10.7.5
   glob: 14.0.6
@@ -8455,6 +8456,9 @@ packages:
     resolution: {integrity: sha512-TXfryirbmq34y8QBwgqCVLi+8oA3oWx2eAnSn62ITyEhEYaWRlVZ2DvMM9eZbMs/RfxPu/PK/aBLyGj4IrqMHw==}
     engines: {node: '>=18'}
 
+  parse5@5.1.0:
+    resolution: {integrity: sha512-fxNG2sQjHvlVAYmzBZS9YlDp6PTSSDwa98vkD4QgVDDCAo84z5X1t5XyJQ62ImdLXx5NdIIfihey6xpum9/gRQ==}
+
   parse5@8.1.1:
     resolution: {integrity: sha512-EcR/6WDcU7b2N3vQSxKALCk9lXGtUMQxXio008OEMBE0kavu/7JLfBEeFPzi43nMqVDSbEn3QCK+BMCc9zO//w==}
 
@@ -15050,7 +15054,7 @@ snapshots:
       chalk: 2.4.2
       didyoumean2: 4.1.0
       fast-glob: 3.3.3
-      parse5: 8.1.1
+      parse5: 5.1.0
       ts-simple-type: 2.0.0-next.0
       vscode-css-languageservice: 4.3.0
       vscode-html-languageservice: 3.1.0
@@ -15989,6 +15993,8 @@ snapshots:
       lines-and-columns: 1.2.4
 
   parse-ms@4.0.0: {}
+
+  parse5@5.1.0: {}
 
   parse5@8.1.1:
     dependencies:
