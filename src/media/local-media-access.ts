@@ -248,9 +248,11 @@ export async function readLocalMediaFile(
       // race (the path still resolves under an allowed root) from a real
       // symlink retarget outside it -- both fail its lstat-vs-open identity
       // comparison identically. Re-run the full boundary predicate against the
-      // path's *current* on-disk location (not just root containment, so a
-      // workspace-sibling swap that lands under a broad shared root is still
-      // caught): still authorized means retry the transient race
+      // path's *current* on-disk location, reusing this boundary's already-
+      // frozen roots (not just root containment, so a workspace-sibling swap
+      // that lands under a broad shared root is still caught, and a root
+      // symlink retargeted mid-request can't re-resolve into a fresh
+      // authorization): still authorized means retry the transient race
       // (invalid-path), denied means the containment violation this denial
       // exists for (falls through to the original FsSafeError, which the
       // caller maps to path-not-allowed). Skipped entirely when this boundary
@@ -263,7 +265,10 @@ export async function readLocalMediaFile(
       const recheckedPath = await resolveLocalMediaPathForContainment(mediaPath);
       let stillAuthorized: boolean;
       try {
-        await resolveLocalMediaBoundary(recheckedPath, localRoots, "reject", options);
+        await resolveLocalMediaBoundary(recheckedPath, localRoots, "reject", {
+          ...options,
+          resolvedRoots: boundary.roots,
+        });
         stillAuthorized = true;
       } catch (boundaryErr) {
         if (!(boundaryErr instanceof LocalMediaAccessError)) {
