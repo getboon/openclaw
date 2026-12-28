@@ -209,6 +209,18 @@ describe("readSubagentOutput", () => {
     await expect(readSubagentOutput("agent:main:subagent:child")).resolves.toBeUndefined();
   });
 
+  it("asks gateway history for the subagent output text cap", async () => {
+    const deps = installOutputDeps({
+      messages: [{ role: "assistant", content: [{ type: "text", text: "report" }] }],
+    });
+
+    await expect(readSubagentOutput("agent:main:subagent:child")).resolves.toBe("report");
+    expect(deps.callGateway).toHaveBeenCalledWith({
+      method: "chat.history",
+      params: { sessionKey: "agent:main:subagent:child", limit: 100, maxChars: 32_000 },
+    });
+  });
+
   it("reads recovered output from the private transcript before gateway history", async () => {
     const deps = installOutputDeps({
       messages: [
