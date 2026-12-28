@@ -2,6 +2,13 @@
 
 Docs: https://docs.openclaw.ai
 
+## 2026.7.35-boon.9
+
+Fixes long subagent reports that reached the parent agent without their last part.
+
+- **#400 (ENG-23990):** the final report of a subagent was read back with a limit of 8,000 characters, so the parent agent received a longer report cut, with a `...(truncated)...` marker, and answered from the part it had. The limit for this read is now 32,000 characters. If the result is too large for the read, it is tried again with 16,000 and then with the old default. Other readers of chat history keep the 8,000 limit.
+- Base unchanged at `2026.7.35`. This release is cut from the same release branch as `2026.7.35-boon.8`, so it does not contain the `2026.8.35` upstream sync (#349). Fork gateway and every bundled plugin bumped to `2026.7.35-boon.9` in lockstep. Plugin source and dependencies are unchanged.
+
 ## 2026.7.35-boon.8
 
 Fixes the "it's larger than the size limit" notice for attachments that are under the configured media limit, and updates five dependencies with published security advisories.
