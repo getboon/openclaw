@@ -316,6 +316,7 @@ export async function downloadMSTeamsBotFrameworkAttachment(params: {
     contentType: saved.contentType,
     kind: resolveMSTeamsMediaKind({ contentType: saved.contentType, fileName: fileNameHint }),
     placeholder: inferPlaceholder({ contentType: saved.contentType, fileName: fileNameHint }),
+    sourceId: params.attachmentId,
   };
 }
 
@@ -379,8 +380,11 @@ export async function downloadMSTeamsBotFrameworkAttachments(params: {
       if (item) {
         media.push(item);
       } else {
-        // The singular helper already logged the specific cause — record a
-        // generic failure so the agent still learns it was dropped.
+        // The singular helper already logged the specific cause. Push both a
+        // sourceId-tagged placeholder (so the agent sees the attachment was
+        // there, not silently dropped) and a failure entry (so the operator
+        // sees a cause) — the attachment must never just vanish.
+        media.push({ kind: "document", sourceId: attachmentId });
         failures.push({ reason: "fetch_failed" });
       }
     } catch (err) {
@@ -388,6 +392,7 @@ export async function downloadMSTeamsBotFrameworkAttachments(params: {
         error: err instanceof Error ? err.message : String(err),
         attachmentId,
       });
+      media.push({ kind: "document", sourceId: attachmentId });
       failures.push({ reason: "fetch_failed" });
     }
   }

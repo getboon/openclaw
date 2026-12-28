@@ -30,7 +30,10 @@ export function resolveMSTeamsInboundMediaBody(params: {
 }): string {
   const unavailableCount = Math.max(0, params.expectedMediaCount - params.mediaCount);
   if (unavailableCount === 0) {
-    return params.body;
+    // Everything resolved. If the body was nothing but the auto-generated
+    // marker text (no real user-typed content), drop it — the `media` array
+    // already conveys the attachment, so repeating a placeholder is noise.
+    return params.body === params.mediaPlaceholder ? "" : params.body;
   }
   const body =
     params.mediaCount > 0 && params.body === params.mediaPlaceholder
@@ -64,16 +67,41 @@ export async function resolveMSTeamsInboundMedia(params: {
   /** When true, embeds original filename in stored path for later extraction. */
   preserveFilenames?: boolean;
   /**
-   * When true, always run the Graph re-fetch fallback for channel/group
-   * messages even when the inbound HTML body has no `<attachment id=...>`
-   * stub. Workaround for tenants where Bot Framework strips file refs from
-   * inbound activities. Has no effect on personal-chat
-   * conversations. This param is the resolved runtime value; the message
-   * handler applies `resolveMSTeamsAlwaysFetchGraphMessage` before calling
-   * in. Upstream fork default: `false`. Boon fork default: `true` (see
-   * `graph-fallback-default.ts`).
+   * When true, always run the Graph re-fetch fallback even when the inbound
+   * HTML body has no `<attachment id=...>` stub. Workaround for tenants
+   * where Bot Framework strips file refs from inbound activities. For a
+   * personal chat this only has effect once `graphConversationId` resolves
+   * to a real Graph chat id (see below); a raw, unresolved Bot Framework id
+   * still routes exclusively through the Bot Framework endpoint. This param
+   * is the resolved runtime value; the message handler applies
+   * `resolveMSTeamsGraphMediaFallback` before calling in. Upstream default:
+   * `false`. Boon fork default: `true` (see `graph-fallback-default.ts`).
    */
-  alwaysFetchGraphMessage?: boolean;
+  graphMediaFallback?: boolean;
+  /**
+   * Known AAD group id for the activity's team, and a lazy resolver for it,
+   * forwarded from the message handler's own single-resolution-per-activity
+   * call. `buildMSTeamsGraphMessageUrls` below reads `channelData.team.aadGroupId`
+   * directly when the activity already carries it inline; when it does not
+   * (common for channel activities Graph `getTeamDetails` must resolve),
+   * these let the Graph-URL path reuse that same resolution instead of
+   * falling back to the raw, Graph-incompatible Bot Framework team id.
+   */
+  teamAadGroupId?: string;
+  resolveTeamAadGroupId?: () => Promise<string | undefined>;
+  /**
+   * Graph-compatible chat id for a personal/group-chat conversation, when the
+   * caller already resolved one (e.g. a Bot Framework `a:...` DM id
+   * translated to `19:{userId}_{appId}@unq.gbl.spaces`, or the real Graph
+   * chat id looked up via the API). `conversationId` must stay the raw Bot
+   * Framework id so `isBotFrameworkPersonalChatId` below still recognizes a
+   * personal chat and routes it through the Bot Framework attachment
+   * endpoint first; a value here that differs from `conversationId` also
+   * lets a personal chat enter the Graph fallback branch below when the Bot
+   * Framework attempt didn't materialize anything, instead of being excluded
+   * outright. Falls back to `conversationId` when not supplied.
+   */
+  graphConversationId?: string;
 }): Promise<{ media: MSTeamsInboundMedia[]; failures: MSTeamsAttachmentFailure[] }> {
   const {
     attachments,
@@ -88,7 +116,10 @@ export async function resolveMSTeamsInboundMedia(params: {
     activity,
     log,
     preserveFilenames,
-    alwaysFetchGraphMessage,
+    graphMediaFallback,
+    graphConversationId,
+    teamAadGroupId,
+    resolveTeamAadGroupId,
   } = params;
 
   // Failures ACCUMULATE across every path (unlike `mediaList`): direct
@@ -128,7 +159,22 @@ export async function resolveMSTeamsInboundMedia(params: {
     onSuccess: markResolved,
   });
 
-  if (mediaList.length === 0) {
+  // A failed download path can push a path-less, `sourceId`-tagged failure
+  // placeholder onto `mediaList` so the operator/agent sees the attachment
+  // existed; that placeholder is diagnostic only, not resolved media, so
+  // deciding whether a recovery path already succeeded must check for a
+  // real path, not just array length.
+  const hasResolvedMedia = () => mediaList.some((media) => Boolean(media.path));
+
+  // Range of `trackedFailures` entries pushed for a Bot Framework attempt
+  // that materialized nothing real. Those failures have no `sourceUrl` (the
+  // Bot Framework endpoint carries no such identity), so the sourceUrl-based
+  // dedup below can never evict them on its own; a Graph retry for the SAME
+  // message that recovers real media makes them stale and must drop them
+  // explicitly instead of reporting a success and a failure for one file.
+  let bfFailureRange: { start: number; end: number } | undefined;
+
+  if (!hasResolvedMedia()) {
     // Gate the Graph/Bot Framework media fallback on the presence of real
     // `<attachment id="...">` tags inside any `text/html` attachment. Teams
     // delivers @mention cards and other chrome as `text/html` attachments
@@ -165,8 +211,12 @@ export async function resolveMSTeamsInboundMedia(params: {
             attachmentCount: bfMedia.attachmentCount ?? attachmentIds.length,
           });
         }
-        for (const failure of bfMedia.failures) {
-          trackedFailures.push({ failure, sourceUrl: undefined });
+        if (bfMedia.failures.length > 0) {
+          const start = trackedFailures.length;
+          for (const failure of bfMedia.failures) {
+            trackedFailures.push({ failure, sourceUrl: undefined });
+          }
+          bfFailureRange = { start, end: trackedFailures.length };
         }
       }
     }
@@ -175,21 +225,39 @@ export async function resolveMSTeamsInboundMedia(params: {
     // channel-message activities that carry a file. Some tenants strip those
     // stubs from delivery despite RSC consent, leaving the bot blind to
     // attachments that DO exist server-side. The opt-in
-    // `alwaysFetchGraphMessage` flag forces the Graph re-fetch path even
+    // `graphMediaFallback` flag forces the Graph re-fetch path even
     // without a stub, recovering the file refs through Graph's view of the
     // message.
+    //
+    // A personal chat only reaches here when the Bot Framework attempt above
+    // materialized nothing real (`!hasResolvedMedia()`); it still needs a
+    // genuinely resolved Graph chat id (`graphConversationId` distinct from
+    // the raw id) to proceed, since the raw Bot Framework id is never
+    // Graph-compatible.
+    const hasResolvedGraphChatId =
+      graphConversationId !== undefined && graphConversationId !== conversationId;
     if (
-      (hasHtmlFileAttachment || alwaysFetchGraphMessage === true) &&
-      mediaList.length === 0 &&
-      !isBotFrameworkPersonalChatId(conversationId)
+      (hasHtmlFileAttachment || graphMediaFallback === true) &&
+      !hasResolvedMedia() &&
+      (!isBotFrameworkPersonalChatId(conversationId) || hasResolvedGraphChatId)
     ) {
+      // Reuse the caller's already-made team-identity resolution (shares its
+      // single Graph round-trip via `team-identity.ts`'s cache) instead of
+      // letting the URL builder fall back to a raw, Graph-incompatible team
+      // id whenever the activity has no inline `channelData.team.aadGroupId`.
+      // Identity is an optional enhancement here, not a precondition for
+      // attachment recovery, so a failed/expired lookup degrades to
+      // `undefined` rather than aborting the whole inbound turn.
+      const resolvedTeamAadGroupId =
+        teamAadGroupId ?? (await resolveTeamAadGroupId?.().catch(() => undefined));
       const messageUrls = buildMSTeamsGraphMessageUrls({
         conversationType,
-        conversationId,
+        conversationId: graphConversationId ?? conversationId,
         messageId: activity.id ?? undefined,
         replyToId: activity.replyToId ?? undefined,
         conversationMessageId,
         channelData: activity.channelData,
+        teamAadGroupId: resolvedTeamAadGroupId,
       });
       if (messageUrls.length === 0) {
         log.debug?.("graph message url unavailable", {
@@ -254,13 +322,23 @@ export async function resolveMSTeamsInboundMedia(params: {
           }
           if (graphMedia.media.length > 0) {
             mediaList = graphMedia.media;
+            if (bfFailureRange) {
+              // Graph recovered real media for this message, so the earlier
+              // Bot Framework placeholder failures for it are stale — drop
+              // them instead of reporting a success and a failure for the
+              // same attachment.
+              trackedFailures.splice(
+                bfFailureRange.start,
+                bfFailureRange.end - bfFailureRange.start,
+              );
+            }
             break;
           }
           if (graphMedia.tokenError) {
             break;
           }
         }
-        if (mediaList.length === 0) {
+        if (!hasResolvedMedia()) {
           log.debug?.("graph media fetch empty", {
             attempts,
             attachmentIdCount: attachmentIds.length,
@@ -270,7 +348,7 @@ export async function resolveMSTeamsInboundMedia(params: {
     }
   }
 
-  if (mediaList.length > 0) {
+  if (hasResolvedMedia()) {
     log.debug?.("downloaded attachments", { count: mediaList.length });
   } else if (htmlSummary?.imgTags) {
     log.debug?.("inline images detected but none downloaded", {

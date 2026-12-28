@@ -55,6 +55,14 @@ function firstBotFrameworkAttachmentCall() {
   return call[0];
 }
 
+function firstBuildGraphMessageUrlsCall() {
+  const [call] = vi.mocked(buildMSTeamsGraphMessageUrls).mock.calls;
+  if (!call) {
+    throw new Error("expected buildMSTeamsGraphMessageUrls call");
+  }
+  return call[0];
+}
+
 describe("resolveMSTeamsInboundMedia graph fallback trigger", () => {
   it("replaces a failed attachment placeholder without marking mention-only HTML", () => {
     expect(
@@ -209,7 +217,7 @@ describe("resolveMSTeamsInboundMedia graph fallback trigger", () => {
     });
   });
 
-  it("triggers Graph fallback even with no <attachment> tags when alwaysFetchGraphMessage is true", async () => {
+  it("triggers Graph fallback even with no <attachment> tags when graphMediaFallback is true", async () => {
     // Workaround for tenants where Bot Framework strips file refs from inbound
     // activities. The opt-in flag forces the Graph re-fetch
     // path so the bot can recover the file refs through Graph's view.
@@ -239,7 +247,7 @@ describe("resolveMSTeamsInboundMedia graph fallback trigger", () => {
           content: '<div><at id="0">Bot</at> can you see my file?</div>',
         },
       ],
-      alwaysFetchGraphMessage: true,
+      graphMediaFallback: true,
     });
 
     expect(buildMSTeamsGraphMessageUrls).toHaveBeenCalled();
@@ -254,10 +262,10 @@ describe("resolveMSTeamsInboundMedia graph fallback trigger", () => {
     ]);
   });
 
-  it("does NOT trigger Graph fallback when alwaysFetchGraphMessage is true but conversation is a personal BF chat", async () => {
+  it("does NOT trigger Graph fallback when graphMediaFallback is true but conversation is a personal BF chat", async () => {
     // The flag is a workaround for channel/group delivery quirks; personal
     // chats use the Bot Framework v3 attachments endpoint (Graph rejects 'a:'
-    // chat IDs anyway), so the alwaysFetchGraphMessage gate must remain
+    // chat IDs anyway), so the graphMediaFallback gate must remain
     // scoped to non-personal conversations.
     vi.mocked(downloadMSTeamsAttachments).mockResolvedValue([]);
     vi.mocked(extractMSTeamsHtmlAttachmentIds).mockReturnValueOnce([]);
@@ -274,14 +282,14 @@ describe("resolveMSTeamsInboundMedia graph fallback trigger", () => {
           content: "<div>Hello</div>",
         },
       ],
-      alwaysFetchGraphMessage: true,
+      graphMediaFallback: true,
     });
 
     expect(downloadMSTeamsGraphMedia).not.toHaveBeenCalled();
     expect(buildMSTeamsGraphMessageUrls).not.toHaveBeenCalled();
   });
 
-  it("does NOT trigger Graph fallback when alwaysFetchGraphMessage is undefined at this call boundary", async () => {
+  it("does NOT trigger Graph fallback when graphMediaFallback is undefined at this call boundary", async () => {
     // Callee-level contract: `resolveMSTeamsInboundMedia` treats an
     // explicitly-`undefined` flag as off. The message handler is what applies
     // the default (upstream: off; Boon fork: on via
@@ -302,7 +310,7 @@ describe("resolveMSTeamsInboundMedia graph fallback trigger", () => {
           content: '<div><at id="0">Bot</at> hello</div>',
         },
       ],
-      // alwaysFetchGraphMessage omitted intentionally
+      // graphMediaFallback omitted intentionally
     });
 
     expect(downloadMSTeamsGraphMedia).not.toHaveBeenCalled();
@@ -877,6 +885,89 @@ describe("resolveMSTeamsInboundMedia bot framework DM routing", () => {
     expect(downloadMSTeamsBotFrameworkAttachments).toHaveBeenCalled();
     expect(buildMSTeamsGraphMessageUrls).not.toHaveBeenCalled();
     expect(downloadMSTeamsGraphMedia).not.toHaveBeenCalled();
+  });
+
+  it("recovers a tagless DM attachment through Graph once a usable Graph chat id is resolved (regression)", async () => {
+    vi.mocked(downloadMSTeamsAttachments).mockResolvedValue([]);
+    vi.mocked(downloadMSTeamsBotFrameworkAttachments).mockClear();
+    vi.mocked(extractMSTeamsHtmlAttachmentIds).mockReturnValueOnce([]);
+    vi.mocked(downloadMSTeamsGraphMedia).mockClear();
+    vi.mocked(buildMSTeamsGraphMessageUrls).mockClear();
+    vi.mocked(downloadMSTeamsGraphMedia).mockResolvedValue({
+      media: [
+        {
+          path: "/tmp/doc.pdf",
+          contentType: "application/pdf",
+          kind: "document",
+          placeholder: "[file]",
+        },
+      ],
+      failures: [],
+    });
+
+    const result = await resolveMSTeamsInboundMedia({
+      ...dmParams,
+      attachments: [{ contentType: "text/html", content: "<div>Hello</div>" }],
+      graphMediaFallback: true,
+      graphConversationId: "19:realchat@unq.gbl.spaces",
+    });
+
+    expect(downloadMSTeamsBotFrameworkAttachments).not.toHaveBeenCalled();
+    expect(buildMSTeamsGraphMessageUrls).toHaveBeenCalled();
+    expect(firstBuildGraphMessageUrlsCall().conversationId).toBe("19:realchat@unq.gbl.spaces");
+    expect(downloadMSTeamsGraphMedia).toHaveBeenCalled();
+    expect(result.media[0]?.path).toBe("/tmp/doc.pdf");
+  });
+
+  it("recovers a DM attachment through Graph when the Bot Framework download leaves only a failure placeholder (regression)", async () => {
+    vi.mocked(downloadMSTeamsAttachments).mockResolvedValue([]);
+    vi.mocked(downloadMSTeamsBotFrameworkAttachments).mockClear();
+    vi.mocked(downloadMSTeamsBotFrameworkAttachments).mockResolvedValue({
+      media: [{ kind: "document", sourceId: "att-0" }],
+      failures: [{ reason: "fetch_failed" }],
+      attachmentCount: 1,
+    });
+    vi.mocked(downloadMSTeamsGraphMedia).mockClear();
+    vi.mocked(buildMSTeamsGraphMessageUrls).mockClear();
+    vi.mocked(downloadMSTeamsGraphMedia).mockResolvedValue({
+      media: [
+        {
+          path: "/tmp/report.pdf",
+          contentType: "application/pdf",
+          kind: "document",
+          placeholder: "[file]",
+        },
+      ],
+      failures: [],
+    });
+
+    const result = await resolveMSTeamsInboundMedia({
+      ...dmParams,
+      attachments: [
+        {
+          contentType: "text/html",
+          content: '<div><attachment id="att-0"></attachment></div>',
+        },
+      ],
+      graphConversationId: "19:realchat@unq.gbl.spaces",
+    });
+
+    expect(downloadMSTeamsBotFrameworkAttachments).toHaveBeenCalled();
+    expect(downloadMSTeamsGraphMedia).toHaveBeenCalled();
+    expect(firstBuildGraphMessageUrlsCall().conversationId).toBe("19:realchat@unq.gbl.spaces");
+    expect(result.media).toEqual([
+      {
+        path: "/tmp/report.pdf",
+        contentType: "application/pdf",
+        kind: "document",
+        placeholder: "[file]",
+      },
+    ]);
+    // The Bot Framework attempt's failure placeholder for this same
+    // attachment must not survive alongside the Graph recovery (PR review
+    // finding) — otherwise the agent gets a false MediaFailures diagnostic
+    // for a file it actually received.
+    expect(result.failures).toEqual([]);
   });
 
   it("does NOT call the Bot Framework endpoint for Graph-compatible '19:' IDs", async () => {

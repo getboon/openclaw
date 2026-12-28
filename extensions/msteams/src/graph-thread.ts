@@ -1,10 +1,5 @@
 // Msteams plugin module implements graph thread behavior.
-import { pruneMapToMaxSize } from "openclaw/plugin-sdk/collection-runtime";
 import { decodeHtmlEntities } from "openclaw/plugin-sdk/html-entity-runtime";
-import {
-  asDateTimestampMs,
-  resolveExpiresAtMsFromDurationMs,
-} from "openclaw/plugin-sdk/number-runtime";
 import { fetchGraphJson, type GraphResponse } from "./graph.js";
 import type { MSTeamsRequestDeadline } from "./request-timeout.js";
 
@@ -17,19 +12,6 @@ export type GraphThreadMessage = {
   body?: { content?: string; contentType?: string };
   createdDateTime?: string;
 };
-
-// Successful lookups use a 10-minute TTL and a 500-entry insertion-order cap.
-// Pruning after insert evicts the oldest team IDs before this process cache grows unbounded.
-const teamGroupIdCache = new Map<string, { groupId: string; expiresAt: number }>();
-const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
-const TEAM_GROUP_ID_CACHE_MAX_ENTRIES = 500;
-
-function resolveTeamGroupIdCacheExpiresAt(nowRaw = Date.now()): number | undefined {
-  const now = asDateTimestampMs(nowRaw);
-  return now === undefined
-    ? undefined
-    : resolveExpiresAtMsFromDurationMs(CACHE_TTL_MS, { nowMs: now });
-}
 
 /**
  * Strip HTML tags from Teams message content, preserving @mention display names.
@@ -44,52 +26,6 @@ export function stripHtmlFromTeamsMessage(html: string): string {
   text = decodeHtmlEntities(text).replaceAll("\u00a0", " ");
   // Normalize whitespace.
   return text.replace(/\s+/g, " ").trim();
-}
-
-/**
- * Resolve the Azure AD group GUID for a Teams conversation team ID.
- * Results are cached with a TTL to avoid repeated Graph API calls.
- */
-export async function resolveTeamGroupId(
-  token: string,
-  conversationTeamId: string,
-): Promise<string> {
-  const cached = teamGroupIdCache.get(conversationTeamId);
-  if (cached) {
-    const now = asDateTimestampMs(Date.now());
-    const expiresAt = asDateTimestampMs(cached.expiresAt);
-    if (now !== undefined && expiresAt !== undefined && expiresAt > now) {
-      return cached.groupId;
-    }
-    teamGroupIdCache.delete(conversationTeamId);
-  }
-
-  // The team ID in channelData is typically the group ID itself for standard teams.
-  // Validate by fetching /teams/{id} and returning the confirmed id.
-  // Requires Team.ReadBasic.All permission; fall back to raw ID if missing.
-  try {
-    const path = `/teams/${encodeURIComponent(conversationTeamId)}?$select=id`;
-    const team = await fetchGraphJson<{ id?: string }>({ token, path });
-    const groupId = team.id ?? conversationTeamId;
-
-    // Only cache when the Graph lookup succeeds — caching a fallback raw ID
-    // can cause silent failures for the entire TTL if the ID is not a valid
-    // Graph team GUID (e.g. Bot Framework conversation key).
-    const expiresAt = resolveTeamGroupIdCacheExpiresAt();
-    if (expiresAt !== undefined) {
-      teamGroupIdCache.set(conversationTeamId, {
-        groupId,
-        expiresAt,
-      });
-      pruneMapToMaxSize(teamGroupIdCache, TEAM_GROUP_ID_CACHE_MAX_ENTRIES);
-    }
-
-    return groupId;
-  } catch {
-    // Fallback to raw team ID without caching so subsequent calls retry the
-    // Graph lookup instead of using a potentially invalid cached value.
-    return conversationTeamId;
-  }
 }
 
 /**
@@ -202,6 +138,3 @@ export function formatThreadContext(
   }
   return lines.join("\n");
 }
-
-// Exported for testing only.
-export { teamGroupIdCache as _teamGroupIdCacheForTest };

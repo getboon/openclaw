@@ -46,9 +46,13 @@ const saveResponseMediaMock = vi.hoisted(() =>
   }),
 );
 
-vi.mock("openclaw/plugin-sdk/media-runtime", async () => ({
-  saveResponseMedia: saveResponseMediaMock,
-}));
+vi.mock("openclaw/plugin-sdk/media-runtime", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("openclaw/plugin-sdk/media-runtime")>();
+  return {
+    ...actual,
+    saveResponseMedia: saveResponseMediaMock,
+  };
+});
 
 vi.mock("../runtime.js", () => ({
   getMSTeamsRuntime: () => ({

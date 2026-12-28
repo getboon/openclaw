@@ -63,6 +63,14 @@ export function buildMSTeamsGraphMessageUrls(params: {
   replyToId?: string | null;
   conversationMessageId?: string | null;
   channelData?: unknown;
+  /**
+   * Caller-resolved Graph AAD group id for the activity's team (e.g. via
+   * `team-identity.ts`'s `getTeamDetails` round-trip), when the activity
+   * itself has no inline `channelData.team.aadGroupId`. Takes priority over
+   * every `channelData` key below so a fallback caller's already-resolved
+   * identity is never discarded in favor of a raw, Graph-incompatible id.
+   */
+  teamAadGroupId?: string | null;
 }): string[] {
   const conversationType = normalizeLowercaseStringOrEmpty(params.conversationType ?? "");
   const messageIdCandidates = new Set<string>();
@@ -88,6 +96,7 @@ export function buildMSTeamsGraphMessageUrls(params: {
     // working — Graph just rejects those with 400, but the fallback path stays
     // in place rather than masking the regression.
     const teamId =
+      normalizeOptionalString(params.teamAadGroupId) ??
       readNestedString(params.channelData, ["team", "aadGroupId"]) ??
       readNestedString(params.channelData, ["teamAadGroupId"]) ??
       readNestedString(params.channelData, ["team", "id"]) ??

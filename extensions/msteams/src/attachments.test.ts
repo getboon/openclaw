@@ -21,9 +21,13 @@ const saveResponseMediaMock = vi.hoisted(() =>
   }),
 );
 
-vi.mock("openclaw/plugin-sdk/media-runtime", async () => ({
-  saveResponseMedia: saveResponseMediaMock,
-}));
+vi.mock("openclaw/plugin-sdk/media-runtime", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("openclaw/plugin-sdk/media-runtime")>();
+  return {
+    ...actual,
+    saveResponseMedia: saveResponseMediaMock,
+  };
+});
 
 const GRAPH_HOST = "graph.microsoft.com";
 const AZUREEDGE_HOST = "azureedge.net";
@@ -298,6 +302,8 @@ type AttachmentAuthRetryCase = LabeledCase & {
   scenario: AttachmentAuthRetryScenario;
   expectedMediaLength: number;
   expectTokenFetch: boolean;
+  /** Set when `expectedMediaLength` is 0 because the download failed (not because nothing was attempted). */
+  expectFailureReported?: boolean;
 };
 const ATTACHMENT_DOWNLOAD_SUCCESS_CASES: AttachmentDownloadSuccessCase[] = [
   withLabel("downloads and stores image contentUrl attachments", {
@@ -354,8 +360,9 @@ const ATTACHMENT_AUTH_RETRY_CASES: AttachmentAuthRetryCase[] = [
         authAllowHosts: [GRAPH_HOST],
       },
     },
-    expectedMediaLength: 1,
+    expectedMediaLength: 0,
     expectTokenFetch: false,
+    expectFailureReported: true,
   }),
 ];
 const runAttachmentDownloadSuccessCase = async ({
@@ -374,8 +381,10 @@ const runAttachmentAuthRetryCase = async ({
   scenario,
   expectedMediaLength,
   expectTokenFetch,
+  expectFailureReported,
 }: AttachmentAuthRetryCase) => {
   const tokenProvider = createTokenProvider();
+  const onFailure = vi.fn();
   const fetchMock = createAuthAwareImageFetchMock({
     unauthStatus: scenario.unauthStatus,
     unauthBody: scenario.unauthBody,
@@ -383,10 +392,11 @@ const runAttachmentAuthRetryCase = async ({
   const media = await downloadAttachmentsWithFetch(
     createImageAttachments(scenario.attachmentUrl),
     fetchMock,
-    { tokenProvider, ...scenario.overrides },
+    { tokenProvider, onFailure, ...scenario.overrides },
   );
   expectAttachmentMediaLength(media, expectedMediaLength);
   expectMockCallState(tokenProvider.getAccessToken, expectTokenFetch);
+  expectMockCallState(onFailure, expectFailureReported ?? false);
 };
 
 describe("msteams attachments", () => {
@@ -441,25 +451,21 @@ describe("msteams attachments", () => {
       expect(saveMediaBufferMock).toHaveBeenCalledTimes(2);
     });
 
-    it("preserves HTML-referenced attachments as aligned type-only facts", async () => {
-      const media = await downloadMSTeamsAttachments(
-        buildDownloadParams([createHtmlAttachment('<attachment id="graph-file-1"></attachment>')]),
-      );
-
-      expect(media).toEqual([{ kind: "document", sourceId: "graph-file-1" }]);
-    });
-
     it("skips inline data:image payloads whose bytes sniff as non-image", async () => {
       detectMimeMock.mockResolvedValueOnce(CONTENT_TYPE_APPLICATION_ZIP);
+      const onFailure = vi.fn();
 
       const media = await downloadMSTeamsAttachments(
-        buildDownloadParams([
-          ...createHtmlImageAttachments([`data:image/png;base64,${PNG_BASE64}`]),
-        ]),
+        buildDownloadParams(
+          [...createHtmlImageAttachments([`data:image/png;base64,${PNG_BASE64}`])],
+          { onFailure },
+        ),
       );
 
-      expectAttachmentMediaLength(media, 1);
-      expect(media[0]).toEqual({ kind: "image" });
+      // A deliberate, correct skip (see the decode-throw case below): a
+      // non-image sniff is not a failure to report, just nothing to save.
+      expectAttachmentMediaLength(media, 0);
+      expect(onFailure).not.toHaveBeenCalled();
       expect(saveMediaBufferMock).not.toHaveBeenCalled();
     });
 
@@ -596,13 +602,18 @@ describe("msteams attachments", () => {
         throw new Error(`HTTP ${response.status}`);
       });
 
+      const onFailure = vi.fn();
       const media = await downloadAttachmentsWithFetch(
         createImageAttachments(TEST_URL_IMAGE),
         fetchMock,
-        { tokenProvider, authAllowHosts: [TEST_HOST] },
+        { tokenProvider, authAllowHosts: [TEST_HOST], onFailure },
       );
 
-      expect(media).toEqual([{ kind: "image" }]);
+      expectAttachmentMediaLength(media, 0);
+      expect(onFailure).toHaveBeenCalledWith(
+        { name: undefined, contentType: CONTENT_TYPE_IMAGE_PNG, reason: "fetch_failed" },
+        TEST_URL_IMAGE,
+      );
       expect(tokenProvider.getAccessToken).toHaveBeenCalledTimes(2);
       expect(observedStatus).toBe(403);
       expect(observedBodyUsed).toBe(false);
@@ -651,21 +662,6 @@ describe("msteams attachments", () => {
         throw new Error("expected Azure CDN redirect request to be observed");
       }
       expect(redirected.auth).toBe("");
-    });
-
-    it("skips urls outside the allowlist", async () => {
-      const fetchMock = vi.fn();
-      const media = await downloadAttachmentsWithFetch(
-        createImageAttachments(TEST_URL_OUTSIDE_ALLOWLIST),
-        fetchMock,
-        {
-          allowHosts: [GRAPH_HOST],
-        },
-        { expectFetchCalled: false },
-      );
-
-      expectAttachmentMediaLength(media, 1);
-      expect(media[0]).toEqual({ kind: "image" });
     });
 
     it("reports a failure when a candidate is blocked by the host allowlist", async () => {
@@ -741,16 +737,21 @@ describe("msteams attachments", () => {
         return createNotFoundResponse();
       });
 
+      const onFailure = vi.fn();
       const media = await downloadAttachmentsWithFetch(
         createImageAttachments(TEST_URL_IMAGE),
         fetchMock,
         {
           allowHosts: [TEST_HOST],
+          onFailure,
         },
       );
 
-      expectAttachmentMediaLength(media, 1);
-      expect(media[0]).toEqual({ kind: "image" });
+      expectAttachmentMediaLength(media, 0);
+      expect(onFailure).toHaveBeenCalledWith(
+        { name: undefined, contentType: CONTENT_TYPE_IMAGE_PNG, reason: "fetch_failed" },
+        TEST_URL_IMAGE,
+      );
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
@@ -891,17 +892,22 @@ describe("msteams attachments", () => {
       // so the regression cannot return.
       it("invokes logger.warn when a remote media download fails", async () => {
         const logger = { warn: vi.fn(), error: vi.fn() };
+        const onFailure = vi.fn();
         const fetchMock = vi.fn(async () => createTextResponse("server error", 500));
 
         const media = await downloadMSTeamsAttachments(
           buildDownloadParams(createImageAttachments(TEST_URL_IMAGE), {
             fetchFn: asFetchFn(fetchMock),
             logger,
+            onFailure,
           }),
         );
 
-        expectAttachmentMediaLength(media, 1);
-        expect(media[0]).toEqual({ kind: "image" });
+        expectAttachmentMediaLength(media, 0);
+        expect(onFailure).toHaveBeenCalledWith(
+          { name: undefined, contentType: CONTENT_TYPE_IMAGE_PNG, reason: "fetch_failed" },
+          TEST_URL_IMAGE,
+        );
 
         // Migration inlines host + error into the message text — the structured
         // meta object was being dropped by the logger formatter pre-migration.

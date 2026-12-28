@@ -1,4 +1,4 @@
-// Boon fork default for `channels.msteams.alwaysFetchGraphMessage`.
+// Boon fork default for `channels.msteams.graphMediaFallback`.
 //
 // Every Teams tenant in the Boon fleet observed the Bot Framework
 // stub-stripping regression — inbound activities arrive without the
@@ -11,8 +11,8 @@
 // Upstream keeps the opt-in default because tenants where Bot Framework
 // delivers the stub correctly should not pay per-message Graph latency; the
 // fork does not have such tenants.
-export const BOON_FORK_ALWAYS_FETCH_GRAPH_MESSAGE_DEFAULT = true;
+export const BOON_FORK_GRAPH_MEDIA_FALLBACK_DEFAULT = true;
 
-export function resolveMSTeamsAlwaysFetchGraphMessage(configured: boolean | undefined): boolean {
-  return configured ?? BOON_FORK_ALWAYS_FETCH_GRAPH_MESSAGE_DEFAULT;
+export function resolveMSTeamsGraphMediaFallback(configured: boolean | undefined): boolean {
+  return configured ?? BOON_FORK_GRAPH_MEDIA_FALLBACK_DEFAULT;
 }

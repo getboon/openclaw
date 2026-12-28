@@ -227,7 +227,12 @@ describe("msteams thread parent context injection", () => {
   });
 
   it("does not send the raw Bot Framework team ID to thread Graph paths", async () => {
-    resolveTeamGroupIdMock.mockResolvedValueOnce(undefined);
+    // Unresolvable for every caller in this dispatch, not just the first:
+    // the inbound-media Graph-URL fallback now also resolves the team AAD
+    // group id (reusing this same resolver) before the thread-parent fetch
+    // gets its turn, so a `*Once` override here would only cover the wrong
+    // caller.
+    resolveTeamGroupIdMock.mockResolvedValue(undefined);
     const { deps } = createMessageHandlerDeps(cfg);
     const handler = createMSTeamsMessageHandler(deps);
 
