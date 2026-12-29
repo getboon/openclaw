@@ -7,28 +7,27 @@ import type {
   UserMessage,
 } from "../../../llm-core/src/index.js";
 import { runAgentLoop } from "../agent-loop.js";
-import { resolveAgentReasoningOption } from "../reasoning.js";
-import { type AgentCoreRuntimeDeps, resolveAgentCoreStreamFn } from "../runtime-deps.js";
-import type {
-  AgentContext,
-  AgentEvent,
-  AgentLoopConfig,
-  AgentMessage,
-  AgentTool,
-  QueueMode,
-  StreamFn,
-  ThinkingLevel,
-} from "../types.js";
+import type { AgentCoreRuntimeDeps } from "../runtime-deps.js";
+import type { AgentEvent, AgentMessage, AgentTool, QueueMode, ThinkingLevel } from "../types.js";
 import {
-  collectEntriesForBranchSummary,
-  generateBranchSummary,
-} from "./compaction/branch-summarization.js";
+  type AgentHarnessCompactionDeps,
+  runHarnessCompaction,
+  runHarnessTreeNavigation,
+} from "./agent-harness-compaction-turn.js";
+import { AgentHarnessEventBus } from "./agent-harness-event-bus.js";
 import {
-  compact,
-  DEFAULT_COMPACTION_SETTINGS,
-  prepareCompaction,
-} from "./compaction/compaction.js";
-import { convertToLlm } from "./messages.js";
+  buildTurnContext,
+  createHarnessLoopConfig,
+  createHarnessStreamFn,
+} from "./agent-harness-loop-wiring.js";
+import {
+  type AgentHarnessTurnState,
+  createFailureMessage,
+  createUserMessage,
+  cloneStreamOptions,
+  normalizeHarnessError,
+  normalizeHookError,
+} from "./agent-harness-turn-support.js";
 import { formatPromptTemplateInvocation } from "./prompt-template-arguments.js";
 import { formatSkillInvocation } from "./skills.js";
 import type {
@@ -40,7 +39,6 @@ import type {
   AgentHarnessPhase,
   AgentHarnessResources,
   AgentHarnessStreamOptions,
-  AgentHarnessStreamOptionsPatch,
   ExecutionEnv,
   NavigateTreeResult,
   PendingSessionWrite,
@@ -48,165 +46,7 @@ import type {
   Session,
   Skill,
 } from "./types.js";
-import { AgentHarnessError, BranchSummaryError, CompactionError, SessionError } from "./types.js";
-
-// CoreAgentHarness coordinates session state, resources, tools, compaction, and
-// streaming callbacks around the lower-level agent loop.
-function createUserMessage(text: string, images?: ImageContent[]): UserMessage {
-  const content: Array<{ type: "text"; text: string } | ImageContent> = [{ type: "text", text }];
-  if (images) {
-    content.push(...images);
-  }
-  return { role: "user", content, timestamp: Date.now() };
-}
-
-function createFailureMessage(model: Model, error: unknown, aborted: boolean): AssistantMessage {
-  return {
-    role: "assistant",
-    content: [{ type: "text", text: "" }],
-    api: model.api,
-    provider: model.provider,
-    model: model.id,
-    stopReason: aborted ? "aborted" : "error",
-    errorMessage: error instanceof Error ? error.message : String(error),
-    timestamp: Date.now(),
-    usage: {
-      input: 0,
-      output: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-      totalTokens: 0,
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-    },
-  };
-}
-
-function cloneStreamOptions(streamOptions?: AgentHarnessStreamOptions): AgentHarnessStreamOptions {
-  return {
-    ...streamOptions,
-    headers: streamOptions?.headers ? { ...streamOptions.headers } : undefined,
-    metadata: streamOptions?.metadata ? { ...streamOptions.metadata } : undefined,
-  };
-}
-
-function mergeHeaders(
-  ...headers: Array<Record<string, string> | undefined>
-): Record<string, string> | undefined {
-  const merged: Record<string, string> = {};
-  let hasHeaders = false;
-  for (const entry of headers) {
-    if (!entry) {
-      continue;
-    }
-    Object.assign(merged, entry);
-    hasHeaders = true;
-  }
-  return hasHeaders ? merged : undefined;
-}
-
-function applyStreamOptionsPatch(
-  base: AgentHarnessStreamOptions,
-  patch?: AgentHarnessStreamOptionsPatch,
-): AgentHarnessStreamOptions {
-  const result = cloneStreamOptions(base);
-  if (!patch) {
-    return result;
-  }
-
-  if (Object.hasOwn(patch, "transport")) {
-    result.transport = patch.transport;
-  }
-  if (Object.hasOwn(patch, "timeoutMs")) {
-    result.timeoutMs = patch.timeoutMs;
-  }
-  if (Object.hasOwn(patch, "maxRetries")) {
-    result.maxRetries = patch.maxRetries;
-  }
-  if (Object.hasOwn(patch, "maxRetryDelayMs")) {
-    result.maxRetryDelayMs = patch.maxRetryDelayMs;
-  }
-  if (Object.hasOwn(patch, "cacheRetention")) {
-    result.cacheRetention = patch.cacheRetention;
-  }
-
-  if (Object.hasOwn(patch, "headers")) {
-    if (patch.headers === undefined) {
-      result.headers = undefined;
-    } else {
-      const headers = { ...result.headers };
-      for (const [key, value] of Object.entries(patch.headers)) {
-        if (value === undefined) {
-          delete headers[key];
-        } else {
-          headers[key] = value;
-        }
-      }
-      result.headers = Object.keys(headers).length > 0 ? headers : undefined;
-    }
-  }
-
-  if (Object.hasOwn(patch, "metadata")) {
-    if (patch.metadata === undefined) {
-      result.metadata = undefined;
-    } else {
-      const metadata = { ...result.metadata };
-      for (const [key, value] of Object.entries(patch.metadata)) {
-        if (value === undefined) {
-          delete metadata[key];
-        } else {
-          metadata[key] = value;
-        }
-      }
-      result.metadata = Object.keys(metadata).length > 0 ? metadata : undefined;
-    }
-  }
-
-  return result;
-}
-
-const SUBSCRIBER_EVENT_TYPE = "*";
-
-type AgentHarnessHandler = (event: unknown, signal?: AbortSignal) => unknown;
-
-function normalizeHarnessError(
-  error: unknown,
-  fallbackCode: AgentHarnessError["code"],
-): AgentHarnessError {
-  if (error instanceof AgentHarnessError) {
-    return error;
-  }
-  const cause = toErrorObject(error, "Agent harness error");
-  if (cause instanceof SessionError) {
-    return new AgentHarnessError("session", cause.message, cause);
-  }
-  if (cause instanceof CompactionError) {
-    return new AgentHarnessError("compaction", cause.message, cause);
-  }
-  if (cause instanceof BranchSummaryError) {
-    return new AgentHarnessError("branch_summary", cause.message, cause);
-  }
-  return new AgentHarnessError(fallbackCode, cause.message, cause);
-}
-
-function normalizeHookError(error: unknown): AgentHarnessError {
-  return normalizeHarnessError(error, "hook");
-}
-
-interface AgentHarnessTurnState<
-  TSkill extends Skill = Skill,
-  TPromptTemplate extends PromptTemplate = PromptTemplate,
-  TTool extends AgentTool = AgentTool,
-> {
-  messages: AgentMessage[];
-  resources: AgentHarnessResources<TSkill, TPromptTemplate>;
-  streamOptions: AgentHarnessStreamOptions;
-  sessionId: string;
-  systemPrompt: string;
-  model: Model;
-  thinkingLevel: ThinkingLevel;
-  tools: TTool[];
-  activeTools: TTool[];
-}
+import { AgentHarnessError } from "./types.js";
 
 /** Stateful harness for running, steering, compacting, and navigating sessions. */
 export class CoreAgentHarness<
@@ -234,7 +74,7 @@ export class CoreAgentHarness<
   private followUpQueue: UserMessage[] = [];
   private followUpQueueMode: QueueMode;
   private nextTurnQueue: AgentMessage[] = [];
-  private handlers = new Map<string, Set<AgentHarnessHandler>>();
+  private eventBus = new AgentHarnessEventBus<TSkill, TPromptTemplate>();
 
   constructor(options: AgentHarnessOptions<TSkill, TPromptTemplate, TTool>) {
     this.env = options.env;
@@ -255,110 +95,8 @@ export class CoreAgentHarness<
     this.followUpQueueMode = options.followUpMode ?? "one-at-a-time";
   }
 
-  private getHandlers(type: string): Set<AgentHarnessHandler> | undefined {
-    return this.handlers.get(type);
-  }
-
-  private async emitOwn(
-    event: AgentHarnessOwnEvent<TSkill, TPromptTemplate>,
-    signal?: AbortSignal,
-  ): Promise<void> {
-    for (const listener of this.getHandlers(SUBSCRIBER_EVENT_TYPE) ?? []) {
-      try {
-        await listener(event, signal);
-      } catch (error) {
-        throw normalizeHookError(error);
-      }
-    }
-  }
-
-  private async emitAny(
-    event: AgentHarnessEvent<TSkill, TPromptTemplate>,
-    signal?: AbortSignal,
-  ): Promise<void> {
-    for (const listener of this.getHandlers(SUBSCRIBER_EVENT_TYPE) ?? []) {
-      try {
-        await listener(event, signal);
-      } catch (error) {
-        throw normalizeHookError(error);
-      }
-    }
-  }
-
-  private async emitHook<TType extends keyof AgentHarnessEventResultMap>(
-    event: Extract<AgentHarnessOwnEvent, { type: TType }>,
-  ): Promise<AgentHarnessEventResultMap[TType] | undefined> {
-    const handlers = this.getHandlers(event.type);
-    if (!handlers || handlers.size === 0) {
-      return undefined;
-    }
-    let lastResult: AgentHarnessEventResultMap[TType] | undefined;
-    for (const handler of handlers) {
-      try {
-        const result = (await handler(event)) as AgentHarnessEventResultMap[TType] | undefined;
-        if (result !== undefined) {
-          lastResult = result;
-        }
-      } catch (error) {
-        throw normalizeHookError(error);
-      }
-    }
-    return lastResult;
-  }
-
-  private async emitBeforeProviderRequest(
-    model: Model,
-    sessionId: string,
-    streamOptions: AgentHarnessStreamOptions,
-  ): Promise<AgentHarnessStreamOptions> {
-    const handlers = this.getHandlers("before_provider_request");
-    let current = cloneStreamOptions(streamOptions);
-    if (!handlers || handlers.size === 0) {
-      return current;
-    }
-    for (const handler of handlers) {
-      try {
-        const result = (await handler({
-          type: "before_provider_request",
-          model,
-          sessionId,
-          streamOptions: cloneStreamOptions(current),
-        })) as AgentHarnessEventResultMap["before_provider_request"];
-        if (result?.streamOptions) {
-          current = applyStreamOptionsPatch(current, result.streamOptions);
-        }
-      } catch (error) {
-        throw normalizeHookError(error);
-      }
-    }
-    return current;
-  }
-
-  private async emitBeforeProviderPayload(model: Model, payload: unknown): Promise<unknown> {
-    const handlers = this.getHandlers("before_provider_payload");
-    let current = payload;
-    if (!handlers || handlers.size === 0) {
-      return current;
-    }
-    for (const handler of handlers) {
-      try {
-        const result = (await handler({
-          type: "before_provider_payload",
-          model,
-          payload: current,
-        })) as AgentHarnessEventResultMap["before_provider_payload"];
-        if (result !== undefined) {
-          current = result.payload;
-        }
-      } catch (error) {
-        throw normalizeHookError(error);
-      }
-    }
-    return current;
-  }
-
   private async emitQueueUpdate(): Promise<void> {
-    await this.emitOwn({
+    await this.eventBus.emitOwn({
       type: "queue_update",
       steer: [...this.steerQueue],
       followUp: [...this.followUpQueue],
@@ -411,130 +149,32 @@ export class CoreAgentHarness<
     };
   }
 
-  private createContext(
-    turnState: AgentHarnessTurnState<TSkill, TPromptTemplate, TTool>,
-    systemPrompt?: string,
-  ): AgentContext {
+  // Shared by createHarnessStreamFn and createHarnessLoopConfig (agent-harness-loop-wiring.ts):
+  // both need live reads of harness state, so every field is a getter/forwarding
+  // call rather than a value snapshot taken once per turn.
+  private loopWiringDeps() {
     return {
-      systemPrompt: systemPrompt ?? turnState.systemPrompt,
-      messages: turnState.messages.slice(),
-      tools: turnState.activeTools.slice(),
-    };
-  }
-
-  private createStreamFn(
-    getTurnState: () => AgentHarnessTurnState<TSkill, TPromptTemplate, TTool>,
-  ): StreamFn {
-    return async (model, context, streamOptions) => {
-      const turnState = getTurnState();
-      const auth = await this.getApiKeyAndHeaders?.(model);
-      const snapshotOptions: AgentHarnessStreamOptions = {
-        ...turnState.streamOptions,
-        headers: mergeHeaders(turnState.streamOptions.headers, auth?.headers),
-      };
-      const requestOptions = await this.emitBeforeProviderRequest(
-        model,
-        turnState.sessionId,
-        snapshotOptions,
-      );
-      return resolveAgentCoreStreamFn(this.runtime)(model, context, {
-        cacheRetention: requestOptions.cacheRetention,
-        headers: requestOptions.headers,
-        maxRetries: requestOptions.maxRetries,
-        maxRetryDelayMs: requestOptions.maxRetryDelayMs,
-        metadata: requestOptions.metadata,
-        onPayload: async (payload) => await this.emitBeforeProviderPayload(model, payload),
-        onResponse: async (response) => {
-          const headers = { ...response.headers };
-          await this.emitOwn(
-            { type: "after_provider_response", status: response.status, headers },
-            streamOptions?.signal,
-          );
-        },
-        reasoning: streamOptions?.reasoning,
-        signal: streamOptions?.signal,
-        sessionId: turnState.sessionId,
-        timeoutMs: requestOptions.timeoutMs,
-        transport: requestOptions.transport,
-        apiKey: auth?.apiKey,
-      });
-    };
-  }
-
-  private async drainQueuedMessages(
-    queue: AgentMessage[],
-    mode: QueueMode,
-  ): Promise<AgentMessage[]> {
-    const messages = mode === "all" ? queue.splice(0) : queue.splice(0, 1);
-    if (messages.length === 0) {
-      return messages;
-    }
-    try {
-      await this.emitQueueUpdate();
-      return messages;
-    } catch (error) {
-      queue.unshift(...messages);
-      throw normalizeHookError(error);
-    }
-  }
-
-  private createLoopConfig(
-    getTurnState: () => AgentHarnessTurnState<TSkill, TPromptTemplate, TTool>,
-    setTurnState: (turnState: AgentHarnessTurnState<TSkill, TPromptTemplate, TTool>) => void,
-  ): AgentLoopConfig {
-    const turnState = getTurnState();
-    return {
-      model: turnState.model,
-      thinkingLevel: turnState.thinkingLevel,
-      reasoning: resolveAgentReasoningOption(turnState.model, turnState.thinkingLevel),
-      convertToLlm,
-      transformContext: async (messages) => {
-        const result = await this.emitHook({ type: "context", messages: [...messages] });
-        return result?.messages ?? messages;
-      },
-      beforeToolCall: async ({ toolCall, args }) => {
-        const result = await this.emitHook({
-          type: "tool_call",
-          toolCallId: toolCall.id,
-          toolName: toolCall.name,
-          input: args as Record<string, unknown>,
-        });
-        return result ? { block: result.block, reason: result.reason } : undefined;
-      },
-      afterToolCall: async ({ toolCall, args, result, isError, executionStarted }) => {
-        const patch = await this.emitHook({
-          type: "tool_result",
-          toolCallId: toolCall.id,
-          toolName: toolCall.name,
-          input: args as Record<string, unknown>,
-          content: result.content,
-          details: result.details,
-          isError,
-          executionStarted,
-        });
-        return patch
-          ? {
-              content: patch.content,
-              details: patch.details,
-              isError: patch.isError,
-              terminate: patch.terminate,
-            }
-          : undefined;
-      },
-      prepareNextTurn: async () => {
-        await this.flushPendingSessionWrites();
-        const nextTurnState = await this.createTurnState();
-        setTurnState(nextTurnState);
-        return {
-          context: this.createContext(nextTurnState),
-          model: nextTurnState.model,
-          thinkingLevel: nextTurnState.thinkingLevel,
-        };
-      },
-      getSteeringMessages: async () =>
-        this.drainQueuedMessages(this.steerQueue, this.steeringQueueMode),
-      getFollowUpMessages: async () =>
-        this.drainQueuedMessages(this.followUpQueue, this.followUpQueueMode),
+      getApiKeyAndHeaders: this.getApiKeyAndHeaders,
+      runtime: this.runtime,
+      emitBeforeProviderRequest: (
+        model: Model,
+        sessionId: string,
+        streamOptions: AgentHarnessStreamOptions,
+      ) => this.eventBus.emitBeforeProviderRequest(model, sessionId, streamOptions),
+      emitBeforeProviderPayload: (model: Model, payload: unknown) =>
+        this.eventBus.emitBeforeProviderPayload(model, payload),
+      emitOwn: (event: AgentHarnessOwnEvent<TSkill, TPromptTemplate>, signal?: AbortSignal) =>
+        this.eventBus.emitOwn(event, signal),
+      emitHook: <TType extends keyof AgentHarnessEventResultMap>(
+        event: Extract<AgentHarnessOwnEvent<TSkill, TPromptTemplate>, { type: TType }>,
+      ) => this.eventBus.emitHook(event),
+      flushPendingSessionWrites: () => this.flushPendingSessionWrites(),
+      createTurnState: () => this.createTurnState(),
+      getSteerQueue: () => this.steerQueue,
+      getSteeringQueueMode: () => this.steeringQueueMode,
+      getFollowUpQueue: () => this.followUpQueue,
+      getFollowUpQueueMode: () => this.followUpQueueMode,
+      emitQueueUpdate: () => this.emitQueueUpdate(),
     };
   }
 
@@ -580,13 +220,13 @@ export class CoreAgentHarness<
   private async handleAgentEvent(event: AgentEvent, signal?: AbortSignal): Promise<void> {
     if (event.type === "message_end") {
       await this.session.appendMessage(event.message);
-      await this.emitAny(event, signal);
+      await this.eventBus.emitAny(event, signal);
       return;
     }
     if (event.type === "turn_end") {
       let eventError: unknown;
       try {
-        await this.emitAny(event, signal);
+        await this.eventBus.emitAny(event, signal);
       } catch (error) {
         eventError = error;
       }
@@ -595,17 +235,20 @@ export class CoreAgentHarness<
       if (eventError) {
         throw toErrorObject(eventError, "Non-Error thrown");
       }
-      await this.emitOwn({ type: "save_point", hadPendingMutations });
+      await this.eventBus.emitOwn({ type: "save_point", hadPendingMutations });
       return;
     }
     if (event.type === "agent_end") {
       await this.flushPendingSessionWrites();
       this.phase = "idle";
-      await this.emitAny(event, signal);
-      await this.emitOwn({ type: "settled", nextTurnCount: this.nextTurnQueue.length }, signal);
+      await this.eventBus.emitAny(event, signal);
+      await this.eventBus.emitOwn(
+        { type: "settled", nextTurnCount: this.nextTurnQueue.length },
+        signal,
+      );
       return;
     }
-    await this.emitAny(event, signal);
+    await this.eventBus.emitAny(event, signal);
   }
 
   private async emitRunFailure(
@@ -643,7 +286,7 @@ export class CoreAgentHarness<
       }
       messages = [...queuedMessages, userMessage];
     }
-    const beforeResult = await this.emitHook({
+    const beforeResult = await this.eventBus.emitHook({
       type: "before_agent_start",
       prompt: text,
       images: options?.images,
@@ -664,11 +307,11 @@ export class CoreAgentHarness<
       try {
         return await runAgentLoop(
           messages,
-          this.createContext(turnState, beforeResult?.systemPrompt),
-          this.createLoopConfig(getTurnState, setTurnState),
+          buildTurnContext(turnState, beforeResult?.systemPrompt),
+          createHarnessLoopConfig(this.loopWiringDeps(), getTurnState, setTurnState),
           (event) => this.handleAgentEvent(event, abortController.signal),
           abortController.signal,
-          this.createStreamFn(getTurnState),
+          createHarnessStreamFn(this.loopWiringDeps(), getTurnState),
         );
       } catch (error) {
         try {
@@ -808,6 +451,21 @@ export class CoreAgentHarness<
     }
   }
 
+  private compactionDeps(): AgentHarnessCompactionDeps<TSkill, TPromptTemplate> {
+    return {
+      session: this.session,
+      model: this.model,
+      thinkingLevel: this.thinkingLevel,
+      runtime: this.runtime,
+      getApiKeyAndHeaders: this.getApiKeyAndHeaders,
+      emitHook: <TType extends keyof AgentHarnessEventResultMap>(
+        event: Extract<AgentHarnessOwnEvent<TSkill, TPromptTemplate>, { type: TType }>,
+      ) => this.eventBus.emitHook(event),
+      emitOwn: (event: AgentHarnessOwnEvent<TSkill, TPromptTemplate>, signal?: AbortSignal) =>
+        this.eventBus.emitOwn(event, signal),
+    };
+  }
+
   async compact(customInstructions?: string): Promise<{
     summary: string;
     firstKeptEntryId: string;
@@ -819,69 +477,7 @@ export class CoreAgentHarness<
     }
     this.phase = "compaction";
     try {
-      const model = this.model;
-      if (!model) {
-        throw new AgentHarnessError("invalid_state", "No model set for compaction");
-      }
-      const auth = await this.getApiKeyAndHeaders?.(model);
-      if (!auth) {
-        throw new AgentHarnessError("auth", "No auth available for compaction");
-      }
-      const branchEntries = await this.session.getBranch();
-      const preparationResult = prepareCompaction(branchEntries, DEFAULT_COMPACTION_SETTINGS);
-      if (!preparationResult.ok) {
-        throw preparationResult.error;
-      }
-      const preparation = preparationResult.value;
-      if (!preparation) {
-        throw new AgentHarnessError("compaction", "Nothing to compact");
-      }
-      const hookResult = await this.emitHook({
-        type: "session_before_compact",
-        preparation,
-        branchEntries,
-        customInstructions,
-        signal: new AbortController().signal,
-      });
-      if (hookResult?.cancel) {
-        throw new AgentHarnessError("compaction", "Compaction cancelled");
-      }
-      const provided = hookResult?.compaction;
-      const compactResult = provided
-        ? { ok: true as const, value: provided }
-        : await compact(
-            preparation,
-            model,
-            auth.apiKey,
-            auth.headers,
-            customInstructions,
-            undefined,
-            this.thinkingLevel,
-            undefined,
-            this.runtime,
-          );
-      if (!compactResult.ok) {
-        throw compactResult.error;
-      }
-      const result = compactResult.value;
-      const entryId = await this.session.appendCompaction(
-        result.summary,
-        result.firstKeptEntryId,
-        result.tokensBefore,
-        result.details,
-        provided !== undefined,
-      );
-      const entry = await this.session.getEntry(entryId);
-      if (entry?.type === "compaction") {
-        await this.emitOwn({
-          type: "session_compact",
-          compactionEntry: entry,
-          fromHook: provided !== undefined,
-        });
-      }
-      return result;
-    } catch (error) {
-      throw normalizeHarnessError(error, "compaction");
+      return await runHarnessCompaction(this.compactionDeps(), customInstructions);
     } finally {
       this.phase = "idle";
     }
@@ -901,125 +497,7 @@ export class CoreAgentHarness<
     }
     this.phase = "branch_summary";
     try {
-      const oldLeafId = await this.session.getLeafId();
-      if (oldLeafId === targetId) {
-        return { cancelled: false };
-      }
-      const targetEntry = await this.session.getEntry(targetId);
-      if (!targetEntry) {
-        throw new AgentHarnessError("invalid_argument", `Entry ${targetId} not found`);
-      }
-      const { entries, commonAncestorId } = await collectEntriesForBranchSummary(
-        this.session,
-        oldLeafId,
-        targetId,
-      );
-      const preparation = {
-        targetId,
-        oldLeafId,
-        commonAncestorId,
-        entriesToSummarize: entries,
-        userWantsSummary: options?.summarize ?? false,
-        customInstructions: options?.customInstructions,
-        replaceInstructions: options?.replaceInstructions,
-        label: options?.label,
-      };
-      const signal = new AbortController().signal;
-      const hookResult = await this.emitHook({ type: "session_before_tree", preparation, signal });
-      if (hookResult?.cancel) {
-        return { cancelled: true };
-      }
-      let summaryEntry: NavigateTreeResult["summaryEntry"];
-      let summaryText: string | undefined = hookResult?.summary?.summary;
-      let summaryDetails: unknown = hookResult?.summary?.details;
-      if (!summaryText && options?.summarize && entries.length > 0) {
-        const model = this.model;
-        if (!model) {
-          throw new AgentHarnessError("invalid_state", "No model set for branch summary");
-        }
-        const auth = await this.getApiKeyAndHeaders?.(model);
-        if (!auth) {
-          throw new AgentHarnessError("auth", "No auth available for branch summary");
-        }
-        const branchSummary = await generateBranchSummary(entries, {
-          model,
-          apiKey: auth.apiKey,
-          headers: auth.headers,
-          signal: new AbortController().signal,
-          runtime: this.runtime,
-          customInstructions: hookResult?.customInstructions ?? options?.customInstructions,
-          replaceInstructions: hookResult?.replaceInstructions ?? options?.replaceInstructions,
-        });
-        if (!branchSummary.ok) {
-          if (branchSummary.error.code === "aborted") {
-            return { cancelled: true };
-          }
-          throw new AgentHarnessError(
-            "branch_summary",
-            branchSummary.error.message,
-            branchSummary.error,
-          );
-        }
-        summaryText = branchSummary.value.summary;
-        summaryDetails = {
-          readFiles: branchSummary.value.readFiles,
-          modifiedFiles: branchSummary.value.modifiedFiles,
-        };
-      }
-      let editorText: string | undefined;
-      let newLeafId: string | null;
-      if (targetEntry.type === "message" && targetEntry.message.role === "user") {
-        newLeafId = targetEntry.parentId;
-        const content = targetEntry.message.content;
-        editorText =
-          typeof content === "string"
-            ? content
-            : content
-                .filter(
-                  (c): c is { readonly type: "text"; readonly text: string } => c.type === "text",
-                )
-                .map((c) => c.text)
-                .join("");
-      } else if (targetEntry.type === "custom_message") {
-        newLeafId = targetEntry.parentId;
-        editorText =
-          typeof targetEntry.content === "string"
-            ? targetEntry.content
-            : targetEntry.content
-                .filter(
-                  (c): c is { readonly type: "text"; readonly text: string } => c.type === "text",
-                )
-                .map((c) => c.text)
-                .join("");
-      } else {
-        newLeafId = targetId;
-      }
-      const summaryId = await this.session.moveTo(
-        newLeafId,
-        summaryText
-          ? {
-              summary: summaryText,
-              details: summaryDetails,
-              fromHook: hookResult?.summary !== undefined,
-            }
-          : undefined,
-      );
-      if (summaryId) {
-        const entry = await this.session.getEntry(summaryId);
-        if (entry?.type === "branch_summary") {
-          summaryEntry = entry;
-        }
-      }
-      await this.emitOwn({
-        type: "session_tree",
-        newLeafId: await this.session.getLeafId(),
-        oldLeafId,
-        summaryEntry,
-        fromHook: hookResult?.summary !== undefined,
-      });
-      return { cancelled: false, editorText, summaryEntry };
-    } catch (error) {
-      throw normalizeHarnessError(error, "branch_summary");
+      return await runHarnessTreeNavigation(this.compactionDeps(), targetId, options);
     } finally {
       this.phase = "idle";
     }
@@ -1046,7 +524,7 @@ export class CoreAgentHarness<
         });
       }
       this.model = model;
-      await this.emitOwn({ type: "model_select", model, previousModel, source: "set" });
+      await this.eventBus.emitOwn({ type: "model_select", model, previousModel, source: "set" });
     } catch (error) {
       throw normalizeHarnessError(error, "session");
     }
@@ -1061,7 +539,7 @@ export class CoreAgentHarness<
         this.pendingSessionWrites.push({ type: "thinking_level_change", thinkingLevel: level });
       }
       this.thinkingLevel = level;
-      await this.emitOwn({ type: "thinking_level_select", level, previousLevel });
+      await this.eventBus.emitOwn({ type: "thinking_level_select", level, previousLevel });
     } catch (error) {
       throw normalizeHarnessError(error, "session");
     }
@@ -1105,7 +583,7 @@ export class CoreAgentHarness<
       skills: resources.skills?.slice(),
       promptTemplates: resources.promptTemplates?.slice(),
     };
-    await this.emitOwn({
+    await this.eventBus.emitOwn({
       type: "resources_update",
       resources: this.getResources(),
       previousResources,
@@ -1150,7 +628,7 @@ export class CoreAgentHarness<
       errors.push(toErrorObject(error, "Wait for idle failed during abort"));
     }
     try {
-      await this.emitOwn({ type: "abort", clearedSteer, clearedFollowUp });
+      await this.eventBus.emitOwn({ type: "abort", clearedSteer, clearedFollowUp });
     } catch (error) {
       errors.push(toErrorObject(error, "Abort event emit failed"));
     }
@@ -1172,13 +650,7 @@ export class CoreAgentHarness<
       signal?: AbortSignal,
     ) => Promise<void> | void,
   ): () => void {
-    let handlers = this.handlers.get(SUBSCRIBER_EVENT_TYPE);
-    if (!handlers) {
-      handlers = new Set();
-      this.handlers.set(SUBSCRIBER_EVENT_TYPE, handlers);
-    }
-    handlers.add(listener as AgentHarnessHandler);
-    return () => handlers.delete(listener as AgentHarnessHandler);
+    return this.eventBus.subscribe(listener);
   }
 
   on<TType extends keyof AgentHarnessEventResultMap>(
@@ -1187,13 +659,7 @@ export class CoreAgentHarness<
       event: Extract<AgentHarnessOwnEvent, { type: TType }>,
     ) => Promise<AgentHarnessEventResultMap[TType]> | AgentHarnessEventResultMap[TType],
   ): () => void {
-    let handlers = this.handlers.get(type);
-    if (!handlers) {
-      handlers = new Set();
-      this.handlers.set(type, handlers);
-    }
-    handlers.add(handler as AgentHarnessHandler);
-    return () => handlers.delete(handler as AgentHarnessHandler);
+    return this.eventBus.on(type, handler);
   }
 }
 
