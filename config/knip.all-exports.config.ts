@@ -72,6 +72,9 @@ const ROOT_TEST_ENTRY_GLOBS = [
   "test/fixtures/ts-topology/basic/**/*.{js,mjs,cjs,ts,mts,cts}!",
   // The focused Oxlint test invokes these deliberate violations by path.
   "test/fixtures/oxlint-boundary-guards/*.ts!",
+  // secret-provider-integrations.test.ts resolves this harness by string path,
+  // not an import; Knip's static graph cannot trace that reference.
+  "test/scripts/fixtures/secret-provider-integrations-harness.mjs!",
 ] as const;
 
 const workspaces = Object.fromEntries(
@@ -124,6 +127,10 @@ const config = {
     // inputs, not executable roots.
     "test/external-script-modules.d.ts",
     "test/vitest/**/*.d.{mts,ts}",
+    // No production importer yet; src/channels/turn/message-turn-guardrails.test.ts
+    // polices this exact path/content as a migration target. Mirrors the
+    // matching entry in knip.config.ts's ignoreFiles.
+    "extensions/telegram/src/bot-message-dispatch-context.ts",
   ],
   // Keep only build artifacts out of the full-tree export audit. In
   // particular, do not inherit production's test-support exclusions.

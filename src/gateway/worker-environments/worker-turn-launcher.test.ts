@@ -43,9 +43,24 @@ import {
   turn,
   unusedEnvironments,
   withWorkerCompactionAdoption,
+  type WorkerCompactionAdoptionDeps,
   type WorkerTurnEnvironmentService,
 } from "./worker-turn-launcher.test-support.js";
 import { resolveWorkerTurnTranscriptTarget } from "./worker-turn-transcript-target.js";
+
+const { createEmbeddedRunCompactionRuntime } =
+  await import("../../agents/embedded-agent-runner/run/compaction-runtime.js");
+const { createEmbeddedRunSessionPromptState } =
+  await import("../../agents/embedded-agent-runner/run/session-prompt-state.js");
+const { claimAgentSessionWriter } =
+  await import("../../agents/embedded-agent-runner/run/session-bootstrap.js");
+const { getAgentRunLifecycleGeneration } = await import("../../infra/agent-run-registry.js");
+const compactionAdoptionDeps: WorkerCompactionAdoptionDeps = {
+  createEmbeddedRunCompactionRuntime,
+  createEmbeddedRunSessionPromptState,
+  claimAgentSessionWriter,
+  getAgentRunLifecycleGeneration,
+};
 
 describe("worker turn launcher local placement", () => {
   beforeEach(setupWorkerTurnLauncherTest);
@@ -126,7 +141,7 @@ describe("worker turn launcher local placement", () => {
           if (!settle) {
             throw new Error("expected exact local claim cleanup");
           }
-          await withWorkerCompactionAdoption("run-local", async (adopt) => {
+          await withWorkerCompactionAdoption("run-local", compactionAdoptionDeps, async (adopt) => {
             await expect(adopt("session-local-successor")).resolves.toBe(SESSION_ID);
             expect(loadSessionEntry(sessionTarget)?.sessionId).toBe("session-local-successor");
             expect(placements.get(SESSION_ID)).toEqual(placement);
@@ -581,7 +596,7 @@ describe("worker turn launcher local placement", () => {
       const successorGate = vi.spyOn(provider, "assertCompactionSuccessorAllowed");
       let retainedNodeAuthority: (() => void) | undefined;
       const runLocal = vi.fn(() =>
-        withWorkerCompactionAdoption("run-remote-exec", async (adopt) => {
+        withWorkerCompactionAdoption("run-remote-exec", compactionAdoptionDeps, async (adopt) => {
           order.push("local");
           expect(inputTurn.prompt).toContain(`${originalPrompt}\n\nCurrent attachment originals`);
           expect(inputTurn.transcriptPrompt).toBe("Canonical transcript request");

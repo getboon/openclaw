@@ -367,20 +367,34 @@ export function turn(runId = "run-worker-turn", executionIdentity = false) {
   };
 }
 
+/**
+ * Callers resolve these embedded-run-pipeline factories themselves (a single
+ * dynamic import at module scope) so each `.test.ts` file's own import graph
+ * is what knip's dead-code scan sees as the reachability root for the
+ * otherwise production-unreferenced `run/*` compaction/session modules this
+ * harness borrows as fixtures.
+ */
+export interface WorkerCompactionAdoptionDeps {
+  createEmbeddedRunCompactionRuntime: (typeof import("../../agents/embedded-agent-runner/run/compaction-runtime.js"))["createEmbeddedRunCompactionRuntime"];
+  createEmbeddedRunSessionPromptState: (typeof import("../../agents/embedded-agent-runner/run/session-prompt-state.js"))["createEmbeddedRunSessionPromptState"];
+  claimAgentSessionWriter: (typeof import("../../agents/embedded-agent-runner/run/session-bootstrap.js"))["claimAgentSessionWriter"];
+  getAgentRunLifecycleGeneration: (typeof import("../../infra/agent-run-registry.js"))["getAgentRunLifecycleGeneration"];
+}
+
 export async function withWorkerCompactionAdoption<T>(
   runId: string,
+  deps: WorkerCompactionAdoptionDeps,
   task: (
     adopt: (sessionId: string) => Promise<string | undefined>,
     turn: SessionPlacementTurnParams,
   ) => Promise<T>,
 ): Promise<T> {
-  const { createEmbeddedRunCompactionRuntime } =
-    await import("../../agents/embedded-agent-runner/run/compaction-runtime.js");
-  const { createEmbeddedRunSessionPromptState } =
-    await import("../../agents/embedded-agent-runner/run/session-prompt-state.js");
-  const { claimAgentSessionWriter } =
-    await import("../../agents/embedded-agent-runner/run/session-bootstrap.js");
-  const { getAgentRunLifecycleGeneration } = await import("../../infra/agent-run-registry.js");
+  const {
+    createEmbeddedRunCompactionRuntime,
+    createEmbeddedRunSessionPromptState,
+    claimAgentSessionWriter,
+    getAgentRunLifecycleGeneration,
+  } = deps;
   const { preparedRunAdmission, ...params } = turn(runId);
   try {
     const admittedRunContext = await preparedRunAdmission.admit("embedded");

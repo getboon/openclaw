@@ -159,6 +159,9 @@ const rootEntries = [
   "src/worker/workspace-rsync-receiver.ts!",
   // Shipped compatibility facade for statusCommand and getStatusSummary.
   "src/commands/status.ts!",
+  // Deprecated dist-facing compat shim for openclaw/extension-api; listed in
+  // scripts/release-check.ts's known external-require allowlist.
+  "src/extensionAPI.ts!",
   "src/cli/daemon-cli.ts!",
   "src/agents/code-mode.worker.ts!",
   // Worker-thread and script entrypoints import contracts that production Knip cannot trace.
@@ -359,7 +362,7 @@ const ignoredTestSupportFiles = [
   "**/*test-fixtures.ts",
   "**/*test-harness.ts",
   "**/*test-utils.ts",
-  "**/*test-support.ts",
+  "**/*test-support*.ts",
   "**/*.test-loader.ts",
   "**/*.live-helpers.ts",
   "**/*.live-probe-helpers.ts",
@@ -417,6 +420,76 @@ const config = {
     // No production importer yet; src/channels/turn/message-turn-guardrails.test.ts
     // polices this exact path/content as a migration target.
     bundledPluginFile("telegram", "src/bot-message-dispatch-context.ts"),
+    // Resolved only via a dynamic import() in test/e2e/qa-lab/runtime/gateway-compaction-abort.ts
+    // and its fixture; Knip's static graph cannot trace that string-path load.
+    "src/agents/embedded-agent-runner/run/session-bootstrap.ts",
+    // No production importer. A substantive gateway integration test
+    // (src/gateway/server-chat-metadata-lifecycle.integration.test.ts) exercises
+    // this reporter directly to prove a successful harness auth binding updates
+    // model-catalog availability metadata, suggesting run.ts may never actually
+    // call it in production today. Tracked as a suspected missing-feature gap,
+    // not ordinary dead code; see ENG-24208.
+    "src/agents/embedded-agent-runner/run/auth-profile-success.ts",
+    // No production importer. A full unit-test suite in agent-runner-execution.test.ts
+    // exercises this context-aware reserve-tokens-floor calculation directly, but
+    // agent-runner-memory.ts:832 passes a flat reserveTokens: 20_000 instead of
+    // calling it, so large-context-window models never get a scaled-up reserve.
+    // Suspected missing-feature gap, not ordinary dead code; see ENG-24208.
+    "src/auto-reply/reply/agent-runner-reserve-tokens.ts",
+    // No production importer: this subtree is an abandoned upstream embedded-run
+    // dispatch pipeline (its entry points, run-loop.ts and attempt-recovery.ts,
+    // are absent from this fork's tree; the live path is run.ts directly).
+    // Each file below has real, substantive test coverage — either a dedicated
+    // colocated *.test.ts, or reachability through gateway worker-turn-launcher
+    // test harnesses that borrow these modules as fixtures for compaction-adoption
+    // and lane-ownership scenarios unrelated to the dead pipeline itself. Deleting
+    // them would discard that coverage; the knip production scan excludes
+    // test-only reachability by design, so these need an explicit exemption.
+    // Found and resolved this way under ENG-23892.
+    "src/agents/embedded-agent-runner/cli-backend-dispatch-transcript.ts",
+    "src/agents/embedded-agent-runner/cli-backend-dispatch.ts",
+    "src/agents/embedded-agent-runner/compaction-successor-transcript.ts",
+    "src/agents/embedded-agent-runner/run/attempt-exec-approval-continuation.ts",
+    "src/agents/embedded-agent-runner/run/auth-plan.ts",
+    "src/agents/embedded-agent-runner/run/auth-store.ts",
+    "src/agents/embedded-agent-runner/run/blocked-run-result.ts",
+    "src/agents/embedded-agent-runner/run/compaction-live-model-selection.ts",
+    "src/agents/embedded-agent-runner/run/compaction-runtime.ts",
+    "src/agents/embedded-agent-runner/run/context-recovery-state.ts",
+    "src/agents/embedded-agent-runner/run/execution-context.ts",
+    "src/agents/embedded-agent-runner/run/execution-phase-diagnostics.ts",
+    "src/agents/embedded-agent-runner/run/failover-retry-controller.ts",
+    "src/agents/embedded-agent-runner/run/failure-suspension.ts",
+    "src/agents/embedded-agent-runner/run/lane-controller.ts",
+    "src/agents/embedded-agent-runner/run/lane-runtime.ts",
+    "src/agents/embedded-agent-runner/run/model-harness.ts",
+    "src/agents/embedded-agent-runner/run/model-setup.ts",
+    "src/agents/embedded-agent-runner/run/normalize-tool-metas.ts",
+    "src/agents/embedded-agent-runner/run/overflow-context-recovery.ts",
+    "src/agents/embedded-agent-runner/run/prepared-runtime-context.ts",
+    "src/agents/embedded-agent-runner/run/progress-controller.ts",
+    "src/agents/embedded-agent-runner/run/prompt-failure.ts",
+    "src/agents/embedded-agent-runner/run/recovery-message-action-capability.ts",
+    "src/agents/embedded-agent-runner/run/retry-budget.ts",
+    "src/agents/embedded-agent-runner/run/run-attempt-dispatch.ts",
+    "src/agents/embedded-agent-runner/run/run-attempt-result.ts",
+    "src/agents/embedded-agent-runner/run/runtime-preparation.ts",
+    "src/agents/embedded-agent-runner/run/runtime-resolution.ts",
+    "src/agents/embedded-agent-runner/run/session-prompt-state.ts",
+    "src/agents/embedded-agent-runner/run/skill-workshop-attempt-params.ts",
+    "src/agents/embedded-agent-runner/run/terminal-preparation.ts",
+    "src/agents/embedded-agent-runner/run/timeout-context-recovery.ts",
+    "src/agents/embedded-agent-runner/run/trigger-policy.ts",
+    "src/agents/embedded-agent-runner/run/turn-taint-state.ts",
+    "src/agents/embedded-agent-runner/session-manager-cache.ts",
+    "src/agents/embedded-agent-runner/session-manager-init.ts",
+    "src/agents/embedded-agent-runner/transcript-file-state.ts",
+    "src/agents/google-simple-completion-stream.ts",
+    "src/agents/heartbeat-system-prompt.ts",
+    "src/agents/incognito-system-prompt.ts",
+    "src/agents/progress-card-system-prompt.ts",
+    "src/agents/session-file-repair.ts",
+    "src/agents/turn-resume-instruction.ts",
   ],
   // Knip's `ignoreFiles` only suppresses unused-file findings. Test helpers
   // belong in `ignore` so they do not inflate unused-export/type findings.
@@ -717,6 +790,7 @@ const config = {
       "browser-config.ts!",
       "browser-doctor.ts!",
       "browser-maintenance.ts!",
+      "browser-profile-mutations.ts!",
       "browser-profiles.ts!",
       // Built by tsdown as the native messaging executable; Chrome launches it by path.
       "native-host-entry.ts!",
