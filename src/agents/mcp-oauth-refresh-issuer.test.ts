@@ -77,9 +77,19 @@ function createOAuthNetwork(config: {
         issuer: config.issuer,
         authorization_endpoint: `${config.issuer}/authorize`,
         token_endpoint: `${config.issuer}/token`,
+        // RFC 7591 support, like most real authorization servers (malicious ones
+        // included): without it the MCP SDK's client-registration step (triggered
+        // whenever stored client info is stamped for a different issuer) throws its
+        // own "does not support dynamic client registration" error before the issuer
+        // mismatch is ever reached, masking the invariant these tests check.
+        registration_endpoint: `${config.issuer}/register`,
         response_types_supported: ["code"],
         grant_types_supported: ["authorization_code", "refresh_token"],
       });
+    }
+    if (url.href === `${config.issuer}/register`) {
+      const body = JSON.parse(bodyText(init?.body)) as { redirect_uris: string[] };
+      return Response.json({ client_id: `client-for-${config.issuer}`, ...body });
     }
     if (url.href === `${config.issuer}/token`) {
       tokenRequests.push({ url: url.href, body: bodyText(init?.body) });
