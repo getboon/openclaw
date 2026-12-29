@@ -1,24 +1,59 @@
 // Discord plugin module owns the reply pipeline, draft preview, and delivery correlation setup.
+import type { APIAllowedMentions } from "discord-api-types/v10";
 import {
   createChannelMessageReplyPipeline,
+  defineFinalizableLivePreviewAdapter,
+  deliverWithFinalizableLivePreviewAdapter,
   resolveChannelStreamingBlockEnabled,
 } from "openclaw/plugin-sdk/channel-outbound";
 import { resolveMarkdownTableMode } from "openclaw/plugin-sdk/markdown-table-runtime";
+import type { resolveAgentScopedOutboundMediaAccess } from "openclaw/plugin-sdk/media-runtime";
 import { resolveChunkMode } from "openclaw/plugin-sdk/reply-chunking";
 import { createChannelHistoryWindow } from "openclaw/plugin-sdk/reply-history";
-import { resolveSendableOutboundReplyParts } from "openclaw/plugin-sdk/reply-payload";
+import {
+  buildTtsSupplementMediaPayload,
+  getReplyPayloadTtsSupplement,
+  resolveSendableOutboundReplyParts,
+} from "openclaw/plugin-sdk/reply-payload";
 import type { ReplyDispatchKind, ReplyPayload } from "openclaw/plugin-sdk/reply-runtime";
 import { logVerbose } from "openclaw/plugin-sdk/runtime-env";
 import { getSessionEntry, resolveStorePath } from "openclaw/plugin-sdk/session-store-runtime";
 import { readLatestAssistantTextByIdentity } from "openclaw/plugin-sdk/session-transcript-runtime";
 import { resolveDiscordMaxLinesPerMessage } from "../accounts.js";
+import { chunkDiscordTextWithMode } from "../chunk.js";
 import { discordInboundEventDelivery } from "../inbound-event-delivery.js";
 import type { RequestClient } from "../internal/discord.js";
+import { discordTextHasBroadcastMention } from "../mentions.js";
+import { editMessageDiscord } from "../send.messages.js";
+import type { DiscordMessageEdit } from "../send.types.js";
 import { buildDiscordMessageProcessContext } from "./message-handler.context.js";
 import { createDiscordDraftPreviewController } from "./message-handler.draft-preview.js";
 import type { DiscordMessagePreflightContext } from "./message-handler.preflight.js";
-import { formatDiscordReplySkip } from "./reply-delivery.js";
+import { deliverDiscordReply, formatDiscordReplySkip } from "./reply-delivery.js";
 import { createDiscordReplyTypingFeedback } from "./reply-typing-feedback.js";
+
+// Fresh bot messages parse broadcasts by default. Preserve intended
+// user/role pings without escalating @everyone or @here.
+const TARGETED_ONLY_ALLOWED_MENTIONS = {
+  parse: ["users", "roles"],
+} as APIAllowedMentions;
+
+export function isDiscordProcessAborted(abortSignal?: AbortSignal): boolean {
+  return Boolean(abortSignal?.aborted);
+}
+
+type DiscordDeliveryReplyReference = {
+  peek: () => string | undefined;
+  use: () => string | undefined;
+  markSent: () => void;
+};
+
+export type DiscordProviderDeliveryInfo = {
+  kind: ReplyDispatchKind;
+  bindPendingFinalDelivery?: <T extends ReplyPayload>(payload: T) => T;
+  onPlatformSendDispatch: () => Promise<void>;
+  assertPlatformSendAuthorized: () => void;
+};
 
 type DiscordMessageProcessContext = NonNullable<
   Awaited<ReturnType<typeof buildDiscordMessageProcessContext>>
@@ -219,4 +254,280 @@ export function createDiscordMessageReplyRuntime(params: {
     draftPreview,
     resolvedBlockStreamingEnabled,
   };
+}
+
+/**
+ * Reasoning payloads deliver as one or more quoted "block" replies instead of
+ * going through the normal final/draft delivery paths below in
+ * `message-handler.process.ts`: reasoning text is commentary, never the
+ * user-facing answer, so it skips draft-preview finalization and reply-tag
+ * tracking beyond marking the reference sent.
+ */
+export async function deliverDiscordReasoningPayload(params: {
+  payload: ReplyPayload;
+  info: DiscordProviderDeliveryInfo;
+  cfg: DiscordMessagePreflightContext["cfg"];
+  token: DiscordMessagePreflightContext["token"];
+  accountId: DiscordMessagePreflightContext["accountId"];
+  runtime: DiscordMessagePreflightContext["runtime"];
+  threadBindings: DiscordMessagePreflightContext["threadBindings"];
+  replyToMode: DiscordMessagePreflightContext["replyToMode"];
+  textLimit: number;
+  maxLinesPerMessage?: number;
+  tableMode: ReturnType<typeof resolveMarkdownTableMode>;
+  chunkMode: ReturnType<typeof resolveChunkMode>;
+  sessionKey?: string;
+  mediaAccess: ReturnType<typeof resolveAgentScopedOutboundMediaAccess>;
+  deliveryRest: RequestClient;
+  getDeliverTarget: () => string;
+  replyReference: DiscordDeliveryReplyReference;
+}): Promise<{ visibleReplySent: boolean }> {
+  const {
+    payload,
+    info,
+    cfg,
+    token,
+    accountId,
+    runtime,
+    threadBindings,
+    replyToMode,
+    textLimit,
+    maxLinesPerMessage,
+    tableMode,
+    chunkMode,
+    sessionKey,
+    mediaAccess,
+    deliveryRest,
+    getDeliverTarget,
+    replyReference,
+  } = params;
+  const raw = (payload.text ?? "").trim();
+  const body = raw.startsWith("Reasoning:\n") ? raw.slice("Reasoning:\n".length).trim() : raw;
+  if (!body) {
+    return { visibleReplySent: false };
+  }
+  const chunkLimit = Math.max(256, Math.min(textLimit, 2000) - 8);
+  const chunks = chunkDiscordTextWithMode(body, {
+    maxChars: chunkLimit,
+    maxLines: maxLinesPerMessage,
+    chunkMode,
+  });
+  const replies = (chunks.length ? chunks : [body])
+    .map((chunk) => formatDiscordReasoningQuote(chunk))
+    .filter((quote): quote is string => Boolean(quote))
+    .map((quote) => Object.assign({}, payload, { text: quote, isReasoning: undefined }));
+  if (!replies.length) {
+    return { visibleReplySent: false };
+  }
+  const result = await deliverDiscordReply({
+    cfg,
+    replies,
+    target: getDeliverTarget(),
+    token,
+    accountId,
+    rest: deliveryRest,
+    runtime,
+    replyToId: replyReference.use(),
+    replyToMode,
+    textLimit,
+    maxLinesPerMessage,
+    tableMode,
+    chunkMode,
+    sessionKey,
+    threadBindings,
+    mediaAccess,
+    kind: "block",
+    bindPendingFinalDelivery: info.bindPendingFinalDelivery,
+    onPlatformSendDispatch: info.onPlatformSendDispatch,
+    assertPlatformSendAuthorized: info.assertPlatformSendAuthorized,
+  });
+  if (result.visibleReplySent) {
+    replyReference.markSent();
+  }
+  return result;
+}
+
+/**
+ * The draft-preview message already carries the visible answer: finalize it
+ * in place with a MESSAGE_CREATE edit (so Discord advances unread state)
+ * instead of sending a brand-new final reply. Returns `false` when the
+ * preview adapter falls through to a normal send (e.g. no draft to finalize),
+ * so the caller's generic fresh-send path still runs for that case.
+ */
+export async function deliverDiscordFinalizedDraftPreview(params: {
+  info: DiscordProviderDeliveryInfo;
+  deliverablePayload: ReplyPayload;
+  draftStream: NonNullable<ReturnType<typeof createDiscordDraftPreviewController>["draftStream"]>;
+  draftPreview: ReturnType<typeof createDiscordDraftPreviewController>;
+  abortSignal?: AbortSignal;
+  getDeliverChannelId: () => string;
+  getDeliverTarget: () => string;
+  cfg: DiscordMessagePreflightContext["cfg"];
+  accountId: DiscordMessagePreflightContext["accountId"];
+  token: DiscordMessagePreflightContext["token"];
+  runtime: DiscordMessagePreflightContext["runtime"];
+  replyToMode: DiscordMessagePreflightContext["replyToMode"];
+  textLimit: number;
+  maxLinesPerMessage?: number;
+  tableMode: ReturnType<typeof resolveMarkdownTableMode>;
+  chunkMode: ReturnType<typeof resolveChunkMode>;
+  sessionKey?: string;
+  threadBindings: DiscordMessagePreflightContext["threadBindings"];
+  mediaAccess: ReturnType<typeof resolveAgentScopedOutboundMediaAccess>;
+  deliveryRest: RequestClient;
+  replyReference: DiscordDeliveryReplyReference;
+  messageId: DiscordMessagePreflightContext["message"]["id"];
+  messageSid: string | undefined;
+  notifyFinalReplyStart: () => void;
+  markFinalReplyDelivered: () => void;
+}): Promise<boolean> {
+  const {
+    info,
+    deliverablePayload,
+    draftStream,
+    draftPreview,
+    abortSignal,
+    getDeliverChannelId,
+    getDeliverTarget,
+    cfg,
+    accountId,
+    token,
+    runtime,
+    replyToMode,
+    textLimit,
+    maxLinesPerMessage,
+    tableMode,
+    chunkMode,
+    sessionKey,
+    threadBindings,
+    mediaAccess,
+    deliveryRest,
+    replyReference,
+    messageId,
+    messageSid,
+    notifyFinalReplyStart,
+    markFinalReplyDelivered,
+  } = params;
+  const ttsSupplement = getReplyPayloadTtsSupplement(deliverablePayload);
+  const previewReplyToId = replyReference.peek();
+
+  const result = await deliverWithFinalizableLivePreviewAdapter({
+    kind: info.kind,
+    payload: deliverablePayload,
+    adapter: defineFinalizableLivePreviewAdapter({
+      draft: {
+        flush: () => draftPreview.flush(),
+        clear: () => draftStream.clear(),
+        discardPending: () => draftStream.discardPending(),
+        seal: () => draftStream.seal(),
+        id: draftStream.messageId,
+      },
+      buildFinalEdit: (): DiscordMessageEdit | undefined => {
+        // Final replies need MESSAGE_CREATE so Discord advances unread state.
+        // Editing the preview only emits MESSAGE_UPDATE and can stay unnoticed.
+        return undefined;
+      },
+      editFinal: async (previewMessageId, edit) => {
+        if (isDiscordProcessAborted(abortSignal)) {
+          throw new Error("process aborted");
+        }
+        notifyFinalReplyStart();
+        await editMessageDiscord(getDeliverChannelId(), previewMessageId, edit, {
+          cfg,
+          accountId,
+          rest: deliveryRest,
+        });
+      },
+      onPreviewFinalized: () => {
+        markFinalReplyDelivered();
+        draftPreview.markPreviewFinalized();
+        replyReference.markSent();
+      },
+      buildSupplementalPayload: () =>
+        ttsSupplement ? buildTtsSupplementMediaPayload(deliverablePayload) : undefined,
+      deliverSupplemental: async (supplementalPayload) => {
+        if (isDiscordProcessAborted(abortSignal)) {
+          return false;
+        }
+        const supplementalReplyToId =
+          previewReplyToId ??
+          replyReference.peek() ??
+          (replyToMode === "all"
+            ? typeof messageId === "string" && messageId
+              ? messageId
+              : messageSid
+            : undefined);
+        await deliverDiscordReply({
+          cfg,
+          replies: [supplementalPayload],
+          target: getDeliverTarget(),
+          token,
+          accountId,
+          rest: deliveryRest,
+          runtime,
+          replyToId: supplementalReplyToId,
+          replyToMode,
+          textLimit,
+          maxLinesPerMessage,
+          tableMode,
+          chunkMode,
+          sessionKey,
+          threadBindings,
+          mediaAccess,
+          kind: info.kind,
+        });
+        return true;
+      },
+      logPreviewEditFailure: (err) => {
+        logVerbose(
+          `discord: preview final edit failed; falling back to standard send (${String(err)})`,
+        );
+      },
+    }),
+    deliverNormally: async () => {
+      if (isDiscordProcessAborted(abortSignal)) {
+        return false;
+      }
+      const fallbackPayload =
+        ttsSupplement &&
+        ttsSupplement.visibleTextAlreadyDelivered !== true &&
+        !deliverablePayload.text?.trim()
+          ? { ...deliverablePayload, text: ttsSupplement.spokenText }
+          : deliverablePayload;
+      const allowedMentions = discordTextHasBroadcastMention(fallbackPayload.text ?? "")
+        ? TARGETED_ONLY_ALLOWED_MENTIONS
+        : undefined;
+      const replyToId = replyReference.use();
+      notifyFinalReplyStart();
+      const deliveryResult = await deliverDiscordReply({
+        cfg,
+        replies: [fallbackPayload],
+        target: getDeliverTarget(),
+        token,
+        accountId,
+        rest: deliveryRest,
+        runtime,
+        replyToId,
+        replyToMode,
+        textLimit,
+        maxLinesPerMessage,
+        tableMode,
+        chunkMode,
+        sessionKey,
+        threadBindings,
+        allowedMentions,
+        mediaAccess,
+        kind: info.kind,
+        bindPendingFinalDelivery: info.bindPendingFinalDelivery,
+        onPlatformSendDispatch: info.onPlatformSendDispatch,
+        assertPlatformSendAuthorized: info.assertPlatformSendAuthorized,
+      });
+      return deliveryResult.visibleReplySent;
+    },
+    onNormalDelivered: () => {
+      markFinalReplyDelivered();
+      replyReference.markSent();
+    },
+  });
+  return result.kind !== "normal-skipped";
 }

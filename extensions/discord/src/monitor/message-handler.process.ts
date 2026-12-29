@@ -1,5 +1,4 @@
 // Discord plugin module implements message handler.process behavior.
-import type { APIAllowedMentions } from "discord-api-types/v10";
 import { resolveAgentConfig, resolveHumanDelayConfig } from "openclaw/plugin-sdk/agent-runtime";
 import {
   dispatchChannelInboundTurn,
@@ -8,29 +7,21 @@ import {
 } from "openclaw/plugin-sdk/channel-inbound";
 import {
   bindIngressLifecycleToReplyOptions,
-  defineFinalizableLivePreviewAdapter,
-  deliverWithFinalizableLivePreviewAdapter,
   resolveChannelMessageSourceReplyDeliveryMode,
   resolveTranscriptBackedChannelFinalText,
 } from "openclaw/plugin-sdk/channel-outbound";
 import { resolveAgentScopedOutboundMediaAccess } from "openclaw/plugin-sdk/media-runtime";
 import {
-  buildTtsSupplementMediaPayload,
-  getReplyPayloadTtsSupplement,
   isReplyPayloadNonTerminalToolErrorWarning,
   resolveSendableOutboundReplyParts,
 } from "openclaw/plugin-sdk/reply-payload";
-import type { ReplyDispatchKind, ReplyPayload } from "openclaw/plugin-sdk/reply-runtime";
+import type { ReplyPayload } from "openclaw/plugin-sdk/reply-runtime";
 import {
   danger,
   logVerbose,
   shouldLogVerbose,
   sleepWithAbort,
 } from "openclaw/plugin-sdk/runtime-env";
-import { chunkDiscordTextWithMode } from "../chunk.js";
-import { discordTextHasBroadcastMention } from "../mentions.js";
-import { editMessageDiscord } from "../send.messages.js";
-import type { DiscordMessageEdit } from "../send.types.js";
 import { buildDiscordMessageProcessContext } from "./message-handler.context.js";
 import type { DiscordMessagePreflightContext } from "./message-handler.preflight.js";
 import { createDiscordMessageProgressRuntime } from "./message-handler.process-progress.js";
@@ -38,7 +29,10 @@ import { createDiscordMessageReactionRuntime } from "./message-handler.process-r
 import {
   createDiscordBeforePayloadDelivery,
   createDiscordMessageReplyRuntime,
-  formatDiscordReasoningQuote,
+  deliverDiscordFinalizedDraftPreview,
+  deliverDiscordReasoningPayload,
+  isDiscordProcessAborted as isProcessAborted,
+  type DiscordProviderDeliveryInfo,
 } from "./message-handler.process-reply-runtime.js";
 import { createDiscordMessageActiveThreadRoute } from "./message-handler.process-thread-route.js";
 import { completeDiscordSessionConflict } from "./message-handler.retry.js";
@@ -49,14 +43,6 @@ import {
 } from "./reply-delivery.js";
 import { sanitizeDiscordFrontChannelReplyPayloads } from "./reply-safety.js";
 import { resolveDiscordWebhookId } from "./sender-identity.js";
-
-const TARGETED_ONLY_ALLOWED_MENTIONS = {
-  parse: ["users", "roles"],
-} as APIAllowedMentions;
-
-function isProcessAborted(abortSignal?: AbortSignal): boolean {
-  return Boolean(abortSignal?.aborted);
-}
 
 function isFallbackOnlyToolWarningFinal(payload: ReplyPayload): boolean {
   if (payload.isError !== true || !isReplyPayloadNonTerminalToolErrorWarning(payload)) {
@@ -71,13 +57,6 @@ type DiscordMessageProcessObserver = {
   onFinalReplyStart?: () => void;
   onFinalReplyDelivered?: () => void;
   onReplyPlanResolved?: (params: { createdThreadId?: string; sessionKey?: string }) => void;
-};
-
-type DiscordProviderDeliveryInfo = {
-  kind: ReplyDispatchKind;
-  bindPendingFinalDelivery?: <T extends ReplyPayload>(payload: T) => T;
-  onPlatformSendDispatch: () => Promise<void>;
-  assertPlatformSendAuthorized: () => void;
 };
 
 export async function processDiscordMessage(
@@ -303,50 +282,25 @@ async function processDiscordMessageInner(
     }
     const isFinal = info.kind === "final";
     if (payload.isReasoning) {
-      const raw = (payload.text ?? "").trim();
-      const body = raw.startsWith("Reasoning:\n") ? raw.slice("Reasoning:\n".length).trim() : raw;
-      if (!body) {
-        return { visibleReplySent: false };
-      }
-      const chunkLimit = Math.max(256, Math.min(textLimit, 2000) - 8);
-      const chunks = chunkDiscordTextWithMode(body, {
-        maxChars: chunkLimit,
-        maxLines: maxLinesPerMessage,
-        chunkMode,
-      });
-      const replies = (chunks.length ? chunks : [body])
-        .map((chunk) => formatDiscordReasoningQuote(chunk))
-        .filter((quote): quote is string => Boolean(quote))
-        .map((quote) => Object.assign({}, payload, { text: quote, isReasoning: undefined }));
-      if (!replies.length) {
-        return { visibleReplySent: false };
-      }
-      const result = await deliverDiscordReply({
+      return deliverDiscordReasoningPayload({
+        payload,
+        info,
         cfg,
-        replies,
-        target: deliverTarget,
         token,
         accountId,
-        rest: reactions.deliveryRest,
         runtime,
-        replyToId: replyReference.use(),
+        threadBindings,
         replyToMode,
         textLimit,
         maxLinesPerMessage,
         tableMode,
         chunkMode,
         sessionKey: ctxPayload.SessionKey,
-        threadBindings,
         mediaAccess,
-        kind: "block",
-        bindPendingFinalDelivery: info.bindPendingFinalDelivery,
-        onPlatformSendDispatch: info.onPlatformSendDispatch,
-        assertPlatformSendAuthorized: info.assertPlatformSendAuthorized,
+        deliveryRest: reactions.deliveryRest,
+        getDeliverTarget: () => deliverTarget,
+        replyReference,
       });
-      if (result.visibleReplySent) {
-        replyReference.markSent();
-      }
-      return result;
     }
     if (
       isFinal &&
@@ -420,130 +374,34 @@ async function processDiscordMessageInner(
     const shouldFinalizeDraftPreview =
       draftStream && isFinal && !draftPreview.isProgressMode && !deliverablePayload.isError;
     if (shouldFinalizeDraftPreview) {
-      const ttsSupplement = getReplyPayloadTtsSupplement(deliverablePayload);
-      const previewReplyToId = replyReference.peek();
-
-      const result = await deliverWithFinalizableLivePreviewAdapter({
-        kind: info.kind,
-        payload: deliverablePayload,
-        adapter: defineFinalizableLivePreviewAdapter({
-          draft: {
-            flush: () => draftPreview.flush(),
-            clear: () => draftStream.clear(),
-            discardPending: () => draftStream.discardPending(),
-            seal: () => draftStream.seal(),
-            id: draftStream.messageId,
-          },
-          buildFinalEdit: (): DiscordMessageEdit | undefined => {
-            // Final replies need MESSAGE_CREATE so Discord advances unread state.
-            // Editing the preview only emits MESSAGE_UPDATE and can stay unnoticed.
-            return undefined;
-          },
-          editFinal: async (previewMessageId, edit) => {
-            if (isProcessAborted(abortSignal)) {
-              throw new Error("process aborted");
-            }
-            notifyFinalReplyStart();
-            await editMessageDiscord(deliverChannelId, previewMessageId, edit, {
-              cfg,
-              accountId,
-              rest: reactions.deliveryRest,
-            });
-          },
-          onPreviewFinalized: () => {
-            markFinalReplyDelivered();
-            draftPreview.markPreviewFinalized();
-            replyReference.markSent();
-          },
-          buildSupplementalPayload: () =>
-            ttsSupplement ? buildTtsSupplementMediaPayload(deliverablePayload) : undefined,
-          deliverSupplemental: async (supplementalPayload) => {
-            if (isProcessAborted(abortSignal)) {
-              return false;
-            }
-            const supplementalReplyToId =
-              previewReplyToId ??
-              replyReference.peek() ??
-              (replyToMode === "all"
-                ? typeof message.id === "string" && message.id
-                  ? message.id
-                  : ctxPayload.MessageSid
-                : undefined);
-            await deliverDiscordReply({
-              cfg,
-              replies: [supplementalPayload],
-              target: deliverTarget,
-              token,
-              accountId,
-              rest: reactions.deliveryRest,
-              runtime,
-              replyToId: supplementalReplyToId,
-              replyToMode,
-              textLimit,
-              maxLinesPerMessage,
-              tableMode,
-              chunkMode,
-              sessionKey: ctxPayload.SessionKey,
-              threadBindings,
-              mediaAccess,
-              kind: info.kind,
-            });
-            return true;
-          },
-          logPreviewEditFailure: (err) => {
-            logVerbose(
-              `discord: preview final edit failed; falling back to standard send (${String(err)})`,
-            );
-          },
-        }),
-        deliverNormally: async () => {
-          if (isProcessAborted(abortSignal)) {
-            return false;
-          }
-          const fallbackPayload =
-            ttsSupplement &&
-            ttsSupplement.visibleTextAlreadyDelivered !== true &&
-            !deliverablePayload.text?.trim()
-              ? { ...deliverablePayload, text: ttsSupplement.spokenText }
-              : deliverablePayload;
-          // Fresh bot messages parse broadcasts by default. Preserve intended
-          // user/role pings without escalating @everyone or @here.
-          const allowedMentions = discordTextHasBroadcastMention(fallbackPayload.text ?? "")
-            ? TARGETED_ONLY_ALLOWED_MENTIONS
-            : undefined;
-          const replyToId = replyReference.use();
-          notifyFinalReplyStart();
-          const deliveryResult = await deliverDiscordReply({
-            cfg,
-            replies: [fallbackPayload],
-            target: deliverTarget,
-            token,
-            accountId,
-            rest: reactions.deliveryRest,
-            runtime,
-            replyToId,
-            replyToMode,
-            textLimit,
-            maxLinesPerMessage,
-            tableMode,
-            chunkMode,
-            sessionKey: ctxPayload.SessionKey,
-            threadBindings,
-            allowedMentions,
-            mediaAccess,
-            kind: info.kind,
-            bindPendingFinalDelivery: info.bindPendingFinalDelivery,
-            onPlatformSendDispatch: info.onPlatformSendDispatch,
-            assertPlatformSendAuthorized: info.assertPlatformSendAuthorized,
-          });
-          return deliveryResult.visibleReplySent;
-        },
-        onNormalDelivered: () => {
-          markFinalReplyDelivered();
-          replyReference.markSent();
-        },
+      const finalized = await deliverDiscordFinalizedDraftPreview({
+        info,
+        deliverablePayload,
+        draftStream,
+        draftPreview,
+        abortSignal,
+        getDeliverChannelId: () => deliverChannelId,
+        getDeliverTarget: () => deliverTarget,
+        cfg,
+        accountId,
+        token,
+        runtime,
+        replyToMode,
+        textLimit,
+        maxLinesPerMessage,
+        tableMode,
+        chunkMode,
+        sessionKey: ctxPayload.SessionKey,
+        threadBindings,
+        mediaAccess,
+        deliveryRest: reactions.deliveryRest,
+        replyReference,
+        messageId: message.id,
+        messageSid: ctxPayload.MessageSid,
+        notifyFinalReplyStart,
+        markFinalReplyDelivered,
       });
-      if (result.kind !== "normal-skipped") {
+      if (finalized) {
         return { visibleReplySent: true };
       }
     }
