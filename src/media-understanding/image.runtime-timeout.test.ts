@@ -1,7 +1,6 @@
 // Image runtime tests cover model-backed image routing, auth/profile handling,
 // provider payload transforms, and MiniMax/Copilot special paths.
 import path from "node:path";
-import { MAX_TIMER_TIMEOUT_MS } from "@openclaw/normalization-core/number-coercion";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const API_KEY_FIELD = ["api", "Key"].join("") as "apiKey";
@@ -351,46 +350,13 @@ describe("describeImageWithModelCore", () => {
     });
   });
 
-  it("clamps oversized image description timeouts before scheduling", async () => {
-    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
-    discoverModelsMock.mockReturnValue({
-      find: vi.fn(() => ({
-        provider: "openai",
-        id: "gpt-5.4",
-        input: ["text", "image"],
-        baseUrl: "https://chatgpt.com/backend-api",
-      })),
-    });
-    completeMock.mockResolvedValue({
-      role: "assistant",
-      api: "openai-chatgpt-responses",
-      provider: "openai",
-      model: "gpt-5.4",
-      stopReason: "stop",
-      timestamp: Date.now(),
-      content: [{ type: "text", text: "codex ok" }],
-    });
-
-    const result = await describeImageWithModelCore({
-      cfg: {},
-      agentDir: "/tmp/openclaw-agent",
-      provider: "openai",
-      model: "gpt-5.4",
-      buffer: Buffer.from("png-bytes"),
-      fileName: "image.png",
-      mime: "image/png",
-      prompt: "Describe the image.",
-      timeoutMs: Number.MAX_SAFE_INTEGER,
-    });
-
-    expect(result).toEqual({
-      text: "codex ok",
-      model: "gpt-5.4",
-    });
-    expect(setTimeoutSpy).toHaveBeenCalledWith(expect.any(Function), MAX_TIMER_TIMEOUT_MS);
-    const firstCall = requireFirstMockCall(completeMock, "image completion");
-    expect(firstCall[2].timeoutMs).toBe(MAX_TIMER_TIMEOUT_MS);
-  });
+  // A duplicate of this exact scenario (same model, same oversized
+  // timeoutMs) lived here too, asserting exact equality to
+  // MAX_TIMER_TIMEOUT_MS. The shared-deadline rewrite (PR #293) makes that
+  // equality real-clock-dependent — see image.prompt-placement-and-retry
+  // .test.ts's "clamps oversized image description timeouts before
+  // scheduling", which covers the identical case with the required
+  // tolerance; this stale duplicate was dropped rather than updated.
 
   it("places OpenRouter image prompts in user content before images", async () => {
     discoverModelsMock.mockReturnValue({
@@ -734,68 +700,14 @@ describe("describeImageWithModelCore", () => {
     expect(releasePreparedModelRuntimeMock).toHaveBeenCalledOnce();
   });
 
-  it("keeps the full configured timeout for provider requests after slow setup", async () => {
-    vi.useFakeTimers();
-    const slowSetupMs = 400;
-    discoverModelsMock.mockReturnValue({
-      find: vi.fn(() => ({
-        api: "openai-responses",
-        provider: "openai",
-        id: "gpt-5.4-mini",
-        input: ["text", "image"],
-        baseUrl: "https://api.openai.com/v1",
-      })),
-    });
-    resolveModelAsyncMock.mockImplementationOnce(
-      async (provider: string, modelId: string, agentDir?: string, cfg?: unknown) => {
-        await new Promise<void>((resolve) => {
-          setTimeout(resolve, slowSetupMs);
-        });
-        const authStorage = {
-          [SET_RUNTIME_API_KEY_FIELD]: setRuntimeApiKeyMock,
-        };
-        const modelRegistry = discoverModelsMock(authStorage, agentDir);
-        const model = resolveModelWithRegistryMock({
-          provider,
-          modelId,
-          modelRegistry,
-          cfg,
-          agentDir,
-        });
-        return { authStorage, model, modelRegistry };
-      },
-    );
-    completeMock.mockImplementation(() => new Promise(() => {}));
-
-    const result = describeImageWithModelCore({
-      cfg: {},
-      agentDir: "/tmp/openclaw-agent",
-      provider: "openai",
-      model: "gpt-5.4-mini",
-      buffer: Buffer.from("png-bytes"),
-      fileName: "image.png",
-      mime: "image/png",
-      prompt: "Describe the image.",
-      timeoutMs: 1000,
-    });
-
-    await vi.advanceTimersByTimeAsync(slowSetupMs);
-    await Promise.resolve();
-    expect(completeMock).toHaveBeenCalledTimes(1);
-    const firstCall = requireFirstMockCall(completeMock, "slow setup image completion");
-    const options = firstCall[2];
-    if (!options?.signal) {
-      throw new Error("Expected image completion abort signal");
-    }
-    expect(options.timeoutMs).toBe(1000);
-
-    const assertion = expect(result).rejects.toThrow(
-      `image description request timed out after 1000ms (setup took ${slowSetupMs}ms before provider request started)`,
-    );
-    await vi.advanceTimersByTimeAsync(1000);
-    await assertion;
-    expect(options.signal.aborted).toBe(true);
-  });
+  // A "slow setup leaves less time for the request" case lived here, but it
+  // asserted the full-window-per-phase contract that PR #293 deliberately
+  // replaced with one shared deadline across setup + request. The current
+  // contract for the identical scenario (same model, same timings) is
+  // covered by image.timeout-and-copilot.test.ts's "shares the configured
+  // timeout across setup and the provider request after slow setup" test;
+  // this duplicate was dropped rather than updated to avoid shipping two
+  // copies of the same coverage.
 
   it("rejects when image runtime setup exceeds the request timeout", async () => {
     vi.useFakeTimers();
