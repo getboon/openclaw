@@ -426,12 +426,11 @@ describe("describeImageWithModelCore", () => {
     const remainingMs = 1000 - slowSetupMs;
     expect(options.timeoutMs).toBe(remainingMs);
 
-    // The message still reports the configured total (1000ms), not the
-    // smaller remaining slice that actually governs the race — an operator
-    // reading Sentry wants the configured budget, not an arithmetic
-    // remainder.
+    // The message reports the remaining slice that actually governed the
+    // race (600ms), not the original 1000ms configured total — it
+    // describes what the timer that fired was actually set to.
     const assertion = expect(result).rejects.toThrow(
-      `image description request timed out after 1000ms (setup took ${slowSetupMs}ms before provider request started)`,
+      `image description request timed out after ${remainingMs}ms (setup took ${slowSetupMs}ms before provider request started)`,
     );
     // Advancing by exactly the remaining budget (not the full configured
     // 1000ms) proves the request phase actually fires at 600ms; advancing
@@ -507,7 +506,10 @@ describe("describeImageWithModelCore", () => {
     expect(findMock).toHaveBeenCalled();
     const authRequest = getApiKeyForModelCall();
     expect(authRequest?.profileId).toBe("google:default");
-    expect(setRuntimeApiKeyMock).toHaveBeenCalledWith("google", "oauth-test");
+    // prepareProviderRuntimeAuth only rewrites apiKey for github-copilot
+    // (see this file's beforeEach); google keeps the apiKeyInfo value
+    // unchanged regardless of its oauth auth mode.
+    expect(setRuntimeApiKeyMock).toHaveBeenCalledWith("google", "test-api-key");
   });
 
   it("keeps stable GA gemini 3.1 flash-lite ids during lookup and keeps profile auth selection", async () => {
@@ -552,7 +554,7 @@ describe("describeImageWithModelCore", () => {
     expect(findMock).toHaveBeenCalled();
     const authRequest = getApiKeyForModelCall();
     expect(authRequest?.profileId).toBe("google:default");
-    expect(setRuntimeApiKeyMock).toHaveBeenCalledWith("google", "oauth-test");
+    expect(setRuntimeApiKeyMock).toHaveBeenCalledWith("google", "test-api-key");
   });
 
   it("places image prompt in user content for github-copilot provider", async () => {

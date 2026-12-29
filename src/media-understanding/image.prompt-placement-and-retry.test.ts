@@ -473,7 +473,10 @@ describe("describeImageWithModelCore", () => {
     expect(context.systemPrompt).toBe("Describe the image.");
     expect(context.messages).toHaveLength(1);
     expect(Object.keys(options).toSorted()).toEqual(["apiKey", "maxTokens", "signal", "timeoutMs"]);
-    expect(options.apiKey).toBe("oauth-test");
+    // prepareProviderRuntimeAuth only rewrites apiKey for github-copilot
+    // (see this file's beforeEach); every other provider, including this
+    // codex/ChatGPT-backend route, keeps the apiKeyInfo value unchanged.
+    expect(options.apiKey).toBe("test-api-key");
     expect(options.maxTokens).toBe(4096);
     expect(options.signal).toBeInstanceOf(AbortSignal);
     expect(options.timeoutMs).toBeGreaterThan(0);
@@ -527,14 +530,24 @@ describe("describeImageWithModelCore", () => {
       text: "codex ok",
       model: "gpt-5.4",
     });
-    expect(setTimeoutSpy).toHaveBeenCalledWith(expect.any(Function), MAX_TIMER_TIMEOUT_MS);
+    // Both the setup-phase race and the request-phase race derive their
+    // setTimeout budget from the shared deadline computed at `startedAtMs`,
+    // so by the time either schedules its timer a small, real-clock amount
+    // of time has already elapsed since the clamp was applied — exact
+    // equality to MAX_TIMER_TIMEOUT_MS is no longer guaranteed for either
+    // call. The tolerance only needs to cover this test's own (mocked,
+    // near-instant) overhead, not a real provider timeout. Checking every
+    // call (not just one) keeps this catching a regression that clamps
+    // only one of the two phases.
+    const timeoutCalls = setTimeoutSpy.mock.calls
+      .map((call) => call[1])
+      .filter((delay): delay is number => typeof delay === "number");
+    expect(timeoutCalls.length).toBeGreaterThanOrEqual(2);
+    for (const delay of timeoutCalls) {
+      expect(delay).toBeLessThanOrEqual(MAX_TIMER_TIMEOUT_MS);
+      expect(delay).toBeGreaterThan(MAX_TIMER_TIMEOUT_MS - 5_000);
+    }
     const firstCall = requireFirstMockCall(completeMock, "image completion");
-    // The provider request now draws from the shared deadline, so by the
-    // time this phase computes its remaining budget a small, real-clock
-    // amount of time has already elapsed since the clamp was applied —
-    // exact equality to MAX_TIMER_TIMEOUT_MS is no longer guaranteed. The
-    // tolerance only needs to cover this test's own (mocked, near-instant)
-    // setup overhead, not a real provider timeout.
     expect(firstCall[2].timeoutMs).toBeLessThanOrEqual(MAX_TIMER_TIMEOUT_MS);
     expect(firstCall[2].timeoutMs).toBeGreaterThan(MAX_TIMER_TIMEOUT_MS - 5_000);
   });

@@ -235,11 +235,24 @@ vi.mock("../../infra/restart-handoff.js", () => ({
   writeGatewayRestartHandoffSync: (opts: unknown) => writeGatewayRestartHandoffSync(opts),
 }));
 
-vi.mock("../../process/command-queue.js", () => ({
-  markGatewayDraining: () => markGatewayDraining(),
-  markGatewayClosing: () => markGatewayClosing(),
-  resetAllLanes: () => resetAllLanes(),
-}));
+vi.mock("../../process/command-queue.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../process/command-queue.js")>();
+  return {
+    ...actual,
+    markGatewayDraining: () => {
+      markGatewayDraining();
+      actual.markGatewayDraining();
+    },
+    markGatewayClosing: () => {
+      markGatewayClosing();
+      actual.markGatewayClosing();
+    },
+    resetAllLanes: () => {
+      resetAllLanes();
+      actual.resetAllLanes();
+    },
+  };
+});
 
 vi.mock("../../infra/gateway-active-work.js", () => ({
   createGatewayActiveWorkSnapshot: () => createGatewayActiveWorkSnapshot(),
