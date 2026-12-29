@@ -57,6 +57,7 @@ export function resolveActiveWebhookSpooledLaneKeys(spoolDir: string): Set<strin
 
 export function resolveWebhookSpooledUpdateLaneKey(update: unknown): string {
   return getTelegramSequentialKey({
+    // SAFETY: the spooled webhook update's raw payload is stored untyped; this narrows it back to the Bot API update shape getTelegramSequentialKey expects.
     update: update as Parameters<typeof getTelegramSequentialKey>[0]["update"],
   });
 }
@@ -305,6 +306,7 @@ export async function handleWebhookSpooledUpdate(params: {
       throw new Error("Telegram spooled webhook update payload was invalid.");
     }
     const laneKey = resolveWebhookSpooledUpdateLaneKey(rawUpdate);
+    // SAFETY: the spool stores the raw Bot API update payload untyped; this narrows it back to grammY's handleUpdate parameter shape before replay.
     const update = rawUpdate as Parameters<typeof params.bot.handleUpdate>[0];
     replay = await runWebhookSpooledReplayWithTimeout({
       bot: params.bot,

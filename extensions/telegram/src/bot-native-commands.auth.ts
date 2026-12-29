@@ -79,10 +79,11 @@ export async function resolveTelegramNativeCommandThreadContext(params: {
   const { msg, bot } = params;
   const chatId = msg.chat.id;
   const isGroup = msg.chat.type === "group" || msg.chat.type === "supergroup";
+  // SAFETY: Bot API sets message_thread_id on any forum-topic message; grammY's message union doesn't model it uniformly.
   const messageThreadId = (msg as { message_thread_id?: number }).message_thread_id;
   const getChat =
     typeof bot.api.getChat === "function"
-      ? (bot.api.getChat.bind(bot.api) as TelegramGetChat)
+      ? (bot.api.getChat.bind(bot.api) as TelegramGetChat) // SAFETY: binding an overloaded grammY method widens; this narrows back to the single-chatId shape callers use.
       : undefined;
   const isForum = await resolveTelegramForumFlag({
     chatId,

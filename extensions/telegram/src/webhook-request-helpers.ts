@@ -63,6 +63,7 @@ async function initializeTelegramWebhookBotOnce(params: {
   runtime: RuntimeEnv;
   abortSignal?: AbortSignal;
 }) {
+  // SAFETY: grammY's Bot#init accepts an AbortSignal but widens its parameter type in the bot's own generic signature; this narrows it back.
   const initSignal = params.abortSignal as Parameters<(typeof params.bot)["init"]>[0];
   await withTelegramApiErrorLogging({
     operation: "getMe",

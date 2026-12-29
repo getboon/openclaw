@@ -11,6 +11,7 @@ import type {
 export function resolveTelegramNativeReplyChannelData(
   result: TelegramNativeReplyPayload,
 ): TelegramNativeReplyChannelData | undefined {
+  // SAFETY: channelData.telegram is untyped at the ReplyPayload boundary; this is the single place that narrows it to the Telegram-native reply shape this module writes.
   return result.channelData?.telegram as TelegramNativeReplyChannelData | undefined;
 }
 

@@ -6,7 +6,7 @@ import {
   resolvePluginSubagentRequestedModelRef,
 } from "./server-plugin-subagent-runtime.js";
 
-export type PluginSubagentOverridePolicy = {
+type PluginSubagentOverridePolicy = {
   allowModelOverride: boolean;
 
   allowAnyModel: boolean;

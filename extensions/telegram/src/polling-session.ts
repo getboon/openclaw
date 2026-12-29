@@ -1,7 +1,6 @@
 // Telegram plugin module implements polling session behavior.
 import { type RunOptions, run } from "@grammyjs/runner";
 import type { ChannelAccountSnapshot } from "openclaw/plugin-sdk/channel-contract";
-import type { TelegramNetworkConfig } from "openclaw/plugin-sdk/config-contracts";
 import { drainPendingDeliveries } from "openclaw/plugin-sdk/delivery-queue-runtime";
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { resolvePositiveTimerTimeoutMs } from "openclaw/plugin-sdk/number-runtime";
@@ -16,7 +15,10 @@ import { createTelegramBot } from "./bot.js";
 import type { TelegramTransport } from "./fetch.js";
 import { isRecoverableTelegramNetworkError } from "./network-errors.js";
 import { TelegramPollingLivenessTracker } from "./polling-liveness.js";
-import { TelegramIsolatedIngressCycleRunner } from "./polling-session-isolated-ingress.js";
+import {
+  TelegramIsolatedIngressCycleRunner,
+  type TelegramIsolatedIngressOpts,
+} from "./polling-session-isolated-ingress.js";
 import {
   activeSpooledUpdateHandlersByLane,
   ISOLATED_INGRESS_ADOPTION_STALL_MS,
@@ -36,7 +38,6 @@ import {
   TELEGRAM_SPOOLED_RETRY_DEAD_LETTER_MIN_AGE_MS,
   TELEGRAM_SPOOLED_RETRY_MAX_ATTEMPTS,
 } from "./spooled-update-retry-policy.js";
-import type { TelegramIngressWorkerFactory } from "./telegram-ingress-worker.js";
 
 const TELEGRAM_POLL_RESTART_POLICY = {
   initialMs: 30_000,
@@ -154,18 +155,7 @@ export type TelegramPollingSessionOpts = {
   /** Stall detection threshold in ms. Defaults to 120_000 (2 min). */
   stallThresholdMs?: number;
   setStatus?: (patch: Omit<ChannelAccountSnapshot, "accountId">) => void;
-  isolatedIngress?: {
-    enabled: boolean;
-    apiRoot?: string;
-    timeoutSeconds?: number;
-    proxy?: string;
-    network?: TelegramNetworkConfig;
-    spoolDir?: string;
-    createWorker?: TelegramIngressWorkerFactory;
-    drainIntervalMs?: number;
-    spooledUpdateHandlerTimeoutMs?: number;
-    spooledUpdateHandlerAbortGraceMs?: number;
-  };
+  isolatedIngress?: TelegramIsolatedIngressOpts;
 };
 
 export class TelegramPollingSession {

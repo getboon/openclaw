@@ -486,6 +486,7 @@ export function createTelegramNativeSlashCommandHandler(
         channelData: {
           ...addressedPayload.channelData,
           telegram: {
+            // SAFETY: channelData.telegram is a plugin-defined free-form bag; spreading it as an unknown-keyed record preserves caller-set fields.
             ...(addressedPayload.channelData?.telegram as Record<string, unknown> | undefined),
             standardMessage: true,
           },

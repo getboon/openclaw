@@ -1,6 +1,7 @@
 // Telegram plugin module implements the isolated-ingress (worker-sourced) polling cycle:
 // runs a detached getUpdates worker process, spools raw updates durably, and drives the
 // spooled-update drain coordinator until a restart condition is requested.
+import type { TelegramNetworkConfig } from "openclaw/plugin-sdk/config-contracts";
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { formatDurationPrecise } from "openclaw/plugin-sdk/runtime-env";
 import { createTelegramBot } from "./bot.js";
@@ -13,7 +14,6 @@ import {
   type TelegramSpooledUpdateCoordinator,
 } from "./polling-session-spooled-coordinator.js";
 import { POLL_STOP_GRACE_MS, waitForGracefulStop } from "./polling-session-stop-helpers.js";
-import type { TelegramPollingSessionOpts } from "./polling-session.js";
 import type { createTelegramPollingStatusPublisher } from "./polling-status.js";
 import {
   resolveTelegramIngressSpoolDir,
@@ -21,10 +21,24 @@ import {
 } from "./telegram-ingress-spool.js";
 import {
   createTelegramIngressWorker,
+  type TelegramIngressWorkerFactory,
   type TelegramIngressWorkerMessage,
 } from "./telegram-ingress-worker.js";
 
 type TelegramBot = ReturnType<typeof createTelegramBot>;
+
+export type TelegramIsolatedIngressOpts = {
+  enabled: boolean;
+  apiRoot?: string;
+  timeoutSeconds?: number;
+  proxy?: string;
+  network?: TelegramNetworkConfig;
+  spoolDir?: string;
+  createWorker?: TelegramIngressWorkerFactory;
+  drainIntervalMs?: number;
+  spooledUpdateHandlerTimeoutMs?: number;
+  spooledUpdateHandlerAbortGraceMs?: number;
+};
 
 const POLL_WATCHDOG_INTERVAL_MS = 30_000;
 const TELEGRAM_SPOOLED_CLAIM_HEALTH_GRACE_MS = 2 * TELEGRAM_SPOOLED_CLAIM_REFRESH_INTERVAL_MS;
@@ -91,10 +105,7 @@ export class TelegramIsolatedIngressCycleRunner {
     this.#waitBeforeRestart = params.waitBeforeRestart;
   }
 
-  async run(
-    bot: TelegramBot,
-    ingress: NonNullable<TelegramPollingSessionOpts["isolatedIngress"]>,
-  ): Promise<"continue" | "exit"> {
+  async run(bot: TelegramBot, ingress: TelegramIsolatedIngressOpts): Promise<"continue" | "exit"> {
     try {
       await bot.init();
     } catch (err) {

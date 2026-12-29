@@ -61,7 +61,6 @@ export {
   resolveSpooledUpdateHandlerTimeoutMs,
   spooledUpdateDrainHealthBySpool,
   TELEGRAM_SPOOLED_CLAIM_REFRESH_INTERVAL_MS,
-  type SpooledUpdateDrainHealth,
   type SpooledUpdateDrainResult,
 } from "./polling-session-spooled-shared.js";
 
@@ -178,6 +177,7 @@ export class TelegramSpooledUpdateCoordinator {
   }): Promise<boolean> {
     let replay: { deferredWork?: TelegramSpooledReplayDeferredParticipant };
     try {
+      // SAFETY: the spool stores the raw Bot API update payload untyped; this narrows it back to grammY's handleUpdate parameter shape before replay.
       const update = params.update.update as Parameters<typeof params.bot.handleUpdate>[0];
       replay = await runWithTelegramSpooledReplayUpdate(update, async () => {
         await params.bot.handleUpdate(update);
@@ -442,6 +442,7 @@ export class TelegramSpooledUpdateCoordinator {
 
   rawSpooledUpdateLaneKey(update: unknown): string {
     return getTelegramSequentialKey({
+      // SAFETY: the spooled update's raw payload is stored untyped; this narrows it back to the Bot API update shape getTelegramSequentialKey expects.
       update: update as Parameters<typeof getTelegramSequentialKey>[0]["update"],
       ...(this.#botInfo ? { me: this.#botInfo } : {}),
     });

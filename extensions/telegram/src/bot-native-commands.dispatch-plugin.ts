@@ -201,6 +201,7 @@ export function createTelegramNativePluginCommandHandler(
           fn: () =>
             bot.api.sendMessage(chatId, progressPlaceholder, buildTelegramThreadParams(threadSpec)),
         });
+        // SAFETY: sendMessage resolves a Telegram Message, which always carries message_id; this narrows past grammY's broader resolved-value typing.
         const maybeMessageId = (sent as { message_id?: unknown } | undefined)?.message_id;
         if (typeof maybeMessageId === "number") {
           progressMessageId = maybeMessageId;
@@ -257,7 +258,7 @@ export function createTelegramNativePluginCommandHandler(
 
     const baseDeliverableResult = hasRenderableTelegramNativeReplyPayload(result)
       ? result
-      : ({ text: EMPTY_RESPONSE_FALLBACK } as typeof result);
+      : ({ text: EMPTY_RESPONSE_FALLBACK } as typeof result); // SAFETY: every field of `result`'s type is optional, so this fallback literal is structurally assignable; the cast only names the branch type.
     const deliverableResult =
       isTelegramPeerBotMessage(msg) &&
       peerBotReplyToMode !== "off" &&
