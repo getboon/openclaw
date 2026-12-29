@@ -6,7 +6,6 @@ import { formatErrorMessage } from "../infra/errors.js";
 import { createSubsystemLogger } from "../logging/subsystem.js";
 import { createLazyImportLoader } from "../shared/lazy-promise.js";
 import { externalCliDiscoveryScoped } from "./auth-profiles/external-cli-discovery.js";
-import { resolveSubscriptionAuthModeForProfiles } from "./auth-profiles/profile-list.js";
 import { hasAnyAuthProfileStoreSource } from "./auth-profiles/source-check.js";
 import { withStreamCutoffRetryBudget } from "./embedded-agent-runner/run/stream-cutoff-retry-budget.js";
 import {
@@ -18,11 +17,7 @@ import {
   isFailoverError,
   isNonProviderRuntimeCoordinationError,
 } from "./failover-error.js";
-import {
-  shouldAllowCooldownProbeForReason,
-  shouldPreserveTransientCooldownProbeSlot,
-  shouldUseTransientCooldownProbeSlot,
-} from "./failover-policy.js";
+import { shouldPreserveTransientCooldownProbeSlot } from "./failover-policy.js";
 import { isLikelyContextOverflowError } from "./failover/classify.js";
 import type { FailoverReason } from "./failover/signal.js";
 import {
@@ -46,7 +41,6 @@ import {
   type ModelFallbackExhaustionResult,
   type ModelFallbackResultClassifier,
   type ModelFallbackRunFn,
-  type ModelFallbackRunOptions,
   type ModelFallbackRunResult,
   type ModelFallbackStepHandler,
   recordFailedCandidateAttempt,
@@ -61,12 +55,8 @@ import {
   shouldDiscardDeferredSessionSuspension,
   throwFallbackFailureSummary,
 } from "./model-fallback-attempt.js";
+import { evaluateFallbackCandidateCooldown } from "./model-fallback-candidate-cooldown.js";
 import { resolveModelCandidateChain } from "./model-fallback-candidates.js";
-import {
-  markProbeAttempt,
-  resolveCooldownDecision,
-  resolveProbeThrottleKey,
-} from "./model-fallback-cooldown.js";
 import {
   isModelFallbackDecisionLogEnabled,
   logModelFallbackDecision,
@@ -78,11 +68,7 @@ import type {
   ModelFallbackRouteResolution,
 } from "./model-fallback.types.js";
 import type { ModelManifestNormalizationContext } from "./model-ref-shared.js";
-import {
-  resolveSessionSuspensionReason,
-  suspendSession,
-  type SessionSuspensionParams,
-} from "./session-suspension.js";
+import { suspendSession, type SessionSuspensionParams } from "./session-suspension.js";
 
 const log = createSubsystemLogger("model-fallback");
 const modelFallbackAuthRuntimeLoader = createLazyImportLoader<ModelFallbackAuthRuntime>(
@@ -407,122 +393,31 @@ async function runWithModelFallbackInternal<T>(
       }
     }
 
-    let runOptions: Pick<ModelFallbackRunOptions, "allowTransientCooldownProbe"> | undefined;
-    let attemptedDuringCooldown = false;
-    let transientProbeProviderForAttempt: string | null = null;
-    if (
-      authRuntime &&
-      authStore &&
-      candidateAuthProfileIds &&
-      !candidateHarnessAuth.skipsProviderAuthCooldown
-    ) {
-      const profileIds = candidateAuthProfileIds;
-      const isAnyProfileAvailable = profileIds.some(
-        (id) => !authRuntime.isProfileInCooldown(authStore, id, undefined, candidate.model),
-      );
-
-      if (profileIds.length > 0 && !isAnyProfileAvailable) {
-        // All profiles for this provider are in cooldown.
-        const now = Date.now();
-        const probeThrottleKey = resolveProbeThrottleKey(candidate.provider, params.agentDir);
-        const decision = resolveCooldownDecision({
-          candidate,
-          isPrimary,
-          requestedModel,
-          hasFallbackCandidates,
-          now,
-          probeThrottleKey,
-          authRuntime,
-          authStore,
-          profileIds,
-        });
-        const authMode =
-          decision.reason === "billing" ||
-          decision.reason === "auth" ||
-          decision.reason === "auth_permanent" ||
-          decision.reason === "session_expired"
-            ? resolveSubscriptionAuthModeForProfiles({ store: authStore, profileIds })
-            : undefined;
-
-        if (decision.type === "suspend_session") {
-          const error = `Provider ${candidate.provider} is in cooldown`;
-          pushAttempt(error, decision.reason, { authMode });
-
-          // Only record terminal session suspension when no remaining candidate
-          // can serve the turn. Provider cooldown state prevents repeat probes.
-          const hasRemainingCandidates = hasRemainingCandidate;
-          if (params.sessionId) {
-            emitFailoverEvent({
-              sessionId: params.sessionId,
-              lane: params.lane,
-              fromProvider: candidate.provider,
-              fromModel: candidate.model,
-              reason: decision.reason,
-              suspended: !hasRemainingCandidates,
-            });
-            if (!hasRemainingCandidates) {
-              deferredSuspension.pending = undefined;
-              void suspendSession({
-                cfg: params.cfg,
-                agentId: params.agentId,
-                agentDir: params.agentDir,
-                sessionId: params.sessionId,
-                reason: resolveSessionSuspensionReason(decision.reason),
-                failedProvider: candidate.provider,
-                failedModel: candidate.model,
-              });
-            }
-          }
-
-          await observeCandidateDecision("skip_candidate", {
-            reason: decision.reason,
-            error,
-            profileCount: profileIds.length,
-          });
-          continue;
-        }
-
-        if (decision.type === "skip") {
-          pushAttempt(decision.error, decision.reason, { authMode });
-          await observeCandidateDecision("skip_candidate", {
-            reason: decision.reason,
-            error: decision.error,
-            profileCount: profileIds.length,
-          });
-          continue;
-        }
-
-        if (decision.markProbe) {
-          markProbeAttempt(now, probeThrottleKey);
-        }
-        if (shouldAllowCooldownProbeForReason(decision.reason)) {
-          // Probe at most once per provider per fallback run when all profiles
-          // are cooldowned. Re-probing every same-provider candidate can stall
-          // cross-provider fallback on providers with long internal retries.
-          const isTransientCooldownReason = shouldUseTransientCooldownProbeSlot(decision.reason);
-          if (isTransientCooldownReason && cooldownProbeUsedProviders.has(candidate.provider)) {
-            const error = `Provider ${candidate.provider} is in cooldown (probe already attempted this run)`;
-            pushAttempt(error, decision.reason, { authMode });
-            await observeCandidateDecision("skip_candidate", {
-              reason: decision.reason,
-              error,
-              profileCount: profileIds.length,
-            });
-            continue;
-          }
-          runOptions = { allowTransientCooldownProbe: true };
-          if (isTransientCooldownReason) {
-            transientProbeProviderForAttempt = candidate.provider;
-          }
-        }
-        attemptedDuringCooldown = true;
-        await observeCandidateDecision("probe_cooldown_candidate", {
-          reason: decision.reason,
-          allowTransientCooldownProbe: runOptions?.allowTransientCooldownProbe,
-          profileCount: profileIds.length,
-        });
-      }
+    const cooldownOutcome = await evaluateFallbackCandidateCooldown({
+      authRuntime,
+      authStore,
+      candidateAuthProfileIds,
+      skipsProviderAuthCooldown: candidateHarnessAuth.skipsProviderAuthCooldown,
+      candidate,
+      isPrimary,
+      requestedModel,
+      hasFallbackCandidates,
+      hasRemainingCandidate,
+      agentDir: params.agentDir,
+      sessionId: params.sessionId,
+      lane: params.lane,
+      cfg: params.cfg,
+      agentId: params.agentId,
+      cooldownProbeUsedProviders,
+      deferredSuspension,
+      pushAttempt,
+      observeCandidateDecision,
+    });
+    if (cooldownOutcome.action === "skip") {
+      continue;
     }
+    const { runOptions, attemptedDuringCooldown, transientProbeProviderForAttempt } =
+      cooldownOutcome;
 
     const attemptRun = await runFallbackAttempt({
       run: params.run,

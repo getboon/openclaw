@@ -1,15 +1,13 @@
-import { normalizeOptionalLowercaseString } from "@openclaw/normalization-core/string-coerce";
 import {
   HEARTBEAT_RESPONSE_TOOL_NAME,
   normalizeHeartbeatToolResponse,
 } from "../auto-reply/heartbeat-tool-response.js";
 import {
   emitAgentActivityEvent,
-  type AgentCommandOutputEventData,
   type AgentItemEventData,
   type AgentPatchSummaryEventData,
 } from "../infra/agent-activity-events.js";
-import { emitAgentEvent, type AgentApprovalEventData } from "../infra/agent-events.js";
+import { emitAgentEvent } from "../infra/agent-events.js";
 import type { PluginHookAfterToolCallEvent } from "../plugins/types.js";
 import { normalizeAcceptedSessionSpawnResult } from "./accepted-session-spawn.js";
 import {
@@ -43,6 +41,7 @@ import {
 } from "./embedded-agent-messaging.js";
 import { mergeEmbeddedRunReplayState } from "./embedded-agent-runner/replay-state.js";
 import { runBestEffortCallback } from "./embedded-agent-subscribe.callback.js";
+import { emitExecToolActivityEvents } from "./embedded-agent-subscribe.handlers.tools.exec-activity.js";
 import {
   applyCurrentMessageProvider,
   applyToolSendReceiptForExtraction,
@@ -50,8 +49,6 @@ import {
   buildProcessTerminalDiagnostic,
   didShellCronAddSucceed,
   emitToolResultOutput,
-  extractExecOutput,
-  extractLiveExecOutput,
   hasMessagingRichContent,
   hasTerminalControlCharacter,
   isAsyncStartedToolResult,
@@ -66,8 +63,6 @@ import {
   resolveFallbackToolTerminalObserver,
 } from "./embedded-agent-subscribe.handlers.tools.results.js";
 import {
-  buildCommandItemId,
-  buildCommandItemTitle,
   buildPatchItemId,
   buildPatchItemTitle,
   buildToolCallSummary,
@@ -91,7 +86,6 @@ import {
   isToolResultTimedOut,
   sanitizeToolResult,
 } from "./embedded-agent-tool-results.js";
-import { parseExecApprovalResultText } from "./exec-approval-result.js";
 import { readMcpConnectAction } from "./mcp-connect-action.js";
 import { readMcpAppChannelView } from "./mcp-ui-resource.js";
 import type { AgentEvent } from "./runtime/index.js";
@@ -508,147 +502,18 @@ export async function handleToolExecutionEnd(
   });
 
   if (isExecToolName(toolName)) {
-    // Use sanitizedResult so `aggregated` is redacted before reaching command_output.
-    const execDetails = readExecToolDetails(sanitizedResult);
-    const commandItemId = buildCommandItemId(toolCallId);
-    if (
-      execDetails?.status === "approval-pending" ||
-      execDetails?.status === "approval-unavailable"
-    ) {
-      const approvalStatus = execDetails.status === "approval-pending" ? "pending" : "unavailable";
-      const approvalData: AgentApprovalEventData = {
-        phase: "requested",
-        kind: "exec",
-        status: approvalStatus,
-        title:
-          approvalStatus === "pending"
-            ? "Command approval requested"
-            : "Command approval unavailable",
-        itemId: commandItemId,
-        toolCallId,
-        ...(execDetails.status === "approval-pending"
-          ? {
-              approvalId: execDetails.approvalId,
-              approvalSlug: execDetails.approvalSlug,
-            }
-          : {}),
-        command: execDetails.command,
-        host: execDetails.host,
-        ...(execDetails.status === "approval-unavailable" ? { reason: execDetails.reason } : {}),
-        message: execDetails.warningText,
-      };
-      emitAgentActivityEvent({
-        runId: ctx.params.runId,
-        ...(ctx.params.sessionKey ? { sessionKey: ctx.params.sessionKey } : {}),
-        stream: "approval",
-        data: approvalData,
-      });
-      emitAgentEventCallbackBestEffort(ctx, {
-        stream: "approval",
-        data: approvalData,
-      });
-      emitTrackedItemEvent(ctx, {
-        itemId: commandItemId,
-        phase: "end",
-        kind: "command",
-        title: buildCommandItemTitle(toolName, meta),
-        status: "blocked",
-        name: toolName,
-        meta,
-        toolCallId,
-        startedAt: startData?.startTime,
-        endedAt,
-        ...(execDetails.status === "approval-pending"
-          ? {
-              approvalId: execDetails.approvalId,
-              approvalSlug: execDetails.approvalSlug,
-              summary: "Awaiting approval before command can run.",
-            }
-          : {
-              summary: "Command is blocked because no interactive approval route is available.",
-            }),
-      });
-    } else {
-      const output = extractLiveExecOutput(eventResult);
-      const rawOutput = extractExecOutput(sanitizedResult);
-      const commandStatus =
-        execDetails?.status === "failed" || isToolError ? terminalErrorStatus : "completed";
-      emitTrackedItemEvent(ctx, {
-        itemId: commandItemId,
-        phase: "end",
-        kind: "command",
-        title: buildCommandItemTitle(toolName, meta),
-        status: commandStatus,
-        name: toolName,
-        meta,
-        toolCallId,
-        startedAt: startData?.startTime,
-        endedAt,
-        ...(output ? { summary: output } : {}),
-        ...(isToolError && extractToolErrorMessage(sanitizedResult)
-          ? { error: extractToolErrorMessage(sanitizedResult) }
-          : {}),
-      });
-      const outputData: AgentCommandOutputEventData = {
-        itemId: commandItemId,
-        phase: "end",
-        title: buildCommandItemTitle(toolName, meta),
-        toolCallId,
-        name: toolName,
-        ...(output ? { output } : {}),
-        status: commandStatus,
-        ...(execDetails && "exitCode" in execDetails ? { exitCode: execDetails.exitCode } : {}),
-        ...(execDetails &&
-        "durationMs" in execDetails &&
-        typeof execDetails.durationMs === "number" &&
-        Number.isFinite(execDetails.durationMs) &&
-        execDetails.durationMs >= 0
-          ? { durationMs: execDetails.durationMs }
-          : {}),
-        ...(execDetails && "cwd" in execDetails && typeof execDetails.cwd === "string"
-          ? { cwd: execDetails.cwd }
-          : {}),
-      };
-      emitAgentActivityEvent({
-        runId: ctx.params.runId,
-        ...(ctx.params.sessionKey ? { sessionKey: ctx.params.sessionKey } : {}),
-        stream: "command_output",
-        data: outputData,
-      });
-      emitAgentEventCallbackBestEffort(ctx, {
-        stream: "command_output",
-        data: outputData,
-      });
-
-      if (typeof rawOutput === "string") {
-        const parsedApprovalResult = parseExecApprovalResultText(rawOutput);
-        if (parsedApprovalResult.kind === "denied") {
-          const approvalData: AgentApprovalEventData = {
-            phase: "resolved",
-            kind: "exec",
-            status: normalizeOptionalLowercaseString(parsedApprovalResult.metadata)?.includes(
-              "approval-request-failed",
-            )
-              ? "failed"
-              : "denied",
-            title: "Command approval resolved",
-            itemId: commandItemId,
-            toolCallId,
-            message: parsedApprovalResult.body || parsedApprovalResult.raw,
-          };
-          emitAgentActivityEvent({
-            runId: ctx.params.runId,
-            ...(ctx.params.sessionKey ? { sessionKey: ctx.params.sessionKey } : {}),
-            stream: "approval",
-            data: approvalData,
-          });
-          emitAgentEventCallbackBestEffort(ctx, {
-            stream: "approval",
-            data: approvalData,
-          });
-        }
-      }
-    }
+    emitExecToolActivityEvents({
+      ctx,
+      toolName,
+      toolCallId,
+      meta,
+      startedAt: startData?.startTime,
+      endedAt,
+      eventResult,
+      sanitizedResult,
+      isToolError,
+      terminalErrorStatus,
+    });
   }
 
   if (resolveFileMutationToolName(toolName) === "apply_patch") {

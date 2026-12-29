@@ -1,7 +1,5 @@
 // Telegram plugin module implements webhook behavior.
 import { createServer } from "node:http";
-import type { IncomingMessage } from "node:http";
-import net from "node:net";
 import { InputFile } from "grammy";
 import type { ChannelAccountSnapshot } from "openclaw/plugin-sdk/channel-contract";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
@@ -13,7 +11,6 @@ import {
   startDiagnosticHeartbeat,
   stopDiagnosticHeartbeat,
 } from "openclaw/plugin-sdk/logging-core";
-import { parseStrictNonNegativeInteger } from "openclaw/plugin-sdk/number-runtime";
 import type { BackoffPolicy, RuntimeEnv } from "openclaw/plugin-sdk/runtime-env";
 import {
   computeBackoff,
@@ -21,7 +18,6 @@ import {
   formatDurationPrecise,
   sleepWithAbort,
 } from "openclaw/plugin-sdk/runtime-env";
-import { safeEqualSecret } from "openclaw/plugin-sdk/security-runtime";
 import { formatErrorMessage } from "openclaw/plugin-sdk/ssrf-runtime";
 import { normalizeOptionalString } from "openclaw/plugin-sdk/string-coerce-runtime";
 import {
@@ -33,49 +29,42 @@ import { readJsonBodyWithLimit } from "openclaw/plugin-sdk/webhook-request-guard
 import { mergeTelegramAccountConfig } from "./account-config.js";
 import { resolveTelegramAllowedUpdates } from "./allowed-updates.js";
 import { withTelegramApiErrorLogging } from "./api-logging.js";
-import {
-  runWithTelegramSpooledReplayUpdate,
-  type TelegramMessageProcessingResult,
-  type TelegramSpooledReplayDeferredParticipant,
-} from "./bot-processing-outcome.js";
 import { createTelegramBot } from "./bot.js";
 import { resolveTelegramTransport } from "./fetch.js";
 import { isRetryableTelegramApiError } from "./network-errors.js";
-import { getTelegramSequentialKey } from "./sequential-key.js";
-import {
-  resolveNonRetryableSpooledUpdateFailure,
-  resolveSpooledUpdateAttemptNumber,
-  resolveSpooledUpdateRetryDelayMs,
-  shouldDeadLetterRetryableSpooledUpdate,
-  TELEGRAM_SPOOLED_RETRY_MAX_ATTEMPTS,
-} from "./spooled-update-retry-policy.js";
+import { resolveSpooledUpdateRetryDelayMs } from "./spooled-update-retry-policy.js";
 import {
   claimNextTelegramSpooledUpdate,
-  completeTelegramSpooledUpdateWithRetry,
-  failTelegramSpooledUpdateClaim,
   isTelegramSpooledUpdateClaimOwnedByOtherLiveProcess,
   listTelegramSpooledUpdateClaims,
   listTelegramSpooledUpdates,
   recoverStaleTelegramSpooledUpdateClaims,
-  refreshTelegramSpooledUpdateClaim,
-  releaseTelegramSpooledUpdateClaim,
   resolveTelegramIngressSpoolDir,
   TELEGRAM_SPOOLED_UPDATE_CLAIM_LEASE_MS,
   writeTelegramSpooledUpdate,
-  type ClaimedTelegramSpooledUpdate,
 } from "./telegram-ingress-spool.js";
 import {
-  buildTelegramReplyFenceLaneKey,
-  supersedeTelegramReplyFenceLane,
-} from "./telegram-reply-fence.js";
+  hasValidTelegramWebhookSecret,
+  initializeTelegramWebhookBot,
+  listenHttpServer,
+  resolveSingleHeaderValue,
+  resolveTelegramWebhookRateLimitKey,
+  resolveWebhookPublicUrl,
+} from "./webhook-request-helpers.js";
+import {
+  type ActiveWebhookSpooledHandler,
+  activeWebhookSpooledHandlersByLane,
+  buildWebhookSpooledHandlerKey,
+  handleWebhookSpooledUpdate,
+  resolveActiveWebhookSpooledLaneKeys,
+  resolveWebhookSpooledUpdateLaneKey,
+  startWebhookSpooledUpdateClaimRefresh,
+} from "./webhook-spooled-handler.js";
 import { createTelegramWebhookStatusPublisher } from "./webhook-status.js";
 
 const TELEGRAM_WEBHOOK_MAX_BODY_BYTES = 1024 * 1024;
 const TELEGRAM_WEBHOOK_BODY_TIMEOUT_MS = 30_000;
 const TELEGRAM_WEBHOOK_SPOOLED_DRAIN_INTERVAL_MS = 500;
-const TELEGRAM_WEBHOOK_SPOOLED_CLAIM_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
-const TELEGRAM_WEBHOOK_SPOOLED_HANDLER_TIMEOUT_MS = 25 * 60_000;
-const TELEGRAM_WEBHOOK_SPOOLED_HANDLER_ABORT_GRACE_MS = 5_000;
 const TELEGRAM_WEBHOOK_SPOOLED_DRAIN_START_LIMIT = 100;
 const TELEGRAM_WEBHOOK_SPOOLED_DRAIN_SCAN_LIMIT = TELEGRAM_WEBHOOK_SPOOLED_DRAIN_START_LIMIT * 10;
 const TELEGRAM_WEBHOOK_REGISTRATION_RETRY_POLICY: BackoffPolicy = {
@@ -84,582 +73,6 @@ const TELEGRAM_WEBHOOK_REGISTRATION_RETRY_POLICY: BackoffPolicy = {
   factor: 2,
   jitter: 0.2,
 };
-type ActiveWebhookSpooledHandler = {
-  laneKey: string;
-};
-
-const activeWebhookSpooledHandlersByLane = new Map<string, ActiveWebhookSpooledHandler>();
-
-function buildWebhookSpooledHandlerKey(params: { laneKey: string; spoolDir: string }): string {
-  return `${params.spoolDir}\0${params.laneKey}`;
-}
-
-function resolveActiveWebhookSpooledLaneKeys(spoolDir: string): Set<string> {
-  const laneKeys = new Set<string>();
-  const prefix = `${spoolDir}\0`;
-  for (const [handlerKey, handler] of activeWebhookSpooledHandlersByLane) {
-    if (handlerKey.startsWith(prefix)) {
-      laneKeys.add(handler.laneKey);
-    }
-  }
-  return laneKeys;
-}
-
-async function listenHttpServer(params: {
-  server: ReturnType<typeof createServer>;
-  port: number;
-  host: string;
-}) {
-  await new Promise<void>((resolve, reject) => {
-    const onError = (err: Error) => {
-      params.server.off("error", onError);
-      reject(err);
-    };
-    params.server.once("error", onError);
-    params.server.listen(params.port, params.host, () => {
-      params.server.off("error", onError);
-      resolve();
-    });
-  });
-}
-
-function resolveWebhookPublicUrl(params: {
-  configuredPublicUrl?: string;
-  server: ReturnType<typeof createServer>;
-  path: string;
-  host: string;
-  port: number;
-}) {
-  if (params.configuredPublicUrl) {
-    return params.configuredPublicUrl;
-  }
-  const address = params.server.address();
-  if (address && typeof address !== "string") {
-    const resolvedHost =
-      params.host === "0.0.0.0" || address.address === "0.0.0.0" || address.address === "::"
-        ? "localhost"
-        : address.address;
-    return `http://${resolvedHost}:${address.port}${params.path}`;
-  }
-  const fallbackHost = params.host === "0.0.0.0" ? "localhost" : params.host;
-  return `http://${fallbackHost}:${params.port}${params.path}`;
-}
-
-async function initializeTelegramWebhookBotOnce(params: {
-  bot: ReturnType<typeof createTelegramBot>;
-  runtime: RuntimeEnv;
-  abortSignal?: AbortSignal;
-}) {
-  const initSignal = params.abortSignal as Parameters<(typeof params.bot)["init"]>[0];
-  await withTelegramApiErrorLogging({
-    operation: "getMe",
-    runtime: params.runtime,
-    fn: () => params.bot.init(initSignal),
-  });
-}
-
-async function initializeTelegramWebhookBot(params: {
-  abortSignal?: AbortSignal;
-  bot: ReturnType<typeof createTelegramBot>;
-  retryPolicy: BackoffPolicy;
-  runtime: RuntimeEnv;
-}) {
-  let attempt = 0;
-  while (true) {
-    try {
-      await initializeTelegramWebhookBotOnce({
-        bot: params.bot,
-        runtime: params.runtime,
-        abortSignal: params.abortSignal,
-      });
-      return;
-    } catch (err) {
-      if (
-        !isRetryableTelegramApiError(err, { context: "webhook" }) ||
-        params.abortSignal?.aborted
-      ) {
-        throw err;
-      }
-      attempt += 1;
-      const delayMs = computeBackoff(params.retryPolicy, attempt);
-      params.runtime.log?.(
-        `telegram getMe retry ${attempt} scheduled in ${formatDurationPrecise(delayMs)}`,
-      );
-      await sleepWithAbort(delayMs, params.abortSignal);
-    }
-  }
-}
-
-function resolveSingleHeaderValue(header: string | string[] | undefined): string | undefined {
-  if (typeof header === "string") {
-    return header;
-  }
-  if (Array.isArray(header) && header.length === 1) {
-    return header[0];
-  }
-  return undefined;
-}
-
-function hasValidTelegramWebhookSecret(
-  secretHeader: string | undefined,
-  expectedSecret: string,
-): boolean {
-  return safeEqualSecret(secretHeader, expectedSecret);
-}
-
-function parseIpLiteral(value: string | undefined): string | undefined {
-  const trimmed = normalizeOptionalString(value);
-  if (!trimmed) {
-    return undefined;
-  }
-  if (trimmed.startsWith("[")) {
-    const end = trimmed.indexOf("]");
-    if (end !== -1) {
-      const candidate = trimmed.slice(1, end);
-      return net.isIP(candidate) === 0 ? undefined : candidate;
-    }
-  }
-  if (net.isIP(trimmed) !== 0) {
-    return trimmed;
-  }
-  const lastColon = trimmed.lastIndexOf(":");
-  if (lastColon > -1 && trimmed.includes(".") && trimmed.indexOf(":") === lastColon) {
-    const candidate = trimmed.slice(0, lastColon);
-    return net.isIP(candidate) === 4 ? candidate : undefined;
-  }
-  return undefined;
-}
-
-function isTrustedProxyAddress(
-  ip: string | undefined,
-  trustedProxies?: readonly string[],
-): boolean {
-  const candidate = parseIpLiteral(ip);
-  if (!candidate || !trustedProxies?.length) {
-    return false;
-  }
-  const blockList = new net.BlockList();
-  for (const proxy of trustedProxies) {
-    const trimmed = normalizeOptionalString(proxy) ?? "";
-    if (!trimmed) {
-      continue;
-    }
-    if (trimmed.includes("/")) {
-      const [address, prefix] = trimmed.split("/", 2);
-      if (!address) {
-        continue;
-      }
-      const parsedPrefix = parseStrictNonNegativeInteger(prefix);
-      const family = net.isIP(address);
-      if (family === 4 && parsedPrefix !== undefined && parsedPrefix >= 0 && parsedPrefix <= 32) {
-        blockList.addSubnet(address, parsedPrefix, "ipv4");
-      }
-      if (family === 6 && parsedPrefix !== undefined && parsedPrefix >= 0 && parsedPrefix <= 128) {
-        blockList.addSubnet(address, parsedPrefix, "ipv6");
-      }
-      continue;
-    }
-    if (net.isIP(trimmed) === 4) {
-      blockList.addAddress(trimmed, "ipv4");
-      continue;
-    }
-    if (net.isIP(trimmed) === 6) {
-      blockList.addAddress(trimmed, "ipv6");
-    }
-  }
-  return blockList.check(candidate, net.isIP(candidate) === 6 ? "ipv6" : "ipv4");
-}
-
-function resolveForwardedClientIp(
-  forwardedFor: string | undefined,
-  trustedProxies?: readonly string[],
-): string | undefined {
-  if (!trustedProxies?.length) {
-    return undefined;
-  }
-  const forwardedChain = forwardedFor
-    ?.split(",")
-    .map((entry) => parseIpLiteral(entry))
-    .filter((entry): entry is string => Boolean(entry));
-  if (!forwardedChain?.length) {
-    return undefined;
-  }
-  for (let index = forwardedChain.length - 1; index >= 0; index -= 1) {
-    const hop = forwardedChain[index];
-    if (!isTrustedProxyAddress(hop, trustedProxies)) {
-      return hop;
-    }
-  }
-  return undefined;
-}
-
-function resolveTelegramWebhookClientIp(req: IncomingMessage, config?: OpenClawConfig): string {
-  const remoteAddress = parseIpLiteral(req.socket.remoteAddress);
-  const trustedProxies = config?.gateway?.trustedProxies;
-  if (!remoteAddress) {
-    return "unknown";
-  }
-  if (!isTrustedProxyAddress(remoteAddress, trustedProxies)) {
-    return remoteAddress;
-  }
-  const forwardedFor = Array.isArray(req.headers["x-forwarded-for"])
-    ? req.headers["x-forwarded-for"][0]
-    : req.headers["x-forwarded-for"];
-  const forwardedClientIp = resolveForwardedClientIp(forwardedFor, trustedProxies);
-  if (forwardedClientIp) {
-    return forwardedClientIp;
-  }
-  if (config?.gateway?.allowRealIpFallback === true) {
-    const realIp = Array.isArray(req.headers["x-real-ip"])
-      ? req.headers["x-real-ip"][0]
-      : req.headers["x-real-ip"];
-    return parseIpLiteral(realIp) ?? "unknown";
-  }
-  return "unknown";
-}
-
-function resolveTelegramWebhookRateLimitKey(
-  req: IncomingMessage,
-  path: string,
-  config?: OpenClawConfig,
-): string {
-  return `${path}:${resolveTelegramWebhookClientIp(req, config)}`;
-}
-
-function resolveWebhookSpooledUpdateLaneKey(update: unknown): string {
-  return getTelegramSequentialKey({
-    update: update as Parameters<typeof getTelegramSequentialKey>[0]["update"],
-  });
-}
-
-async function releaseFailedWebhookSpooledUpdate(params: {
-  err: unknown;
-  log: (line: string) => void;
-  update: ClaimedTelegramSpooledUpdate;
-}): Promise<void> {
-  const laneKey = resolveWebhookSpooledUpdateLaneKey(params.update.update);
-  const nonRetryable = resolveNonRetryableSpooledUpdateFailure(params.err);
-  if (nonRetryable) {
-    const failed = await failTelegramSpooledUpdateClaim({
-      update: params.update,
-      reason: nonRetryable.reason,
-      message: nonRetryable.message,
-    });
-    if (failed) {
-      params.log(
-        `[telegram][diag] webhook spooled update ${params.update.updateId} failed with non-retryable ${nonRetryable.reason}; dead-lettered: ${nonRetryable.message}`,
-      );
-    }
-    return;
-  }
-
-  const attempt = resolveSpooledUpdateAttemptNumber(params.update);
-  if (shouldDeadLetterRetryableSpooledUpdate(params.update, attempt)) {
-    const message = formatErrorMessage(params.err);
-    const failed = await failTelegramSpooledUpdateClaim({
-      update: params.update,
-      reason: "retry-limit-exceeded",
-      message,
-    });
-    if (failed) {
-      // Retryable poison updates must eventually become tombstones, but not
-      // during ordinary transient provider or state-store outages.
-      params.log(
-        `[telegram][warn] webhook spooled update ${params.update.updateId} on lane ${laneKey} reached retry limit after ${attempt} attempts; dead-lettered: ${message}`,
-      );
-    }
-    return;
-  }
-
-  await releaseTelegramSpooledUpdateClaim(params.update, {
-    lastError: formatErrorMessage(params.err),
-  });
-  params.log(
-    `[telegram][diag] webhook spooled update ${params.update.updateId} failed; keeping for retry attempt ${attempt + 1}/${TELEGRAM_SPOOLED_RETRY_MAX_ATTEMPTS}: ${formatErrorMessage(params.err)}`,
-  );
-}
-
-function startWebhookSpooledUpdateClaimRefresh(params: {
-  log: (line: string) => void;
-  update: ClaimedTelegramSpooledUpdate;
-}): () => void {
-  let stopped = false;
-  let refreshing = false;
-  const refresh = async (): Promise<void> => {
-    if (stopped || refreshing) {
-      return;
-    }
-    refreshing = true;
-    try {
-      const refreshed = await refreshTelegramSpooledUpdateClaim(params.update);
-      if (!refreshed && !stopped) {
-        params.log(
-          `[telegram][diag] webhook spooled update ${params.update.updateId} claim refresh lost ownership`,
-        );
-      }
-    } catch (err) {
-      params.log(
-        `[telegram][diag] webhook spooled update ${params.update.updateId} claim refresh failed: ${formatErrorMessage(err)}`,
-      );
-    } finally {
-      refreshing = false;
-    }
-  };
-  const timer = setInterval(() => {
-    void refresh();
-  }, TELEGRAM_WEBHOOK_SPOOLED_CLAIM_REFRESH_INTERVAL_MS);
-  timer.unref?.();
-  return () => {
-    if (stopped) {
-      return;
-    }
-    stopped = true;
-    clearInterval(timer);
-  };
-}
-
-type WebhookSpooledDeferredWorkResult = TelegramMessageProcessingResult & {
-  timedOut?: boolean;
-};
-
-class WebhookSpooledHandlerTimeoutError extends Error {
-  constructor(
-    message: string,
-    readonly replayTask: Promise<{ deferredWork?: TelegramSpooledReplayDeferredParticipant }>,
-  ) {
-    super(message);
-    this.name = "WebhookSpooledHandlerTimeoutError";
-  }
-}
-
-function formatWebhookSpooledHandlerTimeoutMessage(params: {
-  laneKey: string;
-  updateId: number;
-}): string {
-  const age = formatDurationPrecise(TELEGRAM_WEBHOOK_SPOOLED_HANDLER_TIMEOUT_MS);
-  return `Telegram webhook spool processing timed out behind update ${params.updateId} on lane ${params.laneKey} after ${age}; marking the update failed.`;
-}
-
-async function failTimedOutWebhookSpooledUpdate(params: {
-  log: (line: string) => void;
-  message: string;
-  update: ClaimedTelegramSpooledUpdate;
-}): Promise<void> {
-  const failed = await failTelegramSpooledUpdateClaim({
-    update: params.update,
-    reason: "handler-timeout",
-    message: params.message,
-  });
-  if (!failed) {
-    params.log(
-      `[telegram][diag] timed out webhook spooled update ${params.update.updateId} no longer had a processing marker to fail.`,
-    );
-  }
-}
-
-async function waitForTimedOutWebhookReplayGrace(params: {
-  log: (line: string) => void;
-  replayTask: Promise<{ deferredWork?: TelegramSpooledReplayDeferredParticipant }>;
-  updateId: number;
-}): Promise<boolean> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      params.replayTask.then(
-        () => true,
-        (replayErr: unknown) => {
-          params.log(
-            `[telegram][diag] timed out webhook spooled update ${params.updateId} replay later failed: ${formatErrorMessage(replayErr)}`,
-          );
-          return true;
-        },
-      ),
-      new Promise<boolean>((resolve) => {
-        timer = setTimeout(() => resolve(false), TELEGRAM_WEBHOOK_SPOOLED_HANDLER_ABORT_GRACE_MS);
-        timer.unref?.();
-      }),
-    ]);
-  } finally {
-    if (timer) {
-      clearTimeout(timer);
-    }
-  }
-}
-
-type WebhookSpooledUpdateHandlerResult = {
-  retainLaneGuardTask?: Promise<unknown>;
-};
-
-async function runWebhookSpooledReplayWithTimeout(params: {
-  bot: ReturnType<typeof createTelegramBot>;
-  laneKey: string;
-  rawUpdate: object;
-  update: Parameters<ReturnType<typeof createTelegramBot>["handleUpdate"]>[0];
-  updateId: number;
-}): Promise<{ deferredWork?: TelegramSpooledReplayDeferredParticipant }> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const replayTask = runWithTelegramSpooledReplayUpdate(params.rawUpdate, async () => {
-    await params.bot.handleUpdate(params.update);
-  });
-  replayTask.catch(() => undefined);
-  const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      reject(
-        new WebhookSpooledHandlerTimeoutError(
-          formatWebhookSpooledHandlerTimeoutMessage({
-            laneKey: params.laneKey,
-            updateId: params.updateId,
-          }),
-          replayTask,
-        ),
-      );
-    }, TELEGRAM_WEBHOOK_SPOOLED_HANDLER_TIMEOUT_MS);
-    timer.unref?.();
-  });
-  try {
-    return await Promise.race([replayTask, timeout]);
-  } finally {
-    if (timer) {
-      clearTimeout(timer);
-    }
-  }
-}
-
-async function waitForWebhookSpooledDeferredWork(params: {
-  deferredWork: TelegramSpooledReplayDeferredParticipant;
-  laneKey: string;
-  log: (line: string) => void;
-  update: ClaimedTelegramSpooledUpdate;
-}): Promise<WebhookSpooledDeferredWorkResult> {
-  let timeoutError: Error | undefined;
-  const timer = setTimeout(() => {
-    const age = formatDurationPrecise(TELEGRAM_WEBHOOK_SPOOLED_HANDLER_TIMEOUT_MS);
-    const message = `Telegram webhook spool buffered processing timed out behind update ${params.update.updateId} on lane ${params.laneKey} after ${age}; marking the update failed.`;
-    params.log(`[telegram] ${message}`);
-    timeoutError = new Error(message);
-    params.deferredWork.settle({
-      kind: "failed-retryable",
-      error: timeoutError,
-    });
-  }, TELEGRAM_WEBHOOK_SPOOLED_HANDLER_TIMEOUT_MS);
-  timer.unref?.();
-  try {
-    const result = await params.deferredWork.task.catch(
-      (err: unknown): TelegramMessageProcessingResult => ({
-        kind: "failed-retryable",
-        error: err,
-      }),
-    );
-    // A durable-adoption hold can discard the timeout and settle completed.
-    // Only the exact timeout result owns the handler-timeout failure path.
-    return timeoutError !== undefined &&
-      result.kind === "failed-retryable" &&
-      result.error === timeoutError
-      ? { ...result, timedOut: true }
-      : result;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function handleWebhookSpooledUpdate(params: {
-  accountId: string;
-  abortSignal?: AbortSignal;
-  bot: ReturnType<typeof createTelegramBot>;
-  log: (line: string) => void;
-  update: ClaimedTelegramSpooledUpdate;
-}): Promise<WebhookSpooledUpdateHandlerResult> {
-  let replay: { deferredWork?: TelegramSpooledReplayDeferredParticipant };
-  try {
-    const rawUpdate = params.update.update;
-    if (!rawUpdate || typeof rawUpdate !== "object") {
-      throw new Error("Telegram spooled webhook update payload was invalid.");
-    }
-    const laneKey = resolveWebhookSpooledUpdateLaneKey(rawUpdate);
-    const update = rawUpdate as Parameters<typeof params.bot.handleUpdate>[0];
-    replay = await runWebhookSpooledReplayWithTimeout({
-      bot: params.bot,
-      laneKey,
-      rawUpdate,
-      update,
-      updateId: params.update.updateId,
-    });
-  } catch (err) {
-    if (err instanceof WebhookSpooledHandlerTimeoutError) {
-      params.log(`[telegram] ${err.message}`);
-      const scopedReplyFenceLaneKey = buildTelegramReplyFenceLaneKey({
-        accountId: params.accountId,
-        sequentialKey: resolveWebhookSpooledUpdateLaneKey(params.update.update),
-      });
-      const abortedReplyWork = supersedeTelegramReplyFenceLane(scopedReplyFenceLaneKey);
-      if (!abortedReplyWork) {
-        params.log(
-          `[telegram][diag] timed out webhook spooled update ${params.update.updateId} had no active reply fence on lane ${scopedReplyFenceLaneKey}.`,
-        );
-      }
-      await failTimedOutWebhookSpooledUpdate({
-        log: params.log,
-        message: err.message,
-        update: params.update,
-      });
-      const replaySettled = await waitForTimedOutWebhookReplayGrace({
-        log: params.log,
-        replayTask: err.replayTask,
-        updateId: params.update.updateId,
-      });
-      if (replaySettled) {
-        return {};
-      }
-      return {
-        retainLaneGuardTask: err.replayTask.catch((replayErr: unknown) => {
-          params.log(
-            `[telegram][diag] timed out webhook spooled update ${params.update.updateId} replay later failed: ${formatErrorMessage(replayErr)}`,
-          );
-        }),
-      };
-    }
-    await releaseFailedWebhookSpooledUpdate({
-      err,
-      log: params.log,
-      update: params.update,
-    });
-    return {};
-  }
-  if (replay.deferredWork) {
-    const result = await waitForWebhookSpooledDeferredWork({
-      deferredWork: replay.deferredWork,
-      laneKey: resolveWebhookSpooledUpdateLaneKey(params.update.update),
-      log: params.log,
-      update: params.update,
-    });
-    if (result.kind === "failed-retryable") {
-      if (result.timedOut) {
-        await failTimedOutWebhookSpooledUpdate({
-          log: params.log,
-          message: formatErrorMessage(result.error),
-          update: params.update,
-        });
-        return {};
-      }
-      await releaseFailedWebhookSpooledUpdate({
-        err: result.error,
-        log: params.log,
-        update: params.update,
-      });
-      return {};
-    }
-  }
-  await completeTelegramSpooledUpdateWithRetry({
-    update: params.update,
-    abortSignal: params.abortSignal,
-    onRetry: ({ attempt, delayMs, error }) => {
-      params.log(
-        `[telegram][diag] webhook spooled update ${params.update.updateId} completion retry ${attempt} scheduled in ${formatDurationPrecise(delayMs)}: ${formatErrorMessage(error)}`,
-      );
-    },
-  });
-  return {};
-}
 
 export async function startTelegramWebhook(opts: {
   token: string;

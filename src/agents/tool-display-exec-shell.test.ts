@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isBenignHousekeepingShellCommand } from "./tool-display-exec-shell.js";
+import { isBenignHousekeepingShellCommand } from "./tool-display-exec-benign-housekeeping.js";
 
 describe("isBenignHousekeepingShellCommand", () => {
   it("returns true when every stage is benign housekeeping", () => {
@@ -26,7 +26,7 @@ describe("isBenignHousekeepingShellCommand", () => {
     expect(isBenignHousekeepingShellCommand("npm run build")).toBe(false);
   });
 
-  it("returns false for side-effecting find forms (ENG-16318 cubic P1)", () => {
+  it("returns false for side-effecting find forms", () => {
     // `find` is benign only as pure traversal; -delete/-exec/-ok run real work.
     expect(isBenignHousekeepingShellCommand("find . -delete")).toBe(false);
     expect(isBenignHousekeepingShellCommand("find . -name '*.tmp' -exec rm {} +")).toBe(false);
@@ -43,7 +43,7 @@ describe("isBenignHousekeepingShellCommand", () => {
     expect(isBenignHousekeepingShellCommand("python build.py || find /")).toBe(false);
   });
 
-  it("fails closed on shell control the stage splitter cannot model (ENG-16318 gandalfboon)", () => {
+  it("fails closed on shell control the stage splitter cannot model", () => {
     // splitTopLevelStages only breaks on ;/&&/||, and splitShellWords treats a
     // newline as whitespace — so these once collapsed to one stage whose benign
     // first word ("looked like" mkdir/ls/printf/echo) hid real work, dropping the
@@ -56,7 +56,25 @@ describe("isBenignHousekeepingShellCommand", () => {
     expect(isBenignHousekeepingShellCommand("echo $(rm -rf dist)")).toBe(false);
   });
 
-  it("does not fail open on a find with a long predicate list ending in -delete (ENG-16318 gandalfboon)", () => {
+  it("fails closed on a compound keyword stage splitTopLevelStages keeps whole", () => {
+    // until/case (and if/for/{.../}/subshells) make splitTopLevelStages keep the
+    // whole command as one stage; checking only its first word ("cat"/"touch")
+    // let the loop/case body's real work hide behind a benign-looking head.
+    expect(
+      isBenignHousekeepingShellCommand("cat notes.txt; until false; do rm -rf dist; done"),
+    ).toBe(false);
+    expect(isBenignHousekeepingShellCommand("touch a; case x in x) rm -rf dist;; esac")).toBe(
+      false,
+    );
+  });
+
+  it("fails closed on an unsupported shell-word parse", () => {
+    // parseShellWords reports unsupported for shapes it cannot safely tokenize
+    // (unmatched quote); classifying from a partial parse would be a guess.
+    expect(isBenignHousekeepingShellCommand("cat 'unterminated")).toBe(false);
+  });
+
+  it("does not fail open on a find with a long predicate list ending in -delete", () => {
     // splitShellWords used to cap at 48 words, so -delete past that cap was never
     // seen and the side-effect guard failed open. The predicate scan must be uncapped.
     const longPredicates = Array.from({ length: 30 }, (_, i) => `-name '*.x${i}' -o`).join(" ");

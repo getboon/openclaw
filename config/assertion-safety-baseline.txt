@@ -1256,15 +1256,9 @@ extensions/telegram/src/bot-info.ts	1
 extensions/telegram/src/bot-message-context.body.ts	1
 extensions/telegram/src/bot-message-context.session.ts	2
 extensions/telegram/src/bot-message-context.ts	3
-extensions/telegram/src/bot-message-dispatch-draft.ts	5
-extensions/telegram/src/bot-message-dispatch-reply.ts	2
-extensions/telegram/src/bot-message-dispatch-session.ts	1
-extensions/telegram/src/bot-message-dispatch-turn.ts	2
 extensions/telegram/src/bot-message-dispatch.ts	4
-extensions/telegram/src/bot-native-command-dispatch.ts	1
 extensions/telegram/src/bot-native-command-menu.ts	1
-extensions/telegram/src/bot-native-command-plugins.ts	3
-extensions/telegram/src/bot-native-commands.ts	6
+extensions/telegram/src/bot-native-commands.ts	1
 extensions/telegram/src/bot/body-helpers.ts	1
 extensions/telegram/src/bot/delivery.replies.ts	1
 extensions/telegram/src/bot/delivery.resolve-media.ts	1
@@ -1294,7 +1288,7 @@ extensions/telegram/src/outbound-message-context.ts	2
 extensions/telegram/src/poll-answer-context.ts	1
 extensions/telegram/src/polling-lease.ts	1
 extensions/telegram/src/polling-liveness.ts	1
-extensions/telegram/src/polling-session.ts	3
+extensions/telegram/src/polling-session.ts	1
 extensions/telegram/src/probe.ts	3
 extensions/telegram/src/raw-update-log.ts	1
 extensions/telegram/src/reply-parameters.ts	2
@@ -1303,7 +1297,6 @@ extensions/telegram/src/rich-message.ts	1
 extensions/telegram/src/security-audit.ts	7
 extensions/telegram/src/send-actions.ts	2
 extensions/telegram/src/send-context.ts	2
-extensions/telegram/src/send-edit.ts	1
 extensions/telegram/src/send-location.ts	2
 extensions/telegram/src/send-outbound.ts	1
 extensions/telegram/src/send.ts	18
@@ -1326,7 +1319,6 @@ extensions/telegram/src/thread-bindings-store.ts	3
 extensions/telegram/src/thread-bindings.ts	2
 extensions/telegram/src/topic-name-cache.ts	3
 extensions/telegram/src/update-offset-store.ts	1
-extensions/telegram/src/webhook.ts	3
 extensions/tencent/stream.ts	5
 extensions/thread-ownership/index.ts	4
 extensions/tlon/src/channel.runtime.ts	3
@@ -2122,7 +2114,7 @@ src/agents/tools/pdf-tool.ts	5
 src/agents/tools/portal-tool.ts	1
 src/agents/tools/screen-tool.ts	1
 src/agents/tools/session-status-tool.ts	6
-src/agents/tools/sessions-history-tool.ts	7
+src/agents/tools/sessions-history-tool.ts	3
 src/agents/tools/sessions-list-tool.ts	5
 src/agents/tools/sessions-search-tool.ts	1
 src/agents/tools/sessions-send-tool.ts	1
@@ -3112,7 +3104,7 @@ src/infra/approval-handler-bootstrap.ts	1
 src/infra/approval-handler-runtime.ts	15
 src/infra/approval-presentation.ts	3
 src/infra/backup-archive-publication.ts	6
-src/infra/backup-create-stream.ts	3
+src/infra/backup-create-stream.ts	4
 src/infra/backup-create.ts	1
 src/infra/backup-tar-retry.ts	4
 src/infra/bonjour-discovery.ts	5

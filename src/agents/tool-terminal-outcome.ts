@@ -5,7 +5,7 @@ import {
   peekPreExecutionBlockedToolCall,
 } from "./agent-tools.before-tool-call.state.js";
 import type { EmbeddedRunAttemptParams } from "./embedded-agent-runner/run/types.js";
-import { isBenignHousekeepingShellCommand } from "./tool-display-exec-shell.js";
+import { isBenignHousekeepingShellCommand } from "./tool-display-exec-benign-housekeeping.js";
 import { buildToolEffectReceipt } from "./tool-effect-receipt.js";
 import { createToolErrorState } from "./tool-error-state.js";
 import { isExecLikeToolName, type ToolErrorSummary } from "./tool-error-summary.js";
