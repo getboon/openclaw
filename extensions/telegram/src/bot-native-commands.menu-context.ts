@@ -64,7 +64,7 @@ export type TelegramCommandMenuModelContext = {
   fastMode?: SessionEntry["fastMode"];
 };
 
-export function buildTelegramCommandMenuModelContext(params: {
+function buildTelegramCommandMenuModelContext(params: {
   provider: string;
   model: string;
   thinkingLevel?: string;

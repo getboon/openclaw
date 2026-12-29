@@ -12,7 +12,7 @@ export type ChatHistoryPaginationMetadata = {
   totalMessages?: number;
 };
 
-export function readHistoryMessageSeq(message: unknown): number | undefined {
+function readHistoryMessageSeq(message: unknown): number | undefined {
   if (!message || typeof message !== "object" || Array.isArray(message)) {
     return undefined;
   }
@@ -26,7 +26,7 @@ export function readHistoryMessageSeq(message: unknown): number | undefined {
   return asPositiveSafeInteger(seq);
 }
 
-export function readHistoryMessageId(message: unknown): string | undefined {
+function readHistoryMessageId(message: unknown): string | undefined {
   if (!message || typeof message !== "object" || Array.isArray(message)) {
     return undefined;
   }

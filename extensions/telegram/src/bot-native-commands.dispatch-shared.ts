@@ -23,7 +23,7 @@ export function resolveTelegramNativeCommandDisableBlockStreaming(
   return typeof blockStreamingEnabled === "boolean" ? !blockStreamingEnabled : undefined;
 }
 
-export type TelegramNativeCommandRuntimeContext = {
+type TelegramNativeCommandRuntimeContext = {
   chatId: number;
   threadSpec: ReturnType<typeof resolveTelegramThreadSpec>;
   route: ReturnType<typeof resolveTelegramConversationRoute>["route"];
@@ -32,7 +32,7 @@ export type TelegramNativeCommandRuntimeContext = {
   chunkMode: TelegramChunkMode;
 };
 
-export type TelegramNativeCommandDeliveryBaseOptions = {
+type TelegramNativeCommandDeliveryBaseOptions = {
   cfg: OpenClawConfig;
   chatId: string;
   accountId: string;
