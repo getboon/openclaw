@@ -27,6 +27,11 @@ concurrency:
 
 jobs:
   install_smoke:
+    # install-smoke-reusable.yml's trusted release harness only trusts a
+    # canonical openclaw/openclaw checkout (install-smoke-reusable.yml's
+    # "Restore exact trusted workflow revision" step hard-fails otherwise);
+    # skip cleanly on forks instead of failing this schedule every run.
+    if: github.repository == 'openclaw/openclaw'
     permissions:
       actions: read
       contents: read
