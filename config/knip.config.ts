@@ -414,6 +414,9 @@ const config = {
     "src/shared/text/assistant-visible-text.ts",
     bundledPluginFile("telegram", "src/bot/reply-threading.ts"),
     bundledPluginFile("telegram", "src/draft-chunking.ts"),
+    // No production importer yet; src/channels/turn/message-turn-guardrails.test.ts
+    // polices this exact path/content as a migration target.
+    bundledPluginFile("telegram", "src/bot-message-dispatch-context.ts"),
   ],
   // Knip's `ignoreFiles` only suppresses unused-file findings. Test helpers
   // belong in `ignore` so they do not inflate unused-export/type findings.
