@@ -2,11 +2,13 @@
 import { formatInboundMediaUnavailableText } from "openclaw/plugin-sdk/channel-inbound";
 import {
   buildMSTeamsGraphMessageUrls,
+  buildMSTeamsMediaPayload,
   downloadMSTeamsAttachments,
   downloadMSTeamsBotFrameworkAttachments,
   downloadMSTeamsGraphMedia,
   extractMSTeamsHtmlAttachmentIds,
   isBotFrameworkPersonalChatId,
+  resolveMSTeamsInboundAttachmentPresentation,
   type MSTeamsAccessTokenProvider,
   type MSTeamsAttachmentFailure,
   type MSTeamsAttachmentLike,
@@ -369,6 +371,46 @@ export async function resolveMSTeamsInboundMedia(params: {
     .filter(({ sourceUrl }) => sourceUrl === undefined || !resolvedSourceUrls.has(sourceUrl))
     .map(({ failure }) => failure);
   return { media: mediaList, failures };
+}
+
+/**
+ * Resolves inbound media and folds the result straight into the agent-facing
+ * body text and reply payload, so callers never have to re-derive the
+ * resolved-media filter (path-less placeholders carry diagnostic identity
+ * only and never reach the agent as content) or the media placeholder shared
+ * between the two outputs.
+ */
+export async function resolveMSTeamsInboundMediaForDispatch(
+  params: Parameters<typeof resolveMSTeamsInboundMedia>[0] & {
+    body: string;
+    mediaPlaceholder: string;
+    expectedMediaCount: number;
+  },
+): Promise<{
+  agentBody: string;
+  mediaPayload: ReturnType<typeof buildMSTeamsMediaPayload>;
+}> {
+  const { body, mediaPlaceholder, expectedMediaCount, ...mediaParams } = params;
+  const { media: mediaList, failures: mediaFailures } =
+    await resolveMSTeamsInboundMedia(mediaParams);
+  const resolvedMedia = mediaList.filter((media): media is MSTeamsInboundMedia & { path: string } =>
+    Boolean(media.path),
+  );
+  const mediaPayload = buildMSTeamsMediaPayload(
+    resolvedMedia.map((media) => ({ path: media.path, contentType: media.contentType })),
+    mediaFailures,
+  );
+  const materializedMediaPlaceholder = resolveMSTeamsInboundAttachmentPresentation(
+    resolvedMedia.map((media) => ({ contentType: media.contentType, name: media.path })),
+  ).placeholder;
+  const agentBody = resolveMSTeamsInboundMediaBody({
+    body,
+    mediaPlaceholder,
+    materializedMediaPlaceholder,
+    expectedMediaCount,
+    mediaCount: resolvedMedia.length,
+  });
+  return { agentBody, mediaPayload };
 }
 
 // Explicit field order (not JSON.stringify's insertion order, which a future

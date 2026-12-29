@@ -1,18 +1,9 @@
 // Msteams plugin module implements message handler behavior.
-import { formatAllowlistMatchMeta } from "openclaw/plugin-sdk/allow-from";
 import {
-  buildChannelInboundEventContext,
-  hasFinalInboundReplyDispatch,
-  logInboundDrop,
   resolveInboundMentionDecision,
-  resolveInboundReplyDispatchCounts,
   resolveInboundSessionEnvelopeContext,
 } from "openclaw/plugin-sdk/channel-inbound";
-import { bindIngressLifecycleToReplyOptions } from "openclaw/plugin-sdk/channel-outbound";
-import {
-  filterSupplementalContextItems,
-  resolveChannelContextVisibilityMode,
-} from "openclaw/plugin-sdk/context-visibility-runtime";
+import { resolveChannelContextVisibilityMode } from "openclaw/plugin-sdk/context-visibility-runtime";
 import {
   DEFAULT_GROUP_HISTORY_LIMIT,
   createChannelHistoryWindow,
@@ -21,22 +12,11 @@ import {
 import { sliceUtf16Safe, truncateUtf16Safe } from "openclaw/plugin-sdk/text-utility-runtime";
 import { serializeMSTeamsAdaptiveCardActionValue } from "../adaptive-card-submit.js";
 import {
-  buildMSTeamsMediaPayload,
   resolveMSTeamsInboundAttachmentPresentation,
   summarizeMSTeamsHtmlAttachments,
   type MSTeamsAttachmentLike,
-  type MSTeamsInboundMedia,
 } from "../attachments.js";
-import { extractHtmlFromAttachment } from "../attachments/shared.js";
-import { tryNormalizeBotFrameworkServiceUrl } from "../bot-framework-service-url.js";
-import type { StoredConversationReference } from "../conversation-store.js";
 import { formatUnknownError } from "../errors.js";
-import {
-  fetchChatMessageText,
-  fetchThreadReplies,
-  formatThreadContext,
-  type GraphThreadMessage,
-} from "../graph-thread.js";
 import { resolveGraphChatId } from "../graph-upload.js";
 import {
   extractMSTeamsConversationMessageId,
@@ -49,130 +29,25 @@ import {
 } from "../inbound.js";
 import type { MSTeamsMessageHandlerDeps } from "../monitor-handler.types.js";
 import type { MSTeamsIngressLifecycle } from "../msteams-ingress.js";
-import { resolveMSTeamsAllowlistMatch, resolveMSTeamsReplyPolicy } from "../policy.js";
+import { resolveMSTeamsReplyPolicy } from "../policy.js";
 import { extractMSTeamsPollVote } from "../polls.js";
-import { createMSTeamsReplyDispatcher } from "../reply-dispatcher.js";
-import {
-  createMSTeamsInboundDeadline,
-  withMSTeamsRequestDeadline,
-  type MSTeamsRequestDeadline,
-} from "../request-timeout.js";
 import { getMSTeamsRuntime } from "../runtime.js";
 import type { MSTeamsTurnContext } from "../sdk-types.js";
-import {
-  recordMSTeamsSentMessage,
-  wasMSTeamsMessageSentWithPersistence,
-} from "../sent-message-cache.js";
-import { resolveTeamGroupId } from "../team-identity.js";
-import {
-  fetchParentMessageCached,
-  formatParentContextEvent,
-  markParentContextInjected,
-  shouldInjectParentContext,
-  summarizeParentMessage,
-} from "../thread-parent-context.js";
+import { wasMSTeamsMessageSentWithPersistence } from "../sent-message-cache.js";
+import { createMSTeamsTeamAadGroupIdResolver } from "../team-identity.js";
 import { resolveMSTeamsSenderAccess } from "./access.js";
+import { buildStoredConversationReference } from "./conversation-reference.js";
 import { resolveMSTeamsGraphMediaFallback } from "./graph-fallback-default.js";
-import { resolveMSTeamsInboundMedia, resolveMSTeamsInboundMediaBody } from "./inbound-media.js";
+import { extractTextFromHtmlAttachments } from "./html-attachment-text.js";
+import { resolveMSTeamsInboundAccessDecision } from "./inbound-access-decision.js";
+import { buildMSTeamsInboundCtxPayload } from "./inbound-ctx-payload.js";
+import {
+  resolveMSTeamsInboundQuoteBody,
+  resolveMSTeamsThreadHistoryContext,
+} from "./inbound-graph-context.js";
+import { resolveMSTeamsInboundMediaForDispatch } from "./inbound-media.js";
+import { dispatchMSTeamsInboundTurn } from "./inbound-turn-dispatch.js";
 import { resolveMSTeamsRouteSessionKey } from "./thread-session.js";
-
-function extractTextFromHtmlAttachments(attachments: MSTeamsAttachmentLike[]): string {
-  for (const attachment of attachments) {
-    const raw = extractHtmlFromAttachment(attachment);
-    if (!raw) {
-      continue;
-    }
-    const text = raw
-      .replace(/<at[^>]*>.*?<\/at>/gis, " ")
-      .replace(/<a\b[^>]*href=["']([^"']+)["'][^>]*>(.*?)<\/a>/gis, "$2 $1")
-      .replace(/<br\s*\/?>/gi, "\n")
-      .replace(/<\/p>/gi, "\n")
-      .replace(/<[^>]+>/g, " ")
-      .replace(/&nbsp;/gi, " ")
-      .replace(/&amp;/gi, "&")
-      .replace(/\s+/g, " ")
-      .trim();
-    if (text) {
-      return text;
-    }
-  }
-  return "";
-}
-
-function formatMSTeamsSenderReason(params: {
-  reasonCode: string;
-  dmPolicy?: string;
-  groupPolicy?: string;
-}): string {
-  switch (params.reasonCode) {
-    case "dm_policy_open":
-      return "dmPolicy=open";
-    case "dm_policy_disabled":
-      return "dmPolicy=disabled";
-    case "dm_policy_pairing_required":
-      return "dmPolicy=pairing (not allowlisted)";
-    case "dm_policy_allowlisted":
-      return `dmPolicy=${params.dmPolicy ?? "allowlist"} (allowlisted)`;
-    case "dm_policy_not_allowlisted":
-      return `dmPolicy=${params.dmPolicy ?? "allowlist"} (not allowlisted)`;
-    case "group_policy_disabled":
-      return "groupPolicy=disabled";
-    case "group_policy_empty_allowlist":
-    case "route_sender_empty":
-      return "groupPolicy=allowlist (empty allowlist)";
-    case "group_policy_not_allowlisted":
-      return "groupPolicy=allowlist (not allowlisted)";
-    case "group_policy_open":
-      return "groupPolicy=open";
-    case "group_policy_allowed":
-      return `groupPolicy=${params.groupPolicy ?? "allowlist"}`;
-    default:
-      return params.reasonCode;
-  }
-}
-
-function buildStoredConversationReference(params: {
-  activity: MSTeamsTurnContext["activity"];
-  conversationId: string;
-  conversationType: string;
-  teamId?: string;
-  /** Thread root message ID for channel thread messages. */
-  threadId?: string;
-}): StoredConversationReference {
-  const { activity, conversationId, conversationType, teamId, threadId } = params;
-  const from = activity.from;
-  const conversation = activity.conversation;
-  const agent = activity.recipient;
-  const clientInfo = activity.entities?.find((e) => e.type === "clientInfo") as
-    | { timezone?: string }
-    | undefined;
-  // Bot Framework requires `tenantId` on outbound proactive activities so the
-  // connector can route them to the correct Azure AD tenant; missing it causes
-  // HTTP 403. Channel activities often leave `conversation.tenantId` unset, so
-  // prefer the canonical `channelData.tenant.id` source when available.
-  const channelDataTenantId = activity.channelData?.tenant?.id;
-  const tenantId = channelDataTenantId ?? conversation?.tenantId;
-  const aadObjectId = from?.aadObjectId;
-  const serviceUrl = tryNormalizeBotFrameworkServiceUrl(activity.serviceUrl);
-  return {
-    activityId: activity.id,
-    user: from ? { id: from.id, name: from.name, aadObjectId: from.aadObjectId } : undefined,
-    agent,
-    conversation: {
-      id: conversationId,
-      conversationType,
-      tenantId,
-    },
-    ...(tenantId ? { tenantId } : {}),
-    ...(aadObjectId ? { aadObjectId } : {}),
-    teamId,
-    channelId: activity.channelId,
-    ...(serviceUrl ? { serviceUrl } : {}),
-    locale: activity.locale,
-    ...(clientInfo?.timezone ? { timezone: clientInfo.timezone } : {}),
-    ...(threadId ? { threadId } : {}),
-  };
-}
 
 export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
   const {
@@ -314,137 +189,29 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
       msteamsCfg?.graphMediaFallback,
     );
 
-    if (isDirectMessage && msteamsCfg && senderAccess.decision !== "allow") {
-      if (senderAccess.reasonCode === "dm_policy_disabled") {
-        log.info("dropping dm (dms disabled)", {
-          sender: senderId,
-          label: senderName,
-        });
-        log.debug?.("dropping dm (dms disabled)");
-        return;
-      }
-      const allowMatch = resolveMSTeamsAllowlistMatch({
-        allowFrom: effectiveDmAllowFrom,
-        senderId,
-        senderName,
-        allowNameMatching,
-      });
-      if (senderAccess.decision === "pairing") {
-        conversationStore.upsert(conversationId, conversationRef).catch((err: unknown) => {
-          log.debug?.("failed to save conversation reference", {
-            error: formatUnknownError(err),
-          });
-        });
-        const request = await pairing.upsertPairingRequest({
-          id: senderId,
-          meta: { name: senderName },
-        });
-        if (request) {
-          log.info("msteams pairing request created", {
-            sender: senderId,
-            label: senderName,
-          });
-        }
-      }
-      log.debug?.("dropping dm (not allowlisted)", {
-        sender: senderId,
-        label: senderName,
-        allowlistMatch: formatAllowlistMatchMeta(allowMatch),
-      });
-      log.info("dropping dm (not allowlisted)", {
-        sender: senderId,
-        label: senderName,
-        dmPolicy,
-        reason: formatMSTeamsSenderReason({
-          reasonCode: senderAccess.reasonCode,
-          dmPolicy,
-          groupPolicy,
-        }),
-        allowlistMatch: formatAllowlistMatchMeta(allowMatch),
-      });
-      return;
-    }
-
-    if (!isDirectMessage && msteamsCfg) {
-      if (channelGate.allowlistConfigured && !channelGate.allowed) {
-        log.info("dropping group message (not in team/channel allowlist)", {
-          conversationId,
-          teamKey: channelGate.teamKey ?? "none",
-          channelKey: channelGate.channelKey ?? "none",
-          channelMatchKey: channelGate.channelMatchKey ?? "none",
-          channelMatchSource: channelGate.channelMatchSource ?? "none",
-        });
-        log.debug?.("dropping group message (not in team/channel allowlist)", {
-          conversationId,
-          teamKey: channelGate.teamKey ?? "none",
-          channelKey: channelGate.channelKey ?? "none",
-          channelMatchKey: channelGate.channelMatchKey ?? "none",
-          channelMatchSource: channelGate.channelMatchSource ?? "none",
-        });
-        return;
-      }
-
-      if (!senderAccess.allowed) {
-        if (senderAccess.reasonCode === "group_policy_disabled") {
-          log.info("dropping group message (groupPolicy: disabled)", {
-            conversationId,
-          });
-          log.debug?.("dropping group message (groupPolicy: disabled)", {
-            conversationId,
-          });
-          return;
-        }
-        if (
-          senderAccess.reasonCode === "group_policy_empty_allowlist" ||
-          senderAccess.reasonCode === "route_sender_empty"
-        ) {
-          log.info("dropping group message (groupPolicy: allowlist, no allowlist)", {
-            conversationId,
-          });
-          log.debug?.("dropping group message (groupPolicy: allowlist, no allowlist)", {
-            conversationId,
-          });
-          return;
-        }
-        // Fail closed for every other block reason too — including an unresolved or
-        // unsupported access-group reference in groupAllowFrom. A reason code this
-        // handler has no bespoke log line for is not permission to let the sender
-        // through; it must still drop the message the same as "not allowlisted".
-        const allowMatch = resolveMSTeamsAllowlistMatch({
-          allowFrom: effectiveGroupAllowFrom,
-          senderId,
-          senderName,
-          allowNameMatching,
-        });
-        log.debug?.("dropping group message (not in groupAllowFrom)", {
-          sender: senderId,
-          label: senderName,
-          allowlistMatch: formatAllowlistMatchMeta(allowMatch),
-        });
-        log.info("dropping group message (not in groupAllowFrom)", {
-          sender: senderId,
-          label: senderName,
-          allowlistMatch: formatAllowlistMatchMeta(allowMatch),
-        });
-        return;
-      }
-    }
-
-    if (commandAccess.shouldBlockControlCommand) {
-      logInboundDrop({
-        log: logVerboseMessage,
-        channel: "msteams",
-        reason: "control command (unauthorized)",
-        target: senderId,
-      });
-      return;
-    }
-
-    conversationStore.upsert(conversationId, conversationRef).catch((err: unknown) => {
-      log.debug?.("failed to save conversation reference", {
-        error: formatUnknownError(err),
-      });
+    const accessDecision = await resolveMSTeamsInboundAccessDecision({
+      isDirectMessage,
+      msteamsCfgConfigured: Boolean(msteamsCfg),
+      senderAccess,
+      dmPolicy,
+      groupPolicy,
+      channelGate,
+      commandAccess,
+      effectiveDmAllowFrom,
+      effectiveGroupAllowFrom,
+      senderId,
+      senderName,
+      allowNameMatching,
+      conversationId,
+      conversationRef,
+      conversationStore,
+      pairing,
+      log,
+      logVerboseMessage,
     });
+    if (accessDecision === "drop") {
+      return;
+    }
 
     const pollVote = extractMSTeamsPollVote(activity);
     if (pollVote) {
@@ -610,26 +377,13 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
     // (cached by `team-identity.ts`, so every downstream consumer below that
     // calls `resolveTeamAadGroupId` shares the same single Graph round-trip).
     const activityTeamAadGroupId = activity.channelData?.team?.aadGroupId;
-    // Created lazily on first use: an eager deadline would count unrelated
-    // preprocessing time below against identity resolution's 10s budget.
-    let teamIdentityDeadline: MSTeamsRequestDeadline | undefined;
-    // Always a function (never `undefined`) so callers can invoke it
-    // unconditionally; non-channel activities have no team to resolve, so it
-    // resolves to `undefined` without ever reaching Graph.
-    const resolveTeamAadGroupId = (): Promise<string | undefined> => {
-      if (!teamId) {
-        return Promise.resolve(undefined);
-      }
-      teamIdentityDeadline ??= createMSTeamsInboundDeadline();
-      return resolveTeamGroupId({
-        conversationTeamId: teamId,
-        aadGroupId: activityTeamAadGroupId,
-        getTeamDetails: context.getTeamDetails,
-        deadline: teamIdentityDeadline,
-      });
-    };
+    const resolveTeamAadGroupId = createMSTeamsTeamAadGroupIdResolver({
+      teamId,
+      aadGroupId: activityTeamAadGroupId,
+      getTeamDetails: context.getTeamDetails,
+    });
 
-    const { media: mediaList, failures: mediaFailures } = await resolveMSTeamsInboundMedia({
+    const { agentBody, mediaPayload } = await resolveMSTeamsInboundMediaForDispatch({
       attachments,
       htmlSummary: htmlSummary ?? undefined,
       maxBytes: mediaMaxBytes,
@@ -652,27 +406,9 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
       resolveTeamAadGroupId,
       preserveFilenames: (cfg as { media?: { preserveFilenames?: boolean } }).media
         ?.preserveFilenames,
-    });
-
-    // Path-less placeholders carry diagnostic identity only and never reach
-    // the agent as content; counting them would mask a fully-failed
-    // attachment's own unavailable notice.
-    const resolvedMedia = mediaList.filter(
-      (media): media is MSTeamsInboundMedia & { path: string } => Boolean(media.path),
-    );
-    const mediaPayload = buildMSTeamsMediaPayload(
-      resolvedMedia.map((media) => ({ path: media.path, contentType: media.contentType })),
-      mediaFailures,
-    );
-    const materializedMediaPlaceholder = resolveMSTeamsInboundAttachmentPresentation(
-      resolvedMedia.map((media) => ({ contentType: media.contentType, name: media.path })),
-    ).placeholder;
-    const agentBody = resolveMSTeamsInboundMediaBody({
       body: rawBody,
       mediaPlaceholder: attachmentPlaceholder,
-      materializedMediaPlaceholder,
       expectedMediaCount: attachmentPresentation.expectedMediaCount,
-      mediaCount: resolvedMedia.length,
     });
 
     // Fetch thread history when the message is a reply inside a Teams channel thread.
@@ -683,101 +419,26 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
     // immediate parent context even before the fuller `[Thread history]` block is assembled.
     // Parent fetches are cached (5 min LRU, 100 entries) and per-session deduped so
     // consecutive replies in the same thread do not re-inject identical context.
-    let threadContext: string | undefined;
-    // `threadId !== activity.id` excludes a top-level post: when the current
-    // message IS the thread root (no actual parent), there is nothing to
-    // hydrate.
-    if (threadId && threadId !== activity.id && isChannel && teamId) {
-      try {
-        const graphToken = await tokenProvider.getAccessToken("https://graph.microsoft.com");
-        const groupId = await resolveTeamAadGroupId();
-        if (!groupId) {
-          throw new Error("team AAD group id unresolved; refusing to use raw team id for Graph");
-        }
-        const threadFetchDeadline = createMSTeamsInboundDeadline();
-        // Use allSettled so a failure in one fetch does not discard the other.
-        // For example, reply-fetch 403 should not throw away a successful parent fetch.
-        const [parentResult, repliesResult] = await Promise.allSettled([
-          fetchParentMessageCached(
-            graphToken,
-            groupId,
-            conversationId,
-            threadId,
-            undefined,
-            threadFetchDeadline,
-          ),
-          fetchThreadReplies(
-            graphToken,
-            groupId,
-            conversationId,
-            threadId,
-            50,
-            threadFetchDeadline,
-          ),
-        ]);
-        const parentMsg = parentResult.status === "fulfilled" ? parentResult.value : undefined;
-        const replies = repliesResult.status === "fulfilled" ? repliesResult.value : [];
-        if (parentResult.status === "rejected") {
-          log.debug?.("failed to fetch parent message", {
-            error: formatUnknownError(parentResult.reason),
-          });
-        }
-        if (repliesResult.status === "rejected") {
-          log.debug?.("failed to fetch thread replies", {
-            error: formatUnknownError(repliesResult.reason),
-          });
-        }
-        const isThreadSenderAllowed = (msg: GraphThreadMessage) =>
-          groupPolicy === "allowlist"
-            ? resolveMSTeamsAllowlistMatch({
-                allowFrom: effectiveGroupAllowFrom,
-                senderId: msg.from?.user?.id ?? "",
-                senderName: msg.from?.user?.displayName,
-                allowNameMatching,
-              }).allowed
-            : true;
-        const parentSummary = summarizeParentMessage(parentMsg);
-        const visibleParentMessages = parentMsg
-          ? filterSupplementalContextItems({
-              items: [parentMsg],
-              mode: contextVisibilityMode,
-              kind: "thread",
-              isSenderAllowed: isThreadSenderAllowed,
-            }).items
-          : [];
-        if (
-          parentSummary &&
-          visibleParentMessages.length > 0 &&
-          shouldInjectParentContext(route.sessionKey, threadId)
-        ) {
-          core.system.enqueueSystemEvent(formatParentContextEvent(parentSummary), {
-            sessionKey: route.sessionKey,
-            contextKey: `msteams:thread-parent:${conversationId}:${threadId}`,
-          });
-          markParentContextInjected(route.sessionKey, threadId);
-        }
-        const allMessages = parentMsg ? [parentMsg, ...replies] : replies;
-        quoteSenderId = parentMsg?.from?.user?.id ?? parentMsg?.from?.application?.id ?? undefined;
-        quoteSenderName =
-          parentMsg?.from?.user?.displayName ??
-          parentMsg?.from?.application?.displayName ??
-          quoteInfo?.sender;
-        const { items: threadMessages } = filterSupplementalContextItems({
-          items: allMessages,
-          mode: contextVisibilityMode,
-          kind: "thread",
-          isSenderAllowed: isThreadSenderAllowed,
-        });
-        const formatted = formatThreadContext(threadMessages, activity.id);
-        if (formatted) {
-          threadContext = formatted;
-        }
-      } catch (err) {
-        log.debug?.("failed to fetch thread history", { error: formatUnknownError(err) });
-        // Graceful degradation: thread history is an optional enhancement.
-      }
-    }
-    quoteSenderName ??= quoteInfo?.sender;
+    const threadHistoryResult = await resolveMSTeamsThreadHistoryContext({
+      activity,
+      threadId,
+      isChannel,
+      teamId,
+      conversationId,
+      tokenProvider,
+      resolveTeamAadGroupId,
+      contextVisibilityMode,
+      groupPolicy,
+      effectiveGroupAllowFrom,
+      allowNameMatching,
+      sessionKey: route.sessionKey,
+      quoteInfo,
+      core,
+      log,
+    });
+    const threadContext = threadHistoryResult.threadContext;
+    quoteSenderId = threadHistoryResult.quoteSenderId;
+    quoteSenderName = threadHistoryResult.quoteSenderName;
 
     const envelopeFrom = isDirectMessage ? senderName : conversationType;
     const { envelopeOptions, previousTimestamp } = resolveInboundSessionEnvelopeContext({
@@ -821,89 +482,24 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
           })
         : undefined;
     const commandBody = text.trim();
-    const quoteSenderAllowed =
-      quoteInfo && quoteInfo.sender
-        ? !isChannel || groupPolicy !== "allowlist"
-          ? true
-          : resolveMSTeamsAllowlistMatch({
-              allowFrom: effectiveGroupAllowFrom,
-              senderId: quoteSenderId ?? "",
-              senderName: quoteSenderName,
-              allowNameMatching,
-            }).allowed
-        : true;
     // Prepend thread history to the agent body so the agent has full thread context.
     const bodyForAgent = threadContext
       ? `[Thread history]\n${threadContext}\n[/Thread history]\n\n${agentBody}`
       : agentBody;
 
-    // The inbound blockquote only carries a Teams-truncated `preview` snippet. Replace
-    // it with the complete quoted message via the app-only Graph chatMessage endpoint —
-    // restricted to 1:1 DMs because the fetched body would otherwise bypass the
-    // supplemental-quote visibility allowlist in a group chat or channel.
-    let quoteBody = quoteInfo?.body;
-    if (isDirectMessage && quoteInfo?.id) {
-      try {
-        // Start the deadline before the token wait, not after — a stalled token
-        // acquisition must count against the same budget as the Graph fetch it
-        // gates, or the 10s cap never actually bounds total preprocessing time.
-        const quoteDeadline = createMSTeamsInboundDeadline();
-        const graphToken = await withMSTeamsRequestDeadline({
-          deadline: quoteDeadline,
-          label: "MS Teams inbound quote token",
-          work: () => tokenProvider.getAccessToken("https://graph.microsoft.com"),
-        });
-        const fullText = await fetchChatMessageText(
-          graphToken,
-          graphConversationId,
-          quoteInfo.id,
-          quoteDeadline,
-        );
-        if (fullText) {
-          quoteBody = fullText;
-        }
-      } catch (err) {
-        log.debug?.("failed to fetch full quote text via Graph", {
-          error: formatUnknownError(err),
-        });
-        // Graceful degradation: the truncated preview is still a usable quote body.
-      }
-    }
+    const quoteBody = await resolveMSTeamsInboundQuoteBody({
+      isDirectMessage,
+      quoteInfo,
+      graphConversationId,
+      tokenProvider,
+      log,
+    });
 
-    // For Teams *channel* messages (not group chats / DMs), preserve the
-    // `aadGroupId/channelId` pair on NativeChannelId so downstream action
-    // handlers can route through `/teams/{aadGroupId}/channels/{channelId}`
-    // via Graph API. Graph rejects the Bot Framework team id
-    // (`19:...@thread.skype`) there — it needs the AAD group GUID, which
-    // `resolveTeamAadGroupId` resolves (and the inbound-media call above may
-    // have already cached). A failed resolution degrades to `undefined`
-    // rather than leaking the raw, Graph-incompatible team id.
-    const resolvedChannelTeamAadGroupId = isChannel
-      ? (activityTeamAadGroupId ?? (await resolveTeamAadGroupId().catch(() => undefined)))
-      : undefined;
-    // No `conversationId` fallback: it can carry a `;messageid=` suffix or
-    // otherwise differ from `channelData.channel.id`, so it is not a safe
-    // channel-id substitute.
-    const nativeChannelId =
-      resolvedChannelTeamAadGroupId && activity.channelData?.channel?.id
-        ? `${resolvedChannelTeamAadGroupId}/${activity.channelData.channel.id}`
-        : undefined;
-    const ctxPayload = buildChannelInboundEventContext({
+    const ctxPayload = await buildMSTeamsInboundCtxPayload({
       channelIngress,
       channel: "msteams",
       finalize: core.channel.reply.finalizeInboundContext,
       contextVisibility: contextVisibilityMode,
-      supplemental: {
-        quote: quoteInfo
-          ? {
-              id: quoteInfo.id ?? activity.replyToId ?? undefined,
-              body: quoteBody,
-              sender: quoteInfo.sender,
-              senderAllowed: quoteSenderAllowed,
-              isQuote: true,
-            }
-          : undefined,
-      },
       messageId: activity.id,
       timestamp: timestamp?.getTime() ?? Date.now(),
       from: teamsFrom,
@@ -916,7 +512,6 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
         id: conversationId,
         label: envelopeFrom,
         spaceId: teamId,
-        nativeChannelId,
       },
       route: {
         agentId: route.agentId,
@@ -928,8 +523,6 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
         // `to` is a mutable user-lookup alias; the conversation id is the stable,
         // authoritative route a DM reply must key reply-suppression on.
         originatingTo: isDirectMessage ? `conversation:${conversationId}` : undefined,
-        replyToId: quoteInfo?.id ?? activity.replyToId ?? undefined,
-        nativeChannelId,
       },
       message: {
         body: combinedBody,
@@ -952,119 +545,52 @@ export function createMSTeamsMessageHandler(deps: MSTeamsMessageHandlerDeps) {
         ReplyToIsQuote: quoteInfo ? true : undefined,
         ...mediaPayload,
       },
+      isChannel,
+      activityTeamAadGroupId,
+      resolveTeamAadGroupId,
+      channelDataChannelId: activity.channelData?.channel?.id,
+      quoteInfo,
+      quoteBody,
+      quoteSenderId,
+      quoteSenderName,
+      groupPolicy,
+      effectiveGroupAllowFrom,
+      allowNameMatching,
+      replyToId: activity.replyToId,
     });
 
     logVerboseMessage(`msteams inbound: from=${ctxPayload.From} preview="${preview}"`);
 
-    const sharePointSiteId = msteamsCfg?.sharePointSiteId;
-    const { dispatcherOptions, delivery, replyOptions } = createMSTeamsReplyDispatcher({
+    await dispatchMSTeamsInboundTurn({
       cfg,
-      agentId: route.agentId,
-      sessionKey: route.sessionKey,
-      accountId: route.accountId,
       runtime,
       log,
       app,
       appId,
+      tokenProvider,
+      textLimit,
+      sharePointSiteId: msteamsCfg?.sharePointSiteId,
+      replyStyle,
+      route,
+      conversationId,
       conversationRef,
       context,
-      replyStyle,
-      textLimit,
-      onSentMessageIds: (ids) => {
-        for (const id of ids) {
-          recordMSTeamsSentMessage(conversationId, id);
-        }
-      },
-      tokenProvider,
-      sharePointSiteId,
+      activity,
+      teamsFrom,
+      teamsTo,
+      timestamp,
+      rawBody,
+      bodyForAgent,
+      commandBody,
+      ctxPayload,
+      isRoomish,
+      historyKey,
+      conversationHistories,
+      historyLimit,
+      turnAdoptionLifecycle,
+      core,
+      logVerboseMessage,
     });
-
-    // Use Teams clientInfo timezone if no explicit userTimezone is configured.
-    // This ensures the agent knows the sender's timezone for time-aware responses
-    // and proactive sends within the same session.
-    const activityClientInfo = activity.entities?.find((e) => e.type === "clientInfo") as
-      | { timezone?: string }
-      | undefined;
-    const senderTimezone = activityClientInfo?.timezone || conversationRef.timezone;
-    const effectiveCfg =
-      senderTimezone && !cfg.agents?.defaults?.userTimezone
-        ? {
-            ...cfg,
-            agents: {
-              ...cfg.agents,
-              defaults: { ...cfg.agents?.defaults, userTimezone: senderTimezone },
-            },
-          }
-        : cfg;
-
-    log.info("dispatching to agent", { sessionKey: route.sessionKey });
-    try {
-      const turnResult = await core.channel.inbound.run({
-        channel: "msteams",
-        accountId: route.accountId,
-        raw: context,
-        adapter: {
-          ingest: () => ({
-            id: activity.id ?? `${teamsFrom}:${Date.now()}`,
-            timestamp: timestamp?.getTime(),
-            rawText: rawBody,
-            textForAgent: bodyForAgent,
-            textForCommands: commandBody,
-            raw: activity,
-          }),
-          resolveTurn: () => ({
-            cfg: effectiveCfg,
-            channel: "msteams",
-            accountId: route.accountId,
-            route: { agentId: route.agentId, sessionKey: route.sessionKey },
-            ctxPayload,
-            record: {
-              onRecordError: (err) => {
-                logVerboseMessage(
-                  `msteams: failed updating session meta: ${formatUnknownError(err)}`,
-                );
-              },
-            },
-            history: {
-              isGroup: isRoomish,
-              historyKey,
-              historyMap: conversationHistories,
-              limit: historyLimit,
-            },
-            dispatcherOptions,
-            delivery,
-            replyOptions: {
-              ...replyOptions,
-              ...(turnAdoptionLifecycle
-                ? bindIngressLifecycleToReplyOptions(turnAdoptionLifecycle)
-                : {}),
-            },
-          }),
-        },
-      });
-      const dispatchResult = turnResult.dispatched ? turnResult.dispatchResult : undefined;
-      const queuedFinal = dispatchResult?.queuedFinal ?? false;
-      const counts = resolveInboundReplyDispatchCounts(dispatchResult);
-      const hasFinalResponse = hasFinalInboundReplyDispatch(dispatchResult);
-
-      log.info("dispatch complete", { queuedFinal, counts });
-
-      if (!hasFinalResponse) {
-        return;
-      }
-      const finalCount = counts.final;
-      logVerboseMessage(
-        `msteams: delivered ${finalCount} reply${finalCount === 1 ? "" : "ies"} to ${teamsTo}`,
-      );
-    } catch (err) {
-      log.error("dispatch failed", { error: formatUnknownError(err) });
-      runtime.error(`msteams dispatch failed: ${formatUnknownError(err)}`);
-      try {
-        await context.sendActivity("⚠️ Something went wrong. Please try again.");
-      } catch {
-        // Best effort.
-      }
-    }
   };
 
   const inboundDebouncer = core.channel.debounce.createInboundDebouncer<MSTeamsDebounceEntry>({

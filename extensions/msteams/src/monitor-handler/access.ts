@@ -83,7 +83,7 @@ function normalizeAllowlistConversationId(value?: string | null): string | null 
   return trimmed ? normalizeMSTeamsConversationId(trimmed) : null;
 }
 
-function formatMSTeamsSenderReason(params: {
+export function formatMSTeamsSenderReason(params: {
   reasonCode: string;
   dmPolicy?: string;
   groupPolicy?: string;
