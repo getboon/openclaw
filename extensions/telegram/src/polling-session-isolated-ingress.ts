@@ -201,7 +201,11 @@ export class TelegramIsolatedIngressCycleRunner {
       }
       if (message.type === "poll-error") {
         this.#rearmPendingDeliveryDrain();
-        liveness.noteGetUpdatesError(new Error(message.message), message.finishedAt);
+        liveness.noteGetUpdatesError(
+          new Error(message.message),
+          message.finishedAt,
+          message.retryAfterMs,
+        );
         liveness.noteGetUpdatesFinished();
         pollState.outcome = "error";
         pollState.error = message.message;

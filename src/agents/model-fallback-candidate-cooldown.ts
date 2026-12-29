@@ -1,7 +1,6 @@
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { emitFailoverEvent } from "../infra/diagnostic-events.js";
 import { resolveSubscriptionAuthModeForProfiles } from "./auth-profiles/profile-list.js";
-/** Evaluates whether a cooldowned fallback candidate should be skipped, probed, or suspended. */
 import type { AuthProfileStore } from "./auth-profiles/types.js";
 import {
   shouldAllowCooldownProbeForReason,
@@ -34,6 +33,7 @@ export type FallbackCandidateCooldownOutcome =
       transientProbeProviderForAttempt: string | null;
     };
 
+/** Evaluates whether a cooldowned fallback candidate should be skipped, probed, or suspended. */
 export async function evaluateFallbackCandidateCooldown(params: {
   authRuntime: ModelFallbackAuthRuntime | null;
   authStore: AuthProfileStore | null;

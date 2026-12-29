@@ -1,6 +1,6 @@
 // Telegram plugin module implements webhook HTTP-level helpers: server listen/public-url
 // resolution, bot init-with-retry, trusted-proxy client-ip resolution, and the per-client
-// rate-limit key used ahead of secret-header verification.
+// rate-limit key for rate limiting failed-auth requests after secret-header verification.
 import type { IncomingMessage } from "node:http";
 import { createServer } from "node:http";
 import net from "node:net";
@@ -36,6 +36,10 @@ export async function listenHttpServer(params: {
   });
 }
 
+function bracketIpv6Host(host: string): string {
+  return net.isIP(host) === 6 ? `[${host}]` : host;
+}
+
 export function resolveWebhookPublicUrl(params: {
   configuredPublicUrl?: string;
   server: ReturnType<typeof createServer>;
@@ -52,10 +56,10 @@ export function resolveWebhookPublicUrl(params: {
       params.host === "0.0.0.0" || address.address === "0.0.0.0" || address.address === "::"
         ? "localhost"
         : address.address;
-    return `http://${resolvedHost}:${address.port}${params.path}`;
+    return `http://${bracketIpv6Host(resolvedHost)}:${address.port}${params.path}`;
   }
   const fallbackHost = params.host === "0.0.0.0" ? "localhost" : params.host;
-  return `http://${fallbackHost}:${params.port}${params.path}`;
+  return `http://${bracketIpv6Host(fallbackHost)}:${params.port}${params.path}`;
 }
 
 async function initializeTelegramWebhookBotOnce(params: {
