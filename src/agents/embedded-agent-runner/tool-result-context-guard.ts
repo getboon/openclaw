@@ -30,15 +30,6 @@ import {
   truncateToolResultText,
 } from "./tool-result-truncation.js";
 
-// Mirrors tool-result-limits.ts's chars-per-token assumption but budgets the
-// whole context (not a single tool result); this preemptive hard stop has no
-// upstream equivalent, so the constants stay local to this guard.
-const CHARS_PER_TOKEN_ESTIMATE = 4;
-const PREEMPTIVE_OVERFLOW_RATIO = 0.9;
-
-export const PREEMPTIVE_CONTEXT_OVERFLOW_MESSAGE =
-  "Context overflow: estimated context size exceeds safe threshold during tool loop.";
-
 const TRANSCRIPT_PROMPT_TEXT_KEY = "__openclawTranscriptPromptText";
 
 type GuardableTransformContext = (
@@ -307,25 +298,6 @@ function toolResultsNeedTruncation(params: {
   return false;
 }
 
-// Preemptive hard stop so a tool loop that keeps growing (even under the
-// single-tool-result cap) still fails fast with a "Context overflow:"
-// prefixed error the shared failover classifier can route to compaction,
-// instead of silently sending an oversized prompt to the provider.
-function exceedsPreemptiveOverflowThreshold(params: {
-  messages: AgentMessage[];
-  maxContextChars: number;
-}): boolean {
-  const estimateCache = createMessageCharEstimateCache();
-  let total = 0;
-  for (const message of params.messages) {
-    total += estimateMessageCharsCached(message, estimateCache);
-    if (total > params.maxContextChars) {
-      return true;
-    }
-  }
-  return false;
-}
-
 // Mutates `target` in place to preserve the guard-clone-only contract (the
 // live/tool-result caps rewrite the cloned array, never the original session
 // messages); the per-message estimate cache must be invalidated after a
@@ -564,12 +536,6 @@ export function installToolResultContextGuard(params: {
       ? params.liveToolResultMaxChars
       : undefined;
   const contextWindowTokens = Math.max(1, Math.floor(params.contextWindowTokens));
-  // Preemptive whole-context hard stop; independent of maxSingleToolResultChars
-  // below, which only bounds one tool result. See exceedsPreemptiveOverflowThreshold.
-  const maxContextChars = Math.max(
-    1_024,
-    Math.floor(contextWindowTokens * CHARS_PER_TOKEN_ESTIMATE * PREEMPTIVE_OVERFLOW_RATIO),
-  );
   const maxSingleToolResultChars = resolveToolResultContextMaxChars(contextWindowTokens);
 
   // Agent.transformContext is private in session runtime, so access it via a
@@ -649,15 +615,6 @@ export function installToolResultContextGuard(params: {
       }
       lastSeenLength = contextMessages.length;
     }
-    if (
-      exceedsPreemptiveOverflowThreshold({
-        messages: contextMessages,
-        maxContextChars,
-      })
-    ) {
-      throw new Error(PREEMPTIVE_CONTEXT_OVERFLOW_MESSAGE);
-    }
-
     return contextMessages;
   }) as GuardableTransformContext;
 
