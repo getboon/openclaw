@@ -1,6 +1,8 @@
 // Telegram plugin module recovers dispatch routing and group-history context.
-// Not yet wired into bot-message-dispatch.ts (that split is tracked separately); kept because
-// src/channels/turn/message-turn-guardrails.test.ts scans this path by name as the migration target.
+// No production importer currently calls this; kept because
+// src/channels/turn/message-turn-guardrails.test.ts reads this exact path and
+// content as the canonical migration target, so deleting it breaks that
+// guardrail rather than confirming the migration happened.
 import { parseStrictPositiveInteger } from "openclaw/plugin-sdk/number-runtime";
 import { createChannelHistoryWindow } from "openclaw/plugin-sdk/reply-history";
 import { logVerbose } from "openclaw/plugin-sdk/runtime-env";

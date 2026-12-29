@@ -16,12 +16,12 @@ export function readHistoryMessageSeq(message: unknown): number | undefined {
   if (!message || typeof message !== "object" || Array.isArray(message)) {
     return undefined;
   }
-  // SAFETY: typeof+Array.isArray narrows `unknown` to a plain object, not to a keyable record; this reads the optional __openclaw annotation field.
+  // SAFETY: typeof+Array.isArray narrows `unknown` to a non-null, non-array object, not to a keyable record; this reads the optional __openclaw annotation field.
   const meta = (message as Record<string, unknown>)["__openclaw"];
   if (!meta || typeof meta !== "object" || Array.isArray(meta)) {
     return undefined;
   }
-  // SAFETY: typeof+Array.isArray narrows `meta` to a plain object, not to a keyable record; this reads the optional seq field off the annotation.
+  // SAFETY: typeof+Array.isArray narrows `meta` to a non-null, non-array object, not to a keyable record; this reads the optional seq field off the annotation.
   const seq = (meta as Record<string, unknown>).seq;
   return asPositiveSafeInteger(seq);
 }
@@ -30,12 +30,12 @@ export function readHistoryMessageId(message: unknown): string | undefined {
   if (!message || typeof message !== "object" || Array.isArray(message)) {
     return undefined;
   }
-  // SAFETY: typeof+Array.isArray narrows `unknown` to a plain object, not to a keyable record; this reads the optional __openclaw annotation field.
+  // SAFETY: typeof+Array.isArray narrows `unknown` to a non-null, non-array object, not to a keyable record; this reads the optional __openclaw annotation field.
   const meta = (message as Record<string, unknown>)["__openclaw"];
   if (!meta || typeof meta !== "object" || Array.isArray(meta)) {
     return undefined;
   }
-  // SAFETY: typeof+Array.isArray narrows `meta` to a plain object, not to a keyable record; this reads the optional id field off the annotation.
+  // SAFETY: typeof+Array.isArray narrows `meta` to a non-null, non-array object, not to a keyable record; this reads the optional id field off the annotation.
   const id = (meta as Record<string, unknown>).id;
   return typeof id === "string" && id.length > 0 ? id : undefined;
 }
