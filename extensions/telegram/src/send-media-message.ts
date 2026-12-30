@@ -9,7 +9,7 @@ import type { OutboundMediaAccess } from "openclaw/plugin-sdk/media-runtime";
 import { logVerbose } from "openclaw/plugin-sdk/runtime-env";
 import { formatErrorMessage } from "openclaw/plugin-sdk/ssrf-runtime";
 import type { ResolvedTelegramAccount } from "./accounts.js";
-import { splitTelegramCaption } from "./caption.js";
+import { resolveTelegramPlainCaption, splitTelegramCaption } from "./caption.js";
 import { markTelegramDeliveryErrorVisible } from "./delivery-error.js";
 import { telegramHtmlToPlainTextFallback } from "./format.js";
 import { recordOutboundMessageForPromptContext } from "./outbound-message-context.js";
@@ -188,8 +188,10 @@ export async function sendTelegramOutboundMediaMessage(params: {
     followUpText = split.followUpText;
   }
   const htmlCaption = caption ? renderHtmlText(caption) : undefined;
-  const plainCaption =
-    caption && textMode === "html" ? telegramHtmlToPlainTextFallback(caption) : caption;
+  const plainCaption = resolveTelegramPlainCaption(
+    caption && textMode === "html" ? telegramHtmlToPlainTextFallback(caption) : caption,
+    htmlCaption,
+  );
   // If text exceeds Telegram's caption limit, send media without caption
   // then send text as a separate follow-up message.
   const needsSeparateText = Boolean(followUpText);

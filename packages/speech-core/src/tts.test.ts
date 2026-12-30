@@ -3,7 +3,6 @@ import { rmSync } from "node:fs";
 import path from "node:path";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
 import { MAX_TIMER_TIMEOUT_MS } from "openclaw/plugin-sdk/number-runtime";
-import type { ReplyPayload } from "openclaw/plugin-sdk/reply-payload";
 import {
   clearRuntimeConfigSnapshot,
   setRuntimeConfigSnapshot,
@@ -12,7 +11,6 @@ import type {
   SpeechProviderPlugin,
   SpeechProviderPrepareSynthesisContext,
   SpeechSynthesisRequest,
-  SpeechTelephonySynthesisRequest,
 } from "openclaw/plugin-sdk/speech-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -111,14 +109,9 @@ vi.mock("../api.js", async () => {
 const {
   testApi,
   buildTtsSystemPromptHint,
-  getTtsPersona,
-  getTtsProvider,
   maybeApplyTtsToPayload,
   resolveTtsConfig,
-  setSummarizationEnabled,
-  setTtsMaxLength,
   synthesizeSpeech,
-  textToSpeechTelephony,
 } = await import("./tts.js");
 
 const nativeVoiceNoteChannels = ["discord", "feishu", "matrix", "telegram", "whatsapp"] as const;
