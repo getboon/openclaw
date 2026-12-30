@@ -77,23 +77,29 @@ export function findDuplicateTestNames(content: string, fileName: string): Dupli
   function visit(node: ts.Node) {
     if (ts.isCallExpression(node)) {
       const base = baseIdentifierText(node.expression);
-      const title = base ? literalCallTitle(node) : null;
-      if (base && title !== null && !usesEachModifier(node.expression)) {
-        if (SUITE_CALL_NAMES.has(base)) {
-          describeStack.push(title);
-          ts.forEachChild(node, visit);
-          describeStack.pop();
-          return;
-        }
-        if (TEST_CALL_NAMES.has(base)) {
-          const describePath = describeStack.join(" > ");
-          const key = `${describePath}::${title}`;
+      if (base && SUITE_CALL_NAMES.has(base)) {
+        const title = literalCallTitle(node);
+        // A parameterized `describe.each(...)` title is per-row, and a dynamic
+        // (template-interpolated) title isn't literal at all; either way, push
+        // an opaque per-node scope so nested literal tests still partition by
+        // suite instead of flattening into the parent's describeStack.
+        const scopeLabel =
+          title !== null && !usesEachModifier(node.expression) ? title : `<opaque:${toLine(node)}>`;
+        describeStack.push(scopeLabel);
+        ts.forEachChild(node, visit);
+        describeStack.pop();
+        return;
+      }
+      if (base && TEST_CALL_NAMES.has(base)) {
+        const title = literalCallTitle(node);
+        if (title !== null && !usesEachModifier(node.expression)) {
+          const key = JSON.stringify([...describeStack, title]);
           const line = toLine(node);
           const existing = seen.get(key);
           if (existing) {
             existing.lines.push(line);
           } else {
-            seen.set(key, { describePath, name: title, lines: [line] });
+            seen.set(key, { describePath: describeStack.join(" > "), name: title, lines: [line] });
           }
         }
       }

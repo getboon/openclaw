@@ -7945,7 +7945,7 @@ printf '%s\n' "\${CURL_SUCCESS_IP:-203.0.113.7}"
     const requiredScripts = ["check:doctor-deprecation-registry", "check:coercion-helpers"];
     const current = runGuardCheckFixture({
       frozenTarget: false,
-      scripts: [...requiredScripts, "check:temp-path-guardrails"],
+      scripts: [...requiredScripts, "check:temp-path-guardrails", "check:duplicate-test-names"],
     });
     expect(current.status, current.output).toBe(0);
     expect(current.calls).toContain("check:temp-path-guardrails");
