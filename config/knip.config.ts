@@ -428,13 +428,13 @@ const config = {
     // this reporter directly to prove a successful harness auth binding updates
     // model-catalog availability metadata, suggesting run.ts may never actually
     // call it in production today. Tracked as a suspected missing-feature gap,
-    // not ordinary dead code; see ENG-24208.
+    // not ordinary dead code.
     "src/agents/embedded-agent-runner/run/auth-profile-success.ts",
     // No production importer. A full unit-test suite in agent-runner-execution.test.ts
     // exercises this context-aware reserve-tokens-floor calculation directly, but
     // agent-runner-memory.ts:832 passes a flat reserveTokens: 20_000 instead of
     // calling it, so large-context-window models never get a scaled-up reserve.
-    // Suspected missing-feature gap, not ordinary dead code; see ENG-24208.
+    // Suspected missing-feature gap, not ordinary dead code.
     "src/auto-reply/reply/agent-runner-reserve-tokens.ts",
     // No production importer: this subtree is an abandoned upstream embedded-run
     // dispatch pipeline (its entry points, run-loop.ts and attempt-recovery.ts,
@@ -445,7 +445,6 @@ const config = {
     // and lane-ownership scenarios unrelated to the dead pipeline itself. Deleting
     // them would discard that coverage; the knip production scan excludes
     // test-only reachability by design, so these need an explicit exemption.
-    // Found and resolved this way under ENG-23892.
     "src/agents/embedded-agent-runner/cli-backend-dispatch-transcript.ts",
     "src/agents/embedded-agent-runner/cli-backend-dispatch.ts",
     "src/agents/embedded-agent-runner/compaction-successor-transcript.ts",
