@@ -135,7 +135,6 @@ export function createDiscordMessagePayloadDeliveryRuntime(params: {
       allowProgressBlock?: boolean;
     },
   ) => {
-    const deliverTarget = params.getDeliverTarget();
     if (isProcessAborted(ctx.abortSignal)) {
       // Surface so operators don't chase missing replies when an abort
       // drops a model-produced text payload.
@@ -143,7 +142,7 @@ export function createDiscordMessagePayloadDeliveryRuntime(params: {
         formatDiscordReplySkip({
           kind: info.kind,
           reason: "aborted before delivery",
-          target: deliverTarget,
+          target: params.getDeliverTarget(),
           sessionKey: params.sessionKey,
         }),
       );
@@ -172,7 +171,7 @@ export function createDiscordMessagePayloadDeliveryRuntime(params: {
       const result = await deliverDiscordReply({
         cfg,
         replies,
-        target: deliverTarget,
+        target: params.getDeliverTarget(),
         token,
         accountId,
         rest: params.reactions.deliveryRest,
@@ -228,7 +227,7 @@ export function createDiscordMessagePayloadDeliveryRuntime(params: {
         formatDiscordReplySkip({
           kind: info.kind,
           reason: "internal-only payload",
-          target: deliverTarget,
+          target: params.getDeliverTarget(),
           sessionKey: params.sessionKey,
         }),
       );
@@ -325,7 +324,7 @@ export function createDiscordMessagePayloadDeliveryRuntime(params: {
             await deliverDiscordReply({
               cfg,
               replies: [supplementalPayload],
-              target: deliverTarget,
+              target: params.getDeliverTarget(),
               token,
               accountId,
               rest: params.reactions.deliveryRest,
@@ -369,7 +368,7 @@ export function createDiscordMessagePayloadDeliveryRuntime(params: {
           const deliveryResult = await deliverDiscordReply({
             cfg,
             replies: [fallbackPayload],
-            target: deliverTarget,
+            target: params.getDeliverTarget(),
             token,
             accountId,
             rest: params.reactions.deliveryRest,
@@ -407,7 +406,7 @@ export function createDiscordMessagePayloadDeliveryRuntime(params: {
         formatDiscordReplySkip({
           kind: info.kind,
           reason: "aborted before delivery",
-          target: deliverTarget,
+          target: params.getDeliverTarget(),
           sessionKey: params.sessionKey,
         }),
       );
@@ -421,7 +420,7 @@ export function createDiscordMessagePayloadDeliveryRuntime(params: {
     const result = await deliverDiscordReply({
       cfg,
       replies: [deliverablePayload],
-      target: deliverTarget,
+      target: params.getDeliverTarget(),
       token,
       accountId,
       rest: params.reactions.deliveryRest,
