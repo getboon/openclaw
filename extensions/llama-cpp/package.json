@@ -9,7 +9,7 @@
   "type": "module",
   "dependencies": {
     "jszip": "3.10.1",
-    "tar": "8.0.2"
+    "tar": "8.1.9"
   },
   "devDependencies": {
     "@openclaw/plugin-sdk": "workspace:*"
