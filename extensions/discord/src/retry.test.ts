@@ -237,65 +237,6 @@ describe("createDiscordRetryRunner create safety", () => {
   });
 });
 
-describe("createDiscordRetryRunner create safety", () => {
-  it("retries post-connect-ambiguous errors for nonce-protected creates", async () => {
-    const fn = vi
-      .fn()
-      .mockRejectedValueOnce(Object.assign(new Error("aborted"), { name: "AbortError" }))
-      .mockResolvedValue("ok");
-    const runner = createDiscordRetryRunner({ retry: ZERO_DELAY_RETRY });
-
-    await expect(runner(fn, "text", { safety: "nonce-protected-create" })).resolves.toBe("ok");
-    expect(fn).toHaveBeenCalledTimes(2);
-  });
-
-  it("retries pre-connect errors for nonce-protected creates", async () => {
-    const fn = vi
-      .fn()
-      .mockRejectedValueOnce(Object.assign(new Error("connect refused"), { code: "ECONNREFUSED" }))
-      .mockResolvedValue("ok");
-    const runner = createDiscordRetryRunner({ retry: ZERO_DELAY_RETRY });
-
-    await expect(runner(fn, "text", { safety: "nonce-protected-create" })).resolves.toBe("ok");
-    expect(fn).toHaveBeenCalledTimes(2);
-  });
-
-  it("retries a 502 for nonce-protected creates", async () => {
-    const fn = vi
-      .fn()
-      .mockRejectedValueOnce(Object.assign(new Error("bad gateway"), { status: 502 }))
-      .mockResolvedValue("ok");
-    const runner = createDiscordRetryRunner({ retry: ZERO_DELAY_RETRY });
-
-    await expect(runner(fn, "text", { safety: "nonce-protected-create" })).resolves.toBe("ok");
-    expect(fn).toHaveBeenCalledTimes(2);
-  });
-
-  it("does not retry a 502 when the endpoint lacks nonce enforcement", async () => {
-    const fn = vi
-      .fn()
-      .mockRejectedValueOnce(Object.assign(new Error("bad gateway"), { status: 502 }))
-      .mockResolvedValue("ok");
-    const runner = createDiscordRetryRunner({ retry: ZERO_DELAY_RETRY });
-
-    await expect(runner(fn, "forum-thread", { safety: "non-idempotent-create" })).rejects.toThrow(
-      "bad gateway",
-    );
-    expect(fn).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps retrying the broad transient set for default idempotent calls", async () => {
-    const fn = vi
-      .fn()
-      .mockRejectedValueOnce(Object.assign(new Error("aborted"), { name: "AbortError" }))
-      .mockResolvedValue("ok");
-    const runner = createDiscordRetryRunner({ retry: ZERO_DELAY_RETRY });
-
-    await expect(runner(fn, "react")).resolves.toBe("ok");
-    expect(fn).toHaveBeenCalledTimes(2);
-  });
-});
-
 describe("createDiscordRetryRunner", () => {
   it("cancels retry backoff immediately when the request deadline aborts", async () => {
     vi.useFakeTimers();

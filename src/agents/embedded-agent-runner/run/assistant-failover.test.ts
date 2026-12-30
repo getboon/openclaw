@@ -270,34 +270,6 @@ describe("handleAssistantFailover", () => {
       expect(advanceRateLimitAuthProfile).not.toHaveBeenCalled();
     });
 
-    it("retries the same model on a status-prefixed 429 with no window wording", async () => {
-      const maybeRetrySameModelRateLimit = vi.fn(async () => true);
-      const advanceRateLimitAuthProfile = vi.fn(async () => true);
-
-      const outcome = await handleAssistantFailover(
-        makeParams({
-          initialDecision: { action: "rotate_profile", reason: "rate_limit" },
-          failoverReason: "rate_limit",
-          billingFailure: false,
-          rateLimitFailure: true,
-          lastAssistant: {
-            errorMessage: "429 Provider returned error",
-          } as Params["lastAssistant"],
-          maybeRetrySameModelRateLimit,
-          advanceRateLimitAuthProfile,
-        }),
-      );
-
-      expect(outcome.action).toBe("retry");
-      if (outcome.action !== "retry") {
-        return;
-      }
-      expect(outcome.retryKind).toBe("same_model_rate_limit");
-      expect(maybeRetrySameModelRateLimit).toHaveBeenCalledTimes(1);
-      expect(maybeRetrySameModelRateLimit).toHaveBeenCalledWith({});
-      expect(advanceRateLimitAuthProfile).not.toHaveBeenCalled();
-    });
-
     it("does not spend same-model retry budget when Retry-After is long", async () => {
       const maybeRetrySameModelRateLimit = vi.fn(async () => true);
       const advanceRateLimitAuthProfile = vi.fn(async () => true);

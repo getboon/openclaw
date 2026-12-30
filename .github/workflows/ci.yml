@@ -3315,6 +3315,14 @@ jobs:
               else
                 pnpm dup:check
               fi
+              if has_package_script "check:duplicate-test-names"; then
+                pnpm check:duplicate-test-names
+              elif [[ "$HISTORICAL_TARGET" == "true" ]]; then
+                echo "[skip] historical target predates the duplicate test name guard"
+              else
+                echo "Current CI targets must provide the check:duplicate-test-names package script." >&2
+                exit 1
+              fi
               if has_package_script "check:coercion-helpers"; then
                 pnpm check:coercion-helpers
               elif [[ "$HISTORICAL_TARGET" == "true" ]]; then

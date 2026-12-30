@@ -550,7 +550,7 @@ describe("secrets runtime provider and media surfaces", () => {
     );
   });
 
-  it("treats shared media model request refs as inactive when their capabilities are disabled", async () => {
+  it("treats a shared media model request ref as inactive when its video capability is disabled", async () => {
     const fixtureRef = envTokenRef("config-token");
     const snapshot = await prepareSecretsRuntimeSnapshot({
       config: asConfig({
