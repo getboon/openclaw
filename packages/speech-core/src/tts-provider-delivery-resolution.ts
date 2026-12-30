@@ -164,13 +164,18 @@ export function isTtsProviderConfigured(
   }
 }
 
-export function formatTtsProviderError(provider: TtsProvider, err: unknown): string {
+export function isTtsProviderTimeoutError(err: unknown): boolean {
   const error = err instanceof Error ? err : new Error(String(err));
-  if (
+  return (
     error.name === "AbortError" ||
     error.name === "TimeoutError" ||
     /\btimed out\b/iu.test(error.message)
-  ) {
+  );
+}
+
+export function formatTtsProviderError(provider: TtsProvider, err: unknown): string {
+  const error = err instanceof Error ? err : new Error(String(err));
+  if (isTtsProviderTimeoutError(error)) {
     return `${provider}: request timed out`;
   }
   return `${provider}: ${redactSensitiveText(error.message)}`;

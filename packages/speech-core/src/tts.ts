@@ -33,6 +33,7 @@ import {
   buildTtsFailureResult,
   formatTtsProviderError,
   isTtsProviderConfigured,
+  isTtsProviderTimeoutError,
   prepareSpeechSynthesis,
   resolveReadySpeechProvider,
   resolveTtsProviderOrder,
@@ -365,8 +366,7 @@ export async function synthesizeSpeech(params: {
       attempts.push({
         provider,
         outcome: "failed",
-        reasonCode:
-          err instanceof Error && err.name === "AbortError" ? "timeout" : "provider_error",
+        reasonCode: isTtsProviderTimeoutError(err) ? "timeout" : "provider_error",
         latencyMs,
         persona: persona?.id,
         personaBinding:

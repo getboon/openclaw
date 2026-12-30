@@ -430,6 +430,9 @@ export function createTelegramInboundMessageProcessor(deps: {
           mediaRuntimeWithAbort.abortSignal.reason ??
           new Error("telegram media hydration owner aborted");
         recordTelegramMessageProcessingResult({ kind: "failed-retryable", error: abortError });
+        if (!isTelegramSpooledReplayUpdate(ctx.update)) {
+          await effectiveAfterAdmissionShouldDrop?.(false);
+        }
         releaseDispatchDedupeKeys(dispatchDedupeKeys, abortError);
         return;
       }

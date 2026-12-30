@@ -6,7 +6,9 @@
 import type { Message } from "grammy/types";
 import { shouldDebounceTextInbound } from "openclaw/plugin-sdk/channel-inbound";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
+import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { KeyedAsyncQueue } from "openclaw/plugin-sdk/keyed-async-queue";
+import { redactSensitiveText } from "openclaw/plugin-sdk/logging-core";
 import { danger, logVerbose } from "openclaw/plugin-sdk/runtime-env";
 import type { RuntimeEnv } from "openclaw/plugin-sdk/runtime-env";
 import type {
@@ -188,7 +190,9 @@ export function createTelegramDispatchPolicy(deps: {
     const errors = await settleTelegramDeferredAdmissionCallbacks(params);
     for (const error of errors) {
       runtime.error?.(
-        danger(`${params.context} admission cleanup failed: ${sanitizeForLog(String(error))}`),
+        danger(
+          `${params.context} admission cleanup failed: ${sanitizeForLog(redactSensitiveText(formatErrorMessage(error)))}`,
+        ),
       );
     }
   };

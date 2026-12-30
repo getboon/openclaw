@@ -5,6 +5,7 @@ import { resolvePersonaProviderConfig } from "./tts-provider-config-resolution.j
 import {
   buildTtsFailureResult,
   formatTtsProviderError,
+  isTtsProviderTimeoutError,
   prepareSpeechSynthesis,
   resolveReadySpeechProvider,
   resolveTtsRequestSetup,
@@ -136,8 +137,7 @@ export async function textToSpeechTelephony(params: {
       attempts.push({
         provider,
         outcome: "failed",
-        reasonCode:
-          err instanceof Error && err.name === "AbortError" ? "timeout" : "provider_error",
+        reasonCode: isTtsProviderTimeoutError(err) ? "timeout" : "provider_error",
         latencyMs,
         persona: persona?.id,
         personaBinding:
