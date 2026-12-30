@@ -1,16 +1,4 @@
-// Telegram plugin module implements send behavior.
-//
-// This file is the barrel for the durable send funnel: it re-exports every
-// public entry point so callers never need to know which sibling module a
-// given function lives in. Split into siblings (by Telegram API family) to
-// stay under the oxlint max-lines budget:
-//   - send-request-runtime.ts: shared request/chat-id/error-classification infra
-//   - send-media-message.ts: the media-attachment branch of sendMessageTelegram
-//   - send-text-message.ts: the text/rich-message send funnel
-//   - send-typing-reactions.ts: typing indicator + reactions
-//   - send-message-lifecycle.ts: delete/pin/unpin
-//   - send-forum-topics.ts: forum topic create/edit/rename
-//   - send-message-editing.ts: message text/caption/reply-markup edits
+// Barrel for the durable send funnel: re-exports every public entry point from its sibling module.
 export { buildInlineKeyboard } from "./inline-keyboard.js";
 export { sendLocationTelegram } from "./send-location.js";
 

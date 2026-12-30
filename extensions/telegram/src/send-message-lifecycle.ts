@@ -55,7 +55,11 @@ export async function deleteMessageTelegram(
     if (!isTelegramMessageDeleteNoopError(err)) {
       throw err;
     }
-    const detail = formatErrorMessage(err);
+    // Telegram's error body is provider-controlled text; strip control chars so it
+    // cannot forge or alter operator log lines.
+    const detail = formatErrorMessage(err)
+      .replace(/\p{Cc}+/gu, " ")
+      .trim();
     logVerbose(`[telegram] Delete skipped for message ${messageId} in chat ${chatId}: ${detail}`);
     return {
       ok: false,
