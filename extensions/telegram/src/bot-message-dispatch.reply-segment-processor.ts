@@ -37,7 +37,7 @@ export async function processTelegramReplySegments(
       payload: ReplyPayload,
       assistantMessageIndex?: number,
     ) => boolean;
-    rotateLaneForNewMessage: (lane: DraftLaneState) => Promise<void>;
+    rotateAnswerLaneForNewMessage: () => Promise<void>;
     prepareAnswerLaneForText: () => Promise<boolean>;
     prepareAnswerLaneForToolProgress: () => Promise<void>;
     resetAnswerToolProgressDraft: () => void;
@@ -81,7 +81,7 @@ export async function processTelegramReplySegments(
     dropQueuedAnswerBlockRotation,
     queuedAnswerBlockRotationMatchesDelivery,
     takeQueuedAnswerBlockRotation,
-    rotateLaneForNewMessage,
+    rotateAnswerLaneForNewMessage,
     prepareAnswerLaneForText,
     prepareAnswerLaneForToolProgress,
     resetAnswerToolProgressDraft,
@@ -209,7 +209,7 @@ export async function processTelegramReplySegments(
       // media/approval/button blocks reach here in progress — they
       // still must not rotate the window to a fresh bubble.
       if (streamMode !== "progress" && shouldRotateQueuedBlock && !preparedAnswerLane) {
-        await rotateLaneForNewMessage(answerLane);
+        await rotateAnswerLaneForNewMessage();
         state.rotateAnswerLaneWhenQueuedBlocksSettle = false;
       }
       resetAnswerToolProgressDraft();

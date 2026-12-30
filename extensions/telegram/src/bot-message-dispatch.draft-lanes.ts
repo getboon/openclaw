@@ -214,6 +214,7 @@ export function createTelegramDraftLaneManager(
       return false;
     }
     repositionDraftLaneForNewMessage(answerLane);
+    state.suppressProgressDraftState();
     state.rotateAnswerLaneWhenQueuedBlocksSettle = false;
     return true;
   };

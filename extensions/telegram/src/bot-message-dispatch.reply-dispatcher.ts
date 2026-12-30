@@ -109,6 +109,7 @@ export function createTelegramReplyDispatcher(
     prepareAnswerLaneForText: () => Promise<boolean>;
     rotateAnswerLaneAfterToolProgress: () => Promise<boolean>;
     rotateLaneForNewMessage: (lane: DraftLaneState) => Promise<void>;
+    rotateAnswerLaneForNewMessage: () => Promise<void>;
     repositionDraftLaneForNewMessage: (lane: DraftLaneState) => void;
     prepareAnswerLaneForToolProgress: () => Promise<void>;
     resetAnswerToolProgressDraft: () => void;
@@ -218,6 +219,7 @@ export function createTelegramReplyDispatcher(
     prepareAnswerLaneForText,
     rotateAnswerLaneAfterToolProgress,
     rotateLaneForNewMessage,
+    rotateAnswerLaneForNewMessage,
     repositionDraftLaneForNewMessage,
     prepareAnswerLaneForToolProgress,
     resetAnswerToolProgressDraft,
@@ -451,7 +453,7 @@ export function createTelegramReplyDispatcher(
                           dropQueuedAnswerBlockRotation,
                           queuedAnswerBlockRotationMatchesDelivery,
                           takeQueuedAnswerBlockRotation,
-                          rotateLaneForNewMessage,
+                          rotateAnswerLaneForNewMessage,
                           prepareAnswerLaneForText,
                           prepareAnswerLaneForToolProgress,
                           resetAnswerToolProgressDraft,
