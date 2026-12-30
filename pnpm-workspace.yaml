@@ -23,6 +23,11 @@ minimumReleaseAgeExclude:
   # GHSA-vp8m-p9jh-q5pm / GHSA-w293-vg96-wgc3 security fix; remove after 2026-09-12.
   - "undici@8.10.2"
   - "undici@7.29.1"
+  # GHSA-p9q2-3w37-w9wr security fix; remove after 2027-01-01.
+  - "minimatch@11.0.25"
+  # minimatch@11.0.25's own new dependency, pulled in by the fix above;
+  # remove after 2027-01-01 alongside it.
+  - "@isaacs/nonrecursive-glob-match@1.1.13"
   - "@openclaw/proxyline@0.3.3"
   - "@openclaw/uirouter@0.1.0"
   - "acpx"
@@ -121,26 +126,47 @@ overrides:
   # GHSA-g6gw-c38x-mqfc / GHSA-crvj-82cr-hjcx / GHSA-8j4g-w8fx-2239 and
   # earlier: hono <4.13.11 (serveStatic double-decode, JSX XSS, toSSG path
   # escape, parseBody/query-parser/CORS DoS + differentials). Fixed at 4.13.11.
-  hono: 4.13.14
+  # GHSA-46wx-v44x-9hh2 / GHSA-4m76-xfj5-7975 (fixed 4.13.16): csrf()
+  # hyperlink-auditing bypass and an open mount() redirect. GHSA-3gg2-335m-rxc6
+  # / GHSA-4h7h-rv7c-7m2v / GHSA-h7mg-cq63-vhpq (fixed 4.13.16): css helper
+  # split-tag escape bypass, validator('form') skipping multipart bodies, and
+  # RegExpRouter skipping wildcard middleware. GHSA-fchq-xxfc-3c5m (fixed
+  # 4.13.26): AWS Lambda adapters trust the client Host header. @hono/node-server
+  # consumer (@modelcontextprotocol/sdk) declares "^4.11.4", so 4.13.26 stays
+  # in range.
+  hono: 4.13.26
   # GHSA-rmxm-3fg6-px4f: @hono/node-server <2.1.3 serveStatic double-decode
   # middleware bypass; no 1.x fix exists. Major bump: the only consumer,
   # @modelcontextprotocol/sdk, declares "^1.19.9 || ^2.0.5" and only imports
   # getRequestListener, so 2.x is inside its declared range.
-  "@hono/node-server": 2.1.5
+  # GHSA-qv5m-9pm6-hqp3 / GHSA-jpvv-r467-5p4w (fixed 2.1.6): unhandled
+  # ECONNRESET socket crash and a backslash-in-path routing bypass.
+  "@hono/node-server": 2.1.6
   # GHSA-c29m-xwm3-cm6r / GHSA-mghh-pgcx-3jjj / GHSA-x97p-jq2g-jp4f /
   # GHSA-3pq3-5fj3-cg6v / GHSA-542g-h47m-68v8: axios <1.20.0 — ReDoS in the
   # data: URL parser and proxy-bypass host normalization, prototype pollution
   # via toFormData, and two HTTP/2-adapter DoS/bypass issues.
   # GHSA-6746-99mh-37fc: axios <1.21.0 — prototype-polluted unsubscribe
   # raises an uncaught exception during fetch-adapter signal cleanup.
-  axios: 1.21.0
+  # GHSA-26pv-57r2-4g6r: axios <1.22.0 — allowAbsoluteUrls can still be
+  # bypassed, letting a crafted baseURL+url pair redirect a request away from
+  # the configured host.
+  axios: 1.22.0
   request: "npm:@cypress/request@4.0.1"
   request-promise: "npm:@cypress/request-promise@5.0.0"
   basic-ftp: 6.2.0
   "werift-ice@0.2.2>ip": "npm:neoip@3.1.0"
   # Keep the cooled HTML converter security fix while Mailparser is rolled back.
   "mailparser@3.9.15>html-to-text": 10.0.1
-  "mailauth@5.0.2>nodemailer": 10.0.8
+  # GHSA-4ffr-jq9g-5ffx / GHSA-g73g-hqqh-jr95 / GHSA-4g23-2xm8-66gc /
+  # GHSA-8c8m-p3m8-cjg8 / GHSA-m943-m63m-w62w / GHSA-85x2-q946-cp5h /
+  # GHSA-39m8-27wv-hr27 / GHSA-g57g-f23g-4646: nodemailer <10.1.4 has several
+  # quadratic-time parser DoS bugs (SMTP AUTH, SMTP client replies, DKIM header
+  # unfolding) and address/comment-parsing differentials in addressparser that
+  # let a crafted header forge or truncate a recipient. Fixed at 10.1.4 (the
+  # major jump from mailauth/mailparser's own declared 9.x was already an
+  # established exception here; this stays within that same 10.x line).
+  "mailauth@5.0.2>nodemailer": 10.1.4
   # GHSA-4528-x5fx-h6hg: joi <18.3.1 has a quadratic-time split in
   # string().email({ multiple: true }), allowing denial of service.
   "mailauth@5.0.2>joi": 18.3.1
@@ -152,7 +178,9 @@ overrides:
   # below so mailauth's own undici dependency converges on the same version
   # instead of pinning a separate, independently-tracked one.
   "mailauth@5.0.2>undici": 8.12.3
-  "mailparser@3.9.15>nodemailer": 10.0.8
+  # Same nodemailer fix as the mailauth override above, applied to mailparser's
+  # separate nodemailer dependency.
+  "mailparser@3.9.15>nodemailer": 10.1.4
   "tsdown>rolldown-plugin-dts": 0.28.2
   yauzl: 3.4.0
   # GHSA-wq5f-xc86-pv6w: sharp's bundled librsvg <0.35.5 (CVE-2026-96889).
@@ -174,7 +202,9 @@ overrides:
   # sensitiveHeaders arrays). Fixed at 1.16.2.
   follow-redirects: 1.16.2
   defu: 6.1.7
-  fast-xml-parser: 5.11.0
+  # GHSA-474x-hrwr-fgx4 (fixed 5.12.0): quadratic CPU scanning an unterminated
+  # tag. GHSA-7cfw-w2rf-f3jc (fixed 5.12.1): quadratic-time ReDoS-class DoS.
+  fast-xml-parser: 5.12.1
   file-type: 22.0.2
   # GHSA-wp8c-jm64-5g84: parse5 <8.1.1 denial of service through incorrect
   # low-surrogate pairing (no patched 7.x line exists). Scoped to the two
@@ -208,7 +238,11 @@ overrides:
   # Fixed at 11.0.7; kept current with the direct dependency's patch bumps
   # since (this override previously lagged behind and silently pinned
   # everyone back to 11.0.8 despite package.json requesting 11.0.10).
-  minimatch: 11.0.10
+  # GHSA-p9q2-3w37-w9wr (fixed 11.0.25): a residual of the same ReDoS class —
+  # mergeRows() still recomputes its full key matrix per merged column.
+  # package.json's direct dependency is already 11.0.25; this override
+  # previously lagged at 11.0.10 and silently capped everyone below it.
+  minimatch: 11.0.25
   path-to-regexp: 8.4.2
   # CVE-2026-82417: qs <6.16.0 (High, Amazon Inspector on the
   # boon-agent-signup-container image, ENG-21880). Fixed at 6.16.0.
@@ -219,16 +253,30 @@ overrides:
   # symlink-containment bypasses, PAX/GNU header injection, and memory/CPU
   # DoS advisories disclosed together, e.g. GHSA-mpg7-vg3p-wc3m (PAX newline
   # injection -> path overwrite RCE on Windows) and GHSA-7c32-79xj-j3jp
-  # (path-reservation OOM). Fixed at 8.0.2.
-  tar: 8.0.2
+  # (path-reservation OOM). GHSA-4fq2-59rh-c7cw (and further DoS/memory
+  # advisories in the same disclosure batch): node-tar creates a symlink
+  # pointing outside the extraction directory on Linux/macOS, affecting every
+  # release up to 8.1.8. Fixed at 8.1.9 (also the version package.json
+  # already declares directly; this override previously pinned the resolved
+  # version to the vulnerable 8.0.2 and silently cancelled that bump).
+  tar: 8.1.9
   tough-cookie: 6.0.2
   "zca-js@2.1.2>tough-cookie": 5.1.2
-  protobufjs: 8.7.2
+  # GHSA-vr58-973w-rrxh / GHSA-85hq-9rm8-3w8q / GHSA-v773-3wx6-qc35 (fixed
+  # 8.8.0): unbounded recursion in Any.fromObject, cross-field decoding of
+  # malformed protobuf input, and a DoS from oversized integer literals.
+  protobufjs: 8.8.0
   uuid: 14.0.2
   # Security-audit bumps (security-fast / pnpm-audit-prod): force transitive
   # deps off versions with high/critical advisories. Conservative in-range
   # targets where possible (no major bumps). See PR for advisory list.
-  "@grpc/grpc-js": 1.14.4
+  # GHSA-f596-whhp-79r4 / GHSA-m9gg-hp2v-232j: @grpc/grpc-js <1.14.6 forwards
+  # method-handler error messages verbatim in status messages, and in some
+  # configurations getAuthContext() can return unauthorized certificates as
+  # though authorized. Fixed at 1.14.6 (1.14.4 was still in the affected
+  # range: Dependabot reports this pin as the reason it cannot resolve past
+  # 1.14.4).
+  "@grpc/grpc-js": 1.14.6
   # GHSA-22p9-wv53-3rq4: linkify-it <5.0.2 quadratic-complexity ReDoS in
   # LinkifyIt#match. markdown-it@15 requires linkify-it ^6.0.0; 6.1.0 carries
   # no known advisories, so the pin moves up with it instead of conflicting.

@@ -20,6 +20,8 @@ env:
 
 jobs:
   live_and_openwebui_checks:
+    # Canonical-only: this fork has none of the live provider secrets below.
+    if: github.repository == 'openclaw/openclaw'
     permissions:
       actions: read
       contents: read

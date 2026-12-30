@@ -28,6 +28,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     outputs:
       sweep-date: ${{ steps.sweep-date.outputs.date }}
+      secrets-present: ${{ steps.secrets.outputs.present }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -51,7 +52,21 @@ jobs:
         id: sweep-date
         run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
 
+      - name: Check Codex sweep secret
+        id: secrets
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${OPENAI_API_KEY}" ]]; then
+            echo "present=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "present=false" >> "${GITHUB_OUTPUT}"
+            echo "::notice::Skipping dated TODO sweep: OPENAI_API_KEY is not configured for ${GITHUB_REPOSITORY}." >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
       - name: Run Codex dated TODO sweep
+        if: steps.secrets.outputs.present == 'true'
         uses: openai/codex-action@52fe01ec70a42f454c9d2ebd47598f9fd6893d56
         env:
           DATED_TODO_SWEEP_DATE: ${{ steps.sweep-date.outputs.date }}
@@ -66,6 +81,7 @@ jobs:
       # Only the report crosses into the privileged job. The app token is minted
       # on a fresh runner and checkout, never beside Codex or its child processes.
       - name: Upload dated TODO report
+        if: steps.secrets.outputs.present == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: dated-todo-report
@@ -75,7 +91,9 @@ jobs:
           retention-days: 7
 
   upsert:
-    if: github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: >-
+      needs.analyze.outputs.secrets-present == 'true' &&
+      (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     needs: analyze
     runs-on: ubuntu-24.04
     timeout-minutes: 10

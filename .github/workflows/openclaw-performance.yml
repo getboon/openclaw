@@ -85,6 +85,10 @@ env:
 jobs:
   resolve_target:
     name: Resolve target ref
+    # Canonical-only: every lane below needs live provider secrets
+    # (OPENAI_API_KEY et al.) that this fork does not have, so running them
+    # here would just move today's runner-queue failure to a secret-missing one.
+    if: github.repository == 'openclaw/openclaw'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:

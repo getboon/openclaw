@@ -58,6 +58,7 @@ jobs:
     outputs:
       locales: ${{ steps.base.outputs.locales }}
       sha: ${{ steps.base.outputs.sha }}
+      secrets_present: ${{ steps.secrets.outputs.present }}
     steps:
       - name: Resolve source commit
         id: base
@@ -94,10 +95,24 @@ jobs:
           echo "locales=${locales}" >> "${GITHUB_OUTPUT}"
           echo "sha=${sha}" >> "${GITHUB_OUTPUT}"
 
+      - name: Check generated-PR App secrets
+        id: secrets
+        env:
+          CONTENTS_PRIVATE_KEY: ${{ secrets.CLAWSWEEPER_APP_PRIVATE_KEY }}
+          PULL_REQUEST_PRIVATE_KEY: ${{ secrets.MANTIS_GITHUB_APP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${CONTENTS_PRIVATE_KEY}" && -n "${PULL_REQUEST_PRIVATE_KEY}" ]]; then
+            echo "present=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "present=false" >> "${GITHUB_OUTPUT}"
+            echo "::notice::Skipping Control UI locale refresh publication: CLAWSWEEPER_APP_PRIVATE_KEY/MANTIS_GITHUB_APP_PRIVATE_KEY is not configured for ${GITHUB_REPOSITORY}." >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
   publisher-preflight:
     name: Verify generated PR App permissions
     needs: resolve-base
-    if: needs.resolve-base.result == 'success'
+    if: needs.resolve-base.result == 'success' && needs.resolve-base.outputs.secrets_present == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
