@@ -1,9 +1,6 @@
-// Telegram plugin module implements prompt-context assembly: turning cached
-// reply-chain nodes plus the session transcript into the ordered
-// TelegramPromptContextEntry[] processMessage() attaches to a turn, and the
-// reply-chain media hydration that feeds it. Split out of
-// bot-handlers.runtime.reply-chain.ts (its only caller) purely to stay under
-// the max-lines cap; it has no other callers.
+// Assembles prompt context for a turn: turns cached reply-chain nodes plus
+// the session transcript into ordered TelegramPromptContextEntry[], and
+// hydrates the reply-chain media that feeds it.
 import type { Bot } from "grammy";
 import type { Message } from "grammy/types";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";

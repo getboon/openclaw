@@ -1,7 +1,5 @@
-// Telegram plugin module implements shared types for the registerTelegramHandlers
-// closure split: the buffered-entry, debounce, and authorization-context shapes
-// are produced in one sibling module and consumed across several others, so they
-// live here to avoid duplicated/diverging declarations.
+// Shared runtime types for Telegram buffering and authorization.
+// Keeping these declarations here prevents sibling modules from diverging.
 import type { Message } from "grammy/types";
 import type {
   DmPolicy,

@@ -206,7 +206,10 @@ export function createTelegramDeliverySenders(
     runtime,
     bot,
     mediaAccess,
-    mediaMaxBytes: (opts.mediaMaxMb ?? telegramCfg.mediaMaxMb ?? 100) * 1024 * 1024,
+    mediaMaxBytes:
+      (opts.mediaMaxMb ?? telegramCfg.mediaMaxMb ?? cfg.agents?.defaults?.mediaMaxMb ?? 100) *
+      1024 *
+      1024,
     replyToMode: effectiveReplyToMode,
     textLimit,
     thread: threadSpec,

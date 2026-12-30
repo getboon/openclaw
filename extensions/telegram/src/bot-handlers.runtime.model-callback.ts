@@ -201,8 +201,8 @@ export async function handleTelegramModelCallback(params: {
     const text = formatModelsAvailableHeader({
       provider,
       total: models.length,
-      cfg,
-      agentDir: resolveAgentDir(cfg, sessionState.agentId),
+      cfg: runtimeCfg,
+      agentDir: resolveAgentDir(runtimeCfg, sessionState.agentId),
       sessionEntry: sessionState.sessionEntry,
     });
     try {

@@ -151,26 +151,45 @@ export function isTtsProviderConfigured(
   if (!resolvedProvider) {
     return false;
   }
-  return (
-    resolvedProvider.isConfigured({
-      cfg: effectiveCfg,
-      providerConfig: getResolvedSpeechProviderConfig(config, resolvedProvider.id, effectiveCfg),
-      timeoutMs: resolveSpeechProviderTimeoutMs({ config, provider: resolvedProvider }),
-    }) ?? false
-  );
+  try {
+    return (
+      resolvedProvider.isConfigured({
+        cfg: effectiveCfg,
+        providerConfig: getResolvedSpeechProviderConfig(config, resolvedProvider.id, effectiveCfg),
+        timeoutMs: resolveSpeechProviderTimeoutMs({ config, provider: resolvedProvider }),
+      }) ?? false
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function formatTtsProviderError(provider: TtsProvider, err: unknown): string {
   const error = err instanceof Error ? err : new Error(String(err));
-  if (error.name === "AbortError") {
+  if (
+    error.name === "AbortError" ||
+    error.name === "TimeoutError" ||
+    /\btimed out\b/iu.test(error.message)
+  ) {
     return `${provider}: request timed out`;
   }
   return `${provider}: ${redactSensitiveText(error.message)}`;
 }
 
+// Matches sanitizeForLog's (@openclaw/terminal-core) control-character scope
+// without this package taking a cross-package dependency on it.
+const LOG_CONTROL_CHARS_REGEX = new RegExp(
+  `[${String.fromCharCode(0x00)}-${String.fromCharCode(0x08)}${String.fromCharCode(0x0b)}${String.fromCharCode(0x0c)}${String.fromCharCode(0x0e)}-${String.fromCharCode(0x1f)}${String.fromCharCode(0x7f)}-${String.fromCharCode(0x9f)}]`,
+  "g",
+);
+
 export function sanitizeTtsErrorForLog(err: unknown): string {
   const raw = formatErrorMessage(err);
-  return redactSensitiveText(raw).replace(/\r/g, "\\r").replace(/\n/g, "\\n").replace(/\t/g, "\\t");
+  return redactSensitiveText(raw)
+    .replace(/\r/g, "\\r")
+    .replace(/\n/g, "\\n")
+    .replace(/\t/g, "\\t")
+    .replace(LOG_CONTROL_CHARS_REGEX, "");
 }
 
 export function buildTtsFailureResult(

@@ -1,9 +1,5 @@
-// Telegram plugin module implements the shared inbound authorization gate
-// (fresh messages, edits, channel posts all funnel through it before any
-// cache/dedupe side effect), channel-post normalization into the standard
-// message shape, and edit recording. Split out of
-// bot-handlers.runtime.message-like.ts (its only caller) purely to stay under
-// the max-lines cap.
+// Shared authorization gate for fresh messages, edits, and channel posts.
+// Normalizes channel posts and records authorized edits before reply-chain caching.
 import type { Bot } from "grammy";
 import type { Message } from "grammy/types";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";

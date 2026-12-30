@@ -97,7 +97,6 @@ export function createTelegramTextChunkDispatcher(deps: TelegramTextChunkDispatc
     account,
     chatId,
     opts,
-    textMode,
     tableMode,
     useRichMessages,
     renderHtmlText,
@@ -336,7 +335,9 @@ export function createTelegramTextChunkDispatcher(deps: TelegramTextChunkDispatc
       });
     }
     const htmlText = renderHtmlText(rawText);
-    const fallbackText = textMode === "html" ? telegramHtmlToPlainTextFallback(htmlText) : rawText;
+    // Always derive the plain fallback from rendered HTML, not raw source: a
+    // markdown-mode fallback must not expose `[label](url)` syntax to users.
+    const fallbackText = telegramHtmlToPlainTextFallback(htmlText);
     let htmlChunks: string[];
     try {
       htmlChunks = splitTelegramHtmlChunks(htmlText, 4000);

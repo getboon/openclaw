@@ -1,11 +1,6 @@
-// Telegram plugin module implements forum-topic recovery for dispatch
-// context: a message delivered to General can carry a more specific topic
-// routed via session key or payload thread hints, so the dispatch context
-// (history key, routing target, chat-action senders, in-memory group history
-// buffer) must be rebuilt under the recovered topic before any prompt is
-// built or reply sent. The group history buffer migration mutates the raw
-// in-memory entries, so prompt readers must see the recovered topic's
-// watermark immediately, before any prompt context is projected.
+// Recovers the forum topic a General-routed message actually belongs to and
+// rebuilds dispatch context (history key, routing target, chat-action senders,
+// group history buffer) under it before any prompt is built or reply sent.
 import type { Bot } from "grammy";
 import { CURRENT_MESSAGE_MARKER } from "openclaw/plugin-sdk/channel-mention-gating";
 import type { OpenClawConfig, TelegramAccountConfig } from "openclaw/plugin-sdk/config-contracts";
@@ -69,8 +64,13 @@ function resolveDispatchTelegramThreadSpec(params: {
   const payloadThreadId =
     normalizeTelegramThreadId(params.ctxPayload.MessageThreadId) ??
     normalizeTelegramThreadId(params.ctxPayload.TransportThreadId);
-  // Missing forum IDs are normalized to General; topic-scoped turn facts are more specific.
-  const recoveredThreadId = scopedThreadId ?? payloadThreadId;
+  // A General session-key scope must not mask a more specific transport hint:
+  // prefer a non-General payload thread id before falling back to the session scope.
+  const specificPayloadThreadId =
+    payloadThreadId != null && payloadThreadId !== TELEGRAM_GENERAL_TOPIC_ID
+      ? payloadThreadId
+      : undefined;
+  const recoveredThreadId = specificPayloadThreadId ?? scopedThreadId ?? payloadThreadId;
   return recoveredThreadId == null || recoveredThreadId === params.threadSpec.id
     ? params.threadSpec
     : { ...params.threadSpec, id: recoveredThreadId };

@@ -1,7 +1,5 @@
-// Telegram plugin module implements in-place message edits: reply-markup-only
-// edits and full text/caption edits (with the same rich-message/plain-text
-// fallback contract as the send funnel). Shares API context and request/retry
-// plumbing with send-api-context.ts.
+// Telegram in-place message edits for text, captions, and reply markup.
+// Reuses the send funnel's rich/plain fallback and shared API/retry plumbing.
 import type { RetryConfig } from "openclaw/plugin-sdk/retry-runtime";
 import { logVerbose } from "openclaw/plugin-sdk/runtime-env";
 import type { TelegramInlineButtons } from "./button-types.js";

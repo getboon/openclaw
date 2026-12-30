@@ -5,6 +5,7 @@ import {
   type BuiltChannelInboundEventContext,
 } from "openclaw/plugin-sdk/channel-inbound";
 import { bindIngressLifecycleToReplyOptions } from "openclaw/plugin-sdk/channel-outbound";
+import { redactSensitiveText } from "openclaw/plugin-sdk/logging-core";
 import type { HistoryEntry } from "openclaw/plugin-sdk/reply-history";
 import type { StoredConversationReference } from "../conversation-store.js";
 import { formatUnknownError } from "../errors.js";
@@ -19,7 +20,8 @@ import { recordMSTeamsSentMessage } from "../sent-message-cache.js";
 /**
  * Builds the per-turn reply dispatcher, merges the sender's Teams timezone
  * into the agent config when none is configured, then runs the agent turn
- * and reports completion/failure the same way the inline handler used to.
+ * through the configured dispatcher. Logs delivery counts on completion and,
+ * on failure, logs the error and sends a best-effort user-facing message.
  */
 export async function dispatchMSTeamsInboundTurn(params: {
   cfg: MSTeamsMessageHandlerDeps["cfg"];
@@ -178,7 +180,7 @@ export async function dispatchMSTeamsInboundTurn(params: {
     }
     const finalCount = counts.final;
     logVerboseMessage(
-      `msteams: delivered ${finalCount} reply${finalCount === 1 ? "" : "ies"} to ${teamsTo}`,
+      `msteams: delivered ${finalCount} repl${finalCount === 1 ? "y" : "ies"} to ${redactSensitiveText(teamsTo)}`,
     );
   } catch (err) {
     log.error("dispatch failed", { error: formatUnknownError(err) });

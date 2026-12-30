@@ -9,6 +9,11 @@ import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
 import { KeyedAsyncQueue } from "openclaw/plugin-sdk/keyed-async-queue";
 import { danger, logVerbose } from "openclaw/plugin-sdk/runtime-env";
 import type { RuntimeEnv } from "openclaw/plugin-sdk/runtime-env";
+
+// Strip control characters so an error message cannot forge or corrupt log lines.
+function sanitizeForLog(value: string): string {
+  return value.replace(/\p{Cc}+/gu, " ").trim();
+}
 import type {
   TelegramDebounceEntry,
   TelegramDebounceLane,
@@ -182,7 +187,9 @@ export function createTelegramDispatchPolicy(deps: {
   }) => {
     const errors = await settleTelegramDeferredAdmissionCallbacks(params);
     for (const error of errors) {
-      runtime.error?.(danger(`${params.context} admission cleanup failed: ${String(error)}`));
+      runtime.error?.(
+        danger(`${params.context} admission cleanup failed: ${sanitizeForLog(String(error))}`),
+      );
     }
   };
 

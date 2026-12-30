@@ -1,9 +1,5 @@
-// Telegram plugin module implements the per-payload segment delivery loop
-// used by the reply-dispatcher's `deliver` callback: routes each
-// answer/reasoning lane segment of one block/tool/final payload to the right
-// draft lane, the progress window, or a standalone send. Pulled out of
-// dispatchTelegramMessage's deliver() verbatim; reads/writes the shared
-// per-turn state object like every other dispatch concern.
+// Delivers each answer/reasoning segment to its Telegram surface while
+// keeping shared per-turn lane state consistent across draft and durable sends.
 import {
   isFastModeAutoProgressPayload,
   resolveSendableOutboundReplyParts,

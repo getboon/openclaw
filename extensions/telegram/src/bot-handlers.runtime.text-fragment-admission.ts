@@ -1,9 +1,6 @@
-// Telegram plugin module implements admitTelegramTextFragment: deciding
-// whether an inbound text message joins (or starts) a buffered text-fragment
-// entry. Split out of bot-handlers.runtime.media-text-buffers.ts (which owns
-// the buffer's flush/drop lifecycle) purely to stay under the max-lines cap;
-// it depends on that module's dropTextFragmentEntry/queueTextFragmentFlush/
-// scheduleTextFragmentFlush and has no other callers.
+// Decides whether an inbound text message joins or starts a buffered
+// text-fragment entry; flush/drop lifecycle is owned by
+// bot-handlers.runtime.media-text-buffers.ts.
 import type { Message } from "grammy/types";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
 import { danger } from "openclaw/plugin-sdk/runtime-env";
@@ -275,7 +272,8 @@ export function createTelegramTextFragmentAdmission(deps: {
     const shouldStart =
       !isCommandLike &&
       !isAbortControlMessage &&
-      text.length >= TELEGRAM_TEXT_FRAGMENT_START_THRESHOLD_CHARS;
+      (standardFragmentKind === "start" ||
+        text.length >= TELEGRAM_TEXT_FRAGMENT_START_THRESHOLD_CHARS);
     if (shouldStart) {
       const initialReplayParticipant = createSpooledReplayParticipantForBufferedWork(
         `text-fragment:${key}:${msg.message_id}`,

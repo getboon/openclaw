@@ -1,11 +1,5 @@
-// Telegram plugin module implements the single bot.on("callback_query")
-// handler: inline-keyboard dispatch for plugin callbacks, OpenClaw-managed
-// select/multiselect buttons, exec-approval decisions, command pagination,
-// and native-command callback text replay. The /models sub-flow is delegated
-// to handleTelegramModelCallback (bot-handlers.runtime.model-callback.ts) to
-// keep this handler under the max-lines cap; everything else stays inline
-// because it shares the per-callback edit/reply closures defined at the top
-// of the handler.
+// Telegram callback_query handler for interactive buttons, approvals,
+// pagination, and structured native-command replay.
 import type { Bot } from "grammy";
 import { parseExecApprovalCommandText } from "openclaw/plugin-sdk/approval-reply-runtime";
 import { buildCommandsMessagePaginated } from "openclaw/plugin-sdk/command-status";

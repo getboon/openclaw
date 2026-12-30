@@ -6,6 +6,7 @@
 // Telegram's caption limit.
 import * as grammy from "grammy";
 import { recordChannelActivity } from "openclaw/plugin-sdk/channel-activity-runtime";
+import { createMessageReceiptFromOutboundResults } from "openclaw/plugin-sdk/channel-outbound";
 import { logVerbose } from "openclaw/plugin-sdk/runtime-env";
 import { formatErrorMessage } from "openclaw/plugin-sdk/ssrf-runtime";
 import type { ResolvedTelegramAccount } from "./accounts.js";
@@ -173,7 +174,10 @@ export async function dispatchTelegramMediaMessage(
     caption = undefined;
     followUpText = text.trim() ? text : undefined;
   } else {
-    const split = splitTelegramCaption(text);
+    // Measure the rendered/visible text, not the raw markdown source, so
+    // formatting syntax doesn't push a caption that actually fits into the
+    // follow-up text message.
+    const split = splitTelegramCaption(text, text.trim() ? renderHtmlText(text.trim()) : undefined);
     caption = split.caption;
     followUpText = split.followUpText;
   }
@@ -355,9 +359,33 @@ export async function dispatchTelegramMediaMessage(
         replyToAlreadyUsed: singleUseReplyTo && mediaUsedReplyTo,
         priorVisibleDelivery: true,
       });
+      // The media message was already delivered above; merge it into the
+      // receipt so callers don't lose it behind the follow-up text's result.
+      const mediaReceipt = createMessageReceiptFromOutboundResults({
+        results: [{ messageId: String(mediaMessageId), chatId: resolvedChatId }],
+        kind: "media",
+        ...(typeof mediaParams.message_thread_id === "number"
+          ? { threadId: String(mediaParams.message_thread_id) }
+          : {}),
+      });
+      const receipt = createMessageReceiptFromOutboundResults({
+        results: [
+          { messageId: String(mediaMessageId), chatId: resolvedChatId, receipt: mediaReceipt },
+          {
+            messageId: textResult.messageId,
+            chatId: textResult.chatId,
+            receipt: textResult.receipt,
+          },
+        ],
+        kind: "text",
+        ...(typeof opts.replyToMessageId === "number"
+          ? { replyToId: String(opts.replyToMessageId) }
+          : {}),
+      });
       return {
         ...textResult,
         chatId: resolvedChatId,
+        receipt,
       };
     } catch (error) {
       throw markTelegramDeliveryErrorVisible(error);

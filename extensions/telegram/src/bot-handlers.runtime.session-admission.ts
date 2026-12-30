@@ -1,8 +1,6 @@
-// Telegram plugin module implements per-chat session-state resolution and
-// group mention-admission gating. Grouped together because mention admission
-// resolves its activation/requireMention policy through the same session
-// route (agent/session key) that resolveTelegramSessionState derives, and both
-// feed the buffered-entry cancellation helpers they share.
+// Telegram session-state resolution and mention admission share routing and
+// buffered-entry cancellation; keep them together to preserve per-chat policy
+// and session-key consistency.
 import type { Message } from "grammy/types";
 import {
   buildMentionRegexes,
@@ -20,7 +18,6 @@ import type {
 import { resolveThreadSessionKeys } from "openclaw/plugin-sdk/routing";
 import {
   getSessionEntry,
-  listSessionEntries,
   readAmbientTranscriptWatermark,
   resolveAmbientTranscriptWatermarkKey,
   resolveStorePath,
@@ -161,14 +158,14 @@ export function createTelegramSessionAdmission(deps: {
     const storePath = telegramDeps.resolveStorePath(runtimeCfg.session?.store, {
       agentId: route.agentId,
     });
-    const entry = (telegramDeps.getSessionEntry ?? getSessionEntry)({ storePath, sessionKey });
-    const store = Object.fromEntries(
-      listSessionEntries({ storePath }).map(({ sessionKey: key, entry: value }) => [key, value]),
-    );
+    const resolveSessionEntryByKey = telegramDeps.getSessionEntry ?? getSessionEntry;
+    const entry = resolveSessionEntryByKey({ storePath, sessionKey });
+    const loadSessionEntry = (key: string) =>
+      resolveSessionEntryByKey({ storePath, sessionKey: key });
     const routeState = { bindingMode, route, runtimeCfg };
     const storedOverride = resolveStoredModelOverride({
       sessionEntry: entry,
-      sessionStore: store,
+      loadSessionEntry,
       sessionKey,
       defaultProvider: resolveDefaultModelForAgent({
         cfg: runtimeCfg,

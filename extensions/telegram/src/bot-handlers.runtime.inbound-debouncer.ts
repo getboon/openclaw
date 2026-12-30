@@ -1,8 +1,5 @@
-// Telegram plugin module implements the inbound text debouncer: coalescing
-// rapid-fire plain-text messages (and, on the forward lane, forwarded bursts)
-// into one combined processMessageWithReplyChain dispatch. Kept as its own
-// module because createInboundDebouncer's flush/error/cancel callbacks are one
-// cohesive state machine around a single generic debouncer instance.
+// Coalesces rapid-fire plain-text messages (and forwarded bursts) into one
+// combined processMessageWithReplyChain dispatch.
 import type { Bot } from "grammy";
 import { createInboundDebouncer } from "openclaw/plugin-sdk/channel-inbound-debounce";
 import { danger, logVerbose } from "openclaw/plugin-sdk/runtime-env";
@@ -82,8 +79,7 @@ export function createTelegramInboundDebouncer(deps: {
     onFlush: (entries, createFlush) =>
       // No per-entry admission signal is wired here: Telegram's own deferred-
       // admission/spooled-replay settlement (below) already owns adoption
-      // semantics, so the generic lifecycle resolves at completion like the
-      // pre-contract `await`-to-completion behavior it replaces.
+      // semantics, so the generic lifecycle resolves at completion.
       createFlush({
         dispatch: async () => {
           const spooledReplayParticipants = entries

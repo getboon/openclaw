@@ -76,17 +76,18 @@ function resolveTelegramMirroredTranscriptText(
   payload: TelegramTranscriptMirrorPayload,
 ): string | null {
   const mediaUrls = payload.mediaUrls?.filter((url) => url.trim()) ?? [];
+  const text = payload.text?.trim();
   if (mediaUrls.length > 0) {
-    return mediaUrls
+    const mediaNames = mediaUrls
       .map((url) => {
         const pathname = url.split("#")[0]?.split("?")[0] ?? url;
         const base = path.basename(pathname);
         return base && base !== "." && base !== "/" ? base : "media";
       })
       .join(", ");
+    return text ? `${text} [${mediaNames}]` : mediaNames;
   }
 
-  const text = payload.text?.trim();
   return text ? text : null;
 }
 

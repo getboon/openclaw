@@ -124,7 +124,7 @@ export function createTelegramProgressTracking(
     // whether this particular push renders, so a short burst between renders is
     // still counted at the summary flush (mirrors Discord's windowReasoningOpen).
     // Gated on the window lane: durable reasoning (/reasoning on) must not feed
-    // the bar (Bug 6: the bar counts only what streamed to the window).
+    // the bar, since the bar counts only what streamed to the window.
     if (streamReasoningInProgressDraft && payload.text) {
       progressSummary.noteReasoningActivity();
     }

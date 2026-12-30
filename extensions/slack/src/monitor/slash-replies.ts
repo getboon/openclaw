@@ -293,7 +293,13 @@ export async function deliverSlackSlashReplies(params: {
   };
 
   const plannedMessages = deliveries.flatMap((delivery) => delivery.messages);
-  const minimumCalls = plannedMessages.map((planned) => planned.nativeFallback?.length ?? 1);
+  // A message whose original blocks can still be attempted only needs its
+  // native call counted as the minimum: it may succeed in one call and never
+  // touch its fallback. Only a message forced straight to fallback
+  // (skipOriginalBlocks) must reserve its full fallback call count.
+  const minimumCalls = plannedMessages.map((planned) =>
+    planned.nativeFallback && planned.skipOriginalBlocks ? planned.nativeFallback.length : 1,
+  );
   const minimumRemainingCalls = Array.from({ length: minimumCalls.length + 1 }, () => 0);
   for (let index = minimumCalls.length - 1; index >= 0; index -= 1) {
     minimumRemainingCalls[index] =

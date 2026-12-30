@@ -1,3 +1,5 @@
+// Shared event-authorization gate for reactions, callback queries, and
+// model-selection callbacks, plus the plugin-callback submitText replay helper.
 import type {
   DmPolicy,
   OpenClawConfig,
@@ -6,11 +8,6 @@ import type {
 } from "openclaw/plugin-sdk/config-contracts";
 import { logVerbose, sleepWithAbort } from "openclaw/plugin-sdk/runtime-env";
 import { expandTelegramAllowFromWithAccessGroups } from "./access-groups.js";
-// Telegram plugin module implements the shared event-authorization gate used
-// by reactions, callback queries, and model-selection callbacks: resolving the
-// group-allow context once per event and applying the per-mode dm/group
-// allowlist rules, plus the plugin-callback submitText replay helper that
-// reuses the same processMessageWithReplyChain retry/settlement shape.
 import { normalizeDmAllowFromWithStore, resolveTelegramEffectiveDmPolicy } from "./bot-access.js";
 import type { createTelegramDispatchPolicy } from "./bot-handlers.runtime.dispatch-policy.js";
 import type { createTelegramReplyChainPipeline } from "./bot-handlers.runtime.reply-chain.js";

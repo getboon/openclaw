@@ -426,6 +426,14 @@ export function createTelegramInboundMessageProcessor(deps: {
         maxBytes: mediaMaxBytes,
         ...mediaRuntimeWithAbort,
       });
+      if (mediaRuntimeWithAbort.abortSignal?.aborted) {
+        const abortError =
+          mediaRuntimeWithAbort.abortSignal.reason ??
+          new Error("telegram media hydration owner aborted");
+        recordTelegramMessageProcessingResult({ kind: "failed-retryable", error: abortError });
+        releaseDispatchDedupeKeys(dispatchDedupeKeys, abortError);
+        return;
+      }
     } catch (mediaErr) {
       if (isMediaSizeLimitError(mediaErr)) {
         if (effectiveAfterAdmissionShouldDrop) {

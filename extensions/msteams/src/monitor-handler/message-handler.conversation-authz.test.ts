@@ -30,9 +30,13 @@ vi.mock("../graph-thread.js", () => ({
   stripHtmlFromTeamsMessage: vi.fn((value: string) => value),
 }));
 
-vi.mock("../team-identity.js", () => ({
-  resolveTeamGroupId: vi.fn(async () => "group-1"),
-}));
+vi.mock("../team-identity.js", () => {
+  const resolveTeamGroupId = vi.fn(async () => "group-1");
+  return {
+    resolveTeamGroupId,
+    createMSTeamsTeamAadGroupIdResolver: () => () => resolveTeamGroupId(),
+  };
+});
 
 function createDeps(cfg: OpenClawConfig) {
   return createMessageHandlerDeps(cfg, {

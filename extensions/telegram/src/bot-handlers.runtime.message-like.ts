@@ -306,6 +306,7 @@ export function createTelegramMessageLikeHandlers(deps: {
         !eventText.trim().startsWith("/") &&
         !isPeerBotAbortControl &&
         (eventText.length >= TELEGRAM_TEXT_FRAGMENT_START_THRESHOLD_CHARS ||
+          eventStandardFragment?.kind === "start" ||
           textFragmentBuffer.has(textFragmentKey));
       const deferStandalonePeerBehindFrames =
         isPeerBotEvent &&

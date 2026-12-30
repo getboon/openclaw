@@ -1,8 +1,4 @@
-// Telegram plugin module implements synthetic message/context construction:
-// building a text-only `Message`/`TelegramContext` pair from a native
-// callback or buffered event so it can replay through the same inbound
-// pipeline as a real text message, plus the ambient-transcript line
-// formatting shared by those replay paths.
+// Build synthetic Telegram messages/contexts and ambient transcript lines for replay paths.
 import type { Message } from "grammy/types";
 import {
   buildSenderName,

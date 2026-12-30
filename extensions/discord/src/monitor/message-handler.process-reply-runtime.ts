@@ -257,9 +257,8 @@ export function createDiscordMessageReplyRuntime(params: {
 }
 
 /**
- * Reasoning payloads deliver as one or more quoted "block" replies instead of
- * going through the normal final/draft delivery paths below in
- * `message-handler.process.ts`: reasoning text is commentary, never the
+ * Delivers reasoning payloads as quoted "block" replies, bypassing the
+ * final/draft delivery paths: reasoning text is commentary, never the
  * user-facing answer, so it skips draft-preview finalization and reply-tag
  * tracking beyond marking the reference sent.
  */
@@ -348,11 +347,11 @@ export async function deliverDiscordReasoningPayload(params: {
 }
 
 /**
- * The draft-preview message already carries the visible answer: finalize it
- * in place with a MESSAGE_CREATE edit (so Discord advances unread state)
- * instead of sending a brand-new final reply. Returns `false` when the
- * preview adapter falls through to a normal send (e.g. no draft to finalize),
- * so the caller's generic fresh-send path still runs for that case.
+ * Clears the draft preview and always sends the final answer as a fresh
+ * reply: Discord only advances unread state on MESSAGE_CREATE, so this never
+ * finalizes via an in-place MESSAGE_UPDATE edit even though the draft
+ * preview already carries the visible answer. Returns whether a visible
+ * reply was sent.
  */
 export async function deliverDiscordFinalizedDraftPreview(params: {
   info: DiscordProviderDeliveryInfo;

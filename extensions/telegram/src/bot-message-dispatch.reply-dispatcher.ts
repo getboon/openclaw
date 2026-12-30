@@ -1,12 +1,6 @@
-// Telegram plugin module implements the per-turn reply dispatch run for
-// dispatchTelegramMessage: first-turn/typing bookkeeping, the peer-bot queued
-// turn wrapper, wiring into runChannelInboundEvent /
-// dispatchReplyWithBufferedBlockDispatcher, the `deliver` callback that
-// routes each block/tool/final payload to the right lane or standalone send,
-// and the turn's cleanup (draft-lane stream settle, collapse summary).
-// Pulled out of dispatchTelegramMessage's single try/catch/finally verbatim;
-// reads/writes the shared per-turn state object like every other dispatch
-// concern.
+// Runs dispatchTelegramMessage's per-turn reply dispatch: routes each
+// block/tool/final payload to its lane or a standalone send, then settles
+// draft lanes and finalizes the collapse summary on turn cleanup.
 import { logTypingFailure } from "openclaw/plugin-sdk/channel-feedback";
 import { runChannelInboundEvent } from "openclaw/plugin-sdk/channel-inbound";
 import {
@@ -19,6 +13,7 @@ import type {
   TelegramAccountConfig,
 } from "openclaw/plugin-sdk/config-contracts";
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
+import { redactSensitiveText } from "openclaw/plugin-sdk/logging-core";
 import {
   isReplyPayloadNonTerminalToolErrorWarning,
   resolveSendableOutboundReplyParts,
@@ -348,9 +343,9 @@ export function createTelegramReplyDispatcher(
               storePath: dispatchContext.turn.storePath,
               runDispatchLifecycle: {
                 turnAdoptionLifecycle,
-                // No dispatch skip path exists here (telegram always runs the
-                // dispatcher); still signal adoption so fence-abort release
-                // and any caller-side onTurnAdopted still settle.
+                // Channel-turn admission can skip runDispatch before this callback
+                // runs; still signal adoption so fence-abort release and any
+                // caller-side onTurnAdopted settle even when it was skipped.
                 onDispatchSkipped: async () => await turnAdoptionLifecycle.onAdopted(),
               },
               ctxPayload,
@@ -578,7 +573,11 @@ export function createTelegramReplyDispatcher(
                         return;
                       }
                       deliveryState.markNonSilentFailure();
-                      runtime.error?.(danger(`telegram ${info.kind} reply failed: ${String(err)}`));
+                      runtime.error?.(
+                        danger(
+                          `telegram ${info.kind} reply failed: ${redactSensitiveText(formatErrorMessage(err))}`,
+                        ),
+                      );
                     },
                   },
                   replyOptions: createTelegramReplyStreamOptions(state, {
@@ -639,7 +638,9 @@ export function createTelegramReplyDispatcher(
       }
     } catch (err) {
       state.dispatchError = err;
-      runtime.error?.(danger(`telegram dispatch failed: ${String(err)}`));
+      runtime.error?.(
+        danger(`telegram dispatch failed: ${redactSensitiveText(formatErrorMessage(err))}`),
+      );
     } finally {
       progressDraft.cancel();
       await state.draftLaneEventQueue;

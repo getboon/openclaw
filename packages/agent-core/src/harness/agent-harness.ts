@@ -452,10 +452,18 @@ export class CoreAgentHarness<
   }
 
   private compactionDeps(): AgentHarnessCompactionDeps<TSkill, TPromptTemplate> {
+    const harness = this;
     return {
       session: this.session,
-      model: this.model,
-      thinkingLevel: this.thinkingLevel,
+      // Getters, not snapshots: a hook run during compaction/tree-navigation
+      // can call setModel()/setThinkingLevel(), and later reads here must see
+      // the updated value.
+      get model() {
+        return harness.model;
+      },
+      get thinkingLevel() {
+        return harness.thinkingLevel;
+      },
       runtime: this.runtime,
       getApiKeyAndHeaders: this.getApiKeyAndHeaders,
       emitHook: <TType extends keyof AgentHarnessEventResultMap>(
