@@ -121,11 +121,13 @@ export function createMatrixQaClient(params: {
           return buildRegisteredAccount({
             localpart: opts.localpart,
             password: opts.password,
+            // SAFETY: status 200 on the register endpoint means registration completed with this response shape per the Matrix client-server contract.
             response: response.body as MatrixQaRegisterResponse,
           });
         }
         auth = resolveNextRegistrationAuth({
           registrationToken: opts.registrationToken,
+          // SAFETY: status !== 200 (401 per okStatuses) means a UIAA continuation, which carries this response shape per the Matrix client-server contract.
           response: response.body as MatrixQaUiaaResponse,
         });
       }

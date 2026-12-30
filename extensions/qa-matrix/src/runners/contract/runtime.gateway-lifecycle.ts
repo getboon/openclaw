@@ -183,6 +183,7 @@ export async function waitForMatrixChannelReady(
         "channels.status",
         { probe: false, timeoutMs: Math.min(2_000, statusTimeoutMs) },
         { timeoutMs: statusTimeoutMs },
+        // SAFETY: gateway.call returns unknown; this is channels.status's own response shape.
       )) as {
         channelAccounts?: Record<
           string,
@@ -220,6 +221,7 @@ export async function patchMatrixQaGatewayConfig(params: {
   restartDelayMs?: number;
 }) {
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    // SAFETY: gateway.call returns unknown; this is config.get's own response shape.
     const snapshot = (await params.gateway.call("config.get", {}, { timeoutMs: 60_000 })) as {
       hash?: string;
     };
@@ -277,5 +279,6 @@ export async function startMatrixQaLiveLaneGateway(params: {
 }): Promise<MatrixQaLiveLaneGatewayHarness> {
   return (await loadQaRuntimeModule()
     .createQaLiveLaneGateway()
+    // SAFETY: the dynamically loaded module is typed loosely; start() returns this lane's harness.
     .start(params)) as MatrixQaLiveLaneGatewayHarness;
 }

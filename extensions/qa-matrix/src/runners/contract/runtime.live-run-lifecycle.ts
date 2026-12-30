@@ -217,14 +217,14 @@ export async function prepareMatrixQaLiveRun(params: {
     differentialProbe,
     scenarioResults,
     cleanupErrors,
-    canaryArtifact: undefined as MatrixQaCanaryArtifact | undefined,
-    gatewayHarness: null as MatrixQaLiveLaneGatewayHarness | null,
-    gatewayHarnessKey: null as string | null,
-    preservedGatewayDebugDirPath: undefined as string | undefined,
+    canaryArtifact: undefined as MatrixQaCanaryArtifact | undefined, // SAFETY: typed-undefined initializer for a field the live-run loop mutates in place, not a narrowing cast over untrusted data.
+    gatewayHarness: null as MatrixQaLiveLaneGatewayHarness | null, // SAFETY: typed-null initializer for a field the live-run loop mutates in place, not a narrowing cast over untrusted data.
+    gatewayHarnessKey: null as string | null, // SAFETY: typed-null initializer for a field the live-run loop mutates in place, not a narrowing cast over untrusted data.
+    preservedGatewayDebugDirPath: undefined as string | undefined, // SAFETY: typed-undefined initializer for a field the live-run loop mutates in place, not a narrowing cast over untrusted data.
     canaryFailed: false,
     syncState,
     syncStreams,
-    canaryMs: undefined as number | undefined,
+    canaryMs: undefined as number | undefined, // SAFETY: typed-undefined initializer for a field the live-run loop mutates in place, not a narrowing cast over untrusted data.
     initialGatewayBootMs: 0,
     scenarioGatewayBootMs: 0,
     scenarioRestartGatewayMs: 0,

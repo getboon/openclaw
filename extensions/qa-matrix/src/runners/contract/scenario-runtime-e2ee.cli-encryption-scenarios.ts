@@ -65,7 +65,7 @@ export async function runMatrixQaE2eeCliAccountAddEnableE2eeScenario(
       result: addResult,
       rootDir: cli.rootDir,
     });
-    const added = parseMatrixQaCliJson(addResult) as MatrixQaCliAccountAddStatus;
+    const added = parseMatrixQaCliJson(addResult) as MatrixQaCliAccountAddStatus; // SAFETY: parseMatrixQaCliJson returns unknown; this narrows the CLI's own --json output contract under test, and the checks below validate the expected fields at runtime.
     if (added.accountId !== accountId || added.encryptionEnabled !== true) {
       throw new Error(
         "Matrix CLI account add did not report E2EE enabled for the expected account",
@@ -94,7 +94,7 @@ export async function runMatrixQaE2eeCliAccountAddEnableE2eeScenario(
       result: statusResult,
       rootDir: cli.rootDir,
     });
-    const status = parseMatrixQaCliJson(statusResult) as MatrixQaCliVerificationStatus;
+    const status = parseMatrixQaCliJson(statusResult) as MatrixQaCliVerificationStatus; // SAFETY: parseMatrixQaCliJson returns unknown; this narrows the CLI's own --json output contract under test, and the checks below validate the expected fields at runtime.
     assertMatrixQaCliAccountAddBootstrapStatus({
       expectedBackupVersion: added.verificationBootstrap.backupVersion,
       expectedUserId: account.userId,
@@ -175,7 +175,7 @@ export async function runMatrixQaE2eeCliEncryptionSetupScenario(
       result: setupResult,
       rootDir: cli.rootDir,
     });
-    const setup = parseMatrixQaCliJson(setupResult) as MatrixQaCliEncryptionSetupStatus;
+    const setup = parseMatrixQaCliJson(setupResult) as MatrixQaCliEncryptionSetupStatus; // SAFETY: parseMatrixQaCliJson returns unknown; this narrows the CLI's own --json output contract under test, and the checks below validate the expected fields at runtime.
     if (
       setup.accountId !== accountId ||
       setup.success !== true ||
@@ -202,7 +202,7 @@ export async function runMatrixQaE2eeCliEncryptionSetupScenario(
       result: statusResult,
       rootDir: cli.rootDir,
     });
-    const status = parseMatrixQaCliJson(statusResult) as MatrixQaCliVerificationStatus;
+    const status = parseMatrixQaCliJson(statusResult) as MatrixQaCliVerificationStatus; // SAFETY: parseMatrixQaCliJson returns unknown; this narrows the CLI's own --json output contract under test, and the checks below validate the expected fields at runtime.
     assertMatrixQaCliE2eeStatus("Matrix CLI encryption setup status", status);
 
     return {
@@ -271,7 +271,7 @@ export async function runMatrixQaE2eeCliEncryptionSetupIdempotentScenario(
       result: firstResult,
       rootDir: cli.rootDir,
     });
-    const first = parseMatrixQaCliJson(firstResult) as MatrixQaCliEncryptionSetupStatus;
+    const first = parseMatrixQaCliJson(firstResult) as MatrixQaCliEncryptionSetupStatus; // SAFETY: parseMatrixQaCliJson returns unknown; this narrows the CLI's own --json output contract under test, and the checks below validate the expected fields at runtime.
     if (
       first.accountId !== accountId ||
       first.success !== true ||
@@ -291,7 +291,7 @@ export async function runMatrixQaE2eeCliEncryptionSetupIdempotentScenario(
       result: secondResult,
       rootDir: cli.rootDir,
     });
-    const second = parseMatrixQaCliJson(secondResult) as MatrixQaCliEncryptionSetupStatus;
+    const second = parseMatrixQaCliJson(secondResult) as MatrixQaCliEncryptionSetupStatus; // SAFETY: parseMatrixQaCliJson returns unknown; this narrows the CLI's own --json output contract under test, and the checks below validate the expected fields at runtime.
     if (
       second.accountId !== accountId ||
       second.success !== true ||
@@ -380,7 +380,7 @@ export async function runMatrixQaE2eeCliEncryptionSetupBootstrapFailureScenario(
       result: failed,
       rootDir: cli.rootDir,
     });
-    const payload = parseMatrixQaCliJson(failed) as MatrixQaCliEncryptionSetupStatus;
+    const payload = parseMatrixQaCliJson(failed) as MatrixQaCliEncryptionSetupStatus; // SAFETY: parseMatrixQaCliJson returns unknown; this narrows the CLI's own --json output contract under test, and the checks below validate the expected fields at runtime.
     if (payload.success !== false && payload.bootstrap?.success !== false) {
       throw new Error("Matrix CLI encryption setup failure did not report unsuccessful bootstrap");
     }
@@ -492,7 +492,7 @@ export async function runMatrixQaE2eeCliEncryptionSetupMultiAccountScenario(
       result: setupResult,
       rootDir: cli.rootDir,
     });
-    const setup = parseMatrixQaCliJson(setupResult) as MatrixQaCliEncryptionSetupStatus;
+    const setup = parseMatrixQaCliJson(setupResult) as MatrixQaCliEncryptionSetupStatus; // SAFETY: parseMatrixQaCliJson returns unknown; this narrows the CLI's own --json output contract under test, and the checks below validate the expected fields at runtime.
     if (
       setup.accountId !== accountId ||
       setup.success !== true ||

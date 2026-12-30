@@ -152,7 +152,7 @@ export async function runMatrixQaCliJson<T>(params: {
   const parsed = parseMatrixQaCliJson(result);
   return {
     artifacts,
-    payload: params.decode ? params.decode(parsed) : (parsed as T),
+    payload: params.decode ? params.decode(parsed) : (parsed as T), // SAFETY: parsed is this CLI command's own --json output; callers supply T to match that command's documented status shape.
     result,
   };
 }

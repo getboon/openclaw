@@ -143,7 +143,7 @@ export async function runMatrixQaE2eeCliSetupThenGatewayReplyScenario(
       result: setupResult,
       rootDir: cli.rootDir,
     });
-    const setup = parseMatrixQaCliJson(setupResult) as MatrixQaCliEncryptionSetupStatus;
+    const setup = parseMatrixQaCliJson(setupResult) as MatrixQaCliEncryptionSetupStatus; // SAFETY: parseMatrixQaCliJson returns unknown; this narrows the CLI's own --json output contract under test, and the checks below validate the expected fields at runtime.
     if (
       setup.accountId !== accountId ||
       setup.success !== true ||
@@ -318,7 +318,7 @@ export async function runMatrixQaE2eeCliSelfVerificationScenario(
         result: restoreResult,
         rootDir: cli.rootDir,
       });
-      const restored = parseMatrixQaCliJson(restoreResult) as MatrixQaCliBackupRestoreStatus;
+      const restored = parseMatrixQaCliJson(restoreResult) as MatrixQaCliBackupRestoreStatus; // SAFETY: parseMatrixQaCliJson returns unknown; this narrows the CLI's own --json output contract under test, and the checks below validate the expected fields at runtime.
       if (
         restored.success !== true ||
         restored.backup?.decryptionKeyCached !== true ||
@@ -441,7 +441,7 @@ export async function runMatrixQaE2eeCliSelfVerificationScenario(
           result: statusResult,
           rootDir: cli.rootDir,
         });
-        const status = parseMatrixQaCliJson(statusResult) as MatrixQaCliVerificationStatus;
+        const status = parseMatrixQaCliJson(statusResult) as MatrixQaCliVerificationStatus; // SAFETY: parseMatrixQaCliJson returns unknown; this narrows the CLI's own --json output contract under test, and the checks below validate the expected fields at runtime.
         if (
           status.verified !== true ||
           status.crossSigningVerified !== true ||

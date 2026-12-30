@@ -89,6 +89,7 @@ export async function findMatrixQaCliAccountRoot(params: {
       try {
         metadata = JSON.parse(
           await readFile(path.join(accountRoot, "storage-meta.json"), "utf8"),
+          // SAFETY: JSON.parse returns any for this legacy fixture sidecar; fields stay unknown and are compared below, not trusted.
         ) as {
           deviceId?: unknown;
           userId?: unknown;

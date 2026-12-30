@@ -67,6 +67,7 @@ export async function readMatrixQaGatewayDebugSummary(debugDirPath: string) {
   const stderrText = await fs
     .readFile(path.join(debugDirPath, MATRIX_QA_GATEWAY_STDERR_LOG), "utf8")
     .catch((error: unknown) => {
+      // SAFETY: node:fs rejections are Error instances with an optional POSIX errno `code`.
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
         return "";
       }

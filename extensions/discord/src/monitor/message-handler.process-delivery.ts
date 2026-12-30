@@ -33,7 +33,7 @@ import { sanitizeDiscordFrontChannelReplyPayloads } from "./reply-safety.js";
 
 const TARGETED_ONLY_ALLOWED_MENTIONS = {
   parse: ["users", "roles"],
-} as APIAllowedMentions;
+} as APIAllowedMentions; // SAFETY: the literal array widens to string[]; both values are exact AllowedMentionsTypes enum members.
 
 function isProcessAborted(abortSignal?: AbortSignal): boolean {
   return Boolean(abortSignal?.aborted);

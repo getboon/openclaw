@@ -85,7 +85,7 @@ export async function runMatrixQaE2eeCliRecoveryKeySetupScenario(
       result: setupResult,
       rootDir: cli.rootDir,
     });
-    const setup = parseMatrixQaCliJson(setupResult) as MatrixQaCliEncryptionSetupStatus;
+    const setup = parseMatrixQaCliJson(setupResult) as MatrixQaCliEncryptionSetupStatus; // SAFETY: parseMatrixQaCliJson returns unknown; this narrows the CLI's own --json output contract under test, and the checks below validate the expected fields at runtime.
     if (
       setup.accountId !== accountId ||
       setup.success !== true ||
@@ -206,6 +206,7 @@ export async function runMatrixQaE2eeCliRecoveryKeyInvalidScenario(
       result: failed,
       rootDir: cli.rootDir,
     });
+    // SAFETY: parseMatrixQaCliJson returns unknown; this narrows the CLI's own --json contract under test.
     const payload = parseMatrixQaCliJson(failed) as MatrixQaCliEncryptionSetupStatus & {
       error?: string;
     };

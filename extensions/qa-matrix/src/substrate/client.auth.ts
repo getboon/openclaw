@@ -48,10 +48,12 @@ export function resolveNextRegistrationAuth(params: {
     const flowStages = flow.stages ?? [];
     if (
       flowStages.length === 0 ||
+      // SAFETY: cast only satisfies Set<MatrixQaAuthStage>.has()'s parameter type; the boolean result is the actual membership check.
       flowStages.some((stage) => !supportedStages.has(stage as MatrixQaAuthStage))
     ) {
       continue;
     }
+    // SAFETY: reaching here means the `.some(...)` check above found no unsupported stage, so every element already belongs to this union.
     const stages = flowStages as MatrixQaAuthStage[];
     const nextStage = stages.find((stage) => !completed.has(stage));
     if (!nextStage) {

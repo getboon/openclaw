@@ -73,8 +73,9 @@ function buildMatrixQaScenarioIdSet(ids: readonly MatrixQaScenarioId[]) {
 
 function normalizeMatrixQaProfile(profile?: string): MatrixQaProfile {
   const normalized = profile?.trim().toLowerCase() || "all";
+  // SAFETY: cast only satisfies .includes()'s argument type; membership is the actual runtime check.
   if (MATRIX_QA_PROFILE_NAMES.includes(normalized as MatrixQaProfile)) {
-    return normalized as MatrixQaProfile;
+    return normalized as MatrixQaProfile; // SAFETY: the .includes() check above just confirmed normalized is a literal member of this union.
   }
   throw new Error(
     `unknown Matrix QA profile "${profile}"; expected one of: ${MATRIX_QA_PROFILE_NAMES.join(", ")}`,

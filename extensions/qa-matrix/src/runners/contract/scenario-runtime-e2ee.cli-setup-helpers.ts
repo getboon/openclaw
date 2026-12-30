@@ -146,6 +146,7 @@ export async function readMatrixQaCliConfig(pathname: string): Promise<{
     };
   };
 }> {
+  // SAFETY: this reads the CLI config file this same test runtime just wrote; JSON.parse returns any.
   return JSON.parse(await readFile(pathname, "utf8")) as {
     channels?: {
       matrix?: {

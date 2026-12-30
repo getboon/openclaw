@@ -230,7 +230,7 @@ export function buildExpectation(
     routes,
     state: Object.fromEntries(
       Object.entries(state).map(([key, values]) => [key, [...values].toSorted()]),
-    ) as Record<MatrixQaStateFamily, string[]>,
+    ) as Record<MatrixQaStateFamily, string[]>, // SAFETY: state's keys are exhaustively the MatrixQaStateFamily union per its `satisfies` constraint above; Object.entries/fromEntries just widen the key type to string along the way.
     syncTokens: {
       continuityObserved:
         incrementalSyncRecords.length > 0 &&

@@ -239,6 +239,7 @@ export async function dispatchMSTeamsTurn(params: {
   // Use Teams clientInfo timezone if no explicit userTimezone is configured.
   // This ensures the agent knows the sender's timezone for time-aware responses
   // and proactive sends within the same session.
+  // SAFETY: entities is a generic Record; Bot Framework's clientInfo entity carries an optional timezone, and a missing/malformed field just falls through below.
   const activityClientInfo = activity.entities?.find((e) => e.type === "clientInfo") as
     | { timezone?: string }
     | undefined;

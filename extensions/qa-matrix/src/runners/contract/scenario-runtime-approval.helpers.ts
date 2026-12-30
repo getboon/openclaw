@@ -64,21 +64,23 @@ function hasObservedApprovalOptionReaction(params: MatrixQaApprovalOptionReactio
   return params.context.observedEvents.some((event) => isApprovalOptionReaction(event, params));
 }
 
+type MatrixQaApprovalMetadataCandidate = {
+  allowedDecisions?: string[];
+  hasCommandText?: boolean;
+  id?: string;
+  kind?: string;
+  state?: string;
+  type?: string;
+  version?: number;
+};
+
 function assertApprovalMetadata(params: {
   event: { approval?: unknown; eventId: string };
   expectedKind: MatrixQaApprovalKind;
 }) {
   const approval =
     typeof params.event.approval === "object" && params.event.approval !== null
-      ? (params.event.approval as {
-          allowedDecisions?: string[];
-          hasCommandText?: boolean;
-          id?: string;
-          kind?: string;
-          state?: string;
-          type?: string;
-          version?: number;
-        })
+      ? (params.event.approval as MatrixQaApprovalMetadataCandidate) // SAFETY: the typeof/non-null check above just confirmed this is an object; every field is validated at runtime below.
       : null;
   if (!approval) {
     throw new Error(`approval event ${params.event.eventId} did not expose metadata`);
@@ -321,7 +323,7 @@ export function assertApprovalDecisionResult(params: {
 }) {
   const result =
     typeof params.result === "object" && params.result !== null
-      ? (params.result as { decision?: unknown; id?: unknown })
+      ? (params.result as { decision?: unknown; id?: unknown }) // SAFETY: the typeof/non-null check above just confirmed this is an object; the fields read below stay unknown and are compared, not trusted.
       : null;
   if (result?.id !== params.approvalId) {
     throw new Error(
@@ -440,7 +442,7 @@ export async function resolveApprovalDecision(params: {
 function readAcceptedApprovalRequest(result: unknown) {
   const accepted =
     typeof result === "object" && result !== null
-      ? (result as { id?: unknown; status?: unknown })
+      ? (result as { id?: unknown; status?: unknown }) // SAFETY: the typeof/non-null check above just confirmed this is an object; the fields read below stay unknown and are compared, not trusted.
       : null;
   if (accepted?.status !== "accepted") {
     throw new Error(

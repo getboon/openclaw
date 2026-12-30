@@ -189,7 +189,7 @@ export function extractErrcode(body: Buffer, headers: Headers) {
   if (typeof parsed !== "object" || parsed === null) {
     return undefined;
   }
-  const errcode = (parsed as { errcode?: unknown }).errcode;
+  const errcode = (parsed as { errcode?: unknown }).errcode; // SAFETY: the typeof/non-null check above just confirmed parsed is an object; errcode stays unknown and is narrowed below.
   return typeof errcode === "string" ? errcode : undefined;
 }
 
@@ -198,6 +198,6 @@ export function extractNextBatch(body: Buffer, headers: Headers) {
   if (typeof parsed !== "object" || parsed === null) {
     return undefined;
   }
-  const nextBatch = (parsed as { next_batch?: unknown }).next_batch;
+  const nextBatch = (parsed as { next_batch?: unknown }).next_batch; // SAFETY: the typeof/non-null check above just confirmed parsed is an object; next_batch stays unknown and is narrowed below.
   return typeof nextBatch === "string" ? nextBatch : undefined;
 }
