@@ -128,9 +128,8 @@ jobs:
   publish:
     name: Refresh ${{ matrix.channel }} Docker images
     needs: plan
-    # Any if: on a job with needs: drops the implicit success-of-needs
-    # requirement, so a skipped plan (fork guard above) must be checked
-    # explicitly or this would still try to run on empty plan outputs.
+    # Check plan explicitly so a skipped plan (for example, on forks) cannot
+    # feed empty outputs into this reusable workflow's matrix.
     if: needs.plan.result == 'success' && needs.plan.outputs.dry_run != 'true'
     strategy:
       fail-fast: false
