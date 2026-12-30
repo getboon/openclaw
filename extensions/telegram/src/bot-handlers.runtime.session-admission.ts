@@ -39,7 +39,6 @@ import {
   resolveTelegramForumThreadId,
   getTelegramTextParts,
   hasBotMention,
-  resolveTelegramBotHasTopicsEnabled,
   shouldUseTelegramDmThreadSession,
 } from "./bot/helpers.js";
 import type { TelegramContext } from "./bot/types.js";

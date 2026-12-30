@@ -81,8 +81,6 @@ vi.mock("../graph-thread.js", () => {
 
 vi.mock("../team-identity.js", () => ({
   resolveTeamGroupId: graphThreadMockState.resolveTeamGroupId,
-  createMSTeamsTeamAadGroupIdResolver: (params: { aadGroupId?: string }) => () =>
-    graphThreadMockState.resolveTeamGroupId(params),
 }));
 
 describe("msteams monitor handler authz", () => {

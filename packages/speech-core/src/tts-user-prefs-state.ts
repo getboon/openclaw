@@ -166,6 +166,7 @@ function readPrefs(prefsPath: string): TtsUserPrefs {
     if (!existsSync(prefsPath)) {
       return {};
     }
+    // SAFETY: this file is only ever written by updatePrefs below with the TtsUserPrefs shape.
     return JSON.parse(readFileSync(prefsPath, "utf8")) as TtsUserPrefs;
   } catch {
     return {};
@@ -339,6 +340,7 @@ export function resolveExplicitTtsOverrides(params: {
     );
   }
 
+  // SAFETY: resolveTalkOverrides is typed generically; this provider returns this exact shape.
   const overridesRecord = providerOverrides as SpeechProviderOverrides;
   return {
     provider: selectedProvider,

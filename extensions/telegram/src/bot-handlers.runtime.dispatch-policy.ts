@@ -9,11 +9,6 @@ import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
 import { KeyedAsyncQueue } from "openclaw/plugin-sdk/keyed-async-queue";
 import { danger, logVerbose } from "openclaw/plugin-sdk/runtime-env";
 import type { RuntimeEnv } from "openclaw/plugin-sdk/runtime-env";
-
-// Strip control characters so an error message cannot forge or corrupt log lines.
-function sanitizeForLog(value: string): string {
-  return value.replace(/\p{Cc}+/gu, " ").trim();
-}
 import type {
   TelegramDebounceEntry,
   TelegramDebounceLane,
@@ -39,6 +34,11 @@ import {
   releaseTelegramMessageDispatchReplay,
   type TelegramMessageDispatchReplayClaim,
 } from "./message-dispatch-dedupe.js";
+
+// Strip control characters so an error message cannot forge or corrupt log lines.
+function sanitizeForLog(value: string): string {
+  return value.replace(/\p{Cc}+/gu, " ").trim();
+}
 
 export function createTelegramDispatchPolicy(deps: {
   messageDispatchReplayGuard: ReturnType<typeof createTelegramMessageDispatchReplayGuard>;
@@ -252,6 +252,7 @@ export function createTelegramDispatchPolicy(deps: {
   };
 
   const resolveTelegramDebounceLane = (msg: Message): TelegramDebounceLane => {
+    // SAFETY: grammY's Message type omits forward_* fields; read as optional/unknown below.
     const forwardMeta = msg as {
       forward_origin?: unknown;
       forward_from?: unknown;

@@ -1,10 +1,6 @@
 // Msteams plugin module implements canonical team identity resolution.
 import { pruneMapToMaxSize } from "openclaw/plugin-sdk/collection-runtime";
-import {
-  createMSTeamsInboundDeadline,
-  type MSTeamsRequestDeadline,
-  withMSTeamsRequestDeadline,
-} from "./request-timeout.js";
+import { type MSTeamsRequestDeadline, withMSTeamsRequestDeadline } from "./request-timeout.js";
 
 // Team AAD group IDs are stable metadata; a bounded process cache avoids a
 // regional Bot Connector lookup on every turn and refreshes on restart.
@@ -49,32 +45,4 @@ export async function resolveTeamGroupId(params: {
   }
   cacheTeamGroupId(params.conversationTeamId, groupId);
   return groupId;
-}
-
-/**
- * Builds a lazy, per-activity AAD group id resolver: always a function
- * (never `undefined`) so callers can invoke it unconditionally, and the
- * deadline is created on first use so eager preprocessing time is never
- * charged against identity resolution's budget. Non-channel activities have
- * no team to resolve, so it resolves to `undefined` without ever reaching
- * Graph.
- */
-export function createMSTeamsTeamAadGroupIdResolver(params: {
-  teamId: string | undefined;
-  aadGroupId: string | undefined;
-  getTeamDetails?: (teamId: string) => Promise<{ aadGroupId?: string }>;
-}): () => Promise<string | undefined> {
-  let deadline: MSTeamsRequestDeadline | undefined;
-  return () => {
-    if (!params.teamId) {
-      return Promise.resolve(undefined);
-    }
-    deadline ??= createMSTeamsInboundDeadline();
-    return resolveTeamGroupId({
-      conversationTeamId: params.teamId,
-      aadGroupId: params.aadGroupId,
-      getTeamDetails: params.getTeamDetails,
-      deadline,
-    });
-  };
 }

@@ -68,6 +68,7 @@ export class AgentHarnessEventBus<
     let lastResult: AgentHarnessEventResultMap[TType] | undefined;
     for (const handler of handlers) {
       try {
+        // SAFETY: handlers are stored type-erased; `on`/`subscribe` already enforce this shape.
         const result = (await handler(event)) as AgentHarnessEventResultMap[TType] | undefined;
         if (result !== undefined) {
           lastResult = result;
@@ -96,6 +97,7 @@ export class AgentHarnessEventBus<
           model,
           sessionId,
           streamOptions: cloneStreamOptions(current),
+          // SAFETY: handlers are stored type-erased; `on` already enforces this result shape.
         })) as AgentHarnessEventResultMap["before_provider_request"];
         if (result?.streamOptions) {
           current = applyStreamOptionsPatch(current, result.streamOptions);
@@ -119,6 +121,7 @@ export class AgentHarnessEventBus<
           type: "before_provider_payload",
           model,
           payload: current,
+          // SAFETY: handlers are stored type-erased; `on` already enforces this result shape.
         })) as AgentHarnessEventResultMap["before_provider_payload"];
         if (result !== undefined) {
           current = result.payload;
@@ -141,8 +144,9 @@ export class AgentHarnessEventBus<
       handlers = new Set();
       this.handlers.set(SUBSCRIBER_EVENT_TYPE, handlers);
     }
+    // SAFETY: storage erases each handler's specific event/result type to one generic signature.
     handlers.add(listener as AgentHarnessHandler);
-    return () => handlers.delete(listener as AgentHarnessHandler);
+    return () => handlers.delete(listener as AgentHarnessHandler); // SAFETY: same erased signature.
   }
 
   on<TType extends keyof AgentHarnessEventResultMap>(
@@ -156,7 +160,8 @@ export class AgentHarnessEventBus<
       handlers = new Set();
       this.handlers.set(type, handlers);
     }
+    // SAFETY: storage erases each handler's specific event/result type to one generic signature.
     handlers.add(handler as AgentHarnessHandler);
-    return () => handlers.delete(handler as AgentHarnessHandler);
+    return () => handlers.delete(handler as AgentHarnessHandler); // SAFETY: same erased signature.
   }
 }

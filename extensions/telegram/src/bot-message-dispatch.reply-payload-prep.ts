@@ -41,6 +41,7 @@ export function resolveDraftPartialText(
 export function resolvePayloadTelegramInlineButtons(
   payload: ReplyPayload,
 ): TelegramInlineButtons | undefined {
+  // SAFETY: channelData.telegram is a plugin-defined free-form bag at this boundary.
   const telegramData = payload.channelData?.telegram as
     | { buttons?: TelegramInlineButtons }
     | undefined;

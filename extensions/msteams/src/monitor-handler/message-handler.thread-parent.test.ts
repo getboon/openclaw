@@ -44,7 +44,6 @@ vi.mock("../graph-thread.js", () => {
 
 vi.mock("../team-identity.js", () => ({
   resolveTeamGroupId: resolveTeamGroupIdMock,
-  createMSTeamsTeamAadGroupIdResolver: () => () => resolveTeamGroupIdMock(),
 }));
 
 describe("msteams thread parent context injection", () => {

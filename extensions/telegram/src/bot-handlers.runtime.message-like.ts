@@ -6,7 +6,6 @@
 // "channel_post"/"edited_channel_post") registrations that normalize updates
 // into that shared pipeline.
 import type { Bot } from "grammy";
-import type { Message } from "grammy/types";
 import { isAbortRequestText } from "openclaw/plugin-sdk/command-primitives-runtime";
 import type { OpenClawConfig, TelegramGroupConfig } from "openclaw/plugin-sdk/config-contracts";
 import { upsertChannelPairingRequest } from "openclaw/plugin-sdk/conversation-runtime";
@@ -238,7 +237,7 @@ export function createTelegramMessageLikeHandlers(deps: {
             effectiveGroupAllow,
             effectiveDmAllow,
             groupConfig: event.isGroup
-              ? (groupConfig as TelegramGroupConfig | undefined)
+              ? (groupConfig as TelegramGroupConfig | undefined) // SAFETY: isGroup is the discriminant.
               : undefined,
             topicConfig,
           })
@@ -406,6 +405,7 @@ export function createTelegramMessageLikeHandlers(deps: {
         senderId: event.senderId,
         effectiveGroupAllow,
         effectiveDmAllow,
+        // SAFETY: event.isGroup is the runtime discriminant TS can't see through the union.
         groupConfig: event.isGroup ? (groupConfig as TelegramGroupConfig | undefined) : undefined,
         topicConfig,
         sendOversizeWarning: event.sendOversizeWarning,

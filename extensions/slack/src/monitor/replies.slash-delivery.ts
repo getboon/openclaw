@@ -1,4 +1,3 @@
-// Slack plugin module implements the response_url slash-command reply delivery path.
 import type { Block, KnownBlock } from "@slack/web-api";
 import { createChannelPartialDeliveryError } from "openclaw/plugin-sdk/channel-inbound";
 import type { MarkdownTableMode } from "openclaw/plugin-sdk/config-contracts";
@@ -10,7 +9,6 @@ import {
   type ChunkMode,
 } from "openclaw/plugin-sdk/reply-chunking";
 import {
-  getReplyPayloadTtsSupplement,
   resolveSendableOutboundReplyParts,
   type ReplyPayload,
 } from "openclaw/plugin-sdk/reply-payload";
@@ -34,17 +32,15 @@ import {
   hasSlackReplyStructuredContent,
   resolveSlackReplyBlockResolution,
 } from "../reply-blocks.js";
-import type { resolveSlackReplyBlocks } from "../reply-blocks.js";
+import {
+  readSlackReplyBlocks,
+  resolveSlackMediaHookSpokenText,
+} from "./replies.payload-shaping.js";
 import {
   createSlackResponseUrlBudget,
   SlackResponseAlreadyReportedError,
   type SlackResponseUrlBudget as ResponseUrlBudget,
 } from "./response-url-budget.js";
-
-export function resolveSlackMediaHookSpokenText(payload: ReplyPayload): string | undefined {
-  const spokenText = getReplyPayloadTtsSupplement(payload)?.spokenText ?? payload.spokenText;
-  return spokenText?.trim() || undefined;
-}
 
 // Receipt-tracked Web API fallbacks stay at 4k, but response_url gets only five calls.
 // Repack its complete fallback parts up to Slack's hard text and block limits.
@@ -138,7 +134,7 @@ export async function deliverSlackSlashReplies(params: {
   const responseBudget = params.responseBudget ?? createSlackResponseUrlBudget(params.respond);
   const chunkLimit = Math.max(1, Math.min(params.textLimit, SLACK_TEXT_LIMIT));
   const createBlockMessagePlan = (input: {
-    blocks: NonNullable<ReturnType<typeof resolveSlackReplyBlocks>>;
+    blocks: NonNullable<ReturnType<typeof readSlackReplyBlocks>>;
     baseText?: string;
   }): PlannedSlashReplyMessage => {
     const plan = buildSlackNativeDataDeliveryPlan({

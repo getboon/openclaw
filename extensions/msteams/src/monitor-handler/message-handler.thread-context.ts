@@ -1,8 +1,7 @@
-// Msteams plugin module implements inbound graph context behavior.
-import {
-  filterSupplementalContextItems,
-  resolveChannelContextVisibilityMode,
-} from "openclaw/plugin-sdk/context-visibility-runtime";
+// Msteams plugin module implements thread context behavior.
+import { filterSupplementalContextItems } from "openclaw/plugin-sdk/context-visibility-runtime";
+import type { resolveChannelContextVisibilityMode } from "openclaw/plugin-sdk/context-visibility-runtime";
+import type { MSTeamsAccessTokenProvider } from "../attachments.js";
 import { formatUnknownError } from "../errors.js";
 import {
   fetchChatMessageText,
@@ -11,12 +10,10 @@ import {
   type GraphThreadMessage,
 } from "../graph-thread.js";
 import type { extractMSTeamsQuoteInfo } from "../inbound.js";
-import type { MSTeamsMessageHandlerDeps } from "../monitor-handler.types.js";
 import type { MSTeamsMonitorLogger } from "../monitor-types.js";
 import { resolveMSTeamsAllowlistMatch } from "../policy.js";
 import { createMSTeamsInboundDeadline, withMSTeamsRequestDeadline } from "../request-timeout.js";
-import type { getMSTeamsRuntime } from "../runtime.js";
-import type { MSTeamsTurnContext } from "../sdk-types.js";
+import { getMSTeamsRuntime } from "../runtime.js";
 import {
   fetchParentMessageCached,
   formatParentContextEvent,
@@ -24,32 +21,24 @@ import {
   shouldInjectParentContext,
   summarizeParentMessage,
 } from "../thread-parent-context.js";
-import type { resolveMSTeamsSenderAccess } from "./access.js";
 
 type MSTeamsQuoteInfo = ReturnType<typeof extractMSTeamsQuoteInfo>;
-type MSTeamsSenderAccessResolution = Awaited<ReturnType<typeof resolveMSTeamsSenderAccess>>;
+type ContextVisibilityMode = ReturnType<typeof resolveChannelContextVisibilityMode>;
 
-/**
- * Fetches thread parent/reply context via Graph for a channel thread reply,
- * injecting the compact parent-context system event on first hydration and
- * returning the formatted `[Thread history]` block plus the quote-sender
- * identity resolved from the thread parent message.
- */
-export async function resolveMSTeamsThreadHistoryContext(params: {
-  activity: MSTeamsTurnContext["activity"];
-  threadId: string | undefined;
-  isChannel: boolean;
-  teamId: string | undefined;
-  conversationId: string;
-  tokenProvider: MSTeamsMessageHandlerDeps["tokenProvider"];
+export async function resolveMSTeamsThreadContext(params: {
+  tokenProvider: MSTeamsAccessTokenProvider;
   resolveTeamAadGroupId: () => Promise<string | undefined>;
-  contextVisibilityMode: ReturnType<typeof resolveChannelContextVisibilityMode>;
-  groupPolicy: string;
-  effectiveGroupAllowFrom: MSTeamsSenderAccessResolution["senderAccess"]["effectiveGroupAllowFrom"];
+  conversationId: string;
+  threadId?: string;
+  activityId?: string;
+  isChannel: boolean;
+  teamId?: string;
+  groupPolicy?: string;
+  effectiveGroupAllowFrom: ReadonlyArray<string | number>;
   allowNameMatching: boolean;
+  contextVisibilityMode: ContextVisibilityMode;
   sessionKey: string;
   quoteInfo: MSTeamsQuoteInfo;
-  core: ReturnType<typeof getMSTeamsRuntime>;
   log: MSTeamsMonitorLogger;
 }): Promise<{
   threadContext?: string;
@@ -57,29 +46,38 @@ export async function resolveMSTeamsThreadHistoryContext(params: {
   quoteSenderName?: string;
 }> {
   const {
-    activity,
-    threadId,
-    isChannel,
-    teamId,
-    conversationId,
     tokenProvider,
     resolveTeamAadGroupId,
-    contextVisibilityMode,
+    conversationId,
+    threadId,
+    activityId,
+    isChannel,
+    teamId,
     groupPolicy,
     effectiveGroupAllowFrom,
     allowNameMatching,
+    contextVisibilityMode,
     sessionKey,
     quoteInfo,
-    core,
     log,
   } = params;
+  const core = getMSTeamsRuntime();
+
+  // Fetch thread history when the message is a reply inside a Teams channel thread.
+  // This is a best-effort enhancement; errors are logged and do not block the reply.
+  //
+  // We also enqueue a compact `Replying to @sender: …` system event when the parent
+  // is resolvable. On brand-new thread sessions, this gives the agent immediate parent
+  // context even before the fuller `[Thread history]` block is assembled.
+  // Parent fetches are cached (5 min LRU, 100 entries) and per-session deduped so
+  // consecutive replies in the same thread do not re-inject identical context.
   let threadContext: string | undefined;
   let quoteSenderId: string | undefined;
   let quoteSenderName: string | undefined;
   // `threadId !== activity.id` excludes a top-level post: when the current
   // message IS the thread root (no actual parent), there is nothing to
   // hydrate.
-  if (threadId && threadId !== activity.id && isChannel && teamId) {
+  if (threadId && threadId !== activityId && isChannel && teamId) {
     try {
       const graphToken = await tokenProvider.getAccessToken("https://graph.microsoft.com");
       const groupId = await resolveTeamAadGroupId();
@@ -153,7 +151,7 @@ export async function resolveMSTeamsThreadHistoryContext(params: {
         kind: "thread",
         isSenderAllowed: isThreadSenderAllowed,
       });
-      const formatted = formatThreadContext(threadMessages, activity.id);
+      const formatted = formatThreadContext(threadMessages, activityId);
       if (formatted) {
         threadContext = formatted;
       }
@@ -162,28 +160,23 @@ export async function resolveMSTeamsThreadHistoryContext(params: {
       // Graceful degradation: thread history is an optional enhancement.
     }
   }
-  return {
-    threadContext,
-    quoteSenderId,
-    quoteSenderName: quoteSenderName ?? quoteInfo?.sender,
-  };
+  quoteSenderName ??= quoteInfo?.sender;
+
+  return { threadContext, quoteSenderId, quoteSenderName };
 }
 
-/**
- * The inbound blockquote only carries a Teams-truncated `preview` snippet.
- * Replace it with the complete quoted message via the app-only Graph
- * chatMessage endpoint — restricted to 1:1 DMs because the fetched body
- * would otherwise bypass the supplemental-quote visibility allowlist in a
- * group chat or channel.
- */
-export async function resolveMSTeamsInboundQuoteBody(params: {
+export async function resolveMSTeamsFullQuoteBody(params: {
   isDirectMessage: boolean;
   quoteInfo: MSTeamsQuoteInfo;
+  tokenProvider: MSTeamsAccessTokenProvider;
   graphConversationId: string;
-  tokenProvider: MSTeamsMessageHandlerDeps["tokenProvider"];
   log: MSTeamsMonitorLogger;
 }): Promise<string | undefined> {
-  const { isDirectMessage, quoteInfo, graphConversationId, tokenProvider, log } = params;
+  const { isDirectMessage, quoteInfo, tokenProvider, graphConversationId, log } = params;
+  // The inbound blockquote only carries a Teams-truncated `preview` snippet. Replace
+  // it with the complete quoted message via the app-only Graph chatMessage endpoint —
+  // restricted to 1:1 DMs because the fetched body would otherwise bypass the
+  // supplemental-quote visibility allowlist in a group chat or channel.
   let quoteBody = quoteInfo?.body;
   if (isDirectMessage && quoteInfo?.id) {
     try {

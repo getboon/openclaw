@@ -110,9 +110,9 @@ export function registerTelegramMessageReactionHandler(
       // for reactions, we cannot determine if the reaction came from a topic, so block all
       // reactions if requireTopic is enabled for this DM.
       if (!isGroup) {
-        const requireTopic = (
-          eventAuthContext.groupConfig as { requireTopic?: boolean } | undefined
-        )?.requireTopic;
+        const requireTopic =
+          // SAFETY: only the group config variant declares requireTopic; optional-chained below.
+          (eventAuthContext.groupConfig as { requireTopic?: boolean } | undefined)?.requireTopic;
         if (requireTopic === true) {
           logVerbose(
             `Blocked telegram reaction in DM ${chatId}: requireTopic=true but topic unknown for reactions`,

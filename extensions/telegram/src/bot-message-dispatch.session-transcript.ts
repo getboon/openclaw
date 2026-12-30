@@ -44,6 +44,7 @@ export function createFreshTelegramSessionEntryLoader(params: {
     });
     entriesByPathAndKey.set(cacheKey, entry);
     return { storePath, entry };
+    // SAFETY: the function body matches the call signature; the cast only adds the `clear` method.
   }) as FreshTelegramSessionEntryLoader;
   load.clear = () => entriesByPathAndKey.clear();
   return load;

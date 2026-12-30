@@ -38,7 +38,6 @@ import type {
   TelegramDebounceEntry,
   TextFragmentEntry,
 } from "./bot-handlers.runtime.types.js";
-import type { TelegramMediaRef } from "./bot-message-context.js";
 import type { TelegramAmbientTranscriptWatermark } from "./bot-message-context.types.js";
 import {
   isTelegramSpooledReplayUpdate,

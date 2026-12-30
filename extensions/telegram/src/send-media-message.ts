@@ -1,7 +1,10 @@
 // Telegram plugin module implements the media-attachment branch of the durable send funnel.
 import * as grammy from "grammy";
 import { recordChannelActivity } from "openclaw/plugin-sdk/channel-activity-runtime";
-import type { MessageReceipt } from "openclaw/plugin-sdk/channel-outbound";
+import {
+  createMessageReceiptFromOutboundResults,
+  type MessageReceipt,
+} from "openclaw/plugin-sdk/channel-outbound";
 import type { OutboundMediaAccess } from "openclaw/plugin-sdk/media-runtime";
 import { logVerbose } from "openclaw/plugin-sdk/runtime-env";
 import { formatErrorMessage } from "openclaw/plugin-sdk/ssrf-runtime";
@@ -180,7 +183,7 @@ export async function sendTelegramOutboundMediaMessage(params: {
     caption = undefined;
     followUpText = text.trim() ? text : undefined;
   } else {
-    const split = splitTelegramCaption(text);
+    const split = splitTelegramCaption(text, renderHtmlText(text.trim()));
     caption = split.caption;
     followUpText = split.followUpText;
   }
@@ -362,9 +365,28 @@ export async function sendTelegramOutboundMediaMessage(params: {
         replyToAlreadyUsed: singleUseReplyTo && mediaUsedReplyTo,
         priorVisibleDelivery: true,
       });
+      const receipt = createMessageReceiptFromOutboundResults({
+        results: [
+          {
+            messageId: String(mediaMessageId),
+            chatId: resolvedChatId,
+            receipt: {
+              platformMessageIds: [String(mediaMessageId)],
+              parts: [{ platformMessageId: String(mediaMessageId), kind: "media", index: 0 }],
+            },
+          },
+          {
+            messageId: textResult.messageId,
+            chatId: textResult.chatId,
+            receipt: textResult.receipt,
+          },
+        ],
+        kind: "text",
+      });
       return {
         ...textResult,
         chatId: resolvedChatId,
+        receipt,
       };
     } catch (error) {
       throw markTelegramDeliveryErrorVisible(error);

@@ -1,4 +1,4 @@
-// Msteams plugin module implements inbound access decision behavior.
+// Msteams plugin module implements inbound access behavior.
 import { formatAllowlistMatchMeta } from "openclaw/plugin-sdk/allow-from";
 import { logInboundDrop } from "openclaw/plugin-sdk/channel-inbound";
 import type {
@@ -7,60 +7,91 @@ import type {
 } from "../conversation-store.js";
 import { formatUnknownError } from "../errors.js";
 import type { MSTeamsMonitorLogger } from "../monitor-types.js";
-import { resolveMSTeamsAllowlistMatch } from "../policy.js";
-import { formatMSTeamsSenderReason, type resolveMSTeamsSenderAccess } from "./access.js";
+import { resolveMSTeamsAllowlistMatch, resolveMSTeamsRouteConfig } from "../policy.js";
+import { resolveMSTeamsSenderAccess } from "./access.js";
 
-type MSTeamsSenderAccessResolution = Awaited<ReturnType<typeof resolveMSTeamsSenderAccess>>;
+type MSTeamsSenderAccess = Awaited<ReturnType<typeof resolveMSTeamsSenderAccess>>;
+
+function formatMSTeamsSenderReason(params: {
+  reasonCode: string;
+  dmPolicy?: string;
+  groupPolicy?: string;
+}): string {
+  switch (params.reasonCode) {
+    case "dm_policy_open":
+      return "dmPolicy=open";
+    case "dm_policy_disabled":
+      return "dmPolicy=disabled";
+    case "dm_policy_pairing_required":
+      return "dmPolicy=pairing (not allowlisted)";
+    case "dm_policy_allowlisted":
+      return `dmPolicy=${params.dmPolicy ?? "allowlist"} (allowlisted)`;
+    case "dm_policy_not_allowlisted":
+      return `dmPolicy=${params.dmPolicy ?? "allowlist"} (not allowlisted)`;
+    case "group_policy_disabled":
+      return "groupPolicy=disabled";
+    case "group_policy_empty_allowlist":
+    case "route_sender_empty":
+      return "groupPolicy=allowlist (empty allowlist)";
+    case "group_policy_not_allowlisted":
+      return "groupPolicy=allowlist (not allowlisted)";
+    case "group_policy_open":
+      return "groupPolicy=open";
+    case "group_policy_allowed":
+      return `groupPolicy=${params.groupPolicy ?? "allowlist"}`;
+    default:
+      return params.reasonCode;
+  }
+}
 
 /**
- * Applies the same DM/group allowlist and control-command gates, drop
- * logging, and pairing-request side effects the inline handler used to run
- * before dispatching to the agent. Returns "drop" when the caller must stop
- * processing the message, or "continue" once the conversation reference has
- * been persisted.
+ * Evaluate DM/group allowlist policy and control-command authorization for an
+ * inbound Teams message, replicating every drop path's own log lines. Returns
+ * `"continue"` only after performing the same unconditional conversation
+ * reference upsert the pre-extraction inline flow did right before dispatch.
  */
-export async function resolveMSTeamsInboundAccessDecision(params: {
+export async function evaluateMSTeamsInboundAccess(params: {
   isDirectMessage: boolean;
-  msteamsCfgConfigured: boolean;
-  senderAccess: MSTeamsSenderAccessResolution["senderAccess"];
-  dmPolicy: MSTeamsSenderAccessResolution["dmPolicy"];
-  groupPolicy: MSTeamsSenderAccessResolution["groupPolicy"];
-  channelGate: MSTeamsSenderAccessResolution["channelGate"];
-  commandAccess: MSTeamsSenderAccessResolution["commandAccess"];
-  effectiveDmAllowFrom: MSTeamsSenderAccessResolution["senderAccess"]["effectiveAllowFrom"];
-  effectiveGroupAllowFrom: MSTeamsSenderAccessResolution["senderAccess"]["effectiveGroupAllowFrom"];
-  senderId: MSTeamsSenderAccessResolution["senderId"];
-  senderName: MSTeamsSenderAccessResolution["senderName"];
-  allowNameMatching: MSTeamsSenderAccessResolution["allowNameMatching"];
+  msteamsCfg: unknown;
+  senderAccess: MSTeamsSenderAccess["senderAccess"];
+  dmPolicy?: string;
+  senderId: string;
+  senderName: string;
+  effectiveDmAllowFrom: MSTeamsSenderAccess["senderAccess"]["effectiveAllowFrom"];
+  allowNameMatching: boolean;
+  pairing: MSTeamsSenderAccess["pairing"];
+  conversationStore: MSTeamsConversationStore;
   conversationId: string;
   conversationRef: StoredConversationReference;
-  conversationStore: MSTeamsConversationStore;
-  pairing: MSTeamsSenderAccessResolution["pairing"];
+  groupPolicy?: string;
+  channelGate: ReturnType<typeof resolveMSTeamsRouteConfig>;
+  effectiveGroupAllowFrom: MSTeamsSenderAccess["senderAccess"]["effectiveGroupAllowFrom"];
+  commandAccess: MSTeamsSenderAccess["commandAccess"];
   log: MSTeamsMonitorLogger;
   logVerboseMessage: (message: string) => void;
 }): Promise<"drop" | "continue"> {
   const {
     isDirectMessage,
-    msteamsCfgConfigured,
+    msteamsCfg,
     senderAccess,
     dmPolicy,
-    groupPolicy,
-    channelGate,
-    commandAccess,
-    effectiveDmAllowFrom,
-    effectiveGroupAllowFrom,
     senderId,
     senderName,
+    effectiveDmAllowFrom,
     allowNameMatching,
+    pairing,
+    conversationStore,
     conversationId,
     conversationRef,
-    conversationStore,
-    pairing,
+    groupPolicy,
+    channelGate,
+    effectiveGroupAllowFrom,
+    commandAccess,
     log,
     logVerboseMessage,
   } = params;
 
-  if (isDirectMessage && msteamsCfgConfigured && senderAccess.decision !== "allow") {
+  if (isDirectMessage && msteamsCfg && senderAccess.decision !== "allow") {
     if (senderAccess.reasonCode === "dm_policy_disabled") {
       log.info("dropping dm (dms disabled)", {
         sender: senderId,
@@ -111,7 +142,7 @@ export async function resolveMSTeamsInboundAccessDecision(params: {
     return "drop";
   }
 
-  if (!isDirectMessage && msteamsCfgConfigured) {
+  if (!isDirectMessage && msteamsCfg) {
     if (channelGate.allowlistConfigured && !channelGate.allowed) {
       log.info("dropping group message (not in team/channel allowlist)", {
         conversationId,

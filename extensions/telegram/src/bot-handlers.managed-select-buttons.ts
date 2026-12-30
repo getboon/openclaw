@@ -42,6 +42,7 @@ export function parseTelegramManagedSelectCallback(
 }
 
 export function cloneInlineKeyboardButtons(message: Message): TelegramCallbackButton[][] {
+  // SAFETY: grammY's Message type omits reply_markup on inbound updates; read defensively below.
   const rows = (message as { reply_markup?: { inline_keyboard?: unknown } }).reply_markup
     ?.inline_keyboard;
   if (!Array.isArray(rows)) {
@@ -52,6 +53,7 @@ export function cloneInlineKeyboardButtons(message: Message): TelegramCallbackBu
       Array.isArray(row)
         ? row
             .map((button): TelegramCallbackButton | null => {
+              // SAFETY: row came from the untyped reply_markup cast; checked via typeof below.
               const candidate = button as {
                 text?: unknown;
                 callback_data?: unknown;

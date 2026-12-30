@@ -185,13 +185,13 @@ export function resolveTtsRuntimeConfig(cfg: OpenClawConfig): OpenClawConfig {
 
 export function asProviderConfig(value: unknown): SpeechProviderConfig {
   return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as SpeechProviderConfig)
+    ? (value as SpeechProviderConfig) // SAFETY: the guard above is as far as this check narrows.
     : {};
 }
 
 export function asProviderConfigMap(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
+    ? (value as Record<string, unknown>) // SAFETY: the guard above is as far as this check narrows.
     : {};
 }
 
@@ -222,7 +222,7 @@ export function collectTtsPersonas(raw: TtsConfig): Record<string, ResolvedTtsPe
     if (!normalizedId || typeof value !== "object" || value === null || Array.isArray(value)) {
       continue;
     }
-    const persona = value as Omit<ResolvedTtsPersona, "id">;
+    const persona = value as Omit<ResolvedTtsPersona, "id">; // SAFETY: the guard above narrows this far.
     personas[normalizedId] = {
       ...persona,
       id: normalizedId,
@@ -284,6 +284,7 @@ function resolveRawProviderConfig(
     return {};
   }
   const rawProviders = asProviderConfigMap(raw.providers);
+  // SAFETY: raw is a config object read as a free-form bag for this legacy top-level fallback.
   const direct = rawProviders[providerId] ?? (raw as Record<string, unknown>)[providerId];
   return withSpeakerSelectionCompat(asProviderConfig(direct));
 }
@@ -302,6 +303,7 @@ export function resolveLazyProviderConfig(
     return existing;
   }
   const rawConfig = resolveRawProviderConfig(config.rawConfig, canonical);
+  // SAFETY: rawConfig is read as a free-form bag to reach legacy top-level fallback fields.
   const rawBaseConfig = config.rawConfig as Record<string, unknown> | undefined;
   const rawProviders = asProviderConfigMap(config.rawConfig?.providers);
   const resolvedProvider = getSpeechProvider(canonical, effectiveCfg);
@@ -388,6 +390,7 @@ function collectDirectProviderConfigEntries(raw: TtsConfig): Record<string, Spee
     "summaryModel",
     "timeoutMs",
   ]);
+  // SAFETY: raw is read as a free-form bag to enumerate unrecognized top-level config keys.
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
     if (reservedKeys.has(key)) {
       continue;

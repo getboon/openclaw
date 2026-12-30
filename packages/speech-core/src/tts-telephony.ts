@@ -83,6 +83,7 @@ export async function textToSpeechTelephony(params: {
         config,
         provider: resolvedProvider.provider,
       });
+      // SAFETY: requireTelephony: true above already guarantees synthesizeTelephony is defined.
       const synthesizeTelephony = resolvedProvider.provider.synthesizeTelephony as NonNullable<
         typeof resolvedProvider.provider.synthesizeTelephony
       >;

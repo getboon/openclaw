@@ -311,6 +311,7 @@ export function createTelegramDeliverySenders(
           channelData: {
             ...addressedPayload.channelData,
             telegram: {
+              // SAFETY: channelData.telegram is a plugin-defined free-form bag at this boundary.
               ...(addressedPayload.channelData?.telegram as Record<string, unknown> | undefined),
               standardMessage: true,
             },

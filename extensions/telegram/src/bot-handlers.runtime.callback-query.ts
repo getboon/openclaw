@@ -3,7 +3,7 @@
 import type { Bot } from "grammy";
 import { parseExecApprovalCommandText } from "openclaw/plugin-sdk/approval-reply-runtime";
 import { buildCommandsMessagePaginated } from "openclaw/plugin-sdk/command-status";
-import type { OpenClawConfig, TelegramGroupConfig } from "openclaw/plugin-sdk/config-contracts";
+import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
 import {
   buildPluginBindingResolvedText,
   parsePluginBindingApprovalCustomId,
@@ -46,7 +46,7 @@ import {
   withResolvedTelegramForumFlag,
 } from "./bot/helpers.js";
 import { getTelegramCallbackQueryAnswerPromise } from "./callback-query-answer-state.js";
-import { buildCommandsPaginationKeyboard, buildTelegramModelsMenuButtons } from "./command-ui.js";
+import { buildCommandsPaginationKeyboard } from "./command-ui.js";
 import { resolveTelegramExecApproval } from "./exec-approval-resolver.js";
 import {
   isTelegramExecApprovalApprover,
@@ -268,6 +268,7 @@ export function registerTelegramCallbackQueryHandler(
         messageThreadId,
       });
       const { resolvedThreadId, dmThreadId, storeAllowFrom, groupConfig } = eventAuthContext;
+      // SAFETY: only the group config variant declares requireTopic; optional-chained below.
       const requireTopic = (groupConfig as { requireTopic?: boolean } | undefined)?.requireTopic;
       if (!isGroup && requireTopic === true && dmThreadId == null) {
         logVerbose(

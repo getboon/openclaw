@@ -70,6 +70,7 @@ export function createTelegramInboundMessageGate(deps: {
         ...post.chat,
         type: "supergroup" as const,
       },
+      // SAFETY: relabels the channel chat as supergroup only to satisfy the group pipeline's type.
     } as Message;
   };
 

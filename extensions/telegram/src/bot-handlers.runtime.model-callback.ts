@@ -74,7 +74,6 @@ export async function handleTelegramModelCallback(params: {
     messageThreadId,
     resolvedThreadId,
     ctx,
-    cfg,
     runtimeCfg,
     eventAuthContext,
     telegramDeps,
@@ -314,8 +313,5 @@ export async function handleTelegramModelCallback(params: {
       }
       await editMessageWithButtons(`❌ Failed to change model: ${String(err)}`, []);
     }
-    return;
   }
-
-  return;
 }

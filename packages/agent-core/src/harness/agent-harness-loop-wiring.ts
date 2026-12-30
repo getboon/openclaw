@@ -165,6 +165,7 @@ export function createHarnessLoopConfig<
         type: "tool_call",
         toolCallId: toolCall.id,
         toolName: toolCall.name,
+        // SAFETY: tool-call args are always a parsed JSON object at this point in the loop.
         input: args as Record<string, unknown>,
       });
       return result ? { block: result.block, reason: result.reason } : undefined;
@@ -174,6 +175,7 @@ export function createHarnessLoopConfig<
         type: "tool_result",
         toolCallId: toolCall.id,
         toolName: toolCall.name,
+        // SAFETY: tool-call args are always a parsed JSON object at this point in the loop.
         input: args as Record<string, unknown>,
         content: result.content,
         details: result.details,

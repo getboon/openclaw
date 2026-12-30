@@ -10,39 +10,9 @@ const inboundMediaMockState = vi.hoisted(() => ({
 
 vi.mock("./inbound-media.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./inbound-media.js")>();
-  // resolveMSTeamsInboundMediaForDispatch calls resolveMSTeamsInboundMedia as
-  // a same-module reference, which bypasses a mocked export of the latter.
-  // Mock the former (the export message-handler.ts actually calls) instead,
-  // reusing the real, pure post-processing helpers so every assertion below
-  // still sees the same shape the production code produces.
-  const { buildMSTeamsMediaPayload, resolveMSTeamsInboundAttachmentPresentation } =
-    await import("../attachments.js");
   return {
     ...actual,
     resolveMSTeamsInboundMedia: inboundMediaMockState.resolve,
-    resolveMSTeamsInboundMediaForDispatch: async (
-      params: Parameters<typeof actual.resolveMSTeamsInboundMediaForDispatch>[0],
-    ) => {
-      const { body, mediaPlaceholder, expectedMediaCount, ...mediaParams } = params;
-      const { media: mediaList, failures: mediaFailures } =
-        await inboundMediaMockState.resolve(mediaParams);
-      const resolvedMedia = mediaList.filter((media) => Boolean(media.path));
-      const mediaPayload = buildMSTeamsMediaPayload(
-        resolvedMedia.map((media) => ({ path: media.path, contentType: media.contentType })),
-        mediaFailures,
-      );
-      const materializedMediaPlaceholder = resolveMSTeamsInboundAttachmentPresentation(
-        resolvedMedia.map((media) => ({ contentType: media.contentType, name: media.path })),
-      ).placeholder;
-      const agentBody = actual.resolveMSTeamsInboundMediaBody({
-        body,
-        mediaPlaceholder,
-        materializedMediaPlaceholder,
-        expectedMediaCount,
-        mediaCount: resolvedMedia.length,
-      });
-      return { agentBody, mediaPayload };
-    },
   };
 });
 
