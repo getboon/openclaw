@@ -754,6 +754,7 @@ export async function sendMessageTelegram(
 
   const threadSpec = resolveTelegramSendThreadSpec({
     targetMessageThreadId: target.messageThreadId,
+    targetDirectMessagesTopicId: target.directMessagesTopicId,
     messageThreadId: opts.messageThreadId,
     chatType: target.chatType,
   });
