@@ -1264,23 +1264,6 @@ describe("hasFreshProviderUnavailableFailure", () => {
   });
 });
 
-describe("isGatewayAgentWaitCompletedWithoutReply", () => {
-  it("accepts the malformed completion envelope used by tool-only turns", () => {
-    expect(isGatewayAgentWaitCompletedWithoutReply({ status: "error", error: " completed " })).toBe(
-      true,
-    );
-  });
-
-  it("rejects genuine agent errors and non-error completion envelopes", () => {
-    expect(isGatewayAgentWaitCompletedWithoutReply({ status: "error", error: "aborted" })).toBe(
-      false,
-    );
-    expect(isGatewayAgentWaitCompletedWithoutReply({ status: "ok", error: "completed" })).toBe(
-      false,
-    );
-  });
-});
-
 describe("assertGatewayLiveDidNotSkipAllDueToTimeout", () => {
   it("allows all-skip runs when no timeout skip was involved", () => {
     expect(() =>

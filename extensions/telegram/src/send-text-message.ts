@@ -1,20 +1,26 @@
-// Telegram plugin module implements the durable send funnel's text-chunking
-// concern: splitting an outbound message into plain/HTML chunks or rich
-// message blocks, and dispatching each chunk with the funnel's native-quote
-// and HTML-parse-error fallbacks. Rich delivery falls back to plain chunk
-// delivery on rich-specific failures (see extensions/telegram/CLAUDE.md "Send
-// funnel parity"), so this factory owns both concerns together rather than
-// splitting them into separately-coupled modules.
-import type { MarkdownTableMode } from "openclaw/plugin-sdk/config-contracts";
+import { recordChannelActivity } from "openclaw/plugin-sdk/channel-activity-runtime";
+// Telegram plugin module implements the durable text/rich-message send funnel.
+import type { MessageReceipt } from "openclaw/plugin-sdk/channel-outbound";
+import type { MarkdownTableMode, ReplyToMode } from "openclaw/plugin-sdk/config-contracts";
+import type { OutboundMediaAccess } from "openclaw/plugin-sdk/media-runtime";
 import { resolveTextChunkLimit } from "openclaw/plugin-sdk/reply-chunking";
+import { isSingleUseReplyToMode } from "openclaw/plugin-sdk/reply-reference";
+import type { RetryConfig } from "openclaw/plugin-sdk/retry-runtime";
 import { logVerbose } from "openclaw/plugin-sdk/runtime-env";
 import { formatErrorMessage } from "openclaw/plugin-sdk/ssrf-runtime";
-import type { ResolvedTelegramAccount } from "./accounts.js";
+import type { TelegramInlineButtons } from "./button-types.js";
 import { markTelegramDeliveryErrorVisible } from "./delivery-error.js";
-import { splitTelegramHtmlChunks, telegramHtmlToPlainTextFallback } from "./format.js";
+import {
+  renderTelegramHtmlText,
+  splitTelegramHtmlChunks,
+  telegramHtmlToPlainTextFallback,
+} from "./format.js";
 import { buildInlineKeyboard } from "./inline-keyboard.js";
 import { recordOutboundMessageForPromptContext } from "./outbound-message-context.js";
-import { buildTelegramThreadReplyParams } from "./reply-parameters.js";
+import {
+  buildTelegramThreadReplyParams,
+  resolveTelegramSendThreadSpec,
+} from "./reply-parameters.js";
 import {
   getTelegramRichRawApi,
   removeTelegramRichNativeQuoteParam,
@@ -30,83 +36,185 @@ import {
   warnTelegramRichBlocksDegradations,
   withTelegramPlainFallback,
 } from "./rich-plain-fallback.js";
+import { sendTelegramOutboundMediaMessage } from "./send-media-message.js";
 import {
   buildTelegramTextSendReceipt,
+  createRequestWithChatNotFound,
+  createTelegramNonIdempotentRequestWithDiag,
   logTelegramOutboundSendOk,
   resolveAcceptedReplyToMessageId,
+  resolveAndPersistChatId,
+  resolveTelegramApiContext,
   resolveTelegramMessageIdOrThrow,
   sendLogger,
   toAcceptedThreadScopedParams,
+  type TelegramApiOverride,
+  type TelegramMessageLike,
+  type TelegramThreadScopedParams,
   withTelegramHtmlParseFallback,
   withTelegramNativeQuoteFallback,
-  type TelegramApi,
-  type TelegramMessageLike,
-  type TelegramSendOpts,
-  type TelegramSendResult,
-  type TelegramThreadScopedParams,
-} from "./send-api-context.js";
-import { type OpenClawConfig } from "./send.runtime.js";
+} from "./send-request-runtime.js";
+import { type OpenClawConfig, resolveMarkdownTableMode } from "./send.runtime.js";
 import { recordSentMessage } from "./sent-message-cache.js";
 import {
   buildTelegramStandardFragmentAbort,
   buildTelegramStandardTextChunks,
   stripTelegramStandardFragmentMarker,
 } from "./standard-text.js";
+import { parseTelegramTarget } from "./targets.js";
 
-type TelegramTextChunk = {
-  text: string;
-  plainText: string;
-  htmlText?: string;
-};
+type TelegramApiForSendMessage = ReturnType<typeof resolveTelegramApiContext>["api"];
+type TelegramSendMessageParams = Parameters<TelegramApiForSendMessage["sendMessage"]>[2];
 
-type TelegramSendMessageParams = Parameters<TelegramApi["sendMessage"]>[2];
-
-type TelegramChunkSendOptions = {
-  replyToAlreadyUsed?: boolean;
-  priorVisibleDelivery?: boolean;
-};
-
-export type TelegramTextChunkDispatcherDeps = {
-  api: TelegramApi;
+type TelegramSendOpts = {
   cfg: OpenClawConfig;
-  account: ResolvedTelegramAccount;
-  chatId: string;
-  opts: TelegramSendOpts;
-  textMode: "markdown" | "html";
-  tableMode: MarkdownTableMode;
-  useRichMessages: boolean;
-  renderHtmlText: (value: string) => string;
-  linkPreviewOptions: { is_disabled: boolean } | undefined;
-  singleUseReplyTo: boolean;
-  buildThreadParams: (includeReplyTo: boolean) => ReturnType<typeof buildTelegramThreadReplyParams>;
-  replyMarkup: ReturnType<typeof buildInlineKeyboard>;
-  requestWithChatNotFound: <T>(fn: () => Promise<T>, label: string) => Promise<T>;
-  reportDelivery: (messageId: string | number, deliveredChatId: string | number) => Promise<void>;
+  token?: string;
+  accountId?: string;
+  verbose?: boolean;
+  mediaUrl?: string;
+  mediaAccess?: OutboundMediaAccess;
+  mediaLocalRoots?: readonly string[];
+  mediaReadFile?: (filePath: string) => Promise<Buffer>;
+  gatewayClientScopes?: readonly string[];
+  maxBytes?: number;
+  api?: TelegramApiOverride;
+  retry?: RetryConfig;
+  textMode?: "markdown" | "html";
+  tableMode?: MarkdownTableMode;
+  /** Use the standard Bot API text method instead of rich messages. */
+  standardMessage?: boolean;
+  /** Send audio as voice message instead of audio file. Defaults to false. */
+  asVoice?: boolean;
+  /** Send video as video note instead of regular video. Defaults to false. */
+  asVideoNote?: boolean;
+  /** Send message silently (no notification). Defaults to false. */
+  silent?: boolean;
+  /** Override the prompt-context cache timestamp for transcript-aligned sends. */
+  promptContextTimestampMs?: number;
+  /** Message ID to reply to (for threading) */
+  replyToMessageId?: number;
+  /** Whether replyToMessageId came from ambient context or explicit payload/action input. */
+  replyToIdSource?: "explicit" | "implicit";
+  /** Controls whether replyToMessageId is applied to every internal text chunk. */
+  replyToMode?: ReplyToMode;
+  /** Quote text for Telegram reply_parameters. */
+  quoteText?: string;
+  /** Forum topic thread ID (for forum supergroups) */
+  messageThreadId?: number;
+  /** Inline keyboard buttons (reply markup). */
+  buttons?: TelegramInlineButtons;
+  /** Send image as document to avoid Telegram compression. Defaults to false. */
+  forceDocument?: boolean;
+  /** Persist each concrete platform send before any later chunk can fail. */
+  onDeliveryResult?: (result: TelegramSendResult) => Promise<void> | void;
+  /** Invoked immediately before each concrete platform API dispatch. */
+  onPlatformSendDispatch?: () => Promise<void>;
+  /** Throws if the caller is not authorized to dispatch a platform send. */
+  assertPlatformSendAuthorized?: () => void;
 };
 
-/**
- * Builds the chunked-text sender used by the durable send funnel
- * (sendMessageTelegram). Rich-message chunk delivery is wired to fall back to
- * the plain/HTML chunk sender on rich-specific failures, which is why both
- * live in one factory instead of two independently composable ones.
- */
-export function createTelegramTextChunkDispatcher(deps: TelegramTextChunkDispatcherDeps) {
-  const {
+type TelegramSendResult = {
+  messageId: string;
+  chatId: string;
+  receipt?: MessageReceipt;
+};
+
+// Test-only handle: the plain-text splitter is internal, but its surrogate-safe
+// chunk boundary needs direct behavior coverage.
+export function splitTelegramPlainTextChunksForTests(text: string, limit: number): string[] {
+  return splitTelegramPlainTextChunks(text, limit);
+}
+
+export async function sendMessageTelegram(
+  to: string,
+  text: string,
+  opts: TelegramSendOpts,
+): Promise<TelegramSendResult> {
+  const { cfg, account, api } = resolveTelegramApiContext(opts);
+  const target = parseTelegramTarget(to);
+  const chatId = await resolveAndPersistChatId({
+    cfg,
     api,
+    lookupTarget: target.chatId,
+    persistTarget: to,
+    verbose: opts.verbose,
+    gatewayClientScopes: opts.gatewayClientScopes,
+  });
+  const reportDelivery = async (messageId: string | number, deliveredChatId: string | number) => {
+    await opts.onDeliveryResult?.({
+      messageId: String(messageId),
+      chatId: String(deliveredChatId),
+    });
+  };
+  const mediaUrl = opts.mediaUrl?.trim();
+  const mediaMaxBytes =
+    opts.maxBytes ??
+    (typeof account.config.mediaMaxMb === "number" ? account.config.mediaMaxMb : 100) * 1024 * 1024;
+  const replyMarkup = buildInlineKeyboard(opts.buttons);
+
+  const threadSpec = resolveTelegramSendThreadSpec({
+    targetMessageThreadId: target.messageThreadId,
+    messageThreadId: opts.messageThreadId,
+    chatType: target.chatType,
+  });
+  const singleUseReplyTo =
+    opts.replyToIdSource === "implicit" &&
+    opts.replyToMode !== undefined &&
+    isSingleUseReplyToMode(opts.replyToMode);
+  const buildThreadParams = (includeReplyTo: boolean) =>
+    buildTelegramThreadReplyParams({
+      thread: threadSpec,
+      ...(includeReplyTo
+        ? {
+            replyToMessageId: opts.replyToMessageId,
+            replyQuoteText: opts.quoteText,
+            useReplyIdAsQuoteSource: true,
+          }
+        : {}),
+    });
+  const requestWithDiag = createTelegramNonIdempotentRequestWithDiag({
     cfg,
     account,
+    retry: opts.retry,
+    verbose: opts.verbose,
+  });
+  const dispatchRequestWithChatNotFound = createRequestWithChatNotFound({
+    requestWithDiag,
     chatId,
-    opts,
-    tableMode,
-    useRichMessages,
-    renderHtmlText,
-    linkPreviewOptions,
-    singleUseReplyTo,
-    buildThreadParams,
-    replyMarkup,
-    requestWithChatNotFound,
-    reportDelivery,
-  } = deps;
+    input: to,
+  });
+  // Every concrete platform dispatch for this send funnels through here, so the
+  // platform-send authorization gate and dispatch hook apply uniformly across
+  // the plain-text, rich-block, and media branches below.
+  const requestWithChatNotFound = async <T>(fn: () => Promise<T>, label: string) => {
+    opts.assertPlatformSendAuthorized?.();
+    await opts.onPlatformSendDispatch?.();
+    return dispatchRequestWithChatNotFound(fn, label);
+  };
+
+  const textMode = opts.textMode ?? "markdown";
+  // Rich wire path is blocks-only: caller-authored HTML stays on the legacy
+  // parse_mode HTML funnel even for rich accounts (see rich-message.ts).
+  const useRichMessages =
+    account.config.richMessages === true && opts.standardMessage !== true && textMode !== "html";
+  const tableMode =
+    opts.tableMode ??
+    resolveMarkdownTableMode({
+      cfg,
+      channel: "telegram",
+      accountId: account.accountId,
+      supportsBlockTables: useRichMessages,
+    });
+  const renderHtmlText = (value: string) => renderTelegramHtmlText(value, { textMode, tableMode });
+  // Resolve link preview setting from config (default: enabled).
+  const linkPreviewEnabled = account.config.linkPreview ?? true;
+  const linkPreviewOptions = linkPreviewEnabled ? undefined : { is_disabled: true };
+
+  type TelegramTextChunk = {
+    text: string;
+    plainText: string;
+    htmlText?: string;
+  };
 
   const sendTelegramTextChunk = async (
     chunk: TelegramTextChunk,
@@ -203,7 +311,7 @@ export function createTelegramTextChunkDispatcher(deps: TelegramTextChunkDispatc
   const sendTelegramTextChunks = async (
     chunks: TelegramTextChunk[],
     context: string,
-    options: TelegramChunkSendOptions = {},
+    options: { replyToAlreadyUsed?: boolean; priorVisibleDelivery?: boolean } = {},
   ): Promise<TelegramSendResult> => {
     let lastMessageId = "";
     let lastChatId = chatId;
@@ -335,9 +443,7 @@ export function createTelegramTextChunkDispatcher(deps: TelegramTextChunkDispatc
       });
     }
     const htmlText = renderHtmlText(rawText);
-    // Always derive the plain fallback from rendered HTML, not raw source: a
-    // markdown-mode fallback must not expose `[label](url)` syntax to users.
-    const fallbackText = telegramHtmlToPlainTextFallback(htmlText);
+    const fallbackText = textMode === "html" ? telegramHtmlToPlainTextFallback(htmlText) : rawText;
     let htmlChunks: string[];
     try {
       htmlChunks = splitTelegramHtmlChunks(htmlText, 4000);
@@ -367,6 +473,15 @@ export function createTelegramTextChunkDispatcher(deps: TelegramTextChunkDispatc
     }));
   };
 
+  const sendChunkedText = async (
+    rawText: string,
+    context: string,
+    options: { replyToAlreadyUsed?: boolean; priorVisibleDelivery?: boolean } = {},
+  ) =>
+    useRichMessages
+      ? await sendTelegramRichTextChunks(buildRichTextPlan(rawText), context, options)
+      : await sendTelegramTextChunks(buildChunkedTextPlan(rawText, context), context, options);
+
   const buildRichTextPlan = (rawText: string): TelegramRichTextChunk[] => {
     const textLimit = Math.min(
       resolveTextChunkLimit(cfg, "telegram", account.accountId, {
@@ -385,7 +500,7 @@ export function createTelegramTextChunkDispatcher(deps: TelegramTextChunkDispatc
   const sendTelegramRichTextChunks = async (
     chunks: TelegramRichTextChunk[],
     context: string,
-    options: TelegramChunkSendOptions = {},
+    options: { replyToAlreadyUsed?: boolean; priorVisibleDelivery?: boolean } = {},
   ): Promise<TelegramSendResult> => {
     const richRawApi = getTelegramRichRawApi(api);
     let lastMessageId = "";
@@ -534,14 +649,44 @@ export function createTelegramTextChunkDispatcher(deps: TelegramTextChunkDispatc
     };
   };
 
-  const sendChunkedText = async (
-    rawText: string,
-    context: string,
-    options: TelegramChunkSendOptions = {},
-  ) =>
-    useRichMessages
-      ? await sendTelegramRichTextChunks(buildRichTextPlan(rawText), context, options)
-      : await sendTelegramTextChunks(buildChunkedTextPlan(rawText, context), context, options);
+  if (mediaUrl) {
+    return sendTelegramOutboundMediaMessage({
+      cfg,
+      account,
+      api,
+      chatId,
+      text,
+      mediaUrl,
+      mediaMaxBytes,
+      mediaAccess: opts.mediaAccess,
+      mediaLocalRoots: opts.mediaLocalRoots,
+      mediaReadFile: opts.mediaReadFile,
+      forceDocument: opts.forceDocument,
+      asVoice: opts.asVoice,
+      asVideoNote: opts.asVideoNote,
+      silent: opts.silent,
+      verbose: opts.verbose,
+      textMode,
+      replyMarkup,
+      promptContextTimestampMs: opts.promptContextTimestampMs,
+      buildThreadParams,
+      renderHtmlText,
+      requestWithChatNotFound,
+      sendChunkedText,
+      reportDelivery,
+      singleUseReplyTo,
+      replyToMessageId: opts.replyToMessageId,
+    });
+  }
 
-  return { sendChunkedText };
+  if (!text || !text.trim()) {
+    throw new Error("Message must be non-empty for Telegram sends");
+  }
+  const textResult = await sendChunkedText(text, "text send");
+  recordChannelActivity({
+    channel: "telegram",
+    accountId: account.accountId,
+    direction: "outbound",
+  });
+  return textResult;
 }

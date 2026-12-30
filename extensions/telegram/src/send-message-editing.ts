@@ -1,5 +1,4 @@
-// Telegram in-place message edits for text, captions, and reply markup.
-// Reuses the send funnel's rich/plain fallback and shared API/retry plumbing.
+// Telegram plugin module implements message text/caption/reply-markup edits.
 import type { RetryConfig } from "openclaw/plugin-sdk/retry-runtime";
 import { logVerbose } from "openclaw/plugin-sdk/runtime-env";
 import type { TelegramInlineButtons } from "./button-types.js";
@@ -8,8 +7,8 @@ import { buildInlineKeyboard } from "./inline-keyboard.js";
 import { isRecoverableTelegramNetworkError, isTelegramServerError } from "./network-errors.js";
 import { buildTelegramRichMarkdownPlan, getTelegramRichRawApi } from "./rich-message.js";
 import {
-  warnTelegramRichBlocksDegradations,
   withTelegramPlainFallback,
+  warnTelegramRichBlocksDegradations,
 } from "./rich-plain-fallback.js";
 import {
   createTelegramRequestWithDiag,
@@ -22,7 +21,7 @@ import {
   withTelegramHtmlParseFallback,
   type TelegramApi,
   type TelegramApiOverride,
-} from "./send-api-context.js";
+} from "./send-request-runtime.js";
 import { type OpenClawConfig, resolveMarkdownTableMode } from "./send.runtime.js";
 
 type TelegramEditMessageTextParams = Parameters<TelegramApi["editMessageText"]>[3];

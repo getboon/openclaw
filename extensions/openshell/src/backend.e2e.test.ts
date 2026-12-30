@@ -279,43 +279,6 @@ describe("OpenShell gateway discovery", () => {
     expect(
       parseActiveLocalOpenShellGateway(
         JSON.stringify([
-          {
-            name: "remote",
-            endpoint: "https://gateway.example.com",
-            active: false,
-          },
-          {
-            name: "openshell",
-            endpoint: "https://127.0.0.1:17670",
-            active: true,
-          },
-        ]),
-      ),
-    ).toBe("openshell");
-  });
-
-  it.each([
-    ["malformed output", "not json"],
-    [
-      "active remote gateway",
-      JSON.stringify([
-        {
-          name: "remote",
-          endpoint: "https://gateway.example.com",
-          active: true,
-        },
-      ]),
-    ],
-  ])("rejects %s", (_name, output) => {
-    expect(parseActiveLocalOpenShellGateway(output)).toBeNull();
-  });
-});
-
-describe("OpenShell gateway discovery", () => {
-  it("selects the active local gateway from structured output", () => {
-    expect(
-      parseActiveLocalOpenShellGateway(
-        JSON.stringify([
           { name: "remote", endpoint: "https://gateway.example.com", active: false },
           { name: "openshell", endpoint: "https://127.0.0.1:17670", active: true },
         ]),

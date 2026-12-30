@@ -1,21 +1,18 @@
-// Telegram plugin module implements forum topic lifecycle actions: editing,
-// renaming, and creating forum topics in supergroups. These share the API
-// context and request/retry plumbing in send-api-context.ts but are a
-// self-contained concern separate from message content delivery.
+// Telegram plugin module implements forum topic create/edit/rename actions.
 import { recordChannelActivity } from "openclaw/plugin-sdk/channel-activity-runtime";
 import type { RetryConfig } from "openclaw/plugin-sdk/retry-runtime";
 import { logVerbose } from "openclaw/plugin-sdk/runtime-env";
+import type { TelegramDeleteOpts } from "./send-message-lifecycle.js";
 import {
   createTelegramNonIdempotentRequestWithDiag,
   createTelegramRequestWithDiag,
   normalizeMessageId,
   resolveAndPersistChatId,
   resolveTelegramApiContext,
+  type OpenClawConfig,
   type TelegramApi,
   type TelegramApiOverride,
-  type TelegramDeleteOpts,
-} from "./send-api-context.js";
-import { type OpenClawConfig } from "./send.runtime.js";
+} from "./send-request-runtime.js";
 import { parseTelegramTarget } from "./targets.js";
 
 type TelegramCreateForumTopicParams = NonNullable<Parameters<TelegramApi["createForumTopic"]>[2]>;

@@ -1,16 +1,12 @@
-// Telegram plugin module implements the shared Bot API request/retry/error
-// context that every outbound send, action, and edit funnel in this
-// directory builds on.
+// Telegram plugin module implements shared send-funnel request/chat-id/error-classification infra.
 import { type ApiClientOptions, Bot, HttpError } from "grammy";
 import {
   createMessageReceiptFromOutboundResults,
   type MessageReceipt,
 } from "openclaw/plugin-sdk/channel-outbound";
-import type { MarkdownTableMode, ReplyToMode } from "openclaw/plugin-sdk/config-contracts";
 import { isDiagnosticFlagEnabled } from "openclaw/plugin-sdk/diagnostic-runtime";
 import { formatUncaughtError } from "openclaw/plugin-sdk/error-runtime";
 import { redactSensitiveText } from "openclaw/plugin-sdk/logging-core";
-import type { OutboundMediaAccess } from "openclaw/plugin-sdk/media-runtime";
 import { parseStrictInteger } from "openclaw/plugin-sdk/number-runtime";
 import { createTelegramRetryRunner, type RetryConfig } from "openclaw/plugin-sdk/retry-runtime";
 import { createSubsystemLogger } from "openclaw/plugin-sdk/runtime-env";
@@ -20,9 +16,8 @@ import { getOrCreateAccountThrottler } from "./account-throttler.js";
 import { type ResolvedTelegramAccount, resolveTelegramAccount } from "./accounts.js";
 import { withTelegramApiErrorLogging } from "./api-logging.js";
 import { normalizeTelegramApiRoot } from "./api-root.js";
-import type { TelegramInlineButtons } from "./button-types.js";
 import { asTelegramClientFetch, createTelegramClientFetch } from "./client-fetch.js";
-import { resolveTelegramTransport, type TelegramTransport } from "./fetch.js";
+import { resolveTelegramTransport } from "./fetch.js";
 import {
   isSafeToRetrySendError,
   isTelegramRateLimitError,
@@ -50,73 +45,6 @@ export type TelegramThreadScopedParams = {
   reply_to_message_id?: number;
 };
 
-export type TelegramDeleteOpts = {
-  cfg: OpenClawConfig;
-  token?: string;
-  accountId?: string;
-  notify?: boolean;
-  verbose?: boolean;
-  api?: TelegramApiOverride;
-  retry?: RetryConfig;
-  gatewayClientScopes?: readonly string[];
-};
-
-export type TelegramSendOpts = {
-  cfg: OpenClawConfig;
-  token?: string;
-  accountId?: string;
-  verbose?: boolean;
-  mediaUrl?: string;
-  mediaAccess?: OutboundMediaAccess;
-  mediaLocalRoots?: readonly string[];
-  mediaReadFile?: (filePath: string) => Promise<Buffer>;
-  gatewayClientScopes?: readonly string[];
-  maxBytes?: number;
-  api?: TelegramApiOverride;
-  retry?: RetryConfig;
-  textMode?: "markdown" | "html";
-  tableMode?: MarkdownTableMode;
-  /** Use the standard Bot API text method instead of rich messages. */
-  standardMessage?: boolean;
-  /** Send audio as voice message instead of audio file. Defaults to false. */
-  asVoice?: boolean;
-  /** Send video as video note instead of regular video. Defaults to false. */
-  asVideoNote?: boolean;
-  /** Send message silently (no notification). Defaults to false. */
-  silent?: boolean;
-  /** Override the prompt-context cache timestamp for transcript-aligned sends. */
-  promptContextTimestampMs?: number;
-  /** Message ID to reply to (for threading) */
-  replyToMessageId?: number;
-  /** Whether replyToMessageId came from ambient context or explicit payload/action input. */
-  replyToIdSource?: "explicit" | "implicit";
-  /** Controls whether replyToMessageId is applied to every internal text chunk. */
-  replyToMode?: ReplyToMode;
-  /** Quote text for Telegram reply_parameters. */
-  quoteText?: string;
-  /** Forum topic thread ID (for forum supergroups) */
-  messageThreadId?: number;
-  /** Inline keyboard buttons (reply markup). */
-  buttons?: TelegramInlineButtons;
-  /** Send image as document to avoid Telegram compression. Defaults to false. */
-  forceDocument?: boolean;
-  /** Persist each concrete platform send before any later chunk can fail. */
-  onDeliveryResult?: (result: TelegramSendResult) => Promise<void> | void;
-  /** Invoked immediately before each concrete platform API dispatch. */
-  onPlatformSendDispatch?: () => Promise<void>;
-  /** Throws if the caller is not authorized to dispatch a platform send. */
-  assertPlatformSendAuthorized?: () => void;
-};
-
-export type TelegramSendResult = {
-  messageId: string;
-  chatId: string;
-  receipt?: MessageReceipt;
-};
-
-export const sendLogger = createSubsystemLogger("telegram/send");
-const diagLogger = createSubsystemLogger("telegram/diagnostic");
-
 export type TelegramMessageLike = {
   message_id?: number;
   chat?: { id?: string | number; type?: string; title?: string; username?: string };
@@ -127,17 +55,7 @@ export type TelegramMessageLike = {
   message_thread_id?: number;
 };
 
-export function resolveTelegramMessageIdOrThrow(
-  result: TelegramMessageLike | null | undefined,
-  context: string,
-): number {
-  if (typeof result?.message_id === "number" && Number.isFinite(result.message_id)) {
-    return Math.trunc(result.message_id);
-  }
-  throw new Error(`Telegram ${context} returned no message_id`);
-}
-
-type TelegramOutboundSuccessLogParams = {
+export type TelegramOutboundSuccessLogParams = {
   accountId: string;
   chatId: string;
   messageId: string;
@@ -148,6 +66,31 @@ type TelegramOutboundSuccessLogParams = {
   silent?: boolean;
   chunkCount?: number;
 };
+
+const MESSAGE_NOT_MODIFIED_RE =
+  /400:\s*Bad Request:\s*message is not modified|MESSAGE_NOT_MODIFIED/i;
+const MESSAGE_HAS_NO_TEXT_RE = /400:\s*Bad Request:\s*there is no text in the message to edit/i;
+const MESSAGE_DELETE_NOOP_RE =
+  /message to delete not found|message can't be deleted|MESSAGE_ID_INVALID|MESSAGE_DELETE_FORBIDDEN/i;
+const CHAT_NOT_FOUND_RE = /400: Bad Request: chat not found/i;
+export const sendLogger = createSubsystemLogger("telegram/send");
+const diagLogger = createSubsystemLogger("telegram/diagnostic");
+const telegramClientOptionsCache = new Map<string, ApiClientOptions | undefined>();
+const MAX_TELEGRAM_CLIENT_OPTIONS_CACHE_SIZE = 64;
+
+export function resetTelegramClientOptionsCacheForTests(): void {
+  telegramClientOptionsCache.clear();
+}
+
+export function resolveTelegramMessageIdOrThrow(
+  result: TelegramMessageLike | null | undefined,
+  context: string,
+): number {
+  if (typeof result?.message_id === "number" && Number.isFinite(result.message_id)) {
+    return Math.trunc(result.message_id);
+  }
+  throw new Error(`Telegram ${context} returned no message_id`);
+}
 
 export function logTelegramOutboundSendOk(params: TelegramOutboundSuccessLogParams): void {
   const parts = [
@@ -229,39 +172,13 @@ export function toAcceptedThreadScopedParams(
   }
   const replyParameters = params.reply_parameters;
   if (replyParameters && typeof replyParameters === "object") {
+    // SAFETY: narrowed by the typeof/object guard above; reply_parameters is untyped Record input
     const messageId = (replyParameters as { message_id?: unknown }).message_id;
     if (typeof messageId === "number" && Number.isFinite(messageId)) {
       scoped.reply_parameters = { message_id: messageId };
     }
   }
   return Object.keys(scoped).length > 0 ? scoped : undefined;
-}
-
-const MESSAGE_NOT_MODIFIED_RE =
-  /400:\s*Bad Request:\s*message is not modified|MESSAGE_NOT_MODIFIED/i;
-const MESSAGE_HAS_NO_TEXT_RE = /400:\s*Bad Request:\s*there is no text in the message to edit/i;
-const MESSAGE_DELETE_NOOP_RE =
-  /message to delete not found|message can't be deleted|MESSAGE_ID_INVALID|MESSAGE_DELETE_FORBIDDEN/i;
-const CHAT_NOT_FOUND_RE = /400: Bad Request: chat not found/i;
-type CachedTelegramClientOptions = {
-  clientOptions: ApiClientOptions | undefined;
-  transport: TelegramTransport;
-};
-const telegramClientOptionsCache = new Map<string, CachedTelegramClientOptions>();
-const MAX_TELEGRAM_CLIENT_OPTIONS_CACHE_SIZE = 64;
-
-function closeCachedTelegramClientOptions(entry: CachedTelegramClientOptions): void {
-  void entry.transport.close().catch((err: unknown) => {
-    diagLogger.warn(
-      `telegram client options cache transport close failed: ${redactSensitiveText(
-        formatUncaughtError(err),
-      )}`,
-    );
-  });
-}
-
-export function resetTelegramClientOptionsCacheForTests(): void {
-  telegramClientOptionsCache.clear();
 }
 
 function createTelegramHttpLogger(cfg: OpenClawConfig) {
@@ -299,20 +216,16 @@ function buildTelegramClientOptionsCacheKey(params: {
 
 function setCachedTelegramClientOptions(
   cacheKey: string,
-  entry: CachedTelegramClientOptions,
+  clientOptions: ApiClientOptions | undefined,
 ): ApiClientOptions | undefined {
-  telegramClientOptionsCache.set(cacheKey, entry);
+  telegramClientOptionsCache.set(cacheKey, clientOptions);
   if (telegramClientOptionsCache.size > MAX_TELEGRAM_CLIENT_OPTIONS_CACHE_SIZE) {
     const oldestKey = telegramClientOptionsCache.keys().next().value;
     if (oldestKey !== undefined) {
-      const evictedEntry = telegramClientOptionsCache.get(oldestKey);
       telegramClientOptionsCache.delete(oldestKey);
-      if (evictedEntry) {
-        closeCachedTelegramClientOptions(evictedEntry);
-      }
     }
   }
-  return entry.clientOptions;
+  return clientOptions;
 }
 
 function resolveTelegramClientOptions(
@@ -332,7 +245,7 @@ function resolveTelegramClientOptions(
       })
     : null;
   if (cacheKey && telegramClientOptionsCache.has(cacheKey)) {
-    return telegramClientOptionsCache.get(cacheKey)?.clientOptions;
+    return telegramClientOptionsCache.get(cacheKey);
   }
 
   const proxyUrl = normalizeOptionalString(account.config.proxy);
@@ -356,7 +269,7 @@ function resolveTelegramClientOptions(
         }
       : undefined;
   if (cacheKey) {
-    return setCachedTelegramClientOptions(cacheKey, { clientOptions, transport });
+    return setCachedTelegramClientOptions(cacheKey, clientOptions);
   }
   return clientOptions;
 }
@@ -515,7 +428,7 @@ export async function withTelegramNativeQuoteFallback<T>(params: {
   }
 }
 
-type TelegramApiContext = {
+export type TelegramApiContext = {
   cfg: OpenClawConfig;
   account: ResolvedTelegramAccount;
   api: TelegramApi;
@@ -536,6 +449,7 @@ export function resolveTelegramApiContext(opts: {
   const client = resolveTelegramClientOptions(account);
   let api: TelegramApi;
   if (opts.api) {
+    // SAFETY: test/override callers supply a partial API mock; trusted to cover the methods they exercise
     api = opts.api as TelegramApi;
   } else {
     const bot = new Bot(token, client ? { client } : undefined);
@@ -664,3 +578,6 @@ export function createTelegramNonIdempotentRequestWithDiag(params: {
     strictShouldRetry: true,
   });
 }
+
+export type { OpenClawConfig } from "./send.runtime.js";
+export type { ResolvedTelegramAccount } from "./accounts.js";

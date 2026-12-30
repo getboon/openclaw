@@ -1,33 +1,25 @@
-// Telegram plugin module implements the durable send funnel's media-attachment
-// concern: loading the remote/local media, choosing the right Bot API method
-// (photo/animation/video/video note/voice/audio/document), sending the
-// caption with the same HTML-parse-error fallback as text sends, and
-// following up with a separate text message when the caption would exceed
-// Telegram's caption limit.
+// Telegram plugin module implements the media-attachment branch of the durable send funnel.
 import * as grammy from "grammy";
 import { recordChannelActivity } from "openclaw/plugin-sdk/channel-activity-runtime";
-import { createMessageReceiptFromOutboundResults } from "openclaw/plugin-sdk/channel-outbound";
+import type { MessageReceipt } from "openclaw/plugin-sdk/channel-outbound";
+import type { OutboundMediaAccess } from "openclaw/plugin-sdk/media-runtime";
 import { logVerbose } from "openclaw/plugin-sdk/runtime-env";
 import { formatErrorMessage } from "openclaw/plugin-sdk/ssrf-runtime";
 import type { ResolvedTelegramAccount } from "./accounts.js";
 import { splitTelegramCaption } from "./caption.js";
 import { markTelegramDeliveryErrorVisible } from "./delivery-error.js";
 import { telegramHtmlToPlainTextFallback } from "./format.js";
-import { buildInlineKeyboard } from "./inline-keyboard.js";
 import { recordOutboundMessageForPromptContext } from "./outbound-message-context.js";
-import { buildTelegramThreadReplyParams } from "./reply-parameters.js";
 import {
   logTelegramOutboundSendOk,
-  resolveAcceptedReplyToMessageId,
-  resolveTelegramMessageIdOrThrow,
-  sendLogger,
-  withTelegramHtmlParseFallback,
   type TelegramApi,
   type TelegramMessageLike,
-  type TelegramSendOpts,
-  type TelegramSendResult,
+  resolveTelegramMessageIdOrThrow,
+  resolveAcceptedReplyToMessageId,
   type TelegramThreadScopedParams,
-} from "./send-api-context.js";
+  sendLogger,
+  withTelegramHtmlParseFallback,
+} from "./send-request-runtime.js";
 import {
   buildOutboundMediaLoadOptions,
   getImageMetadata,
@@ -35,8 +27,8 @@ import {
   kindFromMime,
   loadWebMedia,
   type MediaKind,
-  type OpenClawConfig,
   probeVideoDimensions,
+  type OpenClawConfig,
 } from "./send.runtime.js";
 import { recordSentMessage } from "./sent-message-cache.js";
 import { resolveTelegramVoiceSend } from "./voice.js";
@@ -91,64 +83,78 @@ async function shouldSendTelegramImageAsPhoto(buffer: Buffer): Promise<boolean> 
   }
 }
 
-export type TelegramMediaDispatchParams = {
-  text: string;
-  mediaUrl: string;
-  mediaMaxBytes: number;
-  opts: TelegramSendOpts;
+export type TelegramSendMediaResult = {
+  messageId: string;
+  chatId: string;
+  receipt?: MessageReceipt;
+};
+
+/**
+ * Dispatches the media branch of `sendMessageTelegram`: loads the media,
+ * picks the right Bot API method (photo/animation/video/video_note/voice/
+ * audio/document), sends it with an HTML-then-plain caption fallback, then
+ * sends any caption overflow as a separate chunked follow-up text message.
+ *
+ * Takes the send funnel's closure state as explicit parameters instead of
+ * capturing it, since this used to be an inline branch of `sendMessageTelegram`.
+ */
+export async function sendTelegramOutboundMediaMessage(params: {
   cfg: OpenClawConfig;
   account: ResolvedTelegramAccount;
   api: TelegramApi;
   chatId: string;
-  singleUseReplyTo: boolean;
-  buildThreadParams: (includeReplyTo: boolean) => ReturnType<typeof buildTelegramThreadReplyParams>;
-  replyMarkup: ReturnType<typeof buildInlineKeyboard>;
-  renderHtmlText: (value: string) => string;
+  text: string;
+  mediaUrl: string;
+  mediaMaxBytes: number;
+  mediaAccess?: OutboundMediaAccess;
+  mediaLocalRoots?: readonly string[];
+  mediaReadFile?: (filePath: string) => Promise<Buffer>;
+  forceDocument?: boolean;
+  asVoice?: boolean;
+  asVideoNote?: boolean;
+  silent?: boolean;
+  verbose?: boolean;
   textMode: "markdown" | "html";
+  replyMarkup: unknown;
+  promptContextTimestampMs?: number;
+  buildThreadParams: (includeReplyTo: boolean) => TelegramThreadScopedParams;
+  renderHtmlText: (value: string) => string;
   requestWithChatNotFound: <T>(fn: () => Promise<T>, label: string) => Promise<T>;
-  reportDelivery: (messageId: string | number, deliveredChatId: string | number) => Promise<void>;
   sendChunkedText: (
     rawText: string,
     context: string,
-    options?: { replyToAlreadyUsed?: boolean; priorVisibleDelivery?: boolean },
-  ) => Promise<TelegramSendResult>;
-};
-
-/**
- * Dispatches a media attachment for the durable send funnel
- * (sendMessageTelegram). Only called when opts.mediaUrl is present; the
- * caller owns the plain-text send path for the no-media case.
- */
-export async function dispatchTelegramMediaMessage(
-  params: TelegramMediaDispatchParams,
-): Promise<TelegramSendResult> {
+    options: { replyToAlreadyUsed?: boolean; priorVisibleDelivery?: boolean },
+  ) => Promise<TelegramSendMediaResult>;
+  reportDelivery: (messageId: string | number, deliveredChatId: string | number) => Promise<void>;
+  singleUseReplyTo: boolean;
+  replyToMessageId?: number;
+}): Promise<TelegramSendMediaResult> {
   const {
-    text,
-    mediaUrl,
-    mediaMaxBytes,
-    opts,
     cfg,
     account,
     api,
     chatId,
-    singleUseReplyTo,
-    buildThreadParams,
-    replyMarkup,
-    renderHtmlText,
+    text,
+    mediaUrl,
+    mediaMaxBytes,
     textMode,
+    replyMarkup,
+    buildThreadParams,
+    renderHtmlText,
     requestWithChatNotFound,
-    reportDelivery,
     sendChunkedText,
+    reportDelivery,
+    singleUseReplyTo,
   } = params;
 
   const media = await loadWebMedia(
     mediaUrl,
     buildOutboundMediaLoadOptions({
       maxBytes: mediaMaxBytes,
-      mediaAccess: opts.mediaAccess,
-      mediaLocalRoots: opts.mediaLocalRoots,
-      mediaReadFile: opts.mediaReadFile,
-      optimizeImages: opts.forceDocument ? false : undefined,
+      mediaAccess: params.mediaAccess,
+      mediaLocalRoots: params.mediaLocalRoots,
+      mediaReadFile: params.mediaReadFile,
+      optimizeImages: params.forceDocument ? false : undefined,
     }),
   );
   const kind = kindFromMime(media.contentType ?? undefined);
@@ -159,11 +165,11 @@ export async function dispatchTelegramMediaMessage(
 
   let sendImageAsPhoto = true;
   const deliveryKind =
-    opts.forceDocument === true && (kind === "image" || kind === "video") ? "document" : kind;
+    params.forceDocument === true && (kind === "image" || kind === "video") ? "document" : kind;
   if (deliveryKind === "image" && !isGif) {
     sendImageAsPhoto = await shouldSendTelegramImageAsPhoto(media.buffer);
   }
-  const isVideoNote = deliveryKind === "video" && opts.asVideoNote === true;
+  const isVideoNote = deliveryKind === "video" && params.asVideoNote === true;
   const fileName =
     media.fileName ?? (isGif ? "animation.gif" : inferFilename(kind ?? "document")) ?? "file";
   const file = new InputFileCtor(media.buffer, fileName);
@@ -174,10 +180,7 @@ export async function dispatchTelegramMediaMessage(
     caption = undefined;
     followUpText = text.trim() ? text : undefined;
   } else {
-    // Measure the rendered/visible text, not the raw markdown source, so
-    // formatting syntax doesn't push a caption that actually fits into the
-    // follow-up text message.
-    const split = splitTelegramCaption(text, text.trim() ? renderHtmlText(text.trim()) : undefined);
+    const split = splitTelegramCaption(text);
     caption = split.caption;
     followUpText = split.followUpText;
   }
@@ -200,13 +203,13 @@ export async function dispatchTelegramMediaMessage(
   const mediaParams = {
     ...(htmlCaption ? { caption: htmlCaption, parse_mode: "HTML" as const } : {}),
     ...baseMediaParams,
-    ...(opts.silent === true ? { disable_notification: true } : {}),
+    ...(params.silent === true ? { disable_notification: true } : {}),
     ...(videoDimensions ? { width: videoDimensions.width, height: videoDimensions.height } : {}),
   };
   const plainMediaParams = {
     ...(plainCaption ? { caption: plainCaption } : {}),
     ...baseMediaParams,
-    ...(opts.silent === true ? { disable_notification: true } : {}),
+    ...(params.silent === true ? { disable_notification: true } : {}),
     ...(videoDimensions ? { width: videoDimensions.width, height: videoDimensions.height } : {}),
   };
   const sendMedia = async (
@@ -222,7 +225,7 @@ export async function dispatchTelegramMediaMessage(
     // with the already visible plain caption so final media replies survive.
     return await withTelegramHtmlParseFallback({
       label,
-      verbose: opts.verbose,
+      verbose: params.verbose,
       requestHtml: (retryLabel) => requestWithChatNotFound(() => sender(mediaParams), retryLabel),
       requestPlain: (retryLabel) =>
         requestWithChatNotFound(() => sender(plainMediaParams), retryLabel),
@@ -237,8 +240,8 @@ export async function dispatchTelegramMediaMessage(
           api.sendAnimation(
             chatId,
             file,
-            effectiveParams as Parameters<typeof api.sendAnimation>[2],
-          ) as Promise<TelegramMessageLike>,
+            effectiveParams as Parameters<typeof api.sendAnimation>[2], // SAFETY: grammY typed per-method params match the shared thread-scoped params shape at runtime
+          ) as Promise<TelegramMessageLike>, // SAFETY: grammY's per-method return type collapses to the shared message-like shape used by callers
       };
     }
     if (deliveryKind === "image" && !isGif && sendImageAsPhoto) {
@@ -248,8 +251,8 @@ export async function dispatchTelegramMediaMessage(
           api.sendPhoto(
             chatId,
             file,
-            effectiveParams as Parameters<typeof api.sendPhoto>[2],
-          ) as Promise<TelegramMessageLike>,
+            effectiveParams as Parameters<typeof api.sendPhoto>[2], // SAFETY: grammY typed per-method params match the shared thread-scoped params shape at runtime
+          ) as Promise<TelegramMessageLike>, // SAFETY: grammY's per-method return type collapses to the shared message-like shape used by callers
       };
     }
     if (deliveryKind === "video") {
@@ -260,8 +263,8 @@ export async function dispatchTelegramMediaMessage(
             api.sendVideoNote(
               chatId,
               file,
-              effectiveParams as Parameters<typeof api.sendVideoNote>[2],
-            ) as Promise<TelegramMessageLike>,
+              effectiveParams as Parameters<typeof api.sendVideoNote>[2], // SAFETY: grammY typed per-method params match the shared thread-scoped params shape at runtime
+            ) as Promise<TelegramMessageLike>, // SAFETY: grammY's per-method return type collapses to the shared message-like shape used by callers
         };
       }
       return {
@@ -270,13 +273,13 @@ export async function dispatchTelegramMediaMessage(
           api.sendVideo(
             chatId,
             file,
-            effectiveParams as Parameters<typeof api.sendVideo>[2],
-          ) as Promise<TelegramMessageLike>,
+            effectiveParams as Parameters<typeof api.sendVideo>[2], // SAFETY: grammY typed per-method params match the shared thread-scoped params shape at runtime
+          ) as Promise<TelegramMessageLike>, // SAFETY: grammY's per-method return type collapses to the shared message-like shape used by callers
       };
     }
     if (kind === "audio") {
       const { useVoice } = resolveTelegramVoiceSend({
-        wantsVoice: opts.asVoice === true, // default false (backward compatible)
+        wantsVoice: params.asVoice === true, // default false (backward compatible)
         contentType: media.contentType,
         fileName,
         logFallback: logVerbose,
@@ -288,8 +291,8 @@ export async function dispatchTelegramMediaMessage(
             api.sendVoice(
               chatId,
               file,
-              effectiveParams as Parameters<typeof api.sendVoice>[2],
-            ) as Promise<TelegramMessageLike>,
+              effectiveParams as Parameters<typeof api.sendVoice>[2], // SAFETY: grammY typed per-method params match the shared thread-scoped params shape at runtime
+            ) as Promise<TelegramMessageLike>, // SAFETY: grammY's per-method return type collapses to the shared message-like shape used by callers
         };
       }
       return {
@@ -298,8 +301,8 @@ export async function dispatchTelegramMediaMessage(
           api.sendAudio(
             chatId,
             file,
-            effectiveParams as Parameters<typeof api.sendAudio>[2],
-          ) as Promise<TelegramMessageLike>,
+            effectiveParams as Parameters<typeof api.sendAudio>[2], // SAFETY: grammY typed per-method params match the shared thread-scoped params shape at runtime
+          ) as Promise<TelegramMessageLike>, // SAFETY: grammY's per-method return type collapses to the shared message-like shape used by callers
       };
     }
     return {
@@ -308,10 +311,10 @@ export async function dispatchTelegramMediaMessage(
         api.sendDocument(
           chatId,
           file,
-          (opts.forceDocument
+          (params.forceDocument
             ? { ...effectiveParams, disable_content_type_detection: true }
-            : effectiveParams) as Parameters<typeof api.sendDocument>[2],
-        ) as Promise<TelegramMessageLike>,
+            : effectiveParams) as Parameters<typeof api.sendDocument>[2], // SAFETY: grammY typed per-method params match the shared thread-scoped params shape at runtime
+        ) as Promise<TelegramMessageLike>, // SAFETY: grammY's per-method return type collapses to the shared message-like shape used by callers
     };
   })();
 
@@ -327,7 +330,7 @@ export async function dispatchTelegramMediaMessage(
     message: result,
     messageId: mediaMessageId,
     ...(caption ? { text: caption } : {}),
-    promptContextTimestampMs: opts.promptContextTimestampMs,
+    promptContextTimestampMs: params.promptContextTimestampMs,
     ...(mediaParams.message_thread_id !== undefined
       ? { messageThreadId: mediaParams.message_thread_id }
       : {}),
@@ -342,8 +345,8 @@ export async function dispatchTelegramMediaMessage(
       .join("")}`,
     deliveryKind: mediaSender.label,
     messageThreadId: mediaParams.message_thread_id,
-    replyToMessageId: opts.replyToMessageId,
-    silent: opts.silent,
+    replyToMessageId: params.replyToMessageId,
+    silent: params.silent,
   });
   recordChannelActivity({
     channel: "telegram",
@@ -359,33 +362,9 @@ export async function dispatchTelegramMediaMessage(
         replyToAlreadyUsed: singleUseReplyTo && mediaUsedReplyTo,
         priorVisibleDelivery: true,
       });
-      // The media message was already delivered above; merge it into the
-      // receipt so callers don't lose it behind the follow-up text's result.
-      const mediaReceipt = createMessageReceiptFromOutboundResults({
-        results: [{ messageId: String(mediaMessageId), chatId: resolvedChatId }],
-        kind: "media",
-        ...(typeof mediaParams.message_thread_id === "number"
-          ? { threadId: String(mediaParams.message_thread_id) }
-          : {}),
-      });
-      const receipt = createMessageReceiptFromOutboundResults({
-        results: [
-          { messageId: String(mediaMessageId), chatId: resolvedChatId, receipt: mediaReceipt },
-          {
-            messageId: textResult.messageId,
-            chatId: textResult.chatId,
-            receipt: textResult.receipt,
-          },
-        ],
-        kind: "text",
-        ...(typeof opts.replyToMessageId === "number"
-          ? { replyToId: String(opts.replyToMessageId) }
-          : {}),
-      });
       return {
         ...textResult,
         chatId: resolvedChatId,
-        receipt,
       };
     } catch (error) {
       throw markTelegramDeliveryErrorVisible(error);
