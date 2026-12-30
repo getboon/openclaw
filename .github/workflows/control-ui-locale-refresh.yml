@@ -50,10 +50,10 @@ concurrency:
 jobs:
   resolve-base:
     if: >-
-      (github.repository == 'openclaw/openclaw' || github.repository == 'getboon/openclaw') &&
-      (github.event_name != 'workflow_dispatch' ||
-        github.ref == 'refs/heads/main' ||
-        github.ref == 'refs/heads/boon')
+      (github.repository == 'openclaw/openclaw' &&
+        (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')) ||
+      (github.repository == 'getboon/openclaw' &&
+        (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/boon'))
     runs-on: ubuntu-latest
     outputs:
       locales: ${{ steps.base.outputs.locales }}
