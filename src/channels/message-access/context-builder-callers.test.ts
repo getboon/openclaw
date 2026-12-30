@@ -84,7 +84,7 @@ const HOST_BUILDERS = [
   ],
   ["extensions/matrix/src/matrix/monitor/handler-context.ts", "core.channel.inbound.buildContext"],
   [
-    "extensions/msteams/src/monitor-handler/message-handler.ts",
+    "extensions/msteams/src/monitor-handler/message-handler.turn-dispatch.ts",
     "buildChannelInboundEventContext({",
   ],
   ["extensions/nextcloud-talk/src/inbound.ts", "core.channel.inbound.buildContext"],
