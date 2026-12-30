@@ -391,7 +391,6 @@ extensions/discord/src/monitor/message-handler.batch-gate.ts	1
 extensions/discord/src/monitor/message-handler.hydration.ts	12
 extensions/discord/src/monitor/message-handler.preflight-helpers.ts	5
 extensions/discord/src/monitor/message-handler.preflight.ts	2
-extensions/discord/src/monitor/message-handler.process.ts	1
 extensions/discord/src/monitor/message-text.ts	3
 extensions/discord/src/monitor/model-picker-preferences-migrations.ts	5
 extensions/discord/src/monitor/model-picker-preferences.ts	1
@@ -846,7 +845,7 @@ extensions/msteams/src/inbound.ts	1
 extensions/msteams/src/media-helpers.ts	1
 extensions/msteams/src/messenger.ts	2
 extensions/msteams/src/monitor-handler.ts	5
-extensions/msteams/src/monitor-handler/message-handler.ts	4
+extensions/msteams/src/monitor-handler/message-handler.ts	3
 extensions/msteams/src/monitor.ts	8
 extensions/msteams/src/msteams-ingress.ts	1
 extensions/msteams/src/outbound.ts	1
@@ -1094,18 +1093,12 @@ extensions/qa-lab/web/src/ui-render-capture-controls.ts	1
 extensions/qa-lab/web/src/ui-render-utils.ts	1
 extensions/qa-matrix/src/adapter.runtime.ts	2
 extensions/qa-matrix/src/cli.runtime.ts	1
-extensions/qa-matrix/src/runners/contract/runtime.ts	4
-extensions/qa-matrix/src/runners/contract/scenario-catalog.ts	2
-extensions/qa-matrix/src/runners/contract/scenario-runtime-approval.ts	3
-extensions/qa-matrix/src/runners/contract/scenario-runtime-e2ee-destructive.ts	2
-extensions/qa-matrix/src/runners/contract/scenario-runtime-e2ee.ts	14
 extensions/qa-matrix/src/runners/contract/scenario-runtime-state-files.ts	3
-extensions/qa-matrix/src/substrate/client.ts	5
 extensions/qa-matrix/src/substrate/differential-probe.ts	3
 extensions/qa-matrix/src/substrate/e2ee-client.ts	8
 extensions/qa-matrix/src/substrate/events.ts	6
 extensions/qa-matrix/src/substrate/fault-proxy.ts	1
-extensions/qa-matrix/src/substrate/recording-proxy.ts	4
+extensions/qa-matrix/src/substrate/recording-proxy.ts	1
 extensions/qa-matrix/src/substrate/request.ts	3
 extensions/qianfan/onboard.ts	2
 extensions/qwen/models.ts	1
