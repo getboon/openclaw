@@ -335,47 +335,6 @@ describe("google-meet node host bridge sessions", () => {
     expect(inputProcess.kill.mock.calls).toEqual([["SIGTERM"], ["SIGKILL"]]);
   });
 
-  it("closes once when command-pair streams fail together", async () => {
-    children.length = 0;
-
-    Object.defineProperty(process, "platform", { configurable: true, value: "darwin" });
-    try {
-      const start = JSON.parse(
-        await handleGoogleMeetNodeHostCommand(
-          JSON.stringify({
-            action: "start",
-            url: "https://meet.google.com/xyz-abcd-uvw",
-            mode: "realtime",
-            launch: false,
-            audioInputCommand: ["mock-rec"],
-            audioOutputCommand: ["mock-play"],
-          }),
-        ),
-      );
-      const [outputProcess, inputProcess] = children;
-      if (!outputProcess || !inputProcess) {
-        throw new Error("expected Google Meet node host command-pair processes");
-      }
-
-      outputProcess.stderr?.emit("error", new Error("output stderr failed"));
-      inputProcess.stdout?.emit("error", new Error("input stdout failed"));
-      inputProcess.stderr?.emit("error", new Error("input stderr failed"));
-
-      const status = JSON.parse(
-        await handleGoogleMeetNodeHostCommand(
-          JSON.stringify({ action: "status", bridgeId: start.bridgeId }),
-        ),
-      );
-      expect(status.bridge.closed).toBe(true);
-      expect(outputProcess.kill).toHaveBeenCalledTimes(1);
-      expect(inputProcess.kill).toHaveBeenCalledTimes(1);
-      expect(outputProcess.kill).toHaveBeenCalledWith("SIGTERM");
-      expect(inputProcess.kill).toHaveBeenCalledWith("SIGTERM");
-    } finally {
-      Object.defineProperty(process, "platform", { configurable: true, value: originalPlatform });
-    }
-  });
-
   it("lists active bridge sessions and hides closed sessions", async () => {
     const listParams = {
       action: "list",

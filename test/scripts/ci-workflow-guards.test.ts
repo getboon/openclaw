@@ -149,6 +149,7 @@ function evaluateWorkflowExpression(
     hostedRunnerProfileContract?: boolean;
     matrix?: Record<string, unknown>;
     preflightOutputs?: Record<string, string>;
+    ref?: string;
     releaseGate?: boolean;
     repository: string;
     runCheck?: boolean;
@@ -187,6 +188,7 @@ function evaluateWorkflowExpression(
     startsWith: (value: unknown, prefix: unknown) => String(value).startsWith(String(prefix)),
     github: {
       event_name: context.eventName,
+      ref: context.ref ?? "",
       repository: context.repository,
       run_attempt: context.runAttempt,
       workflow_sha: context.workflowSha,
@@ -2170,14 +2172,72 @@ NODE
     expect(workflow.concurrency.group).toBe("native-app-locale-refresh");
     expect(controlUiResolveBase.if).not.toContain("chore(ui): refresh control ui locales");
     const controlResolveCondition = controlUiResolveBase.if.replace(/\s+/gu, " ");
-    expect(controlResolveCondition).toBe(
-      "github.repository == 'openclaw/openclaw' && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')",
-    );
+    const nativeResolveCondition = nativeResolveBase.if.replace(/\s+/gu, " ");
+    const forkGuardExpression =
+      "(github.repository == 'openclaw/openclaw' && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')) || (github.repository == 'getboon/openclaw' && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/boon'))";
+    expect(controlResolveCondition).toBe(forkGuardExpression);
     expect(controlResolveCondition).not.toContain("inputs.token_preflight_only");
     expect(controlResolveCondition).not.toContain("github.ref_type");
-    expect(nativeResolveBase.if).toBe(
-      "github.repository == 'openclaw/openclaw' && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')",
-    );
+    expect(nativeResolveCondition).toBe(forkGuardExpression);
+    // Repository and branch are paired, not independently OR'd: an upstream push can't
+    // start this fork-targeted, credentialed refresh by riding the fork's allowed branch.
+    for (const [label, resolveIf] of [
+      ["control-ui", controlUiResolveBase.if] as const,
+      ["native-app", nativeResolveBase.if] as const,
+    ]) {
+      const expression = `\${{ ${resolveIf} }}`;
+      const guardCases = [
+        { eventName: "push", ref: "refs/heads/main", repository: "openclaw/openclaw", want: true },
+        { eventName: "push", ref: "refs/heads/boon", repository: "getboon/openclaw", want: true },
+        {
+          eventName: "push",
+          ref: "refs/heads/main",
+          repository: "contributor/openclaw",
+          want: false,
+        },
+        {
+          eventName: "workflow_dispatch",
+          ref: "refs/heads/main",
+          repository: "openclaw/openclaw",
+          want: true,
+        },
+        {
+          eventName: "workflow_dispatch",
+          ref: "refs/heads/boon",
+          repository: "getboon/openclaw",
+          want: true,
+        },
+        {
+          eventName: "workflow_dispatch",
+          ref: "refs/heads/boon",
+          repository: "openclaw/openclaw",
+          want: false,
+        },
+        {
+          eventName: "workflow_dispatch",
+          ref: "refs/heads/main",
+          repository: "getboon/openclaw",
+          want: false,
+        },
+        {
+          eventName: "workflow_dispatch",
+          ref: "refs/heads/main",
+          repository: "contributor/openclaw",
+          want: false,
+        },
+      ] as const;
+      for (const guardCase of guardCases) {
+        expect(
+          evaluateWorkflowExpression(expression, {
+            eventName: guardCase.eventName,
+            ref: guardCase.ref,
+            repository: guardCase.repository,
+            runAttempt: 1,
+          }),
+          `${label}: ${guardCase.eventName} ${guardCase.repository}@${guardCase.ref}`,
+        ).toBe(guardCase.want);
+      }
+    }
     expect(controlUiWorkflow.on.workflow_dispatch.inputs.token_preflight_only).toEqual({
       description: "Verify generated PR App permissions without running locale generation.",
       required: false,
@@ -7945,7 +8005,7 @@ printf '%s\n' "\${CURL_SUCCESS_IP:-203.0.113.7}"
     const requiredScripts = ["check:doctor-deprecation-registry", "check:coercion-helpers"];
     const current = runGuardCheckFixture({
       frozenTarget: false,
-      scripts: [...requiredScripts, "check:temp-path-guardrails"],
+      scripts: [...requiredScripts, "check:temp-path-guardrails", "check:duplicate-test-names"],
     });
     expect(current.status, current.output).toBe(0);
     expect(current.calls).toContain("check:temp-path-guardrails");

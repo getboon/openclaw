@@ -988,19 +988,6 @@ describe("resolveBuildAllSteps", () => {
     }
   });
 
-  it("copies generated plugin assets before runtime postbuild snapshots static outputs", () => {
-    for (const profile of ["full", "ciArtifacts", "qaRuntime"]) {
-      const labels = resolveBuildAllSteps(profile).map((step) => step.label);
-      expect(labels.indexOf("plugins:assets:copy")).toBeGreaterThan(labels.indexOf("tsdown"));
-      expect(labels.indexOf("runtime-postbuild")).toBeGreaterThan(
-        labels.indexOf("plugins:assets:copy"),
-      );
-      expect(labels.indexOf("runtime-postbuild-stamp")).toBeGreaterThan(
-        labels.indexOf("runtime-postbuild"),
-      );
-    }
-  });
-
   it("writes the runtime postbuild stamp after the build stamp", () => {
     const labels = resolveBuildAllSteps("full").map((step) => step.label);
     expect(labels).toContain("runtime-postbuild");

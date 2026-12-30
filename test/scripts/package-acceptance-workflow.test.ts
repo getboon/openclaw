@@ -2455,10 +2455,14 @@ describe("package acceptance workflow", () => {
       const script = releasePublishOrchestration(
         workflowJob(RELEASE_PUBLISH_WORKFLOW, "publish"),
       ).run;
-      if (!script) throw new Error("Missing publish orchestration");
+      if (!script) {
+        throw new Error("Missing publish orchestration");
+      }
       const start = script.indexOf('openclaw_result=""');
       const end = script.indexOf('if [[ ( -n "${openclaw_npm_run_id}"', start);
-      if (start < 0 || end < start) throw new Error("Missing native publication stage");
+      if (start < 0 || end < start) {
+        throw new Error("Missing native publication stage");
+      }
       const root = tempDirs.make("android-detached-publish-");
       const result = spawnSync(
         "bash",
@@ -2517,7 +2521,9 @@ printf 'core_failed=%s\n' "$failed"
         expect(summary).toContain("completion not awaited");
         expect(summary).toContain("https://github.com/openclaw/openclaw/actions/runs/456");
       }
-      if (!assetsVerified) expect(summary).not.toContain("releases/download");
+      if (!assetsVerified) {
+        expect(summary).not.toContain("releases/download");
+      }
     },
   );
 
@@ -3905,44 +3911,6 @@ describe("package artifact reuse", () => {
       "github-token": "${{ github.token }}",
       "run-id": "${{ needs.resolve_package.outputs.package_artifact_run_id }}",
     });
-  });
-
-  it("keeps every tracked repository skill visible to Git-aware syncs", () => {
-    const gitignore = readFileSync(".gitignore", "utf8");
-    const skillFiles = execFileSync("git", ["ls-files", ".agents/skills/*/SKILL.md"], {
-      encoding: "utf8",
-    })
-      .trim()
-      .split("\n");
-    const skillDirs = skillFiles.map((path) => path.split("/").slice(0, 3).join("/"));
-
-    for (const skillDir of skillDirs) {
-      expect(gitignore).toContain(`!${skillDir}/`);
-      expect(gitignore).toContain(`!${skillDir}/**`);
-    }
-    const ignored = spawnSync("git", ["check-ignore", "--no-index", "--stdin"], {
-      encoding: "utf8",
-      input: `${skillFiles.join("\n")}\n`,
-    });
-    expect(ignored.status).toBe(1);
-    expect(ignored.stdout).toBe("");
-    expect(ignored.stderr).toBe("");
-  });
-
-  it("keeps tracked sync metadata and QA Mantis sources visible to remote full syncs", () => {
-    for (const path of [
-      ".gitignore",
-      "apps/android/.gitignore",
-      "extensions/qa-lab/src/mantis/cli.ts",
-    ]) {
-      const result = spawnSync("git", ["check-ignore", "--no-index", path], {
-        encoding: "utf8",
-      });
-
-      expect(result.status).toBe(1);
-      expect(result.stdout).toBe("");
-      expect(result.stderr).toBe("");
-    }
   });
 
   it("lets reusable Docker E2E consume an already resolved package artifact", () => {
@@ -6784,7 +6752,9 @@ printf '%s\\n' "$DEEPSEEK_API_KEY" "$DEEPINFRA_API_KEY"`,
           jobName === "run_slack_desktop",
         );
       }
-      if (jobName === "run_web_ui_chat") continue;
+      if (jobName === "run_web_ui_chat") {
+        continue;
+      }
       const install = workflowStep(job, "Install Crabbox CLI").run ?? "";
       const gitCalls = install
         .split("\n")

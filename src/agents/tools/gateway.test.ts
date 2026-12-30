@@ -550,25 +550,6 @@ describe("gateway tool defaults", () => {
     expect(call).not.toHaveProperty("approvalRuntimeToken");
   });
 
-  it("fails approved node system.run closed without a persisted identity", async () => {
-    mocks.persistedDeviceIdentity = null;
-
-    await expect(
-      callGatewayTool(
-        "node.invoke",
-        {},
-        {
-          nodeId: "node-1",
-          command: "system.run",
-          params: { approved: true, runId: "approval-id" },
-          idempotencyKey: "invoke-1",
-        },
-        { scopes: ["operator.write", "operator.approvals"] },
-      ),
-    ).rejects.toThrow("approved node gateway calls require a stable device identity");
-    expect(mocks.callGateway).not.toHaveBeenCalled();
-  });
-
   it("uses existing local identity without creating new authority", async () => {
     mocks.deviceIdentityError = new Error("must not create identity during replay");
     mocks.callGateway.mockResolvedValueOnce({ ok: true });

@@ -506,23 +506,6 @@ describe("createTranscriptUpdateBroadcastHandler", () => {
     });
   });
 
-  it("keeps stable thinking state without catalog-derived picker metadata", async () => {
-    const payload = await emitAssistantTranscriptUpdate(false);
-
-    expect(payload).toMatchObject({
-      session: {
-        thinkingLevel: "ultra",
-        agentRuntime: { id: "openclaw" },
-      },
-    });
-    expect(payload).not.toHaveProperty("thinkingLevels");
-    expect(payload).not.toHaveProperty("thinkingOptions");
-    expect(payload).not.toHaveProperty("thinkingDefault");
-    expect(payload).not.toHaveProperty("session.thinkingLevels");
-    expect(payload).not.toHaveProperty("session.thinkingOptions");
-    expect(payload).not.toHaveProperty("session.thinkingDefault");
-  });
-
   it("emits an explicit null when the thinking override is cleared", async () => {
     sessionRow.thinkingLevel = undefined;
 

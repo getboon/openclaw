@@ -453,6 +453,48 @@ describe("msteams monitor handler authz", () => {
     });
   });
 
+  it("ignores a malformed, non-string clientInfo timezone instead of propagating it", async () => {
+    resetThreadMocks();
+    const { deps } = createDeps({
+      channels: {
+        msteams: {
+          groupPolicy: "open",
+          requireMention: false,
+        },
+      },
+    } as OpenClawConfig);
+
+    const handler = createMSTeamsMessageHandler(deps);
+    await handler(
+      createMessageActivity({
+        id: "msg-active-malformed-timezone",
+        text: "please check the build",
+        from: {
+          id: "member-id",
+          aadObjectId: "member-aad",
+          name: "Member",
+        },
+        conversation: {
+          id: "19:channel@thread.tacv2",
+          conversationType: "channel",
+        },
+        channelData: {
+          team: { id: "team123", name: "Team 123" },
+          channel: { name: "General" },
+        },
+        extraActivity: {
+          entities: [{ type: "clientInfo", timezone: { malformed: true } }],
+        },
+      }),
+    );
+
+    expect(runtimeApiMockState.dispatchReplyWithBufferedBlockDispatcher).toHaveBeenCalled();
+    const dispatchParams = recordFromMockCall(
+      mockCallArg(runtimeApiMockState.dispatchReplyWithBufferedBlockDispatcher, 0, 0),
+    );
+    expect(dispatchParams.cfg).toBe(deps.cfg);
+  });
+
   it("extracts message text from a mixed-case HTML attachment type", async () => {
     resetThreadMocks();
     const { deps } = createDeps({

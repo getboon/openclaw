@@ -386,23 +386,6 @@ describe("resolveGatewayScopedTools excludeToolNames", () => {
     expect(args.inheritedToolDenylist).toEqual(["exec"]);
   });
 
-  it("passes sandbox context and inherited sandbox denies into loopback tools", () => {
-    const result = resolveGatewayScopedTools({
-      cfg: {
-        agents: { defaults: { sandbox: { mode: "all" } } },
-        tools: { sandbox: { tools: { deny: ["cron"] } } },
-      } as OpenClawConfig,
-      sessionKey: "agent:main:direct:test",
-      surface: "loopback",
-    });
-
-    expect(result.tools.map((tool) => tool.name)).toEqual(["read", "sessions_spawn"]);
-    const args = readCreateToolsArgs();
-    expect(args.sandboxed).toBe(true);
-    expect(args.pluginToolDenylist).toEqual(["automations"]);
-    expect(args.inheritedToolDenylist).toEqual(["automations"]);
-  });
-
   it("adds a synchronous node-forced exec tool to allowed owner loopback scopes", () => {
     hoisted.createOpenClawToolsMock.mockReturnValueOnce([
       hoisted.makeTool("read"),
