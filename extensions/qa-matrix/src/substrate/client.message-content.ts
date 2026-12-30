@@ -293,7 +293,9 @@ export async function uploadMatrixQaContent(params: {
   });
   let body: { content_uri?: string; error?: string };
   try {
-    // SAFETY: a parse failure already falls back to {} below; only these two optional fields are read.
+    // SAFETY: a parse failure already falls back to {} below. A homeserver response of
+    // literal `null` would still throw on the property reads below; that is an
+    // accepted, visible failure for this malformed-server edge case in QA harness code.
     body = JSON.parse(new TextDecoder().decode(uploadBytes)) as {
       content_uri?: string;
       error?: string;

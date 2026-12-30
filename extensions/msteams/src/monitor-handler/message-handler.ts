@@ -84,8 +84,10 @@ function buildStoredConversationReference(params: {
   const conversation = activity.conversation;
   const agent = activity.recipient;
   const clientInfo = activity.entities?.find((e) => e.type === "clientInfo") as
-    | { timezone?: string }
+    | { timezone?: unknown }
     | undefined;
+  const clientInfoTimezone =
+    typeof clientInfo?.timezone === "string" ? clientInfo.timezone : undefined;
   // Bot Framework requires `tenantId` on outbound proactive activities so the
   // connector can route them to the correct Azure AD tenant; missing it causes
   // HTTP 403. Channel activities often leave `conversation.tenantId` unset, so
@@ -109,7 +111,7 @@ function buildStoredConversationReference(params: {
     channelId: activity.channelId,
     ...(serviceUrl ? { serviceUrl } : {}),
     locale: activity.locale,
-    ...(clientInfo?.timezone ? { timezone: clientInfo.timezone } : {}),
+    ...(clientInfoTimezone ? { timezone: clientInfoTimezone } : {}),
     ...(threadId ? { threadId } : {}),
   };
 }

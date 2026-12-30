@@ -1,8 +1,5 @@
-// Qa Matrix plugin module implements the live-run setup and finalization phases surrounding
-// the scenario execution loop. The execution loop itself stays in runtime.ts because its
-// closures mutate a large set of shared local state (gateway harness, timings, results) that
-// is only safe to thread through as live bindings, not as values copied across a module
-// boundary mid-run.
+// Qa Matrix live-run setup/finalization surrounds the execution loop.
+// Keep the loop in runtime.ts so shared mutable state cannot diverge across the module boundary.
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";

@@ -67,8 +67,8 @@ export async function resolveMSTeamsThreadContext(params: {
   // This is a best-effort enhancement; errors are logged and do not block the reply.
   //
   // We also enqueue a compact `Replying to @sender: …` system event when the parent
-  // is resolvable. On brand-new thread sessions (see PR #62713), this gives the agent
-  // immediate parent context even before the fuller `[Thread history]` block is assembled.
+  // is resolvable. On brand-new thread sessions, this gives the agent immediate parent
+  // context even before the fuller `[Thread history]` block is assembled.
   // Parent fetches are cached (5 min LRU, 100 entries) and per-session deduped so
   // consecutive replies in the same thread do not re-inject identical context.
   let threadContext: string | undefined;
