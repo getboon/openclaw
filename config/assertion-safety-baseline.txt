@@ -1299,7 +1299,6 @@ extensions/telegram/src/send-actions.ts	2
 extensions/telegram/src/send-context.ts	2
 extensions/telegram/src/send-location.ts	2
 extensions/telegram/src/send-outbound.ts	1
-extensions/telegram/src/send.ts	18
 extensions/telegram/src/sendchataction-401-backoff.ts	2
 extensions/telegram/src/sent-message-cache.legacy-state.ts	2
 extensions/telegram/src/sent-message-cache.ts	2
