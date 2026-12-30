@@ -1,3 +1,4 @@
+import { MAX_TIMER_TIMEOUT_MS } from "@openclaw/normalization-core/number-coercion";
 // Embedded run registry tests cover active-embedded steering budgets/
 // queueing, stale embedded/reply ownership draining, stopped-handle queue
 // rejection, structured queue-failure reporting, transcript-commit wait
@@ -20,7 +21,6 @@ import { resetDiagnosticSessionStateForTest } from "../../logging/diagnostic-ses
 import { diagnosticLogger } from "../../logging/diagnostic.js";
 import { createUserTurnTranscriptRecorder } from "../../sessions/user-turn-transcript.js";
 import { createTestUserTurnTranscriptTarget } from "../../sessions/user-turn-transcript.test-support.js";
-import { MAX_TIMER_TIMEOUT_MS } from "../../shared/number-coercion.js";
 import {
   abortAndDrainEmbeddedAgentRun,
   clearActiveEmbeddedRun,
