@@ -387,9 +387,6 @@ importers:
       '@a2ui/lit':
         specifier: 0.10.3
         version: 0.10.3(signal-polyfill@0.2.2)
-      '@a2ui/web_core':
-        specifier: 0.10.6
-        version: 0.10.6
       '@copilotkit/aimock':
         specifier: 1.39.0
         version: 1.39.0(vitest@4.1.11)
@@ -489,9 +486,6 @@ importers:
       oxlint-tsgolint:
         specifier: 7.0.2001
         version: 7.0.2001
-      pako:
-        specifier: 3.0.1
-        version: 3.0.1
       playwright:
         specifier: 1.62.1
         version: 1.62.1

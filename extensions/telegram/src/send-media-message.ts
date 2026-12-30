@@ -373,6 +373,7 @@ export async function sendTelegramOutboundMediaMessage(params: {
             receipt: {
               platformMessageIds: [String(mediaMessageId)],
               parts: [{ platformMessageId: String(mediaMessageId), kind: "media", index: 0 }],
+              sentAt: Date.now(),
             },
           },
           {

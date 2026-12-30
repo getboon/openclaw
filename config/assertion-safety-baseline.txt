@@ -1298,11 +1298,7 @@ extensions/telegram/src/status-issues.ts	1
 extensions/telegram/src/sticker-cache-store.legacy-state.ts	1
 extensions/telegram/src/sticker-cache.ts	2
 extensions/telegram/src/target-writeback.test-shared.ts	12
-extensions/telegram/src/telegram-ingress-drain-factory.ts	1
-extensions/telegram/src/telegram-ingress-drain.ts	5
 extensions/telegram/src/telegram-ingress-spool.ts	3
-extensions/telegram/src/telegram-ingress-supersede-auth.ts	10
-extensions/telegram/src/telegram-ingress-supersede.ts	7
 extensions/telegram/src/telegram-ingress-worker.runtime.ts	4
 extensions/telegram/src/telegram-ingress-worker.ts	2
 extensions/telegram/src/thread-bindings-store.ts	3
@@ -2191,7 +2187,6 @@ src/auto-reply/reply/directive-handling.levels.ts	9
 src/auto-reply/reply/directive-handling.model-picker.ts	1
 src/auto-reply/reply/directive-handling.model.ts	2
 src/auto-reply/reply/directive-handling.parse.ts	2
-src/auto-reply/reply/directive-handling.persist.ts	6
 src/auto-reply/reply/directive-handling.shared.ts	2
 src/auto-reply/reply/directives.ts	2
 src/auto-reply/reply/dispatch-acp.ts	2
@@ -3716,7 +3711,6 @@ src/skills/loading/frontmatter.ts	1
 src/skills/loading/source.ts	1
 src/skills/loading/workspace-skill-loader.ts	2
 src/skills/loading/workspace-skill-sync.runtime.ts	1
-src/skills/research/text.ts	6
 src/skills/runtime/refresh.ts	3
 src/skills/runtime/remote-probe-utils.ts	2
 src/skills/runtime/remote-skills.ts	1

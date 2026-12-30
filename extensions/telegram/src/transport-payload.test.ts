@@ -20,8 +20,8 @@ import {
 } from "./runtime.test-support.js";
 import type { TelegramRuntime } from "./runtime.types.js";
 import { sendTypingTelegram } from "./send-actions.js";
-import { sendMessageTelegram } from "./send-message.js";
 import { sendPollTelegram } from "./send-special.js";
+import { sendMessageTelegram } from "./send.js";
 
 const richMarkdownProjection = vi.hoisted(() => ({ count: 0 }));
 

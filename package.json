@@ -2145,7 +2145,6 @@
   },
   "devDependencies": {
     "@a2ui/lit": "0.10.3",
-    "@a2ui/web_core": "0.10.6",
     "@copilotkit/aimock": "1.39.0",
     "@lit-labs/signals": "0.3.0",
     "@lit/context": "1.1.6",
@@ -2179,7 +2178,6 @@
     "oxfmt": "0.60.0",
     "oxlint": "1.79.0",
     "oxlint-tsgolint": "7.0.2001",
-    "pako": "3.0.1",
     "playwright": "1.62.1",
     "postcss": "8.5.26",
     "postcss-lit": "1.4.1",
