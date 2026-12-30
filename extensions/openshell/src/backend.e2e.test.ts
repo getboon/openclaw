@@ -275,25 +275,6 @@ HTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 }
 
 describe("OpenShell gateway discovery", () => {
-  it("selects the active local gateway from structured output", () => {
-    expect(
-      parseActiveLocalOpenShellGateway(
-        JSON.stringify([
-          {
-            name: "remote",
-            endpoint: "https://gateway.example.com",
-            active: false,
-          },
-          {
-            name: "openshell",
-            endpoint: "https://127.0.0.1:17670",
-            active: true,
-          },
-        ]),
-      ),
-    ).toBe("openshell");
-  });
-
   it.each([
     ["malformed output", "not json"],
     [

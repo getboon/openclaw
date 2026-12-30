@@ -558,61 +558,6 @@ describe("resolvePublishedNpmVersionRoute", () => {
     ).toThrow("cannot be safely moved");
   });
 
-  it("requires mirror repair only after the primary selector matches", () => {
-    const version = "2026.7.1";
-    expect(
-      resolvePublishedNpmVersionRoute({
-        packageVersion: version,
-        publishPlan: resolveNpmPublishPlan(version),
-        distTags: { latest: version, beta: "2026.7.1-beta.3" },
-      }),
-    ).toBe("npm-mirror");
-  });
-
-  it("rejects an incomparable mirror instead of advertising repair", () => {
-    const version = "2026.7.1";
-    expect(() =>
-      resolvePublishedNpmVersionRoute({
-        packageVersion: version,
-        publishPlan: resolveNpmPublishPlan(version),
-        distTags: { latest: version, beta: "not-a-version" },
-      }),
-    ).toThrow("cannot be safely moved");
-  });
-
-  it("validates unsafe mirrors before returning primary tag repair", () => {
-    const version = "2026.7.1";
-    expect(() =>
-      resolvePublishedNpmVersionRoute({
-        packageVersion: version,
-        publishPlan: resolveNpmPublishPlan(version),
-        distTags: { latest: "2026.6.11", beta: "not-a-version" },
-      }),
-    ).toThrow("cannot be safely moved");
-  });
-
-  it("rejects an ahead mirror from an inconsistent publish plan", () => {
-    const version = "2026.7.1";
-    expect(() =>
-      resolvePublishedNpmVersionRoute({
-        packageVersion: version,
-        publishPlan: resolveNpmPublishPlan(version),
-        distTags: { latest: version, beta: "2026.8.1-beta.1" },
-      }),
-    ).toThrow("cannot be safely moved");
-  });
-
-  it("preserves an ahead beta selector when the publish plan omits the mirror", () => {
-    const version = "2026.7.1";
-    expect(
-      resolvePublishedNpmVersionRoute({
-        packageVersion: version,
-        publishPlan: resolveNpmPublishPlan(version, "2026.8.1-beta.1"),
-        distTags: { latest: version, beta: "2026.8.1-beta.1" },
-      }),
-    ).toBe("npm-readback");
-  });
-
   it.each([
     ["beta", "2026.7.1-beta.3", { beta: "2026.7.1-beta.3" }],
     ["alpha", "2026.7.1-alpha.3", { alpha: "2026.7.1-alpha.3" }],

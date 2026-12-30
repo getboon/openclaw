@@ -607,6 +607,7 @@ export function createChangedCheckPlan(
     add("extension test core imports", ["lint:plugins:no-extension-test-core-imports"]);
   }
   add("duplicate scan target coverage", ["dup:check:coverage"]);
+  add("duplicate test names", ["check:duplicate-test-names"]);
   broadAudits.add(add("coercion helper declaration guard", ["check:coercion-helpers"]));
   add("dependency pin guard", ["deps:pins:check"]);
   if (result.paths.length > 0) {

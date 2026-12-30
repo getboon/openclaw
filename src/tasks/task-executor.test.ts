@@ -857,50 +857,6 @@ describe("task-executor", () => {
     });
   });
 
-  it("does not let a managed flow cancel another owner's backing run", async () => {
-    await withTaskExecutorStateDir(async () => {
-      const backing = createRunningTaskRun({
-        runtime: "acp",
-        ownerKey: "agent:main:victim",
-        scopeKind: "session",
-        childSessionKey: "agent:main:acp:victim-child",
-        runId: "run-foreign-child",
-        task: "Victim task",
-        startedAt: 10,
-      });
-      const flow = createManagedTaskFlow({
-        ownerKey: "agent:main:main",
-        controllerId: "tests/managed-flow",
-        goal: "Protected flow",
-      });
-      const linked = createRunningTaskRun({
-        runtime: "acp",
-        ownerKey: "agent:main:main",
-        scopeKind: "session",
-        parentFlowId: flow.flowId,
-        childSessionKey: "agent:main:acp:victim-child",
-        runId: "run-foreign-child",
-        task: "Forged projection",
-        startedAt: 10,
-        detail: {
-          ...createAcpTaskBackingDetailForTest("instance:run-foreign-child"),
-          taskId: backing.taskId,
-        },
-      });
-      expect(linked.parentFlowId).toBe(flow.flowId);
-
-      const cancelled = await cancelFlowById({ cfg: {} as never, flowId: flow.flowId });
-
-      expect(cancelled).toMatchObject({
-        found: true,
-        cancelled: false,
-        reason: "Child task ownership could not be verified; no cancellation was performed.",
-      });
-      expect(getTaskFlowById(flow.flowId)?.cancelRequestedAt).toBeUndefined();
-      expect(hoisted.cancelSessionMock).not.toHaveBeenCalled();
-    });
-  });
-
   it("cancels active ACP child tasks", async () => {
     await withTaskExecutorStateDir(async () => {
       hoisted.cancelSessionMock.mockResolvedValue(undefined);
