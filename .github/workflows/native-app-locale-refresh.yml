@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - boon
     paths:
       - apps/android/app/src/main/**
       - apps/android/app/src/play/**
@@ -38,8 +39,10 @@ concurrency:
 jobs:
   resolve-base:
     if: >-
-      github.repository == 'openclaw/openclaw' &&
-      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+      (github.repository == 'openclaw/openclaw' &&
+        (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')) ||
+      (github.repository == 'getboon/openclaw' &&
+        (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/boon'))
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.base.outputs.sha }}
