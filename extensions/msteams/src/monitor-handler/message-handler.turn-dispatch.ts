@@ -239,8 +239,7 @@ export async function dispatchMSTeamsTurn(params: {
   // Use Teams clientInfo timezone if no explicit userTimezone is configured.
   // This ensures the agent knows the sender's timezone for time-aware responses
   // and proactive sends within the same session.
-  // SAFETY: entities is a generic Record, so the cast below only narrows the shape;
-  // the typeof check actually enforces that a malformed non-string field falls through.
+  // SAFETY: entities is a generic Record; the typeof check below rejects a malformed non-string field.
   const activityClientInfo = activity.entities?.find((e) => e.type === "clientInfo") as
     | { timezone?: unknown }
     | undefined;

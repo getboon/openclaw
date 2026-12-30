@@ -27,7 +27,7 @@ export type MatrixQaSendMessageContent = {
   msgtype: "m.text";
 };
 
-export type MatrixQaMediaMessageType = "m.audio" | "m.file" | "m.image" | "m.video";
+type MatrixQaMediaMessageType = "m.audio" | "m.file" | "m.image" | "m.video";
 
 export type MatrixQaSendMediaMessageContent = Omit<MatrixQaSendMessageContent, "msgtype"> & {
   filename?: string;
@@ -293,9 +293,7 @@ export async function uploadMatrixQaContent(params: {
   });
   let body: { content_uri?: string; error?: string };
   try {
-    // SAFETY: a parse failure already falls back to {} below. A homeserver response of
-    // literal `null` would still throw on the property reads below; that is an
-    // accepted, visible failure for this malformed-server edge case in QA harness code.
+    // SAFETY: a parse failure falls back to {} below; a literal `null` body still throws on the reads below, an accepted visible failure for this malformed-server edge case.
     body = JSON.parse(new TextDecoder().decode(uploadBytes)) as {
       content_uri?: string;
       error?: string;

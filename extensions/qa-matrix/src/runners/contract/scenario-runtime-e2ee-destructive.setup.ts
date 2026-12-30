@@ -72,7 +72,7 @@ export function requireMatrixQaPassword(
   return password;
 }
 
-export function requireMatrixQaRegistrationToken(context: MatrixQaScenarioContext) {
+function requireMatrixQaRegistrationToken(context: MatrixQaScenarioContext) {
   const token = context.registrationToken?.trim();
   if (!token) {
     throw new Error("Matrix E2EE destructive QA scenarios require a registration token");
@@ -124,7 +124,7 @@ export async function registerMatrixQaDestructiveOwner(
   };
 }
 
-export async function createMatrixQaDestructiveOwnerClient(params: {
+async function createMatrixQaDestructiveOwnerClient(params: {
   account: Awaited<ReturnType<typeof registerMatrixQaDestructiveOwner>>;
   context: MatrixQaScenarioContext;
   scenarioId: MatrixQaE2eeScenarioId;
