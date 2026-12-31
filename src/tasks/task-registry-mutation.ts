@@ -330,11 +330,9 @@ export function reclaimCliTrackedTaskForSubagent(params: {
   if (!candidate) {
     return undefined;
   }
-  // requesterOrigin lives on TaskDeliveryState, not TaskRecord; repoint it
-  // from the CLI row's own channel context to the subagent's authoritative
-  // requester origin the same way task creation does. Abort the reclaim
-  // if that write doesn't persist: converting the row to subagent anyway
-  // would leave completion delivery silently using the stale CLI route.
+  // requesterOrigin lives on TaskDeliveryState, not TaskRecord; repoint it from
+  // the CLI row's own channel to the subagent's requester. Abort (return
+  // undefined, leave the cli row untouched) if that write doesn't persist.
   const requesterOrigin = normalizeDeliveryContext(params.requesterOrigin);
   if (requesterOrigin) {
     const currentDeliveryState = taskDeliveryStates.get(candidate.taskId);

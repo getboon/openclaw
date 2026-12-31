@@ -1623,6 +1623,9 @@ describe("task-registry", () => {
         expect(reclaimed).toBeUndefined();
         expect(findTaskByRunId("run-reclaim-persist-failure")).toMatchObject({
           runtime: "cli",
+          ownerKey: "agent:main:subagent:child",
+          childSessionKey: "agent:main:subagent:child",
+          task: "cli placeholder",
           deliveryStatus: "not_applicable",
         });
         expect(getTaskDeliveryState(cliTask.taskId)).toBeUndefined();
