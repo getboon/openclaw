@@ -66,17 +66,23 @@ jobs:
         id: secrets
         if: always()
         env:
+          PRIMARY_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          FALLBACK_KEY: ${{ secrets.GH_APP_PRIVATE_KEY_FALLBACK }}
           PRIMARY_TOKEN: ${{ steps.app-token.outputs.token }}
           FALLBACK_TOKEN: ${{ steps.app-token-fallback.outputs.token }}
         run: |
           set -euo pipefail
-          if [[ -n "${PRIMARY_TOKEN}" || -n "${FALLBACK_TOKEN}" ]]; then
-            echo "present=true" >> "${GITHUB_OUTPUT}"
-          else
+          if [[ -z "${PRIMARY_KEY}" && -z "${FALLBACK_KEY}" ]]; then
             echo "present=false" >> "${GITHUB_OUTPUT}"
             notice="Skipping stale-state cache check: neither GH_APP_PRIVATE_KEY nor GH_APP_PRIVATE_KEY_FALLBACK is configured for ${GITHUB_REPOSITORY}."
             echo "::notice::${notice}"
             echo "${notice}" >> "${GITHUB_STEP_SUMMARY}"
+          elif [[ -z "${PRIMARY_TOKEN}" && -z "${FALLBACK_TOKEN}" ]]; then
+            echo "present=false" >> "${GITHUB_OUTPUT}"
+            echo "::error::GH_APP_PRIVATE_KEY/GH_APP_PRIVATE_KEY_FALLBACK are configured but neither GitHub App token could be minted; check the app installation and key."
+            exit 1
+          else
+            echo "present=true" >> "${GITHUB_OUTPUT}"
           fi
       - name: Mark stale unassigned issues and pull requests (primary)
         id: stale-primary
@@ -291,17 +297,23 @@ jobs:
         id: secrets
         if: always()
         env:
+          PRIMARY_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          FALLBACK_KEY: ${{ secrets.GH_APP_PRIVATE_KEY_FALLBACK }}
           PRIMARY_TOKEN: ${{ steps.app-token.outputs.token }}
           FALLBACK_TOKEN: ${{ steps.app-token-fallback.outputs.token }}
         run: |
           set -euo pipefail
-          if [[ -n "${PRIMARY_TOKEN}" || -n "${FALLBACK_TOKEN}" ]]; then
-            echo "present=true" >> "${GITHUB_OUTPUT}"
-          else
+          if [[ -z "${PRIMARY_KEY}" && -z "${FALLBACK_KEY}" ]]; then
             echo "present=false" >> "${GITHUB_OUTPUT}"
             notice="Skipping bug-stale verification: neither GH_APP_PRIVATE_KEY nor GH_APP_PRIVATE_KEY_FALLBACK is configured for ${GITHUB_REPOSITORY}."
             echo "::notice::${notice}"
             echo "${notice}" >> "${GITHUB_STEP_SUMMARY}"
+          elif [[ -z "${PRIMARY_TOKEN}" && -z "${FALLBACK_TOKEN}" ]]; then
+            echo "present=false" >> "${GITHUB_OUTPUT}"
+            echo "::error::GH_APP_PRIVATE_KEY/GH_APP_PRIVATE_KEY_FALLBACK are configured but neither GitHub App token could be minted; check the app installation and key."
+            exit 1
+          else
+            echo "present=true" >> "${GITHUB_OUTPUT}"
           fi
       - name: Mark inactive bugs for ClawSweeper verification
         if: steps.secrets.outputs.present == 'true'

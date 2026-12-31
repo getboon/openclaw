@@ -1836,9 +1836,14 @@ NODE
       (step) => step.name === "Check stale automation App secrets",
     );
     expect(staleSecrets?.env).toEqual({
+      PRIMARY_KEY: "${{ secrets.GH_APP_PRIVATE_KEY }}",
+      FALLBACK_KEY: "${{ secrets.GH_APP_PRIVATE_KEY_FALLBACK }}",
       PRIMARY_TOKEN: "${{ steps.app-token.outputs.token }}",
       FALLBACK_TOKEN: "${{ steps.app-token-fallback.outputs.token }}",
     });
+    expect(staleSecrets?.run).toContain(
+      "neither GitHub App token could be minted; check the app installation and key",
+    );
     const staleStateCache = expectDefined(
       (staleWorkflow.jobs.stale.steps as WorkflowStep[]).find(
         (step) => step.name === "Check stale state cache",
@@ -1859,9 +1864,14 @@ NODE
       staleWorkflow.jobs["stale-bug-verification"].steps as WorkflowStep[]
     ).find((step) => step.name === "Check stale automation App secrets");
     expect(bugVerificationSecrets?.env).toEqual({
+      PRIMARY_KEY: "${{ secrets.GH_APP_PRIVATE_KEY }}",
+      FALLBACK_KEY: "${{ secrets.GH_APP_PRIVATE_KEY_FALLBACK }}",
       PRIMARY_TOKEN: "${{ steps.app-token.outputs.token }}",
       FALLBACK_TOKEN: "${{ steps.app-token-fallback.outputs.token }}",
     });
+    expect(bugVerificationSecrets?.run).toContain(
+      "neither GitHub App token could be minted; check the app installation and key",
+    );
     const markInactiveBugs = expectDefined(
       (staleWorkflow.jobs["stale-bug-verification"].steps as WorkflowStep[]).find(
         (step) => step.name === "Mark inactive bugs for ClawSweeper verification",
