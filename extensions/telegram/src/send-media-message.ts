@@ -1,12 +1,15 @@
 // Telegram plugin module implements the media-attachment branch of the durable send funnel.
 import * as grammy from "grammy";
 import { recordChannelActivity } from "openclaw/plugin-sdk/channel-activity-runtime";
-import type { MessageReceipt } from "openclaw/plugin-sdk/channel-outbound";
+import {
+  createMessageReceiptFromOutboundResults,
+  type MessageReceipt,
+} from "openclaw/plugin-sdk/channel-outbound";
 import type { OutboundMediaAccess } from "openclaw/plugin-sdk/media-runtime";
 import { logVerbose } from "openclaw/plugin-sdk/runtime-env";
 import { formatErrorMessage } from "openclaw/plugin-sdk/ssrf-runtime";
 import type { ResolvedTelegramAccount } from "./accounts.js";
-import { splitTelegramCaption } from "./caption.js";
+import { resolveTelegramPlainCaption, splitTelegramCaption } from "./caption.js";
 import { markTelegramDeliveryErrorVisible } from "./delivery-error.js";
 import { telegramHtmlToPlainTextFallback } from "./format.js";
 import { recordOutboundMessageForPromptContext } from "./outbound-message-context.js";
@@ -180,13 +183,15 @@ export async function sendTelegramOutboundMediaMessage(params: {
     caption = undefined;
     followUpText = text.trim() ? text : undefined;
   } else {
-    const split = splitTelegramCaption(text);
+    const split = splitTelegramCaption(text, renderHtmlText(text.trim()));
     caption = split.caption;
     followUpText = split.followUpText;
   }
   const htmlCaption = caption ? renderHtmlText(caption) : undefined;
-  const plainCaption =
-    caption && textMode === "html" ? telegramHtmlToPlainTextFallback(caption) : caption;
+  const plainCaption = resolveTelegramPlainCaption(
+    caption && textMode === "html" ? telegramHtmlToPlainTextFallback(caption) : caption,
+    htmlCaption,
+  );
   // If text exceeds Telegram's caption limit, send media without caption
   // then send text as a separate follow-up message.
   const needsSeparateText = Boolean(followUpText);
@@ -362,9 +367,29 @@ export async function sendTelegramOutboundMediaMessage(params: {
         replyToAlreadyUsed: singleUseReplyTo && mediaUsedReplyTo,
         priorVisibleDelivery: true,
       });
+      const receipt = createMessageReceiptFromOutboundResults({
+        results: [
+          {
+            messageId: String(mediaMessageId),
+            chatId: resolvedChatId,
+            receipt: {
+              platformMessageIds: [String(mediaMessageId)],
+              parts: [{ platformMessageId: String(mediaMessageId), kind: "media", index: 0 }],
+              sentAt: Date.now(),
+            },
+          },
+          {
+            messageId: textResult.messageId,
+            chatId: textResult.chatId,
+            receipt: textResult.receipt,
+          },
+        ],
+        kind: "text",
+      });
       return {
         ...textResult,
         chatId: resolvedChatId,
+        receipt,
       };
     } catch (error) {
       throw markTelegramDeliveryErrorVisible(error);

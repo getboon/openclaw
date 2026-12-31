@@ -80,6 +80,7 @@ describe("install smoke no-push root image transport", () => {
     });
 
     const delegated = job(workflow, "install_smoke");
+    expect(delegated.if).toBe("github.repository == 'openclaw/openclaw'");
     expect(delegated.permissions).toEqual({
       actions: "read",
       contents: "read",

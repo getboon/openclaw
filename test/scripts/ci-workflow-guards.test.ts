@@ -2163,6 +2163,7 @@ NODE
       "Docker refresh plan step",
     );
 
+    expect(plan.if).toBe("github.repository == 'openclaw/openclaw'");
     expect(workflow.on.schedule).toEqual([{ cron: "17 3 * * 1" }]);
     expect(workflow.on.workflow_dispatch.inputs.channel).toEqual({
       description: "Release channel to rebuild",
@@ -2189,7 +2190,9 @@ NODE
     expect(publish.environment).toBeUndefined();
 
     expect(publish.needs).toBe("plan");
-    expect(publish.if).toBe("needs.plan.outputs.dry_run != 'true'");
+    expect(publish.if).toBe(
+      "needs.plan.result == 'success' && needs.plan.outputs.dry_run != 'true'",
+    );
     expect(publish.strategy).toEqual({
       "fail-fast": false,
       matrix: { include: "${{ fromJSON(needs.plan.outputs.matrix) }}" },

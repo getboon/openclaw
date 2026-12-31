@@ -253,12 +253,15 @@ overrides:
   # symlink-containment bypasses, PAX/GNU header injection, and memory/CPU
   # DoS advisories disclosed together, e.g. GHSA-mpg7-vg3p-wc3m (PAX newline
   # injection -> path overwrite RCE on Windows) and GHSA-7c32-79xj-j3jp
-  # (path-reservation OOM). GHSA-4fq2-59rh-c7cw (and further DoS/memory
-  # advisories in the same disclosure batch): node-tar creates a symlink
-  # pointing outside the extraction directory on Linux/macOS, affecting every
-  # release up to 8.1.8. Fixed at 8.1.9 (also the version package.json
-  # already declares directly; this override previously pinned the resolved
-  # version to the vulnerable 8.0.2 and silently cancelled that bump).
+  # (path-reservation OOM). Fixed at 8.0.2. <=8.1.4 then disclosed
+  # GHSA-qxp6-2fh7-hvwj (codecStream throw crashes the process) and
+  # <=8.1.3 GHSA-q6pp-gp3x-fc7h (ReadEntry.arrayBuffer() memory disclosure).
+  # GHSA-4fq2-59rh-c7cw (and further DoS/memory advisories in the same
+  # disclosure batch): node-tar creates a symlink pointing outside the
+  # extraction directory on Linux/macOS, affecting every release up to
+  # 8.1.8. Fixed at 8.1.9 (also the version package.json already declares
+  # directly; this override previously pinned the resolved version to the
+  # vulnerable 8.0.2 and silently cancelled that bump).
   tar: 8.1.9
   tough-cookie: 6.0.2
   "zca-js@2.1.2>tough-cookie": 5.1.2

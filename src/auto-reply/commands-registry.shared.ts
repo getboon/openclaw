@@ -33,7 +33,7 @@ const BROWSER_SAFE_THINKING_LEVELS: ThinkLevel[] = [
 export function shouldForwardModelCommandToServer(rawArgs: string): boolean {
   const args = rawArgs.trim();
   const normalized = args.toLowerCase();
-  return normalized === "list" || normalized === "status" || /\s/u.test(args);
+  return ["default", "list", "status"].includes(normalized) || /\s/u.test(args);
 }
 
 /** Validates command registry uniqueness and text/native surface invariants. */

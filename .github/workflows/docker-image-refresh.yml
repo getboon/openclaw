@@ -28,6 +28,10 @@ env:
 
 jobs:
   plan:
+    # Publishes canonical openclaw channel images from main; a fork has no
+    # business running this (and its main-branch check below would always
+    # fail here since this fork's integration branch is boon, not main).
+    if: github.repository == 'openclaw/openclaw'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -124,7 +128,9 @@ jobs:
   publish:
     name: Refresh ${{ matrix.channel }} Docker images
     needs: plan
-    if: needs.plan.outputs.dry_run != 'true'
+    # Check plan explicitly so a skipped plan (for example, on forks) cannot
+    # feed empty outputs into this reusable workflow's matrix.
+    if: needs.plan.result == 'success' && needs.plan.outputs.dry_run != 'true'
     strategy:
       fail-fast: false
       matrix:

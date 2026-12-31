@@ -234,6 +234,7 @@ describe("embedded-agent active-run steering", () => {
   it("refuses embedded steering when diagnostic evidence is stale", () => {
     vi.useFakeTimers();
     try {
+      setDiagnosticsEnabledForProcess(true);
       const queueMessage = vi.fn(async () => {});
       setActiveEmbeddedRun("session-stale-steer", createEmbeddedRunHandle({ queueMessage }));
 
@@ -256,6 +257,7 @@ describe("embedded-agent active-run steering", () => {
   it("keeps steering into a quiet tool phase until the blocked-tool floor", () => {
     vi.useFakeTimers();
     try {
+      setDiagnosticsEnabledForProcess(true);
       const queueMessage = vi.fn(async () => {});
       setActiveEmbeddedRun("session-quiet-tool-steer", createEmbeddedRunHandle({ queueMessage }));
       markDiagnosticToolStartedForTest({
@@ -280,6 +282,7 @@ describe("embedded-agent active-run steering", () => {
   it("refuses reply-backed steering with stale registry evidence as stale_run", () => {
     vi.useFakeTimers();
     try {
+      setDiagnosticsEnabledForProcess(true);
       const operation = createReplyOperation({
         sessionKey: "agent:main:cli-stale-steer",
         sessionId: "session-cli-stale-steer",
