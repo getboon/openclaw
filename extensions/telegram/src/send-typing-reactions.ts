@@ -13,6 +13,7 @@ import {
   type TelegramApi,
   type TelegramApiOverride,
 } from "./send-request-runtime.js";
+import { resolveTelegramReactionEmoji } from "./status-reaction-variants.js";
 import { parseTelegramTarget } from "./targets.js";
 
 type TelegramTypingOpts = {
@@ -96,12 +97,16 @@ export async function reactMessageTelegram(
   });
   const remove = opts.remove === true;
   const trimmedEmoji = emoji.trim();
-  // Build the reaction array. We cast emoji to the grammY union type since
-  // Telegram validates emoji server-side; invalid emojis fail gracefully.
+  // Unsupported emoji remain server-validated so existing graceful failures stay intact.
+  const reactionEmoji =
+    resolveTelegramReactionEmoji(trimmedEmoji) ?? (trimmedEmoji as ReactionTypeEmoji["emoji"]); // SAFETY: Telegram validates emoji server-side; invalid emojis fail gracefully
+  // Telegram custom emoji IDs are numeric; preserve the native reaction variant on the wire.
   const reactions: ReactionType[] =
     remove || !trimmedEmoji
       ? []
-      : [{ type: "emoji", emoji: trimmedEmoji as ReactionTypeEmoji["emoji"] }]; // SAFETY: Telegram validates emoji server-side; invalid emojis fail gracefully
+      : /^\d+$/.test(trimmedEmoji)
+        ? [{ type: "custom_emoji", custom_emoji_id: trimmedEmoji }]
+        : [{ type: "emoji", emoji: reactionEmoji }];
   if (typeof api.setMessageReaction !== "function") {
     throw new Error("Telegram reactions are unavailable in this bot API.");
   }

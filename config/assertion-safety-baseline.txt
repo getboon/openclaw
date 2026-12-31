@@ -1243,13 +1243,11 @@ extensions/telegram/src/bot-handlers.inbound-buffer.ts	1
 extensions/telegram/src/bot-handlers.inbound-media.ts	2
 extensions/telegram/src/bot-handlers.inbound-pipeline.ts	2
 extensions/telegram/src/bot-handlers.message-context.ts	1
-extensions/telegram/src/bot-handlers.runtime.ts	8
 extensions/telegram/src/bot-info-cache.ts	2
 extensions/telegram/src/bot-info.ts	1
 extensions/telegram/src/bot-message-context.body.ts	1
 extensions/telegram/src/bot-message-context.session.ts	2
 extensions/telegram/src/bot-message-context.ts	3
-extensions/telegram/src/bot-message-dispatch.ts	4
 extensions/telegram/src/bot-native-command-menu.ts	1
 extensions/telegram/src/bot-native-commands.ts	1
 extensions/telegram/src/bot/body-helpers.ts	1
@@ -1609,7 +1607,7 @@ packages/sdk/src/client.ts	1
 packages/sdk/src/event-hub.ts	2
 packages/sdk/src/transport.ts	3
 packages/session-url-contract/src/parse.ts	1
-packages/speech-core/src/tts.ts	11
+packages/speech-core/src/tts.ts	2
 packages/speech-core/voice-models.ts	4
 packages/terminal-core/src/note.ts	1
 packages/terminal-core/src/prompt-select-styled-params.ts	1
