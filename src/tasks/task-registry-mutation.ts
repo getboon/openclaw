@@ -267,7 +267,8 @@ export function publishTaskRecordAfterAtomicStore(record: TaskRecord): TaskRecor
   return cloneTaskRecord(next);
 }
 
-export function upsertTaskDeliveryState(state: TaskDeliveryState): TaskDeliveryState {
+/** Returns undefined, leaving prior state untouched, only when the write fails to persist. */
+export function upsertTaskDeliveryState(state: TaskDeliveryState): TaskDeliveryState | undefined {
   const current = taskDeliveryStates.get(state.taskId);
   const next: TaskDeliveryState = {
     taskId: state.taskId,
@@ -282,9 +283,7 @@ export function upsertTaskDeliveryState(state: TaskDeliveryState): TaskDeliveryS
     return cloneTaskDeliveryState({ taskId: state.taskId });
   }
   if (!tryPersistTaskDeliveryStateUpsert(next)) {
-    return current
-      ? cloneTaskDeliveryState(current)
-      : cloneTaskDeliveryState({ taskId: state.taskId });
+    return undefined;
   }
   taskDeliveryStates.set(state.taskId, next);
   return cloneTaskDeliveryState(next);
@@ -341,7 +340,7 @@ export function reclaimCliTrackedTaskForSubagent(params: {
       requesterOrigin,
       lastNotifiedEventAt: currentDeliveryState?.lastNotifiedEventAt,
     });
-    if (!deliveryState.requesterOrigin) {
+    if (!deliveryState) {
       return undefined;
     }
   }

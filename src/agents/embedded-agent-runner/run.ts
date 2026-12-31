@@ -3988,12 +3988,17 @@ async function runEmbeddedAgentInternal(
             terminalReceipt: buildAgentRunTerminalReceipt({
               runId: params.runId,
               sessionId: sessionIdUsed,
+              // Harnesses that set these stash them outside EmbeddedRunAttemptForRunner's
+              // declared shape (see terminal-preparation.ts's identical cast).
+              turnId: (attempt as { terminalTurnId?: string }).terminalTurnId,
               requestedProvider: provider,
               requestedModel: model.id,
               effectiveProvider: reportedModelRef.provider,
               effectiveModel: reportedModelRef.model,
               responseModel: attemptAssistant?.responseModel?.trim() || reportedModelRef.model,
               toolMetas: attempt.toolMetas,
+              additionalSuccessfulToolNames: (attempt as { successfulNestedToolNames?: string[] })
+                .successfulNestedToolNames,
             }),
           };
           // Prefer this attempt's own fresh assistant (e.g. the tool-use ->

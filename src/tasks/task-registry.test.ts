@@ -60,7 +60,7 @@ import {
 } from "./task-flow-registry.js";
 import type { TaskFlowRecord } from "./task-flow-registry.types.js";
 import { getTaskActivitySnapshot } from "./task-registry-activity.js";
-import { getTaskDeliveryState } from "./task-registry-mutation.js";
+import { getTaskDeliveryState, upsertTaskDeliveryState } from "./task-registry-mutation.js";
 import {
   cancelTaskById,
   deleteTaskRecordById,
@@ -1629,6 +1629,41 @@ describe("task-registry", () => {
           deliveryStatus: "not_applicable",
         });
         expect(getTaskDeliveryState(cliTask.taskId)).toBeUndefined();
+      });
+    });
+
+    it("aborts the reclaim when replacing an existing requesterOrigin fails to persist", async () => {
+      await withTaskRegistryTempDir(async () => {
+        resetTaskRegistryForTests({ persist: false });
+        const taskStore = createInMemoryTaskRegistryStore();
+        configureTaskRegistryRuntime({ store: taskStore });
+        const cliTask = createCliTask("run-reclaim-persist-failure-existing-origin");
+        upsertTaskDeliveryState({
+          taskId: cliTask.taskId,
+          requesterOrigin: { channel: "discord", to: "stale-cli-route" },
+        });
+        vi.spyOn(taskStore, "upsertDeliveryState").mockImplementationOnce(() => {
+          throw new Error("SQLITE_BUSY: delivery state upsert failed");
+        });
+
+        const reclaimed = reclaimCliTrackedTaskForSubagent({
+          runId: "run-reclaim-persist-failure-existing-origin",
+          childSessionKey: "agent:main:subagent:child",
+          task: "inspect the dispatched run",
+          ownerKey: "agent:main:main",
+          requesterOrigin: { channel: "discord", to: "user-1" },
+          deliveryStatus: "pending",
+        });
+
+        // A pre-existing origin makes upsertTaskDeliveryState's stale-state
+        // fallback truthy on failure; reclaim must not mistake that for success.
+        expect(reclaimed).toBeUndefined();
+        expect(findTaskByRunId("run-reclaim-persist-failure-existing-origin")).toMatchObject({
+          runtime: "cli",
+        });
+        expect(getTaskDeliveryState(cliTask.taskId)).toMatchObject({
+          requesterOrigin: { channel: "discord", to: "stale-cli-route" },
+        });
       });
     });
   });
