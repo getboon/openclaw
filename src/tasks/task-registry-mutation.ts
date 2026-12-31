@@ -37,7 +37,12 @@ import {
   tryPersistTaskDeliveryStateUpsert,
   tryPersistTaskUpsert,
 } from "./task-registry-state.js";
-import type { TaskDeliveryState, TaskRecord } from "./task-registry.types.js";
+import type {
+  JsonValue,
+  TaskDeliveryState,
+  TaskDeliveryStatus,
+  TaskRecord,
+} from "./task-registry.types.js";
 import { resolveTaskCleanupAfter } from "./task-retention.js";
 
 function syncManagedFlowCancellationFromTask(task: TaskRecord): void {
@@ -289,21 +294,45 @@ export function getTaskDeliveryState(taskId: string): TaskDeliveryState | undefi
   return state ? cloneTaskDeliveryState(state) : undefined;
 }
 
-/** Point a live sub-agent task at the run that replaced its old run, so the new run's end settles it. */
-export function rekeySubagentTaskRunId(params: {
+/**
+ * When a native subagent's gateway dispatch goes out-of-process, the trusted
+ * `native_subagent` tracking marker cannot cross that boundary, so the Gateway's
+ * generic CLI task tracking (src/gateway/server-methods/agent-task-tracking.ts)
+ * claims the run first and stamps a `cli`-runtime row for it. The subagent
+ * registry then skips creating its own row to avoid a duplicate. Without this
+ * reclaim, every later subagent-scoped write (status, delivery credit) is
+ * filtered by `runtime === "subagent"` and silently matches nothing, so the
+ * row's `deliveryStatus` never leaves its CLI-tracking default.
+ */
+export function reclaimCliTrackedTaskForSubagent(params: {
+  runId: string;
   childSessionKey: string;
-  fromRunId: string;
-  toRunId: string;
-}): void {
+  task: string;
+  label?: string;
+  agentId?: string;
+  requesterAgentId?: string;
+  deliveryStatus: TaskDeliveryStatus;
+  detail?: JsonValue;
+}): TaskRecord | undefined {
   restoreTaskRegistryOnce();
   const childSessionKey = normalizeOptionalString(params.childSessionKey);
-  for (const task of getTasksByRunId(params.fromRunId)) {
-    if (
-      task.runtime === "subagent" &&
-      !isTerminalTaskStatus(task.status) &&
-      normalizeOptionalString(task.childSessionKey) === childSessionKey
-    ) {
-      updateTask(task.taskId, { runId: params.toRunId });
-    }
+  const candidate = getTasksByRunId(params.runId).find(
+    (task) =>
+      task.runtime !== "subagent" &&
+      normalizeOptionalString(task.childSessionKey) === childSessionKey,
+  );
+  if (!candidate) {
+    return undefined;
   }
+  return (
+    updateTask(candidate.taskId, {
+      runtime: "subagent",
+      task: params.task,
+      label: params.label ?? candidate.label,
+      agentId: params.agentId ?? candidate.agentId,
+      requesterAgentId: params.requesterAgentId ?? candidate.requesterAgentId,
+      deliveryStatus: params.deliveryStatus,
+      ...(params.detail !== undefined ? { detail: params.detail } : {}),
+    }) ?? undefined
+  );
 }

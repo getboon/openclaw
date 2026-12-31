@@ -1549,8 +1549,9 @@ describe("spawnSubagentDirect seam flow", () => {
     });
     const registerInput = firstRegisteredSubagentRun();
     const requesterOrigin = requireRecord(registerInput.requesterOrigin);
-    // Out-of-process dispatch leaves the Gateway-owned task row in place, so
-    // registration must not also claim it (contrast with the in-process case above).
+    // Out-of-process dispatch lets Gateway's generic CLI tracking claim the row first;
+    // registration reclaims it as `subagent` instead of creating a duplicate (contrast
+    // with the in-process case above, which owns row creation outright).
     expect(registerInput.taskRowOwnership).toBe("gateway_best_effort");
     expect(registerInput.runId).toBe("run-1");
     expect(registerInput.childSessionKey).toBe(childSessionKey);

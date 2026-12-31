@@ -75,15 +75,14 @@ import {
   maybeDeliverTaskTerminalUpdate,
   markTaskRunningByRunId,
   markTaskTerminalById,
+  reclaimCliTrackedTaskForSubagent,
   recordTaskProgressByRunId,
-  rekeySubagentTaskRunId,
   reloadTaskRegistryFromStore,
   resolveTaskForLookupToken,
   updateTaskNotifyPolicyById,
 } from "./task-registry.js";
 import {
   configureTaskRegistryMaintenance,
-  getInspectableActiveTaskRestartBlockers,
   getInspectableTaskAuditFindings,
   getInspectableTaskRegistrySummary,
   getInspectableTaskAuditSummary,
@@ -1469,73 +1468,65 @@ describe("task-registry", () => {
     });
   });
 
-  describe("rekeySubagentTaskRunId", () => {
-    const createSubagentTask = (runId: string, status: TaskRecord["status"] = "running") =>
-      createTaskFixture("subagent", {
-        ownerKey: "agent:main:main",
-        scopeKind: "session",
-        childSessionKey: "agent:main:subagent:child",
-        runId,
-        task: "Long sub-agent task",
-        status,
-        deliveryStatus: "pending",
-        startedAt: 100,
-      });
-
-    it("moves a running sub-agent task to the resumed run so its end settles the task", async () => {
+  describe("reclaimCliTrackedTaskForSubagent", () => {
+    it("converts a Gateway-created cli row into the subagent row for out-of-process dispatch", async () => {
       await withTaskRegistryTempDir(async () => {
         resetTaskRegistryForTests({ persist: false });
-        const task = createSubagentTask("run-before-resume");
-
-        rekeySubagentTaskRunId({
+        const cliTask = createTaskFixture("cli", {
           childSessionKey: "agent:main:subagent:child",
-          fromRunId: "run-before-resume",
-          toRunId: "run-after-resume",
-        });
-
-        expect(findTaskByRunId("run-before-resume")).toBeUndefined();
-        expect(findTaskByRunId("run-after-resume")?.taskId).toBe(task.taskId);
-        emitAgentEvent({
-          runId: "run-after-resume",
-          sessionKey: "agent:main:subagent:child",
-          stream: "lifecycle",
-          data: { phase: "end", endedAt: 300 },
-        });
-        expect(getTaskById(task.taskId)?.status).toBe("succeeded");
-        expect(getInspectableActiveTaskRestartBlockers()).toStrictEqual([]);
-      });
-    });
-
-    it("leaves terminal and non-sub-agent tasks on their run", async () => {
-      await withTaskRegistryTempDir(async () => {
-        resetTaskRegistryForTests({ persist: false });
-        createSubagentTask("run-cancelled-by-steer", "cancelled");
-        createTaskFixture("cli", {
-          ownerKey: "agent:main:subagent:child",
-          scopeKind: "session",
-          childSessionKey: "agent:main:subagent:child",
-          runId: "run-cli",
-          task: "cli",
+          runId: "run-reclaim",
+          task: "cli placeholder",
           status: "running",
           deliveryStatus: "not_applicable",
           startedAt: 100,
         });
 
-        rekeySubagentTaskRunId({
+        const reclaimed = reclaimCliTrackedTaskForSubagent({
+          runId: "run-reclaim",
           childSessionKey: "agent:main:subagent:child",
-          fromRunId: "run-cancelled-by-steer",
-          toRunId: "run-steered",
-        });
-        rekeySubagentTaskRunId({
-          childSessionKey: "agent:main:subagent:child",
-          fromRunId: "run-cli",
-          toRunId: "run-cli-next",
+          task: "inspect the dispatched run",
+          label: "swarm:worker",
+          agentId: "agent-main",
+          requesterAgentId: "agent-main",
+          deliveryStatus: "pending",
+          detail: { kind: "subagent-backing", runtime: "subagent", generation: 2 },
         });
 
-        expect(findTaskByRunId("run-cancelled-by-steer")?.status).toBe("cancelled");
-        expect(findTaskByRunId("run-steered")).toBeUndefined();
-        expect(findTaskByRunId("run-cli")?.runtime).toBe("cli");
-        expect(findTaskByRunId("run-cli-next")).toBeUndefined();
+        expect(reclaimed?.taskId).toBe(cliTask.taskId);
+        expect(reclaimed).toMatchObject({
+          runtime: "subagent",
+          task: "inspect the dispatched run",
+          label: "swarm:worker",
+          agentId: "agent-main",
+          requesterAgentId: "agent-main",
+          deliveryStatus: "pending",
+          detail: { generation: 2 },
+        });
+        expect(findTaskByRunId("run-reclaim")).toMatchObject({ runtime: "subagent" });
+      });
+    });
+
+    it("leaves a mismatched child session's cli row untouched and returns undefined", async () => {
+      await withTaskRegistryTempDir(async () => {
+        resetTaskRegistryForTests({ persist: false });
+        createTaskFixture("cli", {
+          childSessionKey: "agent:main:subagent:other-child",
+          runId: "run-reclaim-mismatch",
+          task: "cli placeholder",
+          status: "running",
+          deliveryStatus: "not_applicable",
+          startedAt: 100,
+        });
+
+        const reclaimed = reclaimCliTrackedTaskForSubagent({
+          runId: "run-reclaim-mismatch",
+          childSessionKey: "agent:main:subagent:child",
+          task: "inspect the dispatched run",
+          deliveryStatus: "pending",
+        });
+
+        expect(reclaimed).toBeUndefined();
+        expect(findTaskByRunId("run-reclaim-mismatch")).toMatchObject({ runtime: "cli" });
       });
     });
   });
