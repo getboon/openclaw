@@ -1842,6 +1842,12 @@ NODE
       FALLBACK_TOKEN: "${{ steps.app-token-fallback.outputs.token }}",
     });
     expect(staleSecrets?.run).toContain(
+      'if [[ -z "${PRIMARY_KEY}" && -z "${FALLBACK_KEY}" ]]; then',
+    );
+    expect(staleSecrets?.run).toContain(
+      'elif [[ -z "${PRIMARY_TOKEN}" && -z "${FALLBACK_TOKEN}" ]]; then',
+    );
+    expect(staleSecrets?.run).toContain(
       "neither GitHub App token could be minted; check the app installation and key",
     );
     const staleStateCache = expectDefined(
@@ -1869,6 +1875,12 @@ NODE
       PRIMARY_TOKEN: "${{ steps.app-token.outputs.token }}",
       FALLBACK_TOKEN: "${{ steps.app-token-fallback.outputs.token }}",
     });
+    expect(bugVerificationSecrets?.run).toContain(
+      'if [[ -z "${PRIMARY_KEY}" && -z "${FALLBACK_KEY}" ]]; then',
+    );
+    expect(bugVerificationSecrets?.run).toContain(
+      'elif [[ -z "${PRIMARY_TOKEN}" && -z "${FALLBACK_TOKEN}" ]]; then',
+    );
     expect(bugVerificationSecrets?.run).toContain(
       "neither GitHub App token could be minted; check the app installation and key",
     );
