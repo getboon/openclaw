@@ -488,7 +488,7 @@ async function verifySqliteSnapshots(params: {
     const sqliteEntriesByRawPath = new Map(sqliteEntries.map((entry) => [entry.raw, entry]));
     await tar.x({
       file: params.archivePath,
-        maxDecompressionRatio: BACKUP_MAX_DECOMPRESSION_RATIO,
+      maxDecompressionRatio: BACKUP_MAX_DECOMPRESSION_RATIO,
       cwd: tempDir,
       strict: true,
       preserveOwner: false,
