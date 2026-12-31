@@ -167,13 +167,6 @@ function requireFirstSynthesisRequest(label: string): Record<string, unknown> {
   return requireRecord(requireFirstCallParam(synthesizeMock.mock.calls, label), label);
 }
 
-function requireAttempt(attempts: unknown[] | undefined, index: number) {
-  if (!attempts) {
-    throw new Error("expected synthesis attempts");
-  }
-  return requireRecord(attempts[index], `synthesis attempt ${index}`);
-}
-
 async function expectTtsPayloadResult(params: {
   channel: string;
   prefsName: string;
