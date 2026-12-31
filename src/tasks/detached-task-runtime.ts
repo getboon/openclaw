@@ -9,11 +9,15 @@ import type {
   DetachedTaskLifecycleRuntime,
 } from "./detached-task-runtime-contract.js";
 import { getRegisteredDetachedTaskLifecycleRuntime } from "./detached-task-runtime-state.js";
-import { cancelTaskById as cancelDetachedTaskRunByIdInCore } from "./runtime-internal.js";
+import {
+  cancelTaskById as cancelDetachedTaskRunByIdInCore,
+  reclaimCliTrackedTaskForSubagent as reclaimCliTrackedTaskForSubagentInRegistry,
+} from "./runtime-internal.js";
 import {
   completeTaskRunByRunIdCore,
   createQueuedTaskRunCore,
   createRunningTaskRunCore,
+  ensureSingleTaskFlow,
   failTaskRunByRunIdCore,
   finalizeTaskRunByRunIdCore,
   recordTaskRunProgressByRunIdCore,
@@ -124,6 +128,22 @@ export function setDetachedTaskDeliveryStatusByRunId(
   ...args: Parameters<DetachedTaskLifecycleRuntime["setDetachedTaskDeliveryStatusByRunId"]>
 ): ReturnType<DetachedTaskLifecycleRuntime["setDetachedTaskDeliveryStatusByRunId"]> {
   return getDetachedTaskLifecycleRuntime().setDetachedTaskDeliveryStatusByRunId(...args);
+}
+
+/**
+ * Converts a Gateway-created `cli` row into the authoritative `subagent` row for an
+ * out-of-process native-subagent dispatch, then admits it into the same one-task-flow
+ * every normally-created subagent row gets. Plain export rather than a
+ * DetachedTaskLifecycleRuntime method: this reclaim path only exists for the gap
+ * described on `reclaimCliTrackedTaskForSubagent`, not for custom runtime plugins.
+ */
+export function reclaimCliTrackedTaskForSubagent(
+  ...args: Parameters<typeof reclaimCliTrackedTaskForSubagentInRegistry>
+): TaskRecord | undefined {
+  const task = reclaimCliTrackedTaskForSubagentInRegistry(...args);
+  return task
+    ? ensureSingleTaskFlow({ task, requesterOrigin: args[0].requesterOrigin })
+    : undefined;
 }
 
 export function findDetachedTaskRun(params: DetachedTaskFindParams): DetachedTaskFindResult {

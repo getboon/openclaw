@@ -11,9 +11,9 @@ import {
   createQueuedTaskRun,
   createRunningTaskRun,
   finalizeTaskRunByRunId,
+  reclaimCliTrackedTaskForSubagent,
   startTaskRunByRunId,
 } from "../../../tasks/detached-task-runtime.js";
-import { reclaimCliTrackedTaskForSubagent } from "../../../tasks/runtime-internal.js";
 import { createSubagentTaskBackingDetail } from "../../../tasks/task-backing-authority.js";
 import { normalizeDeliveryContext } from "../../../utils/delivery-context.shared.js";
 import type { DeliveryContext } from "../../../utils/delivery-context.types.js";
@@ -238,6 +238,10 @@ export class SubagentLaunchManager extends SubagentRecoveryManager {
           runId,
           childSessionKey,
           task: registerParams.task,
+          ownerKey: requesterSessionKey,
+          // Detached task runtimes are plugin-replaceable. Isolate their input so
+          // mutation cannot change the already-persisted registry record.
+          requesterOrigin: requesterOrigin ? structuredClone(requesterOrigin) : undefined,
           label: registerParams.label,
           agentId: registerParams.agentId,
           requesterAgentId: resolveSubagentRequesterAgentId(cfg, registerParams),

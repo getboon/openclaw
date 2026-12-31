@@ -1469,22 +1469,32 @@ describe("task-registry", () => {
   });
 
   describe("reclaimCliTrackedTaskForSubagent", () => {
-    it("converts a Gateway-created cli row into the subagent row for out-of-process dispatch", async () => {
+    const createCliTask = (
+      runId: string,
+      overrides: Partial<Parameters<typeof createTaskFixture>[1]> = {},
+    ) =>
+      createTaskFixture("cli", {
+        childSessionKey: "agent:main:subagent:child",
+        ownerKey: "agent:main:subagent:child",
+        runId,
+        task: "cli placeholder",
+        status: "running",
+        deliveryStatus: "not_applicable",
+        startedAt: 100,
+        ...overrides,
+      });
+
+    it("converts a Gateway-created cli row into the authoritative subagent row, correcting ownership", async () => {
       await withTaskRegistryTempDir(async () => {
         resetTaskRegistryForTests({ persist: false });
-        const cliTask = createTaskFixture("cli", {
-          childSessionKey: "agent:main:subagent:child",
-          runId: "run-reclaim",
-          task: "cli placeholder",
-          status: "running",
-          deliveryStatus: "not_applicable",
-          startedAt: 100,
-        });
+        const cliTask = createCliTask("run-reclaim");
 
         const reclaimed = reclaimCliTrackedTaskForSubagent({
           runId: "run-reclaim",
           childSessionKey: "agent:main:subagent:child",
           task: "inspect the dispatched run",
+          ownerKey: "agent:main:main",
+          requesterOrigin: { channel: "discord", to: "user-1" },
           label: "swarm:worker",
           agentId: "agent-main",
           requesterAgentId: "agent-main",
@@ -1496,6 +1506,12 @@ describe("task-registry", () => {
         expect(reclaimed).toMatchObject({
           runtime: "subagent",
           task: "inspect the dispatched run",
+          // Gateway's generic CLI row stamps ownerKey/requesterSessionKey as the
+          // child session itself; reclaim must repoint both to the real requester
+          // so parent-session task listing and completion delivery find this row.
+          ownerKey: "agent:main:main",
+          requesterSessionKey: "agent:main:main",
+          requesterOrigin: { channel: "discord", to: "user-1" },
           label: "swarm:worker",
           agentId: "agent-main",
           requesterAgentId: "agent-main",
@@ -1509,24 +1525,72 @@ describe("task-registry", () => {
     it("leaves a mismatched child session's cli row untouched and returns undefined", async () => {
       await withTaskRegistryTempDir(async () => {
         resetTaskRegistryForTests({ persist: false });
-        createTaskFixture("cli", {
+        createCliTask("run-reclaim-mismatch", {
           childSessionKey: "agent:main:subagent:other-child",
-          runId: "run-reclaim-mismatch",
-          task: "cli placeholder",
-          status: "running",
-          deliveryStatus: "not_applicable",
-          startedAt: 100,
         });
 
         const reclaimed = reclaimCliTrackedTaskForSubagent({
           runId: "run-reclaim-mismatch",
           childSessionKey: "agent:main:subagent:child",
           task: "inspect the dispatched run",
+          ownerKey: "agent:main:main",
           deliveryStatus: "pending",
         });
 
         expect(reclaimed).toBeUndefined();
-        expect(findTaskByRunId("run-reclaim-mismatch")).toMatchObject({ runtime: "cli" });
+        expect(findTaskByRunId("run-reclaim-mismatch")).toMatchObject({
+          runtime: "cli",
+          childSessionKey: "agent:main:subagent:other-child",
+          task: "cli placeholder",
+          deliveryStatus: "not_applicable",
+        });
+      });
+    });
+
+    it("does not reclaim an already-terminal cli row", async () => {
+      await withTaskRegistryTempDir(async () => {
+        resetTaskRegistryForTests({ persist: false });
+        createCliTask("run-reclaim-terminal", { status: "succeeded" });
+
+        const reclaimed = reclaimCliTrackedTaskForSubagent({
+          runId: "run-reclaim-terminal",
+          childSessionKey: "agent:main:subagent:child",
+          task: "inspect the dispatched run",
+          ownerKey: "agent:main:main",
+          deliveryStatus: "pending",
+        });
+
+        expect(reclaimed).toBeUndefined();
+        expect(findTaskByRunId("run-reclaim-terminal")).toMatchObject({
+          runtime: "cli",
+          status: "succeeded",
+        });
+      });
+    });
+
+    it("does not reclaim a non-cli row sharing the same runId and child session", async () => {
+      await withTaskRegistryTempDir(async () => {
+        resetTaskRegistryForTests({ persist: false });
+        createTaskFixture("acp", {
+          childSessionKey: "agent:main:subagent:child",
+          ownerKey: "agent:main:main",
+          runId: "run-reclaim-acp",
+          task: "acp placeholder",
+          status: "running",
+          deliveryStatus: "pending",
+          startedAt: 100,
+        });
+
+        const reclaimed = reclaimCliTrackedTaskForSubagent({
+          runId: "run-reclaim-acp",
+          childSessionKey: "agent:main:subagent:child",
+          task: "inspect the dispatched run",
+          ownerKey: "agent:main:main",
+          deliveryStatus: "pending",
+        });
+
+        expect(reclaimed).toBeUndefined();
+        expect(findTaskByRunId("run-reclaim-acp")).toMatchObject({ runtime: "acp" });
       });
     });
   });

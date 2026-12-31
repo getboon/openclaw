@@ -1,6 +1,7 @@
 import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
 import { runWithGatewayIndependentRootWorkAdmission } from "../process/gateway-work-admission.js";
 import { normalizeDeliveryContext } from "../utils/delivery-context.shared.js";
+import type { DeliveryContext } from "../utils/delivery-context.types.js";
 import { isTaskFlowCancellationPending } from "./task-cancellation-state.js";
 import { isTerminalTaskStatus } from "./task-executor-policy.js";
 import { isTerminalTaskFlow } from "./task-flow-registry.types.js";
@@ -308,6 +309,10 @@ export function reclaimCliTrackedTaskForSubagent(params: {
   runId: string;
   childSessionKey: string;
   task: string;
+  /** The subagent's authoritative requester session, not the Gateway CLI row's
+      own `ownerKey` (which the generic tracker stamps as the child session itself). */
+  ownerKey: string;
+  requesterOrigin?: DeliveryContext;
   label?: string;
   agentId?: string;
   requesterAgentId?: string;
@@ -318,7 +323,8 @@ export function reclaimCliTrackedTaskForSubagent(params: {
   const childSessionKey = normalizeOptionalString(params.childSessionKey);
   const candidate = getTasksByRunId(params.runId).find(
     (task) =>
-      task.runtime !== "subagent" &&
+      task.runtime === "cli" &&
+      !isTerminalTaskStatus(task.status) &&
       normalizeOptionalString(task.childSessionKey) === childSessionKey,
   );
   if (!candidate) {
@@ -328,6 +334,9 @@ export function reclaimCliTrackedTaskForSubagent(params: {
     updateTask(candidate.taskId, {
       runtime: "subagent",
       task: params.task,
+      ownerKey: params.ownerKey,
+      requesterSessionKey: params.ownerKey,
+      requesterOrigin: params.requesterOrigin,
       label: params.label ?? candidate.label,
       agentId: params.agentId ?? candidate.agentId,
       requesterAgentId: params.requesterAgentId ?? candidate.requesterAgentId,
