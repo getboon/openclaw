@@ -60,13 +60,13 @@ import {
 } from "./task-flow-registry.js";
 import type { TaskFlowRecord } from "./task-flow-registry.types.js";
 import { getTaskActivitySnapshot } from "./task-registry-activity.js";
+import { getTaskDeliveryState } from "./task-registry-mutation.js";
 import {
   cancelTaskById,
   deleteTaskRecordById,
   finalizeTaskRecordByRunId,
   findTaskByRunId,
   getTaskById,
-  getTaskDeliveryState,
   isParentFlowLinkError,
   listTasksForAgentId,
   listTasksForOwnerKey,
