@@ -85,6 +85,9 @@ env:
 jobs:
   resolve_target:
     name: Resolve target ref
+    # Canonical-only: benchmark jobs require Blacksmith runners; the live OpenAI
+    # lane also requires provider secrets that are not provisioned on this fork.
+    if: github.repository == 'openclaw/openclaw'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -1463,7 +1466,7 @@ jobs:
   artifact_only_guard:
     name: Verify artifact-only report mode
     needs: [resolve_target, kova, publish]
-    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.publish_reports != true }}
+    if: ${{ always() && needs.resolve_target.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.publish_reports != true }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

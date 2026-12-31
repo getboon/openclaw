@@ -1824,6 +1824,128 @@ NODE
     expect(auditScript).not.toContain("github.rest.issues.createComment");
   });
 
+  it("falls back to hosted runners and skips App-token work on a fork without stale automation secrets", () => {
+    const staleWorkflow = readWorkflow(".github/workflows/stale.yml");
+    const forkRunnerFallback =
+      "${{ vars.OPENCLAW_CI_RUNNER_BACKEND == 'github' && 'ubuntu-24.04' || (github.repository == 'openclaw/openclaw' && 'blacksmith-16vcpu-ubuntu-2404') || 'ubuntu-24.04' }}";
+    expect(staleWorkflow.jobs.stale["runs-on"]).toBe(forkRunnerFallback);
+    expect(staleWorkflow.jobs["lock-closed-issues"]["runs-on"]).toBe(forkRunnerFallback);
+    expect(staleWorkflow.jobs["stale-bug-verification"]["runs-on"]).toBe("ubuntu-24.04");
+
+    const staleSecrets = (staleWorkflow.jobs.stale.steps as WorkflowStep[]).find(
+      (step) => step.name === "Check stale automation App secrets",
+    );
+    expect(staleSecrets?.env).toEqual({
+      PRIMARY_KEY: "${{ secrets.GH_APP_PRIVATE_KEY }}",
+      FALLBACK_KEY: "${{ secrets.GH_APP_PRIVATE_KEY_FALLBACK }}",
+      PRIMARY_TOKEN: "${{ steps.app-token.outputs.token }}",
+      FALLBACK_TOKEN: "${{ steps.app-token-fallback.outputs.token }}",
+    });
+    expect(staleSecrets?.run).toContain(
+      'if [[ -z "${PRIMARY_KEY}" && -z "${FALLBACK_KEY}" ]]; then',
+    );
+    expect(staleSecrets?.run).toContain(
+      'elif [[ -z "${PRIMARY_TOKEN}" && -z "${FALLBACK_TOKEN}" ]]; then',
+    );
+    expect(staleSecrets?.run).toContain(
+      "neither GitHub App token could be minted; check the app installation and key",
+    );
+    const staleStateCache = expectDefined(
+      (staleWorkflow.jobs.stale.steps as WorkflowStep[]).find(
+        (step) => step.name === "Check stale state cache",
+      ),
+      "Check stale state cache",
+    );
+    expect(staleStateCache.if).toBe("always() && steps.secrets.outputs.present == 'true'");
+
+    const staleAppTokens = (staleWorkflow.jobs.stale.steps as WorkflowStep[]).filter((step) =>
+      step.uses?.startsWith("actions/create-github-app-token@"),
+    );
+    expect(staleAppTokens).toHaveLength(2);
+    for (const tokenStep of staleAppTokens) {
+      expect(tokenStep.with?.["permission-actions"]).toBe("read");
+    }
+
+    const bugVerificationSecrets = (
+      staleWorkflow.jobs["stale-bug-verification"].steps as WorkflowStep[]
+    ).find((step) => step.name === "Check stale automation App secrets");
+    expect(bugVerificationSecrets?.env).toEqual({
+      PRIMARY_KEY: "${{ secrets.GH_APP_PRIVATE_KEY }}",
+      FALLBACK_KEY: "${{ secrets.GH_APP_PRIVATE_KEY_FALLBACK }}",
+      PRIMARY_TOKEN: "${{ steps.app-token.outputs.token }}",
+      FALLBACK_TOKEN: "${{ steps.app-token-fallback.outputs.token }}",
+    });
+    expect(bugVerificationSecrets?.run).toContain(
+      'if [[ -z "${PRIMARY_KEY}" && -z "${FALLBACK_KEY}" ]]; then',
+    );
+    expect(bugVerificationSecrets?.run).toContain(
+      'elif [[ -z "${PRIMARY_TOKEN}" && -z "${FALLBACK_TOKEN}" ]]; then',
+    );
+    expect(bugVerificationSecrets?.run).toContain(
+      "neither GitHub App token could be minted; check the app installation and key",
+    );
+    const markInactiveBugs = expectDefined(
+      (staleWorkflow.jobs["stale-bug-verification"].steps as WorkflowStep[]).find(
+        (step) => step.name === "Mark inactive bugs for ClawSweeper verification",
+      ),
+      "Mark inactive bugs for ClawSweeper verification",
+    );
+    expect(markInactiveBugs.if).toBe("steps.secrets.outputs.present == 'true'");
+
+    const lockSteps = staleWorkflow.jobs["lock-closed-issues"].steps as WorkflowStep[];
+    const lockSecrets = lockSteps.find(
+      (step) => step.name === "Check closed-issue locking App secret",
+    );
+    expect(lockSecrets?.env).toEqual({ GH_APP_PRIVATE_KEY: "${{ secrets.GH_APP_PRIVATE_KEY }}" });
+    const lockTokenMint = expectDefined(
+      lockSteps.find((step) => step.uses?.startsWith("actions/create-github-app-token@")),
+      "lock-closed-issues App token mint",
+    );
+    expect(lockTokenMint.if).toBe("steps.secrets.outputs.present == 'true'");
+    const lockIssues = expectDefined(
+      lockSteps.find((step) => step.name === "Lock closed issues after 48h of no activity"),
+      "Lock closed issues after 48h of no activity",
+    );
+    expect(lockIssues.if).toBe("steps.secrets.outputs.present == 'true'");
+
+    for (const secretsStep of [staleSecrets, bugVerificationSecrets, lockSecrets]) {
+      expect(secretsStep?.run).toContain('echo "present=true" >> "${GITHUB_OUTPUT}"');
+      expect(secretsStep?.run).toContain('echo "present=false" >> "${GITHUB_OUTPUT}"');
+      expect(secretsStep?.run).toContain("::notice::");
+    }
+  });
+
+  it("skips the Codex dated TODO sweep without OPENAI_API_KEY instead of failing the run", () => {
+    const workflow = readWorkflow(".github/workflows/dated-todo-sweep.yml");
+    const analyzeSteps = workflow.jobs.analyze.steps as WorkflowStep[];
+    const secretsStep = expectDefined(
+      analyzeSteps.find((step) => step.name === "Check Codex sweep secret"),
+      "Check Codex sweep secret",
+    );
+    expect(secretsStep.env).toEqual({ OPENAI_API_KEY: "${{ secrets.OPENAI_API_KEY }}" });
+    expect(secretsStep.run).toContain('echo "present=true" >> "${GITHUB_OUTPUT}"');
+    expect(secretsStep.run).toContain('echo "present=false" >> "${GITHUB_OUTPUT}"');
+    expect(secretsStep.run).toContain("::notice::");
+    expect(workflow.jobs.analyze.outputs["secrets-present"]).toBe(
+      "${{ steps.secrets.outputs.present }}",
+    );
+
+    const codexStep = expectDefined(
+      analyzeSteps.find((step) => step.name === "Run Codex dated TODO sweep"),
+      "Run Codex dated TODO sweep",
+    );
+    expect(codexStep.if).toBe("steps.secrets.outputs.present == 'true'");
+    const uploadStep = expectDefined(
+      analyzeSteps.find((step) => step.name === "Upload dated TODO report"),
+      "Upload dated TODO report",
+    );
+    expect(uploadStep.if).toBe("steps.secrets.outputs.present == 'true'");
+
+    expect(String(workflow.jobs.upsert.if).replace(/\s+/gu, " ")).toBe(
+      "needs.analyze.outputs.secrets-present == 'true' && (github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch))",
+    );
+  });
+
   it("makes the hosted release-gate fallback explicit and exact-SHA only", () => {
     const workflow = readCiWorkflow();
     const releaseGate = workflow.on.workflow_dispatch.inputs.release_gate;
@@ -2366,6 +2488,20 @@ NODE
             : "Resolve default branch head"),
       );
       expect(resolveBase.outputs.sha).toBe("${{ steps.base.outputs.sha }}");
+      expect(resolveBase.outputs.secrets_present).toBe("${{ steps.secrets.outputs.present }}");
+      const secretsStep = resolveBase.steps.find(
+        (step: { name?: string }) => step.name === "Check generated-PR App secrets",
+      );
+      expect(secretsStep.id).toBe("secrets");
+      expect(secretsStep.env).toEqual({
+        CONTENTS_PRIVATE_KEY: "${{ secrets.CLAWSWEEPER_APP_PRIVATE_KEY }}",
+        PULL_REQUEST_PRIVATE_KEY: "${{ secrets.MANTIS_GITHUB_APP_PRIVATE_KEY }}",
+      });
+      expect(secretsStep.run).toContain('echo "present=true" >> "${GITHUB_OUTPUT}"');
+      expect(secretsStep.run).toContain('echo "present=false" >> "${GITHUB_OUTPUT}"');
+      expect(resolveBase.steps.indexOf(secretsStep)).toBe(
+        resolveBase.steps.indexOf(resolveStep) + 1,
+      );
       expect(resolveStep.env.GH_TOKEN).toBe("${{ github.token }}");
       if (ownerWorkflow === controlUiWorkflow) {
         expect(resolveStep.run.match(/gh api/gu)).toHaveLength(1);
@@ -2409,7 +2545,9 @@ NODE
 
     for (const preflight of [controlUiPreflight, nativePreflight]) {
       expect(preflight.needs).toBe("resolve-base");
-      expect(preflight.if).toBe("needs.resolve-base.result == 'success'");
+      expect(preflight.if).toBe(
+        "needs.resolve-base.result == 'success' && needs.resolve-base.outputs.secrets_present == 'true'",
+      );
       expect(preflight.strategy).toBeUndefined();
       expect(preflight.steps).toHaveLength(3);
       const checkoutStep = preflight.steps.find(
@@ -12762,4 +12900,41 @@ it("pins every Performance Git owner before checkout and preserves Git deadlines
       "${{ github.event_name == 'workflow_dispatch' && format('{0}-{1}', github.workflow, github.run_id) || format('{0}-{1}', github.workflow, github.ref) }}",
     "cancel-in-progress": false,
   });
+});
+
+it("keeps live-secret-dependent scheduled lanes canonical-only on a fork without Blacksmith runners", () => {
+  const performance = readWorkflow(".github/workflows/openclaw-performance.yml");
+  expect(performance.jobs.resolve_target.if).toBe("github.repository == 'openclaw/openclaw'");
+  for (const jobName of ["kova", "source_performance", "publish"] as const) {
+    expect(JSON.stringify(performance.jobs[jobName].needs), jobName).toContain("resolve_target");
+  }
+
+  const scheduledLive = readWorkflow(".github/workflows/openclaw-scheduled-live-checks.yml");
+  expect(scheduledLive.jobs.live_and_openwebui_checks.if).toBe(
+    "github.repository == 'openclaw/openclaw'",
+  );
+
+  // qa-live-transports-convex.yml is also a trusted workflow_call target
+  // (openclaw-release-checks.yml) and a manual workflow_dispatch tool, so
+  // only its daily `schedule` trigger is canonical-only.
+  const qaLab = readWorkflow(".github/workflows/qa-live-transports-convex.yml");
+  expect(qaLab.jobs.authorize_actor.if).toBe(
+    "github.event_name != 'schedule' || github.repository == 'openclaw/openclaw'",
+  );
+  expect(qaLab.on.workflow_call).toBeDefined();
+  expect(qaLab.on.workflow_dispatch).toBeDefined();
+  for (const jobName of [
+    "validate_selected_ref",
+    "run_mock_parity",
+    "run_live_runtime_token_efficiency",
+    "run_live_matrix",
+    "run_live_buzz",
+    "run_live_telegram",
+    "run_live_discord",
+    "run_live_whatsapp",
+    "run_live_slack",
+  ] as const) {
+    const job = qaLab.jobs[jobName];
+    expect(String(job.if ?? ""), jobName).not.toContain("always()");
+  }
 });

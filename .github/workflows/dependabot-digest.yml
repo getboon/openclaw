@@ -136,8 +136,25 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check Gandalf app secrets
+        id: secrets
+        env:
+          GANDALF_APP_ID: ${{ secrets.GANDALF_APP_ID }}
+          GANDALF_PRIVATE_KEY: ${{ secrets.GANDALF_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${GANDALF_APP_ID}" && -n "${GANDALF_PRIVATE_KEY}" ]]; then
+            echo "present=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "present=false" >> "${GITHUB_OUTPUT}"
+            notice="Skipping override-vs-advisory check: GANDALF_APP_ID/GANDALF_PRIVATE_KEY is not configured for ${GITHUB_REPOSITORY}."
+            echo "::notice::${notice}"
+            echo "${notice}" >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
       - name: Mint Gandalf app token (Dependabot alerts read)
         id: app-token
+        if: steps.secrets.outputs.present == 'true'
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         with:
           app-id: ${{ secrets.GANDALF_APP_ID }}
@@ -145,6 +162,7 @@ jobs:
           permission-vulnerability-alerts: read
 
       - name: Check overrides against open alerts
+        if: steps.secrets.outputs.present == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
