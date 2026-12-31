@@ -2580,6 +2580,9 @@ importers:
 
   packages/speech-core:
     dependencies:
+      '@openclaw/model-catalog-core':
+        specifier: workspace:*
+        version: link:../model-catalog-core
       '@openclaw/normalization-core':
         specifier: workspace:*
         version: link:../normalization-core

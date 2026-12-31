@@ -5,10 +5,9 @@ import {
 } from "./agent-run-terminal-receipt.js";
 
 describe("buildAgentRunTerminalReceipt", () => {
-  // ENG-23744: run.ts's monolithic dispatch loop never called any receipt
-  // builder, so agentMeta.terminalReceipt stayed undefined for every real run
-  // — silently blanking it for every gateway/agent.wait consumer. This is the
-  // single owner both run.ts and prepareEmbeddedRunTerminal must call.
+  // This is the single owner both run.ts and prepareEmbeddedRunTerminal must
+  // call; a hand-rolled duplicate here silently blanks agentMeta.terminalReceipt
+  // for every gateway/agent.wait consumer.
   const base = {
     runId: "run-1",
     sessionId: "session-1",
@@ -20,9 +19,22 @@ describe("buildAgentRunTerminalReceipt", () => {
     toolMetas: [],
   };
 
-  it("produces a receipt that normalizes successfully", () => {
+  it("produces a receipt that normalizes successfully, with the expected shape", () => {
     const receipt = buildAgentRunTerminalReceipt(base);
     expect(normalizeAgentRunTerminalReceipt(receipt)).toBe(receipt);
+    expect(receipt).toEqual({
+      runId: "run-1",
+      sessionId: "session-1",
+      turnId: "run-1",
+      requested: { provider: "mock-openai", model: "gpt-5.6-luna" },
+      effective: {
+        provider: "mock-openai",
+        model: "gpt-5.6-luna",
+        responseModel: "gpt-5.6-luna",
+      },
+      successfulToolNames: [],
+      rerouted: false,
+    });
   });
 
   it("falls back turnId to runId when no distinct harness turn id is given", () => {
