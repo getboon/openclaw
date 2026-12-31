@@ -106,7 +106,9 @@ jobs:
             echo "present=true" >> "${GITHUB_OUTPUT}"
           else
             echo "present=false" >> "${GITHUB_OUTPUT}"
-            echo "::notice::Skipping Control UI locale refresh publication: CLAWSWEEPER_APP_PRIVATE_KEY/MANTIS_GITHUB_APP_PRIVATE_KEY is not configured for ${GITHUB_REPOSITORY}." >> "${GITHUB_STEP_SUMMARY}"
+            notice="Skipping Control UI locale refresh publication: CLAWSWEEPER_APP_PRIVATE_KEY/MANTIS_GITHUB_APP_PRIVATE_KEY is not configured for ${GITHUB_REPOSITORY}."
+            echo "::notice::${notice}"
+            echo "${notice}" >> "${GITHUB_STEP_SUMMARY}"
           fi
 
   publisher-preflight:

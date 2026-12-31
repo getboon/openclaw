@@ -140,10 +140,10 @@ env:
 jobs:
   authorize_actor:
     name: Authorize workflow actor
-    # Canonical-only for the daily schedule trigger: this fork has neither the
-    # Blacksmith runners nor the live provider/Convex secrets every lane below
-    # needs. workflow_call (trusted reusable callers) and workflow_dispatch
-    # (an operator who has checked for both) are unaffected.
+    # Canonical-only for the daily schedule trigger: this fork lacks Blacksmith
+    # runners and secrets needed by live lanes. workflow_call (trusted reusable
+    # callers) and workflow_dispatch (an operator who has checked for both) are
+    # unaffected.
     if: github.event_name != 'schedule' || github.repository == 'openclaw/openclaw'
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 10

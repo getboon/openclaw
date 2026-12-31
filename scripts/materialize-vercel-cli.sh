@@ -8,7 +8,7 @@ github_output="${3:-}"
 
 package_json="${source_root}/package.json"
 package_lock="${source_root}/package-lock.json"
-expected_lock_sha256="720c7a3cb286e37d2548ef74f4689128588cfd72c6c22f935218acc390c2cce9"
+expected_lock_sha256="9a677f977657bad51f5251fb5c431506d8abc3b991fca3382586d76b2e30cd5d"
 expected_vercel_integrity="sha512-tQgKXmppJ/uoQZfX+HYAVIxWSUS6V6FMounEEpsHTUqlHyBI/aOATH9sKtkXXD1lQt/JsN4ocWymIGUPLRTxwA=="
 test -f "${package_json}"
 test -f "${package_lock}"

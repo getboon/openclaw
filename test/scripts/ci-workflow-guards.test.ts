@@ -1847,6 +1847,14 @@ NODE
     );
     expect(staleStateCache.if).toBe("always() && steps.secrets.outputs.present == 'true'");
 
+    const staleAppTokens = (staleWorkflow.jobs.stale.steps as WorkflowStep[]).filter((step) =>
+      step.uses?.startsWith("actions/create-github-app-token@"),
+    );
+    expect(staleAppTokens).toHaveLength(2);
+    for (const tokenStep of staleAppTokens) {
+      expect(tokenStep.with?.["permission-actions"]).toBe("read");
+    }
+
     const bugVerificationSecrets = (
       staleWorkflow.jobs["stale-bug-verification"].steps as WorkflowStep[]
     ).find((step) => step.name === "Check stale automation App secrets");

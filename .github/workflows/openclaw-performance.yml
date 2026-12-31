@@ -85,9 +85,8 @@ env:
 jobs:
   resolve_target:
     name: Resolve target ref
-    # Canonical-only: every lane below needs live provider secrets
-    # (OPENAI_API_KEY et al.) that this fork does not have, so running them
-    # here would just move today's runner-queue failure to a secret-missing one.
+    # Canonical-only: benchmark jobs require Blacksmith runners; the live OpenAI
+    # lane also requires provider secrets that are not provisioned on this fork.
     if: github.repository == 'openclaw/openclaw'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -1467,7 +1466,7 @@ jobs:
   artifact_only_guard:
     name: Verify artifact-only report mode
     needs: [resolve_target, kova, publish]
-    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.publish_reports != true }}
+    if: ${{ always() && needs.resolve_target.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.publish_reports != true }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

@@ -62,7 +62,9 @@ jobs:
             echo "present=true" >> "${GITHUB_OUTPUT}"
           else
             echo "present=false" >> "${GITHUB_OUTPUT}"
-            echo "::notice::Skipping dated TODO sweep: OPENAI_API_KEY is not configured for ${GITHUB_REPOSITORY}." >> "${GITHUB_STEP_SUMMARY}"
+            notice="Skipping dated TODO sweep: OPENAI_API_KEY is not configured for ${GITHUB_REPOSITORY}."
+            echo "::notice::${notice}"
+            echo "${notice}" >> "${GITHUB_STEP_SUMMARY}"
           fi
 
       - name: Run Codex dated TODO sweep

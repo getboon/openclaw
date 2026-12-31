@@ -50,7 +50,7 @@ jobs:
         with:
           app-id: "2729701"
           private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
-          permission-actions: write
+          permission-actions: read
           permission-issues: write
           permission-pull-requests: write
       - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
@@ -59,7 +59,7 @@ jobs:
         with:
           app-id: "2971289"
           private-key: ${{ secrets.GH_APP_PRIVATE_KEY_FALLBACK }}
-          permission-actions: write
+          permission-actions: read
           permission-issues: write
           permission-pull-requests: write
       - name: Check stale automation App secrets
@@ -74,10 +74,13 @@ jobs:
             echo "present=true" >> "${GITHUB_OUTPUT}"
           else
             echo "present=false" >> "${GITHUB_OUTPUT}"
-            echo "::notice::Skipping stale-state cache check: neither GH_APP_PRIVATE_KEY nor GH_APP_PRIVATE_KEY_FALLBACK is configured for ${GITHUB_REPOSITORY}." >> "${GITHUB_STEP_SUMMARY}"
+            notice="Skipping stale-state cache check: neither GH_APP_PRIVATE_KEY nor GH_APP_PRIVATE_KEY_FALLBACK is configured for ${GITHUB_REPOSITORY}."
+            echo "::notice::${notice}"
+            echo "${notice}" >> "${GITHUB_STEP_SUMMARY}"
           fi
       - name: Mark stale unassigned issues and pull requests (primary)
         id: stale-primary
+        if: steps.secrets.outputs.present == 'true'
         continue-on-error: true
         uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
         with:
@@ -111,6 +114,7 @@ jobs:
             That channel is the escape hatch for high-quality PRs that get auto-closed.
       - name: Mark stale assigned issues (primary)
         id: assigned-issue-stale-primary
+        if: steps.secrets.outputs.present == 'true'
         continue-on-error: true
         uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
         with:
@@ -135,6 +139,7 @@ jobs:
           close-issue-reason: not_planned
       - name: Mark stale assigned pull requests (primary)
         id: assigned-stale-primary
+        if: steps.secrets.outputs.present == 'true'
         continue-on-error: true
         uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
         with:
@@ -294,7 +299,9 @@ jobs:
             echo "present=true" >> "${GITHUB_OUTPUT}"
           else
             echo "present=false" >> "${GITHUB_OUTPUT}"
-            echo "::notice::Skipping bug-stale verification: neither GH_APP_PRIVATE_KEY nor GH_APP_PRIVATE_KEY_FALLBACK is configured for ${GITHUB_REPOSITORY}." >> "${GITHUB_STEP_SUMMARY}"
+            notice="Skipping bug-stale verification: neither GH_APP_PRIVATE_KEY nor GH_APP_PRIVATE_KEY_FALLBACK is configured for ${GITHUB_REPOSITORY}."
+            echo "::notice::${notice}"
+            echo "${notice}" >> "${GITHUB_STEP_SUMMARY}"
           fi
       - name: Mark inactive bugs for ClawSweeper verification
         if: steps.secrets.outputs.present == 'true'
@@ -828,7 +835,9 @@ jobs:
             echo "present=true" >> "${GITHUB_OUTPUT}"
           else
             echo "present=false" >> "${GITHUB_OUTPUT}"
-            echo "::notice::Skipping closed-issue locking: GH_APP_PRIVATE_KEY is not configured for ${GITHUB_REPOSITORY}." >> "${GITHUB_STEP_SUMMARY}"
+            notice="Skipping closed-issue locking: GH_APP_PRIVATE_KEY is not configured for ${GITHUB_REPOSITORY}."
+            echo "::notice::${notice}"
+            echo "${notice}" >> "${GITHUB_STEP_SUMMARY}"
           fi
       - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
         id: app-token

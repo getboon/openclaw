@@ -382,8 +382,11 @@ overrides:
   # version so nothing pulls in an older vulnerable copy.
   markdown-it: 15.0.3
   # GHSA-37g9-w4hg-h9qr: ws <8.23.0 memory exhaustion DoS via unbounded
-  # automatic pong responses. Fixed at 8.23.0.
-  ws: 8.23.0
+  # automatic pong responses. GHSA-rx28-c24h-x234: ws >=8.0.0 <8.23.2 memory
+  # exhaustion DoS via retained backing buffers. Fixed at 8.23.2; pin to the
+  # latest 8.23.x patch so the direct dependency bump above is not
+  # neutralized.
+  ws: 8.23.4
   # GHSA-qxg6-89mg-rqv8 / GHSA-xp26-3454-mjgp: @vitest/mocker <4.1.12 manual
   # mock code injection and Windows redirect-allowlist bypass. Keep every
   # vitest/@vitest/* package on the same 4.1.x patch.
