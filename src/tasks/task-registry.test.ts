@@ -1598,6 +1598,36 @@ describe("task-registry", () => {
         expect(findTaskByRunId("run-reclaim-acp")).toMatchObject({ runtime: "acp" });
       });
     });
+
+    it("aborts the reclaim when delivery-state persistence fails, leaving the cli row untouched", async () => {
+      await withTaskRegistryTempDir(async () => {
+        resetTaskRegistryForTests({ persist: false });
+        const taskStore = createInMemoryTaskRegistryStore();
+        configureTaskRegistryRuntime({ store: taskStore });
+        const cliTask = createCliTask("run-reclaim-persist-failure");
+        vi.spyOn(taskStore, "upsertDeliveryState").mockImplementationOnce(() => {
+          throw new Error("SQLITE_BUSY: delivery state upsert failed");
+        });
+
+        const reclaimed = reclaimCliTrackedTaskForSubagent({
+          runId: "run-reclaim-persist-failure",
+          childSessionKey: "agent:main:subagent:child",
+          task: "inspect the dispatched run",
+          ownerKey: "agent:main:main",
+          requesterOrigin: { channel: "discord", to: "user-1" },
+          deliveryStatus: "pending",
+        });
+
+        // Converting the row without a persisted requesterOrigin would leave
+        // completion delivery silently using the stale CLI child-session route.
+        expect(reclaimed).toBeUndefined();
+        expect(findTaskByRunId("run-reclaim-persist-failure")).toMatchObject({
+          runtime: "cli",
+          deliveryStatus: "not_applicable",
+        });
+        expect(getTaskDeliveryState(cliTask.taskId)).toBeUndefined();
+      });
+    });
   });
 
   describe("closing gateway sub-agent interruptions", () => {
