@@ -40,6 +40,7 @@ export {
   resolveTaskForLookupToken,
 } from "./task-registry-query.js";
 export {
+  getTaskDeliveryState,
   publishTaskRecordAfterAtomicStore,
   reclaimCliTrackedTaskForSubagent,
 } from "./task-registry-mutation.js";

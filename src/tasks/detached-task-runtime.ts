@@ -135,9 +135,10 @@ export function setDetachedTaskDeliveryStatusByRunId(
  * out-of-process native-subagent dispatch, then admits it into the same one-task-flow
  * every normally-created subagent row gets. Plain export rather than a
  * DetachedTaskLifecycleRuntime method: this reclaim path only exists for the gap
- * described on `reclaimCliTrackedTaskForSubagent`, not for custom runtime plugins.
+ * described on `reclaimCliTrackedTaskForSubagent` in the registry layer, not for
+ * custom runtime plugins.
  */
-export function reclaimCliTrackedTaskForSubagent(
+export function reclaimCliTrackedTaskForSubagentWithFlow(
   ...args: Parameters<typeof reclaimCliTrackedTaskForSubagentInRegistry>
 ): TaskRecord | undefined {
   const task = reclaimCliTrackedTaskForSubagentInRegistry(...args);

@@ -66,6 +66,7 @@ import {
   finalizeTaskRecordByRunId,
   findTaskByRunId,
   getTaskById,
+  getTaskDeliveryState,
   isParentFlowLinkError,
   listTasksForAgentId,
   listTasksForOwnerKey,
@@ -1511,7 +1512,6 @@ describe("task-registry", () => {
           // so parent-session task listing and completion delivery find this row.
           ownerKey: "agent:main:main",
           requesterSessionKey: "agent:main:main",
-          requesterOrigin: { channel: "discord", to: "user-1" },
           label: "swarm:worker",
           agentId: "agent-main",
           requesterAgentId: "agent-main",
@@ -1519,6 +1519,11 @@ describe("task-registry", () => {
           detail: { generation: 2 },
         });
         expect(findTaskByRunId("run-reclaim")).toMatchObject({ runtime: "subagent" });
+        // requesterOrigin lives on TaskDeliveryState, not TaskRecord; reclaim
+        // must repoint it the same way, away from the CLI row's own channel.
+        expect(getTaskDeliveryState(cliTask.taskId)).toMatchObject({
+          requesterOrigin: { channel: "discord", to: "user-1" },
+        });
       });
     });
 

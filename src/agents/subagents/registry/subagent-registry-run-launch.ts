@@ -11,7 +11,7 @@ import {
   createQueuedTaskRun,
   createRunningTaskRun,
   finalizeTaskRunByRunId,
-  reclaimCliTrackedTaskForSubagent,
+  reclaimCliTrackedTaskForSubagentWithFlow,
   startTaskRunByRunId,
 } from "../../../tasks/detached-task-runtime.js";
 import { createSubagentTaskBackingDetail } from "../../../tasks/task-backing-authority.js";
@@ -234,7 +234,7 @@ export class SubagentLaunchManager extends SubagentRecoveryManager {
       // behind: every later subagent-scoped status/delivery write is filtered by
       // `runtime === "subagent"` and would otherwise silently match nothing.
       try {
-        const reclaimed = reclaimCliTrackedTaskForSubagent({
+        const reclaimed = reclaimCliTrackedTaskForSubagentWithFlow({
           runId,
           childSessionKey,
           task: registerParams.task,
