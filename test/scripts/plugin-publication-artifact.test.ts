@@ -1311,7 +1311,7 @@ describe("plugin publication artifact", () => {
     );
   });
 
-  it("rejects regular-file paths that the consumer coerces into directories", async () => {
+  it("rejects regular-file paths with a directory-style trailing slash and body content", async () => {
     const root = tempDir();
     const artifactDir = path.join(root, "artifact");
     const markerPath = path.join(root, "marker");
@@ -1328,23 +1328,20 @@ describe("plugin publication artifact", () => {
       ]),
     );
 
-    const consumerEntries: Array<{ path: string; size: number; type: string }> = [];
-    await tar.t({
-      file: tarballPath,
-      onReadEntry: (entry) => {
-        consumerEntries.push({
-          path: entry.path,
-          size: entry.size,
-          type: entry.type,
-        });
-      },
-      onwarn: () => undefined,
-    });
-    expect(consumerEntries.at(-1)).toMatchObject({
-      path: "package/package.json/",
-      size: 0,
-      type: "Directory",
-    });
+    // tar v8.1.9 hardened entry parsing to reject a regular-file header with a
+    // trailing slash and a non-zero body as a malformed archive outright,
+    // rather than silently coercing it into an empty Directory entry the way
+    // earlier tar majors did. The generic consumer no longer needs our help
+    // to catch this, but the production parser's own independent raw-header
+    // check below still guards the same corruption regardless of which tar
+    // version ends up parsing the artifact.
+    await expect(
+      tar.t({
+        file: tarballPath,
+        onReadEntry: () => undefined,
+        onwarn: () => undefined,
+      }),
+    ).rejects.toMatchObject({ code: "TAR_BAD_ARCHIVE" });
     expect(() => createPluginPublicationArtifact(publicationParams(artifactDir))).toThrow(
       /Non-directory tar entry must not end with a slash/u,
     );
@@ -1430,12 +1427,6 @@ describe("plugin publication artifact", () => {
         header.fill(0, 157, 257);
         Buffer.from("\0\nhidden-link", "utf8").copy(header, 157);
       },
-      // tar v8's linkpath decoding stops at the NUL terminator without the
-      // trailing-byte alignment confusion v7 had, so its own consumer no
-      // longer misreads the decoy's embedded nested manifest as a second
-      // top-level entry; the production parser's independent raw-header
-      // check below still catches the corruption regardless.
-      expectedDecoyOccurrences: 1,
       message: /tar entry link path has non-zero bytes after its NUL terminator/u,
     },
     {
@@ -1464,6 +1455,12 @@ describe("plugin publication artifact", () => {
       },
       message: new RegExp(`${field} must not use base-256 encoding`, "u"),
     })),
+    // tar v8.1.9 hardened header parsing across this whole table: its own
+    // consumer no longer misreads any of these decoys' embedded nested
+    // manifests as a second top-level `package/package.json` entry (one
+    // occurrence now, not two). The production parser's independent
+    // raw-header check below still catches every one of these corruptions
+    // regardless of what the generic consumer does with the bytes.
   ])("rejects $label headers that make npm consume a nested manifest", async (testCase) => {
     const root = tempDir();
     const artifactDir = path.join(root, "artifact");
@@ -1507,7 +1504,7 @@ describe("plugin publication artifact", () => {
       onwarn: () => undefined,
     });
     expect(consumerPaths.filter((entryPath) => entryPath === "package/package.json")).toHaveLength(
-      testCase.expectedDecoyOccurrences ?? 2,
+      1,
     );
     expect(() => createPluginPublicationArtifact(publicationParams(artifactDir))).toThrow(
       testCase.message,
