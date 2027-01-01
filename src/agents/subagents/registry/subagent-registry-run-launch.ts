@@ -11,6 +11,7 @@ import {
   createQueuedTaskRun,
   createRunningTaskRun,
   finalizeTaskRunByRunId,
+  reclaimCliTrackedTaskForSubagentWithFlow,
   startTaskRunByRunId,
 } from "../../../tasks/detached-task-runtime.js";
 import { createSubagentTaskBackingDetail } from "../../../tasks/task-backing-authority.js";
@@ -90,8 +91,8 @@ export type RegisterSubagentRunParams = {
   outputSchema?: Record<string, unknown>;
   queuedLaunch?: SwarmQueuedLaunch;
   queued?: boolean;
-  /** Required when direct dispatch suppresses Gateway tracking. Out-of-process launches keep
-      Gateway's existing best-effort CLI policy; other callers create a best-effort row here. */
+  /** Required when direct dispatch suppresses Gateway tracking. Out-of-process launches reclaim
+      the `cli`-runtime row Gateway's best-effort tracking already created for this runId. */
   taskRowOwnership?: "required" | "gateway_best_effort";
   gatewayContextResolver?: GatewayContextResolver;
 };
@@ -226,7 +227,35 @@ export class SubagentLaunchManager extends SubagentRecoveryManager {
       rollbackRegistration();
       throw error;
     }
-    if (registerParams.taskRowOwnership !== "gateway_best_effort") {
+    if (registerParams.taskRowOwnership === "gateway_best_effort") {
+      // Out-of-process dispatch lost the trusted native_subagent marker, so Gateway's
+      // generic CLI tracking (src/gateway/server-methods/agent-task-tracking.ts) already
+      // claimed this runId with a `cli`-runtime row. Reclaim it instead of leaving it
+      // behind: every later subagent-scoped status/delivery write is filtered by
+      // `runtime === "subagent"` and would otherwise silently match nothing.
+      try {
+        const reclaimed = reclaimCliTrackedTaskForSubagentWithFlow({
+          runId,
+          childSessionKey,
+          task: registerParams.task,
+          ownerKey: requesterSessionKey,
+          // Detached task runtimes are plugin-replaceable. Isolate their input so
+          // mutation cannot change the already-persisted registry record.
+          requesterOrigin: requesterOrigin ? structuredClone(requesterOrigin) : undefined,
+          label: registerParams.label,
+          agentId: registerParams.agentId,
+          requesterAgentId: resolveSubagentRequesterAgentId(cfg, registerParams),
+          deliveryStatus:
+            registerParams.expectsCompletionMessage === false ? "not_applicable" : "pending",
+          detail: createSubagentTaskBackingDetail(generation),
+        });
+        if (!reclaimed) {
+          log.warn("No CLI-tracked task row found to reclaim for subagent run", { runId });
+        }
+      } catch (error) {
+        log.warn("Failed to reclaim background task for subagent run", { runId, error });
+      }
+    } else {
       try {
         const taskParams = {
           runtime: "subagent",

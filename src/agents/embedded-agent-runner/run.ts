@@ -60,6 +60,7 @@ import {
   retireSessionMcpRuntimeForSessionKey,
 } from "../agent-bundle-mcp-tools.js";
 import { projectAgentRunAttemptTerminal } from "../agent-run-terminal-outcome.js";
+import { buildAgentRunTerminalReceipt } from "../agent-run-terminal-receipt.js";
 import {
   resolveAgentDir,
   resolveSessionAgentIds,
@@ -3982,6 +3983,23 @@ async function runEmbeddedAgentInternal(
             ...(lastContextBudgetStatus ? { contextBudgetStatus: lastContextBudgetStatus } : {}),
             compactionCount: autoCompactionCount > 0 ? autoCompactionCount : undefined,
             compactionTokensAfter: lastCompactionTokensAfter,
+            // Every gateway/agent.wait consumer of terminal-run evidence reads this
+            // from agentMeta; omitting it silently blanks the receipt for them.
+            terminalReceipt: buildAgentRunTerminalReceipt({
+              runId: params.runId,
+              sessionId: sessionIdUsed,
+              // SAFETY: Harness producers optionally attach this string; absent IDs use runId.
+              turnId: (attempt as { terminalTurnId?: string }).terminalTurnId,
+              requestedProvider: provider,
+              requestedModel: model.id,
+              effectiveProvider: reportedModelRef.provider,
+              effectiveModel: reportedModelRef.model,
+              responseModel: attemptAssistant?.responseModel?.trim() || reportedModelRef.model,
+              toolMetas: attempt.toolMetas,
+              // SAFETY: The built-in harness supplies successful nested names as a string array.
+              additionalSuccessfulToolNames: (attempt as { successfulNestedToolNames?: string[] })
+                .successfulNestedToolNames,
+            }),
           };
           // Prefer this attempt's own fresh assistant (e.g. the tool-use ->
           // final-text turn in #80918) over a stale session-level lastAssistant,

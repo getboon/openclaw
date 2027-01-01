@@ -106,7 +106,7 @@ export function mergeExistingTaskForCreate(
       requesterOrigin,
       lastNotifiedEventAt: currentDeliveryState?.lastNotifiedEventAt,
     });
-    if (!deliveryState.requesterOrigin) {
+    if (!deliveryState) {
       return null;
     }
   }

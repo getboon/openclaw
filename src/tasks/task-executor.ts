@@ -61,7 +61,7 @@ function isOneTaskFlowEligible(task: TaskRecord): boolean {
   return task.runtime === "acp" || task.runtime === "subagent";
 }
 
-function ensureSingleTaskFlow(params: {
+export function ensureSingleTaskFlow(params: {
   task: TaskRecord;
   requesterOrigin?: TaskDeliveryState["requesterOrigin"];
 }): TaskRecord {
