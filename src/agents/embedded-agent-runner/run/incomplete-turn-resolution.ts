@@ -48,12 +48,12 @@ export function resolveIncompleteTurnPayloadText(params: {
   attempt: IncompleteTurnAttempt;
 }): string | null {
   // Prefer the current attempt's terminal message. The session fallback can
-  // still point at the pre-tool turn after a post-tool answer completes. (#80918)
+  // still point at the pre-tool turn after a post-tool answer completes.
   const assistant = params.attempt.currentAttemptAssistant ?? params.attempt.lastAssistant;
   const hasTerminalOutput = hasAttemptTerminalState(params.attempt);
   // Tool-use expects a post-tool continuation, so partial visible text completes
   // nothing. A length stop that did produce visible text is a partial answer,
-  // not an incomplete turn. (#76477)
+  // not an incomplete turn.
   const incompleteTerminalAssistant = isIncompleteTerminalAssistantTurn({
     hasAssistantVisibleText: params.payloadCount > 0,
     hasTerminalOutput,
@@ -243,7 +243,8 @@ export function resolveSilentToolResultReplyPayload(params: {
     params.attempt.yieldDetected ||
     params.attempt.didSendDeterministicApprovalPrompt ||
     params.attempt.lastToolError ||
-    (params.attempt.messagesSnapshot?.length ?? 0) === 0
+    (params.attempt.messagesSnapshot?.length ?? 0) === 0 ||
+    hasAsyncStartedToolActivity(params.attempt.toolMetas)
   ) {
     return null;
   }

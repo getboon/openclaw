@@ -385,7 +385,9 @@ describe("createPdfTool", () => {
       expect(result.content).toEqual([{ type: "text", text: "bid set summary" }]);
       expectFields(result.details, { native: false });
       expect(nativeSpy).not.toHaveBeenCalled();
-      expect(extractSpy).toHaveBeenCalledTimes(1);
+      // The mock never reports coverage, so extraction continues in batches up to the
+      // default 20-page cap instead of silently stopping after the first 10-page batch.
+      expect(extractSpy).toHaveBeenCalledTimes(2);
 
       // No allocation proportional to the file: nothing base64-encodes the PDF bytes.
       const encodedFileSized = toStringSpy.mock.calls.some((args, index) => {
@@ -432,7 +434,9 @@ describe("createPdfTool", () => {
       expect(result.content).toEqual([{ type: "text", text: "combined summary" }]);
       expectFields(result.details, { native: false });
       expect(nativeSpy).not.toHaveBeenCalled();
-      expect(extractSpy).toHaveBeenCalledTimes(3);
+      // 3 PDFs x 2 batches each: the mock never reports coverage, so each PDF continues
+      // extracting up to the default 20-page cap instead of stopping after 10 pages.
+      expect(extractSpy).toHaveBeenCalledTimes(6);
     });
   });
 

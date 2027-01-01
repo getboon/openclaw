@@ -5,6 +5,15 @@
  */
 import { isRecord } from "@openclaw/normalization-core/record-coerce";
 import type { FileEntry, SessionEntry } from "../sessions/index.js";
+import type { ResetReason } from "../sessions/session-manager-types.js";
+
+const RESET_REASONS: ReadonlySet<string> = new Set<ResetReason>([
+  "new",
+  "reset",
+  "idle",
+  "daily",
+  "cron-stale",
+]);
 
 export const sessionEntryTypes = new Set<string>([
   "branch_summary",
@@ -247,10 +256,11 @@ export function isSessionEntry(entry: FileEntry): entry is SessionEntry {
       return isString(candidate.provider) && isString(candidate.modelId);
     }
     case "reset": {
-      // SAFETY: both fields are validated with isString() immediately below.
+      // SAFETY: both fields are validated below; reason is checked against the closed ResetReason set.
       const candidate = entry as { firstKeptEntryId?: unknown; reason?: unknown };
       return (
         isString(candidate.reason) &&
+        RESET_REASONS.has(candidate.reason) &&
         (candidate.firstKeptEntryId === undefined || isString(candidate.firstKeptEntryId))
       );
     }

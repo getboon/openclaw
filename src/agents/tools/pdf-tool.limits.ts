@@ -30,16 +30,26 @@ const NATIVE_INLINE_REQUEST_CAP_BYTES: Record<string, number> = {
 };
 const NATIVE_INLINE_REQUEST_CAP_DEFAULT_BYTES = 20 * 1024 * 1024;
 
+/**
+ * Prompt text and the rest of the JSON request envelope ride in the same request as the
+ * inlined PDFs, so a PDF payload sized to exactly reach the provider cap still overflows it.
+ * Not measured per call (the prompt isn't available here); a conservative fixed margin
+ * instead of zero.
+ */
+const NATIVE_INLINE_REQUEST_OVERHEAD_MARGIN_BYTES = 2 * 1024 * 1024;
+
 /** Whether every PDF in this call, base64-encoded into one request, fits the provider's cap. */
 export function canInlineNativePdfs(provider: string, pdfs: Array<{ buffer: Buffer }>): boolean {
   const rawBytes = pdfs.reduce((total, p) => total + p.buffer.byteLength, 0);
   const encodedBytes = Math.ceil(rawBytes / 3) * 4;
-  const cap = NATIVE_INLINE_REQUEST_CAP_BYTES[provider] ?? NATIVE_INLINE_REQUEST_CAP_DEFAULT_BYTES;
+  const cap =
+    (NATIVE_INLINE_REQUEST_CAP_BYTES[provider] ?? NATIVE_INLINE_REQUEST_CAP_DEFAULT_BYTES) -
+    NATIVE_INLINE_REQUEST_OVERHEAD_MARGIN_BYTES;
   return encodedBytes <= cap;
 }
 
 /**
- * Hard ceiling on accepted PDF bytes, applied on top of pdfMaxBytesMb.
+ * Hard ceiling on accepted PDF bytes, applied on top of pdfMaxMb.
  *
  * PDFium runs in a WASM heap capped at 2GiB, and FPDF_LoadMemDocument copies the whole file
  * into it, so the file and its per-page working set have to share those 2GiB. Measured on

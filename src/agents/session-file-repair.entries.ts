@@ -32,9 +32,8 @@ export function isSessionHeader(entry: unknown): entry is { type: string; id: st
 /**
  * Detect a `type: "message"` entry whose `message.role` is missing, `null`, or
  * not a non-empty string. Such entries surface in the wild as "null role"
- * JSONL corruption (e.g. #77228 reported transcripts that contained 935+
- * entries with null roles after an earlier failure). They cannot be replayed
- * to any provider — every provider router branches on `message.role` — and
+ * JSONL corruption after an earlier failure. They cannot be replayed to any
+ * provider — every provider router branches on `message.role` — and
  * preserving them through repair just relocates the corruption from the
  * original file into the post-repair file. Treat them as malformed lines:
  * drop during repair so the cleaned transcript no longer carries them.

@@ -113,8 +113,14 @@ function findNextSessionMessageEntry(
   return undefined;
 }
 
-function collectPersistedToolResultIds(entries: unknown[]): Set<string> {
-  const ids = new Set<string>();
+/**
+ * Counts persisted results per tool-call ID rather than a presence Set. IDs are
+ * normally provider-unique, but corrupted transcripts can repeat one across
+ * distinct tool calls; a Set would let one earlier persisted result mask every
+ * later occurrence of the same ID as already satisfied.
+ */
+function collectPersistedToolResultIds(entries: unknown[]): Map<string, number> {
+  const counts = new Map<string, number>();
   for (const entry of entries) {
     if (!entry || typeof entry !== "object") {
       continue;
@@ -131,10 +137,19 @@ function collectPersistedToolResultIds(entries: unknown[]): Set<string> {
     }
     const id = extractToolResultId(message);
     if (id) {
-      ids.add(id);
+      counts.set(id, (counts.get(id) ?? 0) + 1);
     }
   }
-  return ids;
+  return counts;
+}
+
+function hasUnclaimedPersistedResult(remaining: Map<string, number>, id: string): boolean {
+  const count = remaining.get(id) ?? 0;
+  if (count <= 0) {
+    return false;
+  }
+  remaining.set(id, count - 1);
+  return true;
 }
 
 function makeSyntheticToolResultEntry(params: {
@@ -165,9 +180,10 @@ export function insertMissingCodeModeToolResults(
   insertedToolResults: number;
   resultIds: Set<string>;
 } {
+  const persistedResultCounts = collectPersistedToolResultIds(entries);
   const resultIds = new Set(existingResultIds);
-  for (const resultId of collectPersistedToolResultIds(entries)) {
-    resultIds.add(resultId);
+  for (const id of persistedResultCounts.keys()) {
+    resultIds.add(id);
   }
   let insertedToolResults = 0;
   const out: unknown[] = [];
@@ -182,7 +198,10 @@ export function insertMissingCodeModeToolResults(
       entry.message as unknown as Extract<AgentMessage, { role: "assistant" }>,
     );
     for (const toolCall of toolCalls) {
-      if (resultIds.has(toolCall.id)) {
+      if (
+        existingResultIds.has(toolCall.id) ||
+        hasUnclaimedPersistedResult(persistedResultCounts, toolCall.id)
+      ) {
         continue;
       }
       out.push(
@@ -212,9 +231,10 @@ export function insertMissingMessageToolDeliveryMirrorResults(
   insertedToolResults: number;
   resultIds: Set<string>;
 } {
+  const persistedResultCounts = collectPersistedToolResultIds(entries);
   const resultIds = new Set(existingResultIds);
-  for (const resultId of collectPersistedToolResultIds(entries)) {
-    resultIds.add(resultId);
+  for (const id of persistedResultCounts.keys()) {
+    resultIds.add(id);
   }
   let insertedToolResults = 0;
   const out: unknown[] = [];
@@ -225,7 +245,16 @@ export function insertMissingMessageToolDeliveryMirrorResults(
     if (!isResponsesMessageToolRepairCandidate(entry)) {
       continue;
     }
-    if (!isTranscriptOnlyDeliveryMirrorEntry(findNextSessionMessageEntry(entries, i))) {
+    const mirror = findNextSessionMessageEntry(entries, i);
+    // SAFETY: narrowing the candidate's own id for the mirror-parent linkage check below.
+    const entryId = (entry as { id?: unknown }).id;
+    // SAFETY: narrowing the mirror candidate's parentId before comparing against entryId.
+    const mirrorParentId = mirror ? (mirror as { parentId?: unknown }).parentId : undefined;
+    if (
+      !isTranscriptOnlyDeliveryMirrorEntry(mirror) ||
+      typeof entryId !== "string" ||
+      mirrorParentId !== entryId
+    ) {
       continue;
     }
     const toolCalls = extractToolCallsFromAssistant(
@@ -233,7 +262,11 @@ export function insertMissingMessageToolDeliveryMirrorResults(
       entry.message as unknown as Extract<AgentMessage, { role: "assistant" }>,
     );
     for (const toolCall of toolCalls) {
-      if (!isMessageToolCallName(toolCall.name) || resultIds.has(toolCall.id)) {
+      if (
+        !isMessageToolCallName(toolCall.name) ||
+        existingResultIds.has(toolCall.id) ||
+        hasUnclaimedPersistedResult(persistedResultCounts, toolCall.id)
+      ) {
         continue;
       }
       out.push(

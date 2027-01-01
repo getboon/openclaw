@@ -258,6 +258,10 @@ export function readableSessionState(fileEntries: FileEntry[]): ReadableSessionS
     entries.push(repaired);
     acceptedIds.add(repaired.id);
     acceptedEntryById.set(repaired.id, repaired);
+    // A later valid row can reuse an id an earlier row had rejected. Drop that stale
+    // bookkeeping now, or a subsequent child's parentId lookup keeps walking past this
+    // now-accepted entry to its old rejected parent, detaching it from the valid row.
+    rejectedParentById.delete(repaired.id);
     effectiveAppendParentId = repaired.id;
     if (isSessionTranscriptSideAppendEntry(rawRecord)) {
       effectiveAppendMode = "side";

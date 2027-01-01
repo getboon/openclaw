@@ -233,20 +233,33 @@ export async function buildPdfExtractionPipeline(params: {
     if (firstRequestedPages.length > 0) {
       chunks.push(...(await extractBatch(firstRequestedPages)));
     }
-    if (documentPageCount !== undefined) {
-      const allRequestedPages =
-        pageNumbers ?? pageRange(1, Math.min(documentPageCount, Math.max(0, configuredMaxPages)));
-      for (
-        let offset = PDF_EXTRACTION_BATCH_PAGES;
-        offset < allRequestedPages.length;
-        offset += PDF_EXTRACTION_BATCH_PAGES
-      ) {
-        chunks.push(
-          ...(await extractBatch(
-            allRequestedPages.slice(offset, offset + PDF_EXTRACTION_BATCH_PAGES),
-          )),
-        );
-      }
+    // Coverage is optional per the document-extractor contract (custom plugins may omit
+    // it). Fall back to configuredMaxPages, matching the first batch's own unclamped
+    // request, instead of silently dropping every page past the first batch.
+    const allRequestedPages =
+      pageNumbers ??
+      pageRange(
+        1,
+        Math.max(
+          0,
+          documentPageCount !== undefined
+            ? Math.min(documentPageCount, configuredMaxPages)
+            : configuredMaxPages,
+        ),
+      );
+    for (
+      let offset = PDF_EXTRACTION_BATCH_PAGES;
+      offset < allRequestedPages.length;
+      offset += PDF_EXTRACTION_BATCH_PAGES
+    ) {
+      // Re-check between batches, not just once per PDF, so cancellation during a
+      // long multi-batch document does not wait for every remaining batch to resolve.
+      signal?.throwIfAborted();
+      chunks.push(
+        ...(await extractBatch(
+          allRequestedPages.slice(offset, offset + PDF_EXTRACTION_BATCH_PAGES),
+        )),
+      );
     }
     const pdfChunks = chunks.filter((chunk) => chunk.pdfIndex === pdfIndex);
     const summary = aggregatePdfCoverage({

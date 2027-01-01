@@ -80,12 +80,11 @@ export const IMPLICIT_YIELD_CONTINUATION_INSTRUCTION =
   "The previous turn spawned a sub-agent whose result this answer depends on, but ended with plain text instead of calling sessions_yield. That text was not delivered. Call sessions_yield now with a one-line progress message instead of answering — you will be resumed once the sub-agent completes.";
 
 /**
- * ENG-18893: silently retries once more (same session, `/retry`'s own nudge
- * text) when a real reply landed but `payloads.ts` classified an unrecovered
- * exec-class tool failure as non-terminal — the same condition that would
- * otherwise surface "N steps didn't finish" plus a manual Retry button. Bounded
- * by `maxRetryAttempts` (matches booneval's own proven nudge cap) so a
- * persistently-failing step can't loop forever.
+ * Silently retries once more (same session, `/retry`'s own nudge text) when a
+ * real reply landed but `payloads.ts` classified an unrecovered exec-class
+ * tool failure as non-terminal — the same condition that would otherwise
+ * surface "N steps didn't finish" plus a manual Retry button. Bounded by
+ * `maxRetryAttempts` so a persistently-failing step can't loop forever.
  */
 export function shouldRetryUnfinishedSteps(params: {
   aborted: boolean;
@@ -121,8 +120,10 @@ export function shouldRetryUnfinishedSteps(params: {
 }
 
 // Unsigned thinking blocks have no cryptographic signature; assessLastAssistantMessage
-// returns "incomplete-thinking" for them. Empty content also returns "incomplete-thinking",
-// so the content.length > 0 guard is required to distinguish the two cases.
+// returns "incomplete-thinking" for them. It also returns "incomplete-thinking" for empty
+// content, and for an unsigned thinking block alongside real tool-call/text content, so both
+// the content.length > 0 guard and the hasOnlyAssistantReasoningContent check below are
+// required to confirm the turn is actually thinking-only, not merely thinking-containing.
 function isUnsignedThinkingOnlyAssistantTurn(message: unknown): boolean {
   if (message == null || typeof message !== "object") {
     return false;
@@ -133,7 +134,11 @@ function isUnsignedThinkingOnlyAssistantTurn(message: unknown): boolean {
     return false;
   }
   // SAFETY: same structural guard as isReasoningOnlyAssistantTurn above.
-  return assessLastAssistantMessage(message as AgentMessage) === "incomplete-thinking";
+  if (assessLastAssistantMessage(message as AgentMessage) !== "incomplete-thinking") {
+    return false;
+  }
+  // SAFETY: same structural guard; hasOnlyAssistantReasoningContent re-validates role/content shape.
+  return hasOnlyAssistantReasoningContent(message as { role?: unknown; content?: unknown });
 }
 
 export function shouldRetrySilentErrorAssistantTurn(params: {
