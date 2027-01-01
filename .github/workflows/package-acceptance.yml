@@ -463,6 +463,7 @@ jobs:
       telegram_enabled: ${{ steps.profile.outputs.telegram_enabled }}
       telegram_mode: ${{ steps.profile.outputs.telegram_mode }}
       telegram_scenarios: ${{ steps.profile.outputs.telegram_scenarios }}
+      workflow_sha: ${{ steps.workflow_sha.outputs.sha }}
     steps:
       - name: Prepare Git owner
         uses: openclaw/openclaw/.github/actions/git-owner@dd4528b6393e7d00063067a080ca7241b48ce475
@@ -542,6 +543,14 @@ jobs:
               f"commit reachable from {default_branch} or release/*."
           )
           PYTHON
+
+      # Downstream jobs re-checkout this same ref independently (actions/checkout
+      # is not shared across jobs). Pin them to the exact commit validated above
+      # instead of re-resolving inputs.workflow_ref, which could move between this
+      # validation and a later job's own checkout.
+      - name: Record validated workflow SHA
+        id: workflow_sha
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Setup Node environment
         uses: ./.github/actions/setup-node-env
@@ -1023,7 +1032,10 @@ jobs:
       - name: Checkout package workflow ref
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.workflow_ref }}
+          # Pinned to the SHA resolve_package already validated, not
+          # inputs.workflow_ref directly: the mutable ref could move between
+          # that validation and this job's own checkout.
+          ref: ${{ needs.resolve_package.outputs.workflow_sha }}
           fetch-depth: 1
           persist-credentials: false
 
@@ -1071,7 +1083,8 @@ jobs:
       - name: Checkout package workflow ref
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.workflow_ref }}
+          # Same validated-SHA pin as package_integrity above.
+          ref: ${{ needs.resolve_package.outputs.workflow_sha }}
           fetch-depth: 1
           persist-credentials: false
 
@@ -1253,7 +1266,10 @@ jobs:
       prepublish_plugin_registry_artifact_run_attempt: ${{ fromJSON(needs.resolve_package.outputs.prepublish_plugin_registry_json || '{}').prepublishPluginRegistryArtifactRunAttempt || '' }}
       prepublish_plugin_registry_manifest_sha256: ${{ fromJSON(needs.resolve_package.outputs.prepublish_plugin_registry_json || '{}').prepublishPluginRegistryManifestSha256 || '' }}
       package_label: openclaw@${{ needs.resolve_package.outputs.package_version }}
-      harness_ref: ${{ inputs.workflow_ref }}
+      # Same validated-SHA pin as package_integrity/npm_12_install_sh: this flows
+      # straight into an unvalidated checkout in npm-telegram-beta-e2e.yml, which
+      # runs with secret-bearing qa-live-shared environment access.
+      harness_ref: ${{ needs.resolve_package.outputs.workflow_sha }}
       provider_mode: ${{ needs.resolve_package.outputs.telegram_mode }}
       scenario: ${{ needs.resolve_package.outputs.telegram_scenarios }}
     secrets:
