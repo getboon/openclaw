@@ -266,7 +266,7 @@ function resolveOpenAIResponsesTextFormat(
 // instead, which would otherwise silently miss the 30-minute-TTL branch.
 function resolveOpenAIResponsesCachePolicyModel(model: Model): Model {
   return model.api === "openclaw-openai-responses-transport"
-    ? ({ ...model, api: "openai-responses" } as Model)
+    ? ({ ...model, api: "openai-responses" } as Model) // SAFETY: reassigns the literal `api` field to the one other literal the cache-policy lookup recognizes.
     : model;
 }
 
