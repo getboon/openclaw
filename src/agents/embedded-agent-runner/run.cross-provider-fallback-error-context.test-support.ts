@@ -154,11 +154,7 @@ function runCompactionRemovedFallbackAttempt(ownedState: OpenClawTestState) {
 
 async function expectDeepseekFallbackError(promise: Promise<unknown>) {
   await expect(promise).rejects.toBeInstanceOf(MockedFailoverError);
-  // Boon's billing copy (formatBillingErrorMessage, src/agents/failover/user-copy.ts)
-  // deliberately drops provider/model attribution: a Boon user runs against
-  // their org's token allocation, not a provider API key, so the message
-  // cannot name "which provider" failed. The attribution proof this test
-  // exists for lives in the classifier call assertion below instead.
+  // Billing copy intentionally omits provider/model; the classifier assertion below verifies current-attempt attribution.
   await expect(promise).rejects.toThrow("out of Boon Agent tokens");
   expect(mockedIsRateLimitAssistantError).toHaveBeenCalledTimes(1);
   const rateLimitCalls = mockedIsRateLimitAssistantError.mock.calls as unknown[][];

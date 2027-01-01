@@ -946,16 +946,11 @@ async function runEmbeddedAgentInternal(
       const started = Date.now();
       const fastModeStarted = params.fastModeStartedAtMs ?? started;
       // A caller-omitted cutoff falls back to the selected model's own
-      // configured value (agents.defaults.models["<provider>/<model>"].params
-      // .fastAutoOnSeconds), not straight to the global default - the latter
-      // silently overrode any per-model auto-off tuning.
-      const fastModeAutoOnSeconds =
-        params.fastModeAutoOnSeconds ??
-        resolveFastModeModelAutoOnSeconds({
-          cfg: params.config,
-          provider: params.provider,
-          model: params.model,
-        });
+      // configured value, not straight to the global default. Deferred until
+      // the effective provider/model is resolved below (params.provider/model
+      // are only the raw request fields; an alias or configured default would
+      // otherwise miss its per-model fastAutoOnSeconds override entirely).
+      let fastModeAutoOnSeconds = params.fastModeAutoOnSeconds;
       const fastModeAutoProgressState: FastModeAutoProgressState =
         params.fastModeAutoProgressState ?? {
           offAnnounced: false,
@@ -1336,6 +1331,14 @@ async function runEmbeddedAgentInternal(
           lane: globalLane,
         });
       }
+      // Deferred until here: this is the effective provider/model actually
+      // admitted for this run, after configured-default/alias resolution,
+      // model-selection hooks, and provider discovery all had their say.
+      fastModeAutoOnSeconds ??= resolveFastModeModelAutoOnSeconds({
+        cfg: params.config,
+        provider,
+        model: modelId,
+      });
       let runtimeModel = model;
 
       const resolvedRuntimeModel = resolveEffectiveRuntimeModel({
