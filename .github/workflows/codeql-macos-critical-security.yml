@@ -20,7 +20,11 @@ permissions:
 jobs:
   macos:
     name: Critical Security (macOS)
-    runs-on: blacksmith-12vcpu-macos-26
+    # Blacksmith macOS runners are canonical-repo-only; this job has no pull_request
+    # trigger (workflow_dispatch/schedule only), so fork safety is about runner
+    # availability, not trust. Without this guard the job queues for Blacksmith
+    # hosts the fork can never acquire and is auto-cancelled at GitHub's 24h cap.
+    runs-on: ${{ github.repository == 'openclaw/openclaw' && 'blacksmith-12vcpu-macos-26' || 'macos-26' }}
     timeout-minutes: 45
     steps:
       - name: Checkout
