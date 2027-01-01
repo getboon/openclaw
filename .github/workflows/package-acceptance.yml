@@ -481,10 +481,17 @@ jobs:
       # later, scripts/resolve-openclaw-package-candidate.mts straight out of its
       # checkout. A caller naming an arbitrary workflow_ref got code execution in a
       # job whose cache-mode: restore step holds a default-branch-scoped cache token.
-      # Reject anything not reachable from main or release/* before any of that runs.
+      # Reject anything not reachable from the repo's own default branch or
+      # release/* before any of that runs. The default branch is read from
+      # github.event.repository.default_branch (already this repo's established
+      # pattern for fork/canonical drift, e.g. ci.yml, openclaw-performance.yml)
+      # rather than hardcoded "main": this fork's own integration branch is
+      # "boon", and a hardcoded "main" would reject every legitimate dispatch
+      # here with a maintainer-trusted workflow_ref.
       - name: Validate workflow_ref is on a trusted branch
         env:
           WORKFLOW_REF: ${{ inputs.workflow_ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
           exec python3 -I -S "$CI_GIT_OWNER" --policy - <<'PYTHON'
@@ -494,6 +501,7 @@ jobs:
           from ci_git_owner import GitFailure, git_output, run_git
 
           workspace = os.environ["GITHUB_WORKSPACE"]
+          default_branch = os.environ["DEFAULT_BRANCH"]
 
           def fail(message):
               print(message, file=sys.stderr)
@@ -513,12 +521,12 @@ jobs:
               "fetch",
               "--no-tags",
               "origin",
-              "+refs/heads/main:refs/remotes/origin/main",
+              f"+refs/heads/{default_branch}:refs/remotes/origin/{default_branch}",
               "+refs/heads/release/*:refs/remotes/origin/release/*",
               timeout=120,
               reclaim_locks=True,
           )
-          if is_ancestor("origin/main"):
+          if is_ancestor(f"refs/remotes/origin/{default_branch}"):
               raise SystemExit(0)
           release_refs = [
               line
@@ -531,7 +539,7 @@ jobs:
               raise SystemExit(0)
           fail(
               f"package-acceptance workflow_ref {os.environ['WORKFLOW_REF']!r} must resolve to a "
-              "commit reachable from main or release/*."
+              f"commit reachable from {default_branch} or release/*."
           )
           PYTHON
 
