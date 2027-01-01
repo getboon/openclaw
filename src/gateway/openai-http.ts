@@ -784,7 +784,7 @@ function resolveChatCompletionUsage(result: unknown): OpenAiChatCompletionsUsage
 
 function resolveIncludeUsageForStreaming(payload: OpenAiChatCompletionRequest): boolean {
   // Keep parsing aligned with OpenAI wire-format field names.
-  // Flow reference: src/agents/openai-transport-stream.ts:1262-1273
+  // Flow reference: packages/ai/src/transports/openai-completions-params.ts:320
   const streamOptions = payload.stream_options;
   if (!streamOptions || typeof streamOptions !== "object" || Array.isArray(streamOptions)) {
     return false;

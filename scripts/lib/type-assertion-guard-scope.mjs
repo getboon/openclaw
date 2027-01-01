@@ -123,7 +123,6 @@ export const CHAINED_ASSERTION_EXCLUDED_ROOTS = [
   "src/agents/model-auth-model.ts", // Null Authorization sentinel crosses the SDK's string-only header type.
   "src/agents/model-provider-auth.ts", // Route-fact cache keys cross a config-only hash API.
   "src/agents/modes/interactive/theme/theme.ts", // Global symbol registry and Proxy receiver bridge duplicate module copies.
-  "src/agents/openai-transport-stream.ts", // Completions params stay a dynamically built untyped dict; the streaming overload's settled value has no provable structural link to it without a disproportionate rewrite of the builder.
   "src/agents/session-file-repair.ts", // Synthetic repair entries and historical transcript shapes cross the strict SessionMessageEntry/AgentMessage contracts by design.
   "src/agents/sessions/tools/read.ts", // Model-emitted tool-call args are an untrusted dynamic dict; the schema validator downstream is the real boundary, not this alias-rename step.
   "src/agents/sessions/tools/write.ts", // Model-emitted tool-call args are an untrusted dynamic dict; the schema validator downstream is the real boundary, not this alias-rename step.

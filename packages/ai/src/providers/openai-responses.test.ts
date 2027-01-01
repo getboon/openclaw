@@ -183,6 +183,22 @@ describe("OpenAI Responses provider", () => {
     }
   });
 
+  it("keeps Astra's native cache option after simple transport preparation", () => {
+    // A proxy/transport-prepared model carries the "openclaw-openai-responses-transport"
+    // alias rather than "openai-responses"; the Astra 30-minute-TTL contract must still apply.
+    const requestModel = {
+      ...model({ id: "gpt-6-astra" }),
+      api: "openclaw-openai-responses-transport",
+    } as unknown as Model<"openai-responses">;
+    const params = buildOpenAIResponsesParams(requestModel, context, {
+      apiKey: "sentinel-key",
+      cacheRetention: "long",
+    }) as Record<string, unknown>;
+
+    expect(params.prompt_cache_options).toEqual({ ttl: "30m" });
+    expect(params).not.toHaveProperty("prompt_cache_retention");
+  });
+
   it.each([
     { reasoningEffort: undefined, expectedEffort: undefined },
     { reasoningEffort: "minimal", expectedEffort: "low" },

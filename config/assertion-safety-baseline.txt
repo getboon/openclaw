@@ -1936,7 +1936,6 @@ src/agents/openai-completions-string-content.ts	5
 src/agents/openai-model-routes.ts	2
 src/agents/openai-reasoning-compat.ts	1
 src/agents/openai-responses-payload-policy.ts	3
-src/agents/openai-transport-stream.ts	132
 src/agents/openclaw-tools.requester-yield.ts	2
 src/agents/plugin-model-catalog.ts	4
 src/agents/plugin-text-transforms.ts	5
