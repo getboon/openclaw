@@ -119,11 +119,9 @@ export function shouldRetryUnfinishedSteps(params: {
   return params.retryAttempts < params.maxRetryAttempts;
 }
 
-// Unsigned thinking blocks have no cryptographic signature; assessLastAssistantMessage
-// returns "incomplete-thinking" for them. It also returns "incomplete-thinking" for empty
-// content, and for an unsigned thinking block alongside real tool-call/text content, so both
-// the content.length > 0 guard and the hasOnlyAssistantReasoningContent check below are
-// required to confirm the turn is actually thinking-only, not merely thinking-containing.
+// Unsigned thinking, empty content, and an unsigned thinking block mixed with real
+// tool-call/text content all make assessLastAssistantMessage return "incomplete-thinking",
+// so both the content.length > 0 guard and the hasOnlyAssistantReasoningContent check below are required.
 function isUnsignedThinkingOnlyAssistantTurn(message: unknown): boolean {
   if (message == null || typeof message !== "object") {
     return false;
