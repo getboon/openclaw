@@ -1828,7 +1828,6 @@ src/agents/embedded-agent-runner/run/context-recovery-state.ts	2
 src/agents/embedded-agent-runner/run/helpers.ts	3
 src/agents/embedded-agent-runner/run/history-image-prune.ts	8
 src/agents/embedded-agent-runner/run/images.ts	7
-src/agents/embedded-agent-runner/run/incomplete-turn.ts	9
 src/agents/embedded-agent-runner/run/llm-idle-timeout.ts	3
 src/agents/embedded-agent-runner/run/message-tool-terminal.ts	1
 src/agents/embedded-agent-runner/run/message-transform-stream-wrapper.ts	3
@@ -1975,7 +1974,7 @@ src/agents/sandbox/test-args.ts	1
 src/agents/sandbox/tool-policy.ts	2
 src/agents/session-activity-notes.ts	1
 src/agents/session-dirs.ts	2
-src/agents/session-file-repair.ts	29
+src/agents/session-file-repair.ts	8
 src/agents/session-model-auto-revert.ts	1
 src/agents/session-placement-admission.ts	1
 src/agents/session-raw-append-message.ts	2
