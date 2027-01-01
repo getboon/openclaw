@@ -66,11 +66,10 @@ if (process.env.VITEST || process.env.NODE_ENV === "test") {
 
 function hashCliAuthEpochPart(value: string): string {
   // Epoch hashes detect local auth-state changes; they are not password
-  // storage or credential verification. An inline `codeql[...]` suppression
-  // does not take effect in this repo's CodeQL setup (confirmed: this exact
-  // comment left js/insufficient-password-hash open); the accepted-finding
-  // record lives in .github/codeql/codeql-core-auth-secrets-critical-security.yml
-  // instead.
+  // storage or credential verification. js/insufficient-password-hash here is
+  // an accepted false positive, dismissed per-alert in GitHub code scanning
+  // rather than excluded query-wide, so the query still covers the rest of
+  // this profile's auth/secrets paths.
   return crypto.createHash("sha256").update(value).digest("hex");
 }
 

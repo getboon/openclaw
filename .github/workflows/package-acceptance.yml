@@ -476,19 +476,9 @@ jobs:
           filter: blob:none
           persist-credentials: false
 
-      # workflow_ref is documented as "Trusted repo ref for workflow scripts and Docker
-      # E2E harness" (unlike package_ref/package_spec, which name the candidate under
-      # test), but nothing validated that trust before loading setup-node-env and,
-      # later, scripts/resolve-openclaw-package-candidate.mts straight out of its
-      # checkout. A caller naming an arbitrary workflow_ref got code execution in a
-      # job whose cache-mode: restore step holds a default-branch-scoped cache token.
-      # Reject anything not reachable from the repo's own default branch or
-      # release/* before any of that runs. The default branch is read from
-      # github.event.repository.default_branch (already this repo's established
-      # pattern for fork/canonical drift, e.g. ci.yml, openclaw-performance.yml)
-      # rather than hardcoded "main": this fork's own integration branch is
-      # "boon", and a hardcoded "main" would reject every legitimate dispatch
-      # here with a maintainer-trusted workflow_ref.
+      # Accept workflow code only from the repository default branch or a release
+      # branch; otherwise a caller can execute untrusted checkout code before the
+      # cache-bearing setup steps.
       - name: Validate workflow_ref is on a trusted branch
         env:
           WORKFLOW_REF: ${{ inputs.workflow_ref }}

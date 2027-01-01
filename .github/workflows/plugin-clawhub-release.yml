@@ -221,13 +221,7 @@ jobs:
 
       - name: Validate ref is on a trusted publish branch
         env:
-          # github.ref_name only: this is this job's own trust anchor for the
-          # Tideclaw alpha-branch ancestry check below, so it must come from
-          # the immutable ref the job is actually running on, not from a
-          # caller-settable input (release_publish_branch is correlated
-          # against an independently-verified approval run elsewhere, in
-          # validate_release_publish_approval - that is a different check with
-          # a different, legitimate reason to read the input instead).
+          # Use this run's ref for ancestry trust; caller input could select an unrelated branch.
           TRUSTED_PUBLISH_BRANCH: ${{ github.ref_name }}
         run: |
           set -euo pipefail

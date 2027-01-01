@@ -33,6 +33,9 @@ export type OpaqueRuntimeOwnerKind = "cli-runtime" | "plugin-harness" | "aws-sdk
 const authBindingFingerprintKey = crypto.randomBytes(32);
 
 function hashAuthBinding(value: unknown): string {
+  // js/insufficient-password-hash here is an accepted false positive (keyed
+  // HMAC over non-secret ownership fields, not password storage), dismissed
+  // per-alert in GitHub code scanning rather than excluded query-wide.
   return crypto
     .createHmac("sha256", authBindingFingerprintKey)
     .update(JSON.stringify(value))

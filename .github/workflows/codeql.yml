@@ -39,14 +39,8 @@ on:
       - "scripts/**"
       - "src/**"
   push:
-    # "branches:" is a literal webhook filter (no ${{ }} expressions), so both
-    # the canonical default branch and this fork's own integration branch need
-    # to be listed. Without "boon" here, no merge to this fork's default
-    # branch ever refreshed the CodeQL baseline; every default-branch diff
-    # comparison fell back to whatever the last nightly schedule run measured,
-    # up to 24h stale, which is why large merges (the v2026.8.35 sync, #349)
-    # lost baseline comparison for every alert regardless of whether the merge
-    # actually introduced them.
+    # Refresh the default-branch baseline for both the canonical and fork integration branches.
+    # `branches` is a literal webhook filter, so both names must be listed explicitly.
     branches:
       - main
       - boon
@@ -55,7 +49,7 @@ on:
 
 concurrency:
   group: codeql-${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && format('manual-{0}', github.run_id) || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('ref-{0}', github.ref) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && contains(fromJSON('["refs/heads/main", "refs/heads/boon"]'), github.ref)) }}
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
