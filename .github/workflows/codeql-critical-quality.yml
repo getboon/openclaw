@@ -25,7 +25,7 @@ on:
           - session-diagnostics-boundary
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths:
+    paths: &critical_quality_paths
       - ".github/codeql/**"
       - ".github/workflows/codeql-critical-quality.yml"
       - "extensions/*.ts"
@@ -130,6 +130,16 @@ on:
       - "src/process/**"
       - "src/secrets/**"
       - "src/security/**"
+  # This workflow had no push: trigger at all, so (unlike codeql.yml, which at
+  # least refreshed on canonical main) no merge ever refreshed this profile's
+  # default-branch baseline on either org; only the nightly schedule did, up
+  # to 24h stale. "branches:" is a literal webhook filter (no ${{ }}
+  # expressions), so both orgs' default branches are listed explicitly.
+  push:
+    branches:
+      - main
+      - boon
+    paths: *critical_quality_paths
   schedule:
     - cron: "30 6 * * *"
 

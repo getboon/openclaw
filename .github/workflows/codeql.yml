@@ -39,8 +39,17 @@ on:
       - "scripts/**"
       - "src/**"
   push:
+    # "branches:" is a literal webhook filter (no ${{ }} expressions), so both
+    # the canonical default branch and this fork's own integration branch need
+    # to be listed. Without "boon" here, no merge to this fork's default
+    # branch ever refreshed the CodeQL baseline; every default-branch diff
+    # comparison fell back to whatever the last nightly schedule run measured,
+    # up to 24h stale, which is why large merges (the v2026.8.35 sync, #349)
+    # lost baseline comparison for every alert regardless of whether the merge
+    # actually introduced them.
     branches:
       - main
+      - boon
   schedule:
     - cron: "0 6 * * *"
 
