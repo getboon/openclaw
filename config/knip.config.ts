@@ -740,6 +740,10 @@ const config = {
       ],
       project: ["src/**/*.ts!"],
     },
+    "packages/speech-core": {
+      entry: ["api.ts!", "runtime-api.ts!", "speaker.ts!", "voice-models.ts!"],
+      project: ["*.ts!", "src/**/*.ts!"],
+    },
     "packages/terminal-core": {
       entry: [
         "src/index.ts!",

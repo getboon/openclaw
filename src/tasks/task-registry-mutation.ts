@@ -1,6 +1,7 @@
 import { normalizeOptionalString } from "@openclaw/normalization-core/string-coerce";
 import { runWithGatewayIndependentRootWorkAdmission } from "../process/gateway-work-admission.js";
 import { normalizeDeliveryContext } from "../utils/delivery-context.shared.js";
+import type { DeliveryContext } from "../utils/delivery-context.types.js";
 import { isTaskFlowCancellationPending } from "./task-cancellation-state.js";
 import { isTerminalTaskStatus } from "./task-executor-policy.js";
 import { isTerminalTaskFlow } from "./task-flow-registry.types.js";
@@ -37,7 +38,12 @@ import {
   tryPersistTaskDeliveryStateUpsert,
   tryPersistTaskUpsert,
 } from "./task-registry-state.js";
-import type { TaskDeliveryState, TaskRecord } from "./task-registry.types.js";
+import type {
+  JsonValue,
+  TaskDeliveryState,
+  TaskDeliveryStatus,
+  TaskRecord,
+} from "./task-registry.types.js";
 import { resolveTaskCleanupAfter } from "./task-retention.js";
 
 function syncManagedFlowCancellationFromTask(task: TaskRecord): void {
@@ -261,7 +267,8 @@ export function publishTaskRecordAfterAtomicStore(record: TaskRecord): TaskRecor
   return cloneTaskRecord(next);
 }
 
-export function upsertTaskDeliveryState(state: TaskDeliveryState): TaskDeliveryState {
+/** Returns undefined, leaving prior state untouched, only when the write fails to persist. */
+export function upsertTaskDeliveryState(state: TaskDeliveryState): TaskDeliveryState | undefined {
   const current = taskDeliveryStates.get(state.taskId);
   const next: TaskDeliveryState = {
     taskId: state.taskId,
@@ -276,9 +283,7 @@ export function upsertTaskDeliveryState(state: TaskDeliveryState): TaskDeliveryS
     return cloneTaskDeliveryState({ taskId: state.taskId });
   }
   if (!tryPersistTaskDeliveryStateUpsert(next)) {
-    return current
-      ? cloneTaskDeliveryState(current)
-      : cloneTaskDeliveryState({ taskId: state.taskId });
+    return undefined;
   }
   taskDeliveryStates.set(state.taskId, next);
   return cloneTaskDeliveryState(next);
@@ -289,21 +294,67 @@ export function getTaskDeliveryState(taskId: string): TaskDeliveryState | undefi
   return state ? cloneTaskDeliveryState(state) : undefined;
 }
 
-/** Point a live sub-agent task at the run that replaced its old run, so the new run's end settles it. */
-export function rekeySubagentTaskRunId(params: {
+/**
+ * When a native subagent's gateway dispatch goes out-of-process, the trusted
+ * `native_subagent` tracking marker cannot cross that boundary, so the Gateway's
+ * generic CLI task tracking (src/gateway/server-methods/agent-task-tracking.ts)
+ * claims the run first and stamps a `cli`-runtime row for it. The subagent
+ * registry then skips creating its own row to avoid a duplicate. Without this
+ * reclaim, every later subagent-scoped write (status, delivery credit) is
+ * filtered by `runtime === "subagent"` and silently matches nothing, so the
+ * row's `deliveryStatus` never leaves its CLI-tracking default.
+ */
+export function reclaimCliTrackedTaskForSubagent(params: {
+  runId: string;
   childSessionKey: string;
-  fromRunId: string;
-  toRunId: string;
-}): void {
+  task: string;
+  /** The subagent's authoritative requester session, not the Gateway CLI row's
+      own `ownerKey` (which the generic tracker stamps as the child session itself). */
+  ownerKey: string;
+  requesterOrigin?: DeliveryContext;
+  label?: string;
+  agentId?: string;
+  requesterAgentId?: string;
+  deliveryStatus: TaskDeliveryStatus;
+  detail?: JsonValue;
+}): TaskRecord | undefined {
   restoreTaskRegistryOnce();
   const childSessionKey = normalizeOptionalString(params.childSessionKey);
-  for (const task of getTasksByRunId(params.fromRunId)) {
-    if (
-      task.runtime === "subagent" &&
+  const candidate = getTasksByRunId(params.runId).find(
+    (task) =>
+      task.runtime === "cli" &&
       !isTerminalTaskStatus(task.status) &&
-      normalizeOptionalString(task.childSessionKey) === childSessionKey
-    ) {
-      updateTask(task.taskId, { runId: params.toRunId });
+      normalizeOptionalString(task.childSessionKey) === childSessionKey,
+  );
+  if (!candidate) {
+    return undefined;
+  }
+  // requesterOrigin lives on TaskDeliveryState, not TaskRecord; repoint it from
+  // the CLI row's own channel to the subagent's requester. Abort (return
+  // undefined, leave the cli row untouched) if that write doesn't persist.
+  const requesterOrigin = normalizeDeliveryContext(params.requesterOrigin);
+  if (requesterOrigin) {
+    const currentDeliveryState = taskDeliveryStates.get(candidate.taskId);
+    const deliveryState = upsertTaskDeliveryState({
+      taskId: candidate.taskId,
+      requesterOrigin,
+      lastNotifiedEventAt: currentDeliveryState?.lastNotifiedEventAt,
+    });
+    if (!deliveryState) {
+      return undefined;
     }
   }
+  return (
+    updateTask(candidate.taskId, {
+      runtime: "subagent",
+      task: params.task,
+      ownerKey: params.ownerKey,
+      requesterSessionKey: params.ownerKey,
+      label: params.label ?? candidate.label,
+      agentId: params.agentId ?? candidate.agentId,
+      requesterAgentId: params.requesterAgentId ?? candidate.requesterAgentId,
+      deliveryStatus: params.deliveryStatus,
+      ...(params.detail !== undefined ? { detail: params.detail } : {}),
+    }) ?? undefined
+  );
 }

@@ -41,7 +41,7 @@ export {
 } from "./task-registry-query.js";
 export {
   publishTaskRecordAfterAtomicStore,
-  rekeySubagentTaskRunId,
+  reclaimCliTrackedTaskForSubagent,
 } from "./task-registry-mutation.js";
 export { ensureTaskRegistryReady, reloadTaskRegistryFromStore } from "./task-registry-state.js";
 

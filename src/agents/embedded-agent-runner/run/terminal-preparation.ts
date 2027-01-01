@@ -2,7 +2,7 @@ import { copyReplyPayloadMetadata } from "../../../auto-reply/reply-payload.js";
 import type { AssistantMessage } from "../../../llm/types.js";
 import { estimateAggregateUsageCost, resolveModelCostConfig } from "../../../utils/usage-format.js";
 import { projectAgentRunAttemptTerminal } from "../../agent-run-terminal-outcome.js";
-import type { AgentRunTerminalReceipt } from "../../agent-run-terminal-receipt.js";
+import { buildAgentRunTerminalReceipt } from "../../agent-run-terminal-receipt.js";
 import type { AuthProfileStore } from "../../auth-profiles.js";
 import type { PreparedProviderFailoverOwner } from "../../failover/provider-patterns.js";
 import { getCoreTtsAttemptResultMediaUrls } from "../../tools/tts-tool-result-provenance.js";
@@ -148,39 +148,19 @@ export function prepareEmbeddedRunTerminal(input: {
     ? (resolveFinalAssistantRawText(terminalAssistant) ?? attemptFinalText)
     : undefined;
   const terminalTurnId = (attempt as { terminalTurnId?: string }).terminalTurnId;
-  const successfulToolNames = [
-    ...new Set(
-      attempt.toolMetas
-        .filter((entry) => entry.isError === false)
-        .map((entry) => entry.toolName.trim())
-        .filter(Boolean),
-    ),
-  ];
-  const missingNestedToolNames = [
-    ...new Set(
-      (attempt.successfulNestedToolNames ?? []).map((name) => name.trim()).filter(Boolean),
-    ),
-  ]
-    .filter((name) => !successfulToolNames.includes(name))
-    .toSorted();
-  successfulToolNames.push(...missingNestedToolNames);
   Object.assign(agentMeta, {
-    terminalReceipt: {
+    terminalReceipt: buildAgentRunTerminalReceipt({
       runId: runParams.runId,
       sessionId: input.sessionIdUsed,
-      turnId: terminalTurnId?.trim() || runParams.runId,
-      requested: { provider: input.provider, model: input.model },
-      effective: {
-        provider: reportedModelRef.provider,
-        model: reportedModelRef.model,
-        responseModel,
-      },
-      successfulToolNames,
-      rerouted:
-        reportedModelRef.provider !== input.provider ||
-        reportedModelRef.model !== input.model ||
-        responseModel !== input.model,
-    } satisfies Omit<AgentRunTerminalReceipt, "terminalDisposition">,
+      turnId: terminalTurnId,
+      requestedProvider: input.provider,
+      requestedModel: input.model,
+      effectiveProvider: reportedModelRef.provider,
+      effectiveModel: reportedModelRef.model,
+      responseModel,
+      toolMetas: attempt.toolMetas,
+      additionalSuccessfulToolNames: attempt.successfulNestedToolNames,
+    }),
   });
   // A yielded attempt ends before message_end. Its aborted tool-call assistant,
   // not an earlier completed cycle, owns paused-turn classification.
