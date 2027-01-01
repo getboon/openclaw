@@ -1328,13 +1328,9 @@ describe("plugin publication artifact", () => {
       ]),
     );
 
-    // tar v8.1.9 hardened entry parsing to reject a regular-file header with a
-    // trailing slash and a non-zero body as a malformed archive outright,
-    // rather than silently coercing it into an empty Directory entry the way
-    // earlier tar majors did. The generic consumer no longer needs our help
-    // to catch this, but the production parser's own independent raw-header
-    // check below still guards the same corruption regardless of which tar
-    // version ends up parsing the artifact.
+    // A regular-file entry with a directory-style trailing slash and non-zero
+    // content is a malformed archive; the production parser's own raw-header
+    // check rejects it independently of the generic consumer.
     await expect(
       tar.t({
         file: tarballPath,
@@ -1455,12 +1451,9 @@ describe("plugin publication artifact", () => {
       },
       message: new RegExp(`${field} must not use base-256 encoding`, "u"),
     })),
-    // tar v8.1.9 hardened header parsing across this whole table: its own
-    // consumer no longer misreads any of these decoys' embedded nested
-    // manifests as a second top-level `package/package.json` entry (one
-    // occurrence now, not two). The production parser's independent
-    // raw-header check below still catches every one of these corruptions
-    // regardless of what the generic consumer does with the bytes.
+    // Every decoy header here yields a single top-level `package/package.json`
+    // entry, never a smuggled second one; the production parser's own
+    // raw-header check rejects each independently of the generic consumer.
   ])("rejects $label headers that make npm consume a nested manifest", async (testCase) => {
     const root = tempDir();
     const artifactDir = path.join(root, "artifact");
