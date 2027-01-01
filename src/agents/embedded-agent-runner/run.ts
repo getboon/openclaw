@@ -3988,8 +3988,7 @@ async function runEmbeddedAgentInternal(
             terminalReceipt: buildAgentRunTerminalReceipt({
               runId: params.runId,
               sessionId: sessionIdUsed,
-              // Harnesses that set these stash them outside EmbeddedRunAttemptForRunner's
-              // declared shape (see terminal-preparation.ts's identical cast).
+              // SAFETY: Harness producers optionally attach this string; absent IDs use runId.
               turnId: (attempt as { terminalTurnId?: string }).terminalTurnId,
               requestedProvider: provider,
               requestedModel: model.id,
@@ -3997,6 +3996,7 @@ async function runEmbeddedAgentInternal(
               effectiveModel: reportedModelRef.model,
               responseModel: attemptAssistant?.responseModel?.trim() || reportedModelRef.model,
               toolMetas: attempt.toolMetas,
+              // SAFETY: The built-in harness supplies successful nested names as a string array.
               additionalSuccessfulToolNames: (attempt as { successfulNestedToolNames?: string[] })
                 .successfulNestedToolNames,
             }),
