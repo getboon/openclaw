@@ -24,6 +24,14 @@ const SKIPPED_DIRS = new Set([
 const TEXT_FILE_PATTERN = /\.(?:[cm]?[jt]sx?|json|mdx?|ya?ml)$/u;
 const MEMORY_HOST_SOURCE_BRIDGE_TOKEN = "src/memory-host-sdk/";
 const MEMORY_HOST_CORE_REFERENCE_TOKEN = "../../../src/";
+// This tool's own declarative and test files describe deprecated-surface tokens for illustration
+// or as synthetic regression fixtures; they never call production code, so a token match inside
+// them is never a real reader.
+const SELF_REFERENTIAL_FILE_PREFIXES = [
+  "src/plugins/compat/",
+  "scripts/plugin-boundary-report.ts",
+  "test/scripts/plugin-boundary-report.test.ts",
+] as const;
 type CliOptions = {
   json: boolean;
   summary: boolean;
@@ -357,8 +365,11 @@ export function extractCompatTokensFromValues(values: readonly (string | undefin
 
 function extractCompatTokens(record: PluginCompatRecord): string[] {
   // diagnostics is categorical prose ("TypeScript @deprecated annotations..."), never a real
-  // code surface; tokenizing it would match bare words like "SDK" almost everywhere.
-  return extractCompatTokensFromValues([record.code, record.replacement, ...record.surfaces]);
+  // code surface; tokenizing it would match bare words like "SDK" almost everywhere. replacement
+  // names the new API callers should migrate to, not the deprecated surface itself — including it
+  // would make a caller of the recommended replacement count as a reader of the old contract,
+  // so a fully migrated record could never reach zero readers.
+  return extractCompatTokensFromValues([record.code, ...record.surfaces]);
 }
 
 function extractCompatSurfaceTokens(record: PluginCompatRecord): string[] {
@@ -369,10 +380,7 @@ function collectReferenceFiles(files: readonly WorkspaceTextFile[], tokens: read
   const codeReferenceFiles = new Set<string>();
   const docReferenceFiles = new Set<string>();
   for (const { relativeFile, source } of files) {
-    // This directory only declares compat records; it never reads the deprecated surfaces it
-    // describes. Without this, a record's own declaration (and its test fixture) always matches
-    // its own tokens, so a fully-migrated record could never reach zero readers.
-    if (relativeFile.startsWith("src/plugins/compat/")) {
+    if (SELF_REFERENTIAL_FILE_PREFIXES.some((prefix) => relativeFile.startsWith(prefix))) {
       continue;
     }
     if (!tokens.some((token) => source.includes(token))) {
