@@ -17,6 +17,9 @@ repos:
         args: [--allow-multiple-documents]
       - id: check-added-large-files
         args: [--maxkb=500]
+        # Declared canvas build output, matched to its already-tracked a2ui.bundle.js sibling
+        # (389 KB); see .gitignore's a2ui bundle comment.
+        exclude: '^extensions/canvas/src/host/a2ui/a2ui-v0\.9\.bundle\.js$'
       - id: check-merge-conflict
       - id: detect-private-key
         exclude: '(^|/)(\.pre-commit-config\.yaml$|apps/ios/fastlane/Fastfile$|.*\.test\.ts$)'

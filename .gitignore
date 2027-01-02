@@ -73,7 +73,12 @@ apps/ios/*.xcfilelist
 vendor/a2ui/renderers/lit/dist/
 src/canvas-host/a2ui/*.bundle.js
 src/canvas-host/a2ui/*.map
+# The two bundles below are declared build outputs that this plugin tracks deliberately (see
+# extensions/canvas/package.json's assetScripts.buildOutputs); do not let this glob re-ignore a
+# committed artifact's own drift protection the way a2ui-v0.9.bundle.js's omission here did.
 extensions/canvas/src/host/a2ui/*.bundle.js
+!extensions/canvas/src/host/a2ui/a2ui.bundle.js
+!extensions/canvas/src/host/a2ui/a2ui-v0.9.bundle.js
 extensions/canvas/src/host/a2ui/*.map
 .bundle.hash
 
