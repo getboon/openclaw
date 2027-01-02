@@ -50,6 +50,7 @@ import { resolveProviderAuthProfileId } from "../../plugins/provider-runtime.js"
 import { requireActivePluginRegistry } from "../../plugins/runtime.js";
 import { enqueueCommandInLane, getCommandLaneSnapshot } from "../../process/command-queue.js";
 import type { CommandQueueEnqueueOptions } from "../../process/command-queue.types.js";
+import { resolveFastModeModelAutoOnSeconds } from "../../shared/fast-mode.js";
 import { createAgentHarnessTaskRuntimeScope } from "../../tasks/agent-harness-task-runtime-scope.js";
 import { resolveUserPath } from "../../utils.js";
 import { isMarkdownCapableMessageChannel } from "../../utils/message-channel.js";
@@ -109,7 +110,6 @@ import {
   resolveFailoverStatus,
 } from "../failover-error.js";
 import {
-  DEFAULT_FAST_MODE_AUTO_ON_SECONDS,
   type FastModeAutoProgressState,
   formatFastModeAutoProgressText,
   resolveFastModeForElapsed,
@@ -945,8 +945,12 @@ async function runEmbeddedAgentInternal(
       throwIfAborted();
       const started = Date.now();
       const fastModeStarted = params.fastModeStartedAtMs ?? started;
-      const fastModeAutoOnSeconds =
-        params.fastModeAutoOnSeconds ?? DEFAULT_FAST_MODE_AUTO_ON_SECONDS;
+      // A caller-omitted cutoff falls back to the selected model's own
+      // configured value, not straight to the global default. Deferred until
+      // the effective provider/model is resolved below (params.provider/model
+      // are only the raw request fields; an alias or configured default would
+      // otherwise miss its per-model fastAutoOnSeconds override entirely).
+      let fastModeAutoOnSeconds = params.fastModeAutoOnSeconds;
       const fastModeAutoProgressState: FastModeAutoProgressState =
         params.fastModeAutoProgressState ?? {
           offAnnounced: false,
@@ -1327,6 +1331,14 @@ async function runEmbeddedAgentInternal(
           lane: globalLane,
         });
       }
+      // Deferred until here: this is the effective provider/model actually
+      // admitted for this run, after configured-default/alias resolution,
+      // model-selection hooks, and provider discovery all had their say.
+      fastModeAutoOnSeconds ??= resolveFastModeModelAutoOnSeconds({
+        cfg: params.config,
+        provider,
+        model: modelId,
+      });
       let runtimeModel = model;
 
       const resolvedRuntimeModel = resolveEffectiveRuntimeModel({
@@ -1642,6 +1654,10 @@ async function runEmbeddedAgentInternal(
       const attemptedThinking = new Set<ThinkLevel>();
       let apiKeyInfo: ApiKeyInfo | null = null;
       let lastProfileId: string | undefined;
+      // The retry-limit terminal path runs before this iteration's own attempt
+      // exists, so it needs the previous physical attempt's resolved
+      // credential source captured here rather than read off a local.
+      let lastCredentialSource: EmbeddedAgentMeta["credentialSource"];
       let runtimeAuthState: RuntimeAuthState | null = null;
       let runtimeAuthRefreshCancelled = false;
       const {
@@ -2184,6 +2200,7 @@ async function runEmbeddedAgentInternal(
                 sessionFile: activeSessionFile,
                 provider,
                 model: model.id,
+                credentialSource: lastCredentialSource,
                 contextTokens: ctxInfo.tokens,
                 usageAccumulator,
                 lastRunPromptUsage,
@@ -2565,6 +2582,7 @@ async function runEmbeddedAgentInternal(
             throw postCompactionAbortError;
           }
           const attempt = normalizeEmbeddedRunAttemptResult(rawAttempt);
+          lastCredentialSource = attempt.modelAttempt?.credentialSource;
           if (attemptCancellationRequested) {
             throwIfAborted();
             throw createAgentRunDirectAbortError();
@@ -2669,6 +2687,7 @@ async function runEmbeddedAgentInternal(
                 sessionFile: activeSessionFile,
                 provider,
                 model: model.id,
+                credentialSource: lastCredentialSource,
                 contextTokens: ctxInfo.tokens,
                 usageAccumulator,
                 lastRunPromptUsage,
@@ -3736,7 +3755,12 @@ async function runEmbeddedAgentInternal(
             genericUnknownReasoningError ||
             assistantFailoverReason === "no_error_details" ||
             assistantFailoverReason === "unclassified" ||
-            assistantFailoverReason === "unknown";
+            assistantFailoverReason === "unknown" ||
+            // A provider-side server_error is itself replay-safe to retry once
+            // here, same as the other silent reasons above; the side-effect
+            // safety check below (shouldRetrySilentErrorAssistantTurn) is what
+            // actually gates whether retrying is safe, not this classification.
+            assistantFailoverReason === "server_error";
           // Retry replay-safe non-visible provider errors before assistant
           // failover surfaces them as terminal provider failures.
           if (
