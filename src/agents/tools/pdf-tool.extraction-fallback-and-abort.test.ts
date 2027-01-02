@@ -336,7 +336,9 @@ describe("createPdfTool", () => {
         pdf: "/tmp/doc.pdf",
       });
 
-      expect(extractSpy).toHaveBeenCalledTimes(1);
+      // The mock never reports coverage, so extraction continues in batches up to the
+      // default 20-page cap instead of silently stopping after the first 10-page batch.
+      expect(extractSpy).toHaveBeenCalledTimes(2);
       expect(result.content).toEqual([{ type: "text", text: "fallback summary" }]);
       expectFields(result.details, {
         native: false,
@@ -958,7 +960,9 @@ describe("createPdfTool", () => {
         native: false,
         model: CODEX_PDF_MODEL,
       });
-      expect(completeMock).toHaveBeenCalledTimes(1);
+      // The mock never reports coverage, so extraction continues to the default 20-page
+      // cap (2 chunks), which triggers the per-chunk-then-synthesize analysis path.
+      expect(completeMock).toHaveBeenCalledTimes(3);
       expect(firstCompletionContext()?.systemPrompt).toContain("Analyze the provided PDF content");
     });
   });
@@ -995,7 +999,9 @@ describe("createPdfTool", () => {
         native: false,
         model: CODEX_PDF_MODEL,
       });
-      expect(completeMock).toHaveBeenCalledTimes(1);
+      // The mock never reports coverage, so extraction continues to the default 20-page
+      // cap (2 chunks), which triggers the per-chunk-then-synthesize analysis path.
+      expect(completeMock).toHaveBeenCalledTimes(3);
       expect(firstCompletionContext()?.systemPrompt).toContain("Analyze the provided PDF content");
     });
   });

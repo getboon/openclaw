@@ -213,7 +213,8 @@ export const CreateResponseBodySchema = z
     max_tool_calls: z.number().int().positive().optional(),
     user: z.string().optional(),
     // Sampling overrides forwarded to provider (best-effort; some backends like
-    // ChatGPT Codex Responses strip these — see openai-transport-stream.ts).
+    // ChatGPT Codex Responses strip these — see sanitizeOpenAICodexResponsesParams
+    // in packages/ai/src/transports/openai-responses-params-internal.ts).
     temperature: z.number().min(0).max(2).optional(),
     top_p: z.number().min(0).max(1).optional(),
     metadata: z.record(z.string(), z.string()).optional(),

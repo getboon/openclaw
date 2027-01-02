@@ -1828,7 +1828,6 @@ src/agents/embedded-agent-runner/run/context-recovery-state.ts	2
 src/agents/embedded-agent-runner/run/helpers.ts	3
 src/agents/embedded-agent-runner/run/history-image-prune.ts	8
 src/agents/embedded-agent-runner/run/images.ts	7
-src/agents/embedded-agent-runner/run/incomplete-turn.ts	9
 src/agents/embedded-agent-runner/run/llm-idle-timeout.ts	3
 src/agents/embedded-agent-runner/run/message-tool-terminal.ts	1
 src/agents/embedded-agent-runner/run/message-transform-stream-wrapper.ts	3
@@ -1854,7 +1853,7 @@ src/agents/embedded-agent-runner/tool-result-char-estimator.ts	9
 src/agents/embedded-agent-runner/tool-result-context-guard.ts	15
 src/agents/embedded-agent-runner/tool-result-truncation.ts	24
 src/agents/embedded-agent-runner/tool-schema-runtime.ts	1
-src/agents/embedded-agent-runner/transcript-file-state.ts	19
+src/agents/embedded-agent-runner/transcript-file-state.ts	4
 src/agents/embedded-agent-runner/transcript-rewrite.ts	2
 src/agents/embedded-agent-subscribe.handlers.messages.lifecycle.ts	4
 src/agents/embedded-agent-subscribe.handlers.messages.stream.ts	6
@@ -1936,7 +1935,6 @@ src/agents/openai-completions-string-content.ts	5
 src/agents/openai-model-routes.ts	2
 src/agents/openai-reasoning-compat.ts	1
 src/agents/openai-responses-payload-policy.ts	3
-src/agents/openai-transport-stream.ts	132
 src/agents/openclaw-tools.requester-yield.ts	2
 src/agents/plugin-model-catalog.ts	4
 src/agents/plugin-text-transforms.ts	5
@@ -1976,7 +1974,7 @@ src/agents/sandbox/test-args.ts	1
 src/agents/sandbox/tool-policy.ts	2
 src/agents/session-activity-notes.ts	1
 src/agents/session-dirs.ts	2
-src/agents/session-file-repair.ts	29
+src/agents/session-file-repair.ts	8
 src/agents/session-model-auto-revert.ts	1
 src/agents/session-placement-admission.ts	1
 src/agents/session-raw-append-message.ts	2
@@ -2092,7 +2090,7 @@ src/agents/tools/music-generate-tool.ts	2
 src/agents/tools/nodes-tool.ts	3
 src/agents/tools/openclaw-delegate-tool.ts	1
 src/agents/tools/pdf-native-providers.ts	2
-src/agents/tools/pdf-tool.ts	5
+src/agents/tools/pdf-tool.ts	4
 src/agents/tools/portal-tool.ts	1
 src/agents/tools/screen-tool.ts	1
 src/agents/tools/session-status-tool.ts	6

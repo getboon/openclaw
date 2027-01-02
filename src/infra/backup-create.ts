@@ -34,8 +34,8 @@ import {
   classifyBackupSqliteSource,
   createBackupSqliteSnapshotPlan,
 } from "./backup-sqlite-snapshot.js";
-import { writeTarArchiveWithRetry } from "./backup-tar-retry.js";
 import { createBackupTarFs } from "./backup-tar-fs.js";
+import { writeTarArchiveWithRetry } from "./backup-tar-retry.js";
 import { isVolatileBackupPath } from "./backup-volatile-filter.js";
 import { isErrno } from "./errors.js";
 import { writeJson } from "./json-files.js";
@@ -338,7 +338,9 @@ function remapArchiveEntryPath(params: {
   return buildBackupArchivePath(params.archiveRoot, normalizedEntry);
 }
 
-function isBackupTarFilterFile(entry: import("tar").CreateStats | import("tar").ReadEntry): boolean {
+function isBackupTarFilterFile(
+  entry: import("tar").CreateStats | import("tar").ReadEntry,
+): boolean {
   return "isFile" in entry ? entry.isFile() : entry.type === "File";
 }
 

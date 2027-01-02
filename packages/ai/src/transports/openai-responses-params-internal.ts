@@ -261,6 +261,15 @@ function resolveOpenAIResponsesTextFormat(
   return responseFormat as unknown as ResponseFormatTextConfig;
 }
 
+// The Astra cache-retention contract keys off the provider-declared "openai-responses" api;
+// a transport-prepared model carries the remapped "openclaw-openai-responses-transport" alias
+// instead, which would otherwise silently miss the 30-minute-TTL branch.
+function resolveOpenAIResponsesCachePolicyModel(model: Model): Model {
+  return model.api === "openclaw-openai-responses-transport"
+    ? ({ ...model, api: "openai-responses" } as Model) // SAFETY: reassigns the literal `api` field to the one other literal the cache-policy lookup recognizes.
+    : model;
+}
+
 function convertOpenAIResponsesMessagesForRequest(
   model: Model,
   context: Context,
@@ -310,7 +319,7 @@ export function buildOpenAIResponsesParams(
     stream: true,
     prompt_cache_key: promptCacheKey,
     ...resolveOpenAIResponsesCacheParams(
-      model,
+      resolveOpenAIResponsesCachePolicyModel(model),
       cacheRetention,
       model.baseUrl?.includes("api.openai.com"),
     ),

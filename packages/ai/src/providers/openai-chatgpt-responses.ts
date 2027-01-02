@@ -349,7 +349,7 @@ export const streamOpenAICodexResponses: StreamFunction<
       // NOTE: when options.sessionId is absent, this falls back to a fresh random id
       // per request, which forfeits session-affinity routing on the WS transport (the
       // backend routes by session_id/x-client-request-id). Left as-is for this fix;
-      // see the SSE-path session_id addition in buildOpenAIClientHeaders (agents/openai-transport-stream.ts).
+      // see the SSE-path session_id addition in buildOpenAIClientHeaders (transports/openai-transport-params.ts).
       const sessionId = clampOpenAIPromptCacheKey(options?.sessionId);
       requestTimeoutMs = resolveRequestTimeoutMs(options);
       requestTimeoutSignal = buildRequestSignal(options?.signal, requestTimeoutMs);
