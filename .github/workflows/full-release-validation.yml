@@ -227,6 +227,10 @@ jobs:
           TARGET_REF: ${{ inputs.ref }}
           TARGET_CONTEXT_REF: ${{ inputs.target_context_ref }}
           EXPECTED_SHA: ${{ inputs.expected_sha }}
+          # The script defaults to canonical openclaw/openclaw; on a fork that
+          # silently fast-resolves an unrelated upstream ref name without
+          # ever validating it against this repository's own history.
+          OPENCLAW_REF_REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
         run: |
           bash workflow/scripts/github/resolve-openclaw-ref.sh \
             --ref "$TARGET_REF" \
