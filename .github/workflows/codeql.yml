@@ -39,14 +39,17 @@ on:
       - "scripts/**"
       - "src/**"
   push:
+    # Refresh the default-branch baseline for both the canonical and fork integration branches.
+    # `branches` is a literal webhook filter, so both names must be listed explicitly.
     branches:
       - main
+      - boon
   schedule:
     - cron: "0 6 * * *"
 
 concurrency:
   group: codeql-${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && format('manual-{0}', github.run_id) || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('ref-{0}', github.ref) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && contains(fromJSON('["refs/heads/main", "refs/heads/boon"]'), github.ref)) }}
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"

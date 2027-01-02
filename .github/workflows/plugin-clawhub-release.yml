@@ -221,7 +221,8 @@ jobs:
 
       - name: Validate ref is on a trusted publish branch
         env:
-          TRUSTED_PUBLISH_BRANCH: ${{ inputs.release_publish_branch || github.ref_name }}
+          # Use this run's ref for ancestry trust; caller input could select an unrelated branch.
+          TRUSTED_PUBLISH_BRANCH: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           exec python3 -I -S "$CI_GIT_OWNER" --policy - <<'PYTHON'
@@ -395,7 +396,9 @@ jobs:
 
       - name: Validate Tideclaw alpha plugin channels
         env:
-          TRUSTED_PUBLISH_BRANCH: ${{ inputs.release_publish_branch || github.ref_name }}
+          # See the matching comment on "Validate ref is on a trusted publish
+          # branch" above: this job's own ref, not a caller-settable input.
+          TRUSTED_PUBLISH_BRANCH: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           if [[ ! "${TRUSTED_PUBLISH_BRANCH}" =~ ^tideclaw/alpha/[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}Z$ ]]; then

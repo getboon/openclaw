@@ -16,6 +16,29 @@ import { useAutoCleanupTempDirTracker } from "../helpers/temp-dir.js";
 
 const CHECKOUT_V6 = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
 const UPLOAD_ARTIFACT_V7 = "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a";
+// Shared YAML anchor (&stage_trusted_prerelease_setup) reused at every root-level
+// checkout site that loads setup-node-env from an untrusted target_ref tree.
+const stageTrustedPrereleaseSetup = [
+  "set -euo pipefail",
+  'github_dir="$GITHUB_WORKSPACE/.github"',
+  'actions_dir="$github_dir/actions"',
+  'trusted_root="$GITHUB_WORKSPACE/.artifacts/plugin-prerelease-tooling/.github/actions"',
+  'test -f "$trusted_root/setup-node-env/action.yml"',
+  'test -f "$trusted_root/setup-pnpm-store-cache/action.yml"',
+  'if [[ -L "$github_dir" || ( -e "$github_dir" && ! -d "$github_dir" ) ]]; then',
+  '  rm -rf -- "$github_dir"',
+  "fi",
+  'mkdir -p "$actions_dir"',
+  "for action_name in setup-node-env setup-pnpm-store-cache; do",
+  '  if [[ -e "$actions_dir/$action_name" ]]; then',
+  '    rm -rf -- "$actions_dir/$action_name"',
+  "  fi",
+  '  cp -R -- "$trusted_root/$action_name" "$actions_dir/$action_name"',
+  "done",
+  'cmp "$trusted_root/setup-node-env/action.yml" "$actions_dir/setup-node-env/action.yml"',
+  'cmp "$trusted_root/setup-pnpm-store-cache/action.yml" "$actions_dir/setup-pnpm-store-cache/action.yml"',
+  "",
+].join("\n");
 const tempDirs = useAutoCleanupTempDirTracker(afterEach);
 
 type WorkflowStep = {
@@ -647,10 +670,30 @@ describe("scripts/lib/plugin-prerelease-test-plan.mts", () => {
           },
         },
         {
+          name: "Checkout trusted action graph",
+          uses: CHECKOUT_V6,
+          with: {
+            "fetch-depth": 1,
+            "fetch-tags": false,
+            path: ".artifacts/plugin-prerelease-tooling",
+            "persist-credentials": false,
+            ref: "${{ github.workflow_sha }}",
+            "sparse-checkout":
+              ".github/actions/setup-node-env\n.github/actions/setup-pnpm-store-cache\n",
+            "sparse-checkout-cone-mode": false,
+            submodules: false,
+          },
+        },
+        {
+          name: "Stage trusted setup action graph",
+          run: stageTrustedPrereleaseSetup,
+          shell: "bash",
+        },
+        {
           name: "Setup Node environment",
           uses: "./.github/actions/setup-node-env",
           with: {
-            "cache-mode": "restore",
+            "cache-mode": "off",
             "install-bun": "false",
           },
         },
@@ -884,9 +927,26 @@ describe("scripts/lib/plugin-prerelease-test-plan.mts", () => {
     expect(inspector["runs-on"]).toBe("ubuntu-24.04");
     expect(inspector["timeout-minutes"]).toBe(30);
     expect(
+      inspector.steps.find((step: WorkflowStep) => step.name === "Checkout trusted action graph")
+        .with,
+    ).toEqual({
+      "fetch-depth": 1,
+      "fetch-tags": false,
+      path: ".artifacts/plugin-prerelease-tooling",
+      "persist-credentials": false,
+      ref: "${{ github.workflow_sha }}",
+      "sparse-checkout": ".github/actions/setup-node-env\n.github/actions/setup-pnpm-store-cache\n",
+      "sparse-checkout-cone-mode": false,
+      submodules: false,
+    });
+    expect(
+      inspector.steps.find((step: WorkflowStep) => step.name === "Stage trusted setup action graph")
+        .run,
+    ).toBe(stageTrustedPrereleaseSetup);
+    expect(
       inspector.steps.find((step: WorkflowStep) => step.name === "Setup Node environment").with,
     ).toEqual({
-      "cache-mode": "restore",
+      "cache-mode": "off",
       "install-bun": "false",
     });
     const inspectorRun = inspector.steps.find(

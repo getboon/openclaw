@@ -196,6 +196,49 @@ jobs:
           persist-credentials: false
           submodules: false
 
+      # target_ref is an arbitrary pre-merge branch/SHA by design (this workflow's job
+      # is validating unmerged plugin changes), so its tree can never be the source of
+      # a locally-`uses: ./...`-loaded composite action: that would let the candidate
+      # branch supply the action's own run steps. Stage the real actions from the
+      # trusted, workflow-pinned commit instead and overwrite the untrusted copies in
+      # place (nested composite refs, e.g. setup-node-env -> setup-pnpm-store-cache,
+      # resolve against $GITHUB_WORKSPACE/.github, not this staging path).
+      - name: Checkout trusted action graph
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .artifacts/plugin-prerelease-tooling
+          fetch-depth: 1
+          fetch-tags: false
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/setup-node-env
+            .github/actions/setup-pnpm-store-cache
+          sparse-checkout-cone-mode: false
+          submodules: false
+
+      - name: Stage trusted setup action graph
+        shell: bash
+        run: &stage_trusted_prerelease_setup |
+          set -euo pipefail
+          github_dir="$GITHUB_WORKSPACE/.github"
+          actions_dir="$github_dir/actions"
+          trusted_root="$GITHUB_WORKSPACE/.artifacts/plugin-prerelease-tooling/.github/actions"
+          test -f "$trusted_root/setup-node-env/action.yml"
+          test -f "$trusted_root/setup-pnpm-store-cache/action.yml"
+          if [[ -L "$github_dir" || ( -e "$github_dir" && ! -d "$github_dir" ) ]]; then
+            rm -rf -- "$github_dir"
+          fi
+          mkdir -p "$actions_dir"
+          for action_name in setup-node-env setup-pnpm-store-cache; do
+            if [[ -e "$actions_dir/$action_name" ]]; then
+              rm -rf -- "$actions_dir/$action_name"
+            fi
+            cp -R -- "$trusted_root/$action_name" "$actions_dir/$action_name"
+          done
+          cmp "$trusted_root/setup-node-env/action.yml" "$actions_dir/setup-node-env/action.yml"
+          cmp "$trusted_root/setup-pnpm-store-cache/action.yml" "$actions_dir/setup-pnpm-store-cache/action.yml"
+
       - name: Setup manifest TypeScript runtime
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -204,7 +247,11 @@ jobs:
       - name: Setup manifest pnpm
         uses: ./.github/actions/setup-pnpm-store-cache
         with:
-          cache-mode: restore
+          # Always off: this job's manifest-build step dynamically imports
+          # scripts/lib/*.mts straight from the untrusted target_ref tree (the
+          # job's entire purpose), so it must never hold a cache-write-capable
+          # token regardless of target_ref's ancestry.
+          cache-mode: "off"
           node-version: "24.x"
 
       - name: Install manifest dependencies
@@ -463,10 +510,29 @@ jobs:
           persist-credentials: false
           submodules: false
 
+      # See the matching comment on the preflight job's staging step.
+      - name: Checkout trusted action graph
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .artifacts/plugin-prerelease-tooling
+          fetch-depth: 1
+          fetch-tags: false
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/setup-node-env
+            .github/actions/setup-pnpm-store-cache
+          sparse-checkout-cone-mode: false
+          submodules: false
+
+      - name: Stage trusted setup action graph
+        shell: bash
+        run: *stage_trusted_prerelease_setup
+
       - name: Setup Node environment
         uses: ./.github/actions/setup-node-env
         with:
-          cache-mode: restore
+          cache-mode: "off"
           install-bun: "false"
 
       - name: Run plugin prerelease static shard
@@ -499,6 +565,25 @@ jobs:
           fetch-tags: false
           persist-credentials: false
           submodules: false
+
+      # See the matching comment on the preflight job's staging step.
+      - name: Checkout trusted action graph
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .artifacts/plugin-prerelease-tooling
+          fetch-depth: 1
+          fetch-tags: false
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/setup-node-env
+            .github/actions/setup-pnpm-store-cache
+          sparse-checkout-cone-mode: false
+          submodules: false
+
+      - name: Stage trusted setup action graph
+        shell: bash
+        run: *stage_trusted_prerelease_setup
 
       - name: Checkout trusted npm security inventory
         if: inputs.full_release_validation
@@ -534,7 +619,7 @@ jobs:
       - name: Setup Node environment
         uses: ./.github/actions/setup-node-env
         with:
-          cache-mode: restore
+          cache-mode: "off"
           install-bun: "false"
 
       - name: Configure Node test resources
@@ -617,10 +702,29 @@ jobs:
           persist-credentials: false
           submodules: false
 
+      # See the matching comment on the preflight job's staging step.
+      - name: Checkout trusted action graph
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .artifacts/plugin-prerelease-tooling
+          fetch-depth: 1
+          fetch-tags: false
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/setup-node-env
+            .github/actions/setup-pnpm-store-cache
+          sparse-checkout-cone-mode: false
+          submodules: false
+
+      - name: Stage trusted setup action graph
+        shell: bash
+        run: *stage_trusted_prerelease_setup
+
       - name: Setup Node environment
         uses: ./.github/actions/setup-node-env
         with:
-          cache-mode: restore
+          cache-mode: "off"
           install-bun: "false"
 
       - name: Run extension shard
@@ -682,10 +786,29 @@ jobs:
           persist-credentials: false
           submodules: false
 
+      # See the matching comment on the preflight job's staging step.
+      - name: Checkout trusted action graph
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .artifacts/plugin-prerelease-tooling
+          fetch-depth: 1
+          fetch-tags: false
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/setup-node-env
+            .github/actions/setup-pnpm-store-cache
+          sparse-checkout-cone-mode: false
+          submodules: false
+
+      - name: Stage trusted setup action graph
+        shell: bash
+        run: *stage_trusted_prerelease_setup
+
       - name: Setup Node environment
         uses: ./.github/actions/setup-node-env
         with:
-          cache-mode: restore
+          cache-mode: "off"
           install-bun: "false"
 
       - name: Run plugin inspector advisory sweep
