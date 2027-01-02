@@ -17,8 +17,15 @@ const BUILTIN_MODULES = new Set(builtinModules.map((moduleId) => moduleId.replac
 const OPTIONAL_UNDECLARED_RUNTIME_IMPORTS = new Map<string, Set<string>>([
   [
     "extensions/canvas",
-    // The A2UI bundle probes this optional markdown renderer and falls back when absent.
-    new Set(["@a2ui/markdown-it"]),
+    new Set([
+      // The A2UI bundle probes this optional markdown renderer and falls back when absent.
+      "@a2ui/markdown-it",
+      // Not a real import: the v0.9 bundle config sets treeshake: false and keeps comments for
+      // debuggability, so date-fns's own JSDoc usage examples ship verbatim inside the output and
+      // match this scanner's import regex. date-fns itself is fully inlined, not an external
+      // runtime dependency.
+      "date-fns",
+    ]),
   ],
   [
     "extensions/discord",
