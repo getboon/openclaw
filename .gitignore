@@ -73,7 +73,11 @@ apps/ios/*.xcfilelist
 vendor/a2ui/renderers/lit/dist/
 src/canvas-host/a2ui/*.bundle.js
 src/canvas-host/a2ui/*.map
+# The two declared build outputs below (see extensions/canvas/package.json's
+# assetScripts.buildOutputs) must stay visible to Git so their drift checks can see them.
 extensions/canvas/src/host/a2ui/*.bundle.js
+!extensions/canvas/src/host/a2ui/a2ui.bundle.js
+!extensions/canvas/src/host/a2ui/a2ui-v0.9.bundle.js
 extensions/canvas/src/host/a2ui/*.map
 .bundle.hash
 
