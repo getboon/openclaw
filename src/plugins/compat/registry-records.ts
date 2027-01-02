@@ -126,7 +126,9 @@ export const PLUGIN_COMPAT_RECORDS = [
     introduced: "2026-05-21",
     deprecated: "2026-07-12",
     warningStarts: "2026-07-12",
-    removeAfter: "2026-10-12",
+    // Extended: repository readers still use this compatibility surface; removal remains
+    // blocked until migration completes.
+    removeAfter: "2027-04-02",
     replacement:
       "`getSessionEntry(...)`, `listSessionEntries(...)`, and row-level session mutations",
     docsPath: "/plugins/sdk-migration#removed-session-and-transcript-file-apis",
@@ -154,7 +156,9 @@ export const PLUGIN_COMPAT_RECORDS = [
     introduced: "2026-08-29",
     deprecated: "2026-08-29",
     warningStarts: "2026-08-29",
-    removeAfter: "2026-11-29",
+    // Extended: repository readers still use this compatibility surface; removal remains
+    // blocked until migration completes.
+    removeAfter: "2027-04-02",
     replacement:
       "`resolveSessionAgentIdsStrict` and `resolveSessionAgentIdStrict` with an explicit agent, agent-scoped session key, prepared fallback, or persisted owner",
     docsPath: "/plugins/compatibility#session-agent-resolution-aliases",

@@ -1,10 +1,14 @@
 // Plugin Boundary Report tests cover plugin boundary report script behavior.
 import { beforeAll, describe, expect, it } from "vitest";
 import {
+  collectCompatDebt,
   createPluginBoundaryReport,
+  extractCompatTokensFromValues,
   isPluginCompatEligibleForRemoval,
+  resolveCompatRemovalEligibility,
   type PluginBoundaryReportResult,
 } from "../../scripts/plugin-boundary-report.js";
+import { listPluginCompatRecords } from "../../src/plugins/compat/registry.js";
 
 const existingPendingCodes = new Set([
   "sdk-untrusted-context-identifier-aliases",
@@ -142,5 +146,113 @@ describe("plugin-boundary-report", () => {
       "next-plugin-sdk-major plugin-sdk-inbound-reply-dispatch-subpath",
     );
     expect(textResult.stdout).not.toContain("no-date plugin-sdk-inbound-reply-dispatch-subpath");
+  });
+
+  it("no longer reports zero readers for removal-pending records with TypeName.member surfaces", () => {
+    const result = createPluginBoundaryReport(["--summary"]);
+    for (const code of [
+      "agent-harness-terminal-result-aliases",
+      "plugin-provider-manifest-compat-aliases",
+      "plugin-sdk-channel-setup-input-fields",
+    ]) {
+      expect(result.stdout).not.toMatch(
+        new RegExp(`${code} due=\\w+ blocker=.* readerRefs=0 readers=none`, "u"),
+      );
+    }
+  });
+});
+
+describe("extractCompatTokensFromValues", () => {
+  it.each([
+    [
+      "a TypeName.member surface",
+      "AgentHarnessAttemptResult.aborted",
+      ["AgentHarnessAttemptResult.aborted", "aborted"],
+    ],
+    [
+      "a TypeName.member surface with a longer member name",
+      "AgentHarnessDeliveryDefaults.sourceVisibleReplies",
+      ["AgentHarnessDeliveryDefaults.sourceVisibleReplies", "sourceVisibleReplies"],
+    ],
+    [
+      "a backticked call surface",
+      "`getSessionEntry(...)`",
+      ["getSessionEntry", "getSessionEntry(...)"],
+    ],
+    [
+      "an openclaw subpath followed by its exported symbol",
+      "openclaw/plugin-sdk/session-store-runtime loadSessionStore",
+      ["loadSessionStore", "openclaw/plugin-sdk/session-store-runtime"],
+    ],
+    ["an OPENCLAW_ env var", "OPENCLAW_A2UI_BUNDLE_HASH_FILE", ["OPENCLAW_A2UI_BUNDLE_HASH_FILE"]],
+    [
+      "a bare uppercase snake-case constant without the OPENCLAW_ prefix",
+      "GOOGLE_THINKING_STREAM_HOOKS",
+      ["GOOGLE_THINKING_STREAM_HOOKS"],
+    ],
+    [
+      "a bare camelCase identifier with no dot or underscore",
+      "isOpenAICompatibleThinkingEnabled",
+      ["isOpenAICompatibleThinkingEnabled"],
+    ],
+    ["plain lowercase prose", "plugin boundary report compatibility inventory", []],
+  ])("tokenizes %s", (_label, input, expected) => {
+    expect(extractCompatTokensFromValues([input])).toEqual(expected);
+  });
+});
+
+describe("collectCompatDebt", () => {
+  it("keeps the two real blocking records ineligible once their date passes, given their real readers", () => {
+    const records = listPluginCompatRecords().filter(
+      (record) =>
+        record.code === "deprecated-session-store-beta5-api" ||
+        record.code === "plugin-sdk-session-agent-resolution-aliases",
+    );
+    expect(records).toHaveLength(2);
+
+    const farFuture = new Date("2099-01-01T00:00:00Z");
+    const files = [
+      {
+        file: "/repo/extensions/example/src/index.ts",
+        relativeFile: "extensions/example/src/index.ts",
+        source: "await loadSessionStore(ctx)",
+      },
+      {
+        file: "/repo/src/agents/example.ts",
+        relativeFile: "src/agents/example.ts",
+        source: "resolveSessionAgentIds(params)",
+      },
+    ];
+
+    const debt = collectCompatDebt(records, files, farFuture);
+
+    expect(debt).toHaveLength(2);
+    for (const record of debt) {
+      expect(record.eligibleForRemoval).toBe(false);
+    }
+  });
+
+  it("becomes eligible only once its real readers are gone, independent of wall-clock date", () => {
+    const [record] = listPluginCompatRecords().filter(
+      (candidate) => candidate.code === "deprecated-session-store-beta5-api",
+    );
+    expect(record).toBeDefined();
+    const farFuture = new Date("2099-01-01T00:00:00Z");
+
+    expect(collectCompatDebt([record!], [], farFuture)[0]?.eligibleForRemoval).toBe(true);
+  });
+});
+
+describe("resolveCompatRemovalEligibility", () => {
+  it("never authorizes removal when no token could be extracted for the record", () => {
+    // A record this report cannot search for at all must never be treated as safe to delete,
+    // regardless of its date or how many files happen to match an empty token set.
+    expect(resolveCompatRemovalEligibility([], [], true)).toBe(false);
+  });
+
+  it("authorizes removal only once the record is date-eligible and has zero measured readers", () => {
+    expect(resolveCompatRemovalEligibility(["token"], [], true)).toBe(true);
+    expect(resolveCompatRemovalEligibility(["token"], ["some/file.ts"], true)).toBe(false);
+    expect(resolveCompatRemovalEligibility(["token"], [], false)).toBe(false);
   });
 });

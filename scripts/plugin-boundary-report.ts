@@ -24,6 +24,14 @@ const SKIPPED_DIRS = new Set([
 const TEXT_FILE_PATTERN = /\.(?:[cm]?[jt]sx?|json|mdx?|ya?ml)$/u;
 const MEMORY_HOST_SOURCE_BRIDGE_TOKEN = "src/memory-host-sdk/";
 const MEMORY_HOST_CORE_REFERENCE_TOKEN = "../../../src/";
+// This tool's own declarative and test files describe deprecated-surface tokens for illustration
+// or as synthetic regression fixtures; they never call production code, so a token match inside
+// them is never a real reader.
+const SELF_REFERENTIAL_FILE_PREFIXES = [
+  "src/plugins/compat/",
+  "scripts/plugin-boundary-report.ts",
+  "test/scripts/plugin-boundary-report.test.ts",
+] as const;
 type CliOptions = {
   json: boolean;
   summary: boolean;
@@ -311,7 +319,12 @@ function renderHelp(): string {
   ].join("\n");
 }
 
-function extractCompatTokensFromValues(values: readonly (string | undefined)[]): string[] {
+/**
+ * Readers authorize deleting a public contract, so this errs toward over-matching: any dotted,
+ * underscored, or internally-capitalized token is assumed to be code, not prose, even outside
+ * backticks or an `openclaw/...` subpath.
+ */
+export function extractCompatTokensFromValues(values: readonly (string | undefined)[]): string[] {
   const tokens = new Set<string>();
   for (const value of values) {
     if (value === undefined) {
@@ -329,23 +342,34 @@ function extractCompatTokensFromValues(values: readonly (string | undefined)[]):
     for (const match of value.matchAll(/\bOPENCLAW_[A-Z0-9_]+\b/g)) {
       tokens.add(match[0]);
     }
-    for (const match of value.matchAll(/\b[a-z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+\b/g)) {
-      tokens.add(match[0]);
-    }
-    for (const match of value.matchAll(/\b[a-z][a-zA-Z0-9_]*_[a-zA-Z0-9_]+\b/g)) {
-      tokens.add(match[0]);
+    for (const match of value.matchAll(/\b[A-Za-z_][A-Za-z0-9_.]*\b/g)) {
+      const token = match[0];
+      const isCodeShaped =
+        token.includes(".") || token.includes("_") || /[A-Z]/.test(token.slice(1));
+      if (!isCodeShaped) {
+        continue;
+      }
+      tokens.add(token);
+      if (token.includes(".")) {
+        // Production reads `value.member`, never the documented `TypeName.member`: the
+        // trailing segment is the token that actually finds real readers.
+        const member = token.split(".").pop();
+        if (member) {
+          tokens.add(member);
+        }
+      }
     }
   }
   return [...tokens].toSorted();
 }
 
 function extractCompatTokens(record: PluginCompatRecord): string[] {
-  return extractCompatTokensFromValues([
-    record.code,
-    record.replacement,
-    ...record.surfaces,
-    ...record.diagnostics,
-  ]);
+  // diagnostics is categorical prose ("TypeScript @deprecated annotations..."), never a real
+  // code surface; tokenizing it would match bare words like "SDK" almost everywhere. replacement
+  // names the new API callers should migrate to, not the deprecated surface itself — including it
+  // would make a caller of the recommended replacement count as a reader of the old contract,
+  // so a fully migrated record could never reach zero readers.
+  return extractCompatTokensFromValues([record.code, ...record.surfaces]);
 }
 
 function extractCompatSurfaceTokens(record: PluginCompatRecord): string[] {
@@ -356,7 +380,7 @@ function collectReferenceFiles(files: readonly WorkspaceTextFile[], tokens: read
   const codeReferenceFiles = new Set<string>();
   const docReferenceFiles = new Set<string>();
   for (const { relativeFile, source } of files) {
-    if (relativeFile === "src/plugins/compat/registry.ts") {
+    if (SELF_REFERENTIAL_FILE_PREFIXES.some((prefix) => relativeFile.startsWith(prefix))) {
       continue;
     }
     if (!tokens.some((token) => source.includes(token))) {
@@ -386,21 +410,36 @@ export function isPluginCompatEligibleForRemoval(
   return firstRemovalInstant <= today;
 }
 
-function collectCompatDebt(
+/**
+ * Fails closed: a record with no searchable token was never actually measured for readers, so
+ * it is never eligible regardless of date.
+ */
+export function resolveCompatRemovalEligibility(
+  tokens: readonly string[],
+  codeReferenceFiles: readonly string[],
+  eligibleByDate: boolean,
+): boolean {
+  if (tokens.length === 0) {
+    return false;
+  }
+  return eligibleByDate && codeReferenceFiles.length === 0;
+}
+
+export function collectCompatDebt(
   records: readonly PluginCompatRecord[],
   files: readonly WorkspaceTextFile[],
   today = new Date(),
-  options: { includeReferenceFiles?: boolean } = {},
 ): CompatDebtRecord[] {
   return records
     .filter((record) => record.status === "deprecated")
     .map((record) => {
       const tokens = extractCompatTokens(record);
-      const references =
-        options.includeReferenceFiles === false
-          ? { codeReferenceFiles: [], docReferenceFiles: [] }
-          : collectReferenceFiles(files, tokens);
-      const eligibleForRemoval = isPluginCompatEligibleForRemoval(record.removeAfter, today);
+      const references = collectReferenceFiles(files, tokens);
+      const eligibleForRemoval = resolveCompatRemovalEligibility(
+        tokens,
+        references.codeReferenceFiles,
+        isPluginCompatEligibleForRemoval(record.removeAfter, today),
+      );
       return {
         code: record.code,
         owner: record.owner,
@@ -558,10 +597,16 @@ function buildReport(options: Partial<Pick<CliOptions, "owner" | "summary">> = {
   const files = options.summary
     ? collectSummaryWorkspaceTextFileSources()
     : collectWorkspaceTextFileSources(records);
-  const compatRecords = collectCompatDebt(records, files, new Date(), {
-    includeReferenceFiles: !options.summary,
-  });
-  const removalPending = collectRemovalPendingDebt(records, files);
+  // `files` is pre-filtered to an `openclaw/plugin-sdk/...` subpath, which can miss a
+  // TypeName.member surface's real readers. Run one targeted grep per status group instead.
+  const deprecatedRecords = records.filter((record) => record.status === "deprecated");
+  const removalPendingRecords = records.filter((record) => record.status === "removal-pending");
+  const compatFiles = options.summary ? collectWorkspaceTextFileSources(deprecatedRecords) : files;
+  const removalPendingFiles = options.summary
+    ? collectWorkspaceTextFileSources(removalPendingRecords)
+    : files;
+  const compatRecords = collectCompatDebt(records, compatFiles, new Date());
+  const removalPending = collectRemovalPendingDebt(records, removalPendingFiles);
   return {
     generatedAt: new Date().toISOString(),
     compat: {
