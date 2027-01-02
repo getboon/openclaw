@@ -17,15 +17,8 @@ const BUILTIN_MODULES = new Set(builtinModules.map((moduleId) => moduleId.replac
 const OPTIONAL_UNDECLARED_RUNTIME_IMPORTS = new Map<string, Set<string>>([
   [
     "extensions/canvas",
-    new Set([
-      // The A2UI bundle probes this optional markdown renderer and falls back when absent.
-      "@a2ui/markdown-it",
-      // Not a real import: the v0.9 bundle config sets treeshake: false and keeps comments for
-      // debuggability, so date-fns's own JSDoc usage examples ship verbatim inside the output and
-      // match this scanner's import regex. date-fns itself is fully inlined, not an external
-      // runtime dependency.
-      "date-fns",
-    ]),
+    // The A2UI bundle probes this optional markdown renderer and falls back when absent.
+    new Set(["@a2ui/markdown-it"]),
   ],
   [
     "extensions/discord",
@@ -242,7 +235,11 @@ function isTypeOnlyClause(clause: string | undefined): boolean {
 }
 
 function collectRuntimeImports(filePath: string): string[] {
-  const source = fs.readFileSync(path.resolve(REPO_ROOT, filePath), "utf8");
+  // Strip block comments first: a generated bundle can retain a dependency's own JSDoc examples
+  // verbatim, and an import-shaped line inside one is not a real import.
+  const source = fs
+    .readFileSync(path.resolve(REPO_ROOT, filePath), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
   const imports = new Set<string>();
   const importRegex =
     /(import|export)\s+([^'";]*?\s+from\s+)?["']([^"']+)["']|import\s*\(\s*["']([^"']+)["']\s*\)|require\s*\(\s*["']([^"']+)["']\s*\)/g;
