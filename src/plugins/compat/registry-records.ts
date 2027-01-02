@@ -126,9 +126,8 @@ export const PLUGIN_COMPAT_RECORDS = [
     introduced: "2026-05-21",
     deprecated: "2026-07-12",
     warningStarts: "2026-07-12",
-    // Extended from 2026-10-12 (ENG-24254): ~206 real readers across src/, extensions/, and
-    // packages/ (confirmed via targeted repo grep, not this report's own tokens), so this could
-    // not actually be removed on the original date. Migration tracked in ENG-24254.
+    // Extended: repository readers still use this compatibility surface; removal remains
+    // blocked until migration completes.
     removeAfter: "2027-04-02",
     replacement:
       "`getSessionEntry(...)`, `listSessionEntries(...)`, and row-level session mutations",
@@ -157,10 +156,8 @@ export const PLUGIN_COMPAT_RECORDS = [
     introduced: "2026-08-29",
     deprecated: "2026-08-29",
     warningStarts: "2026-08-29",
-    // Extended from 2026-11-29 (ENG-24255): ~371 real readers across core and
-    // packages/memory-host-sdk (confirmed via targeted repo grep, not this report's own
-    // tokens), so this could not actually be removed on the original date. Migration tracked
-    // in ENG-24255.
+    // Extended: repository readers still use this compatibility surface; removal remains
+    // blocked until migration completes.
     removeAfter: "2027-04-02",
     replacement:
       "`resolveSessionAgentIdsStrict` and `resolveSessionAgentIdStrict` with an explicit agent, agent-scoped session key, prepared fallback, or persisted owner",

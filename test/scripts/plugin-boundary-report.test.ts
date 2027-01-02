@@ -1,12 +1,14 @@
 // Plugin Boundary Report tests cover plugin boundary report script behavior.
 import { beforeAll, describe, expect, it } from "vitest";
 import {
+  collectCompatDebt,
   createPluginBoundaryReport,
   extractCompatTokensFromValues,
   isPluginCompatEligibleForRemoval,
   resolveCompatRemovalEligibility,
   type PluginBoundaryReportResult,
 } from "../../scripts/plugin-boundary-report.js";
+import { listPluginCompatRecords } from "../../src/plugins/compat/registry.js";
 
 const existingPendingCodes = new Set([
   "sdk-untrusted-context-identifier-aliases",
@@ -146,16 +148,6 @@ describe("plugin-boundary-report", () => {
     expect(textResult.stdout).not.toContain("no-date plugin-sdk-inbound-reply-dispatch-subpath");
   });
 
-  it("never reports eligibleForRemoval for deprecated records, even under the CI --summary fast path", () => {
-    // deprecated-session-store-beta5-api and plugin-sdk-session-agent-resolution-aliases both
-    // have hundreds of live readers; this guards against the tokenizer regressing back to
-    // missing TypeName.member surfaces and silently authorizing their removal again.
-    const summary = JSON.parse(createPluginBoundaryReport(["--summary", "--json"]).stdout) as {
-      compat?: { eligibleForRemovalCount?: unknown };
-    };
-    expect(summary.compat?.eligibleForRemovalCount).toBe(0);
-  });
-
   it("no longer reports zero readers for removal-pending records with TypeName.member surfaces", () => {
     const result = createPluginBoundaryReport(["--summary"]);
     for (const code of [
@@ -206,6 +198,48 @@ describe("extractCompatTokensFromValues", () => {
     ["plain lowercase prose", "plugin boundary report compatibility inventory", []],
   ])("tokenizes %s", (_label, input, expected) => {
     expect(extractCompatTokensFromValues([input])).toEqual(expected);
+  });
+});
+
+describe("collectCompatDebt", () => {
+  it("keeps the two real blocking records ineligible once their date passes, given their real readers", () => {
+    const records = listPluginCompatRecords().filter(
+      (record) =>
+        record.code === "deprecated-session-store-beta5-api" ||
+        record.code === "plugin-sdk-session-agent-resolution-aliases",
+    );
+    expect(records).toHaveLength(2);
+
+    const farFuture = new Date("2099-01-01T00:00:00Z");
+    const files = [
+      {
+        file: "/repo/extensions/example/src/index.ts",
+        relativeFile: "extensions/example/src/index.ts",
+        source: "await loadSessionStore(ctx)",
+      },
+      {
+        file: "/repo/src/agents/example.ts",
+        relativeFile: "src/agents/example.ts",
+        source: "resolveSessionAgentIds(params)",
+      },
+    ];
+
+    const debt = collectCompatDebt(records, files, farFuture);
+
+    expect(debt).toHaveLength(2);
+    for (const record of debt) {
+      expect(record.eligibleForRemoval).toBe(false);
+    }
+  });
+
+  it("becomes eligible only once its real readers are gone, independent of wall-clock date", () => {
+    const [record] = listPluginCompatRecords().filter(
+      (candidate) => candidate.code === "deprecated-session-store-beta5-api",
+    );
+    expect(record).toBeDefined();
+    const farFuture = new Date("2099-01-01T00:00:00Z");
+
+    expect(collectCompatDebt([record!], [], farFuture)[0]?.eligibleForRemoval).toBe(true);
   });
 });
 

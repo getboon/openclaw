@@ -312,12 +312,9 @@ function renderHelp(): string {
 }
 
 /**
- * Extracts searchable identifier tokens from compat-record prose. Readers authorize deleting a
- * public contract, so this errs toward over-matching: a token that is not a plain lowercase
- * English word (it has a dot, an underscore, or an internal capital) is assumed to be code, not
- * prose, even outside backticks or an `openclaw/...` subpath — e.g. `TypeName.member` surfaces,
- * written as the type for documentation but read in production as `value.member`. Under-matching
- * here would let a genuinely live contract report zero readers and look safe to remove.
+ * Readers authorize deleting a public contract, so this errs toward over-matching: any dotted,
+ * underscored, or internally-capitalized token is assumed to be code, not prose, even outside
+ * backticks or an `openclaw/...` subpath.
  */
 export function extractCompatTokensFromValues(values: readonly (string | undefined)[]): string[] {
   const tokens = new Set<string>();
@@ -359,12 +356,9 @@ export function extractCompatTokensFromValues(values: readonly (string | undefin
 }
 
 function extractCompatTokens(record: PluginCompatRecord): string[] {
-  return extractCompatTokensFromValues([
-    record.code,
-    record.replacement,
-    ...record.surfaces,
-    ...record.diagnostics,
-  ]);
+  // diagnostics is categorical prose ("TypeScript @deprecated annotations..."), never a real
+  // code surface; tokenizing it would match bare words like "SDK" almost everywhere.
+  return extractCompatTokensFromValues([record.code, record.replacement, ...record.surfaces]);
 }
 
 function extractCompatSurfaceTokens(record: PluginCompatRecord): string[] {
@@ -375,7 +369,10 @@ function collectReferenceFiles(files: readonly WorkspaceTextFile[], tokens: read
   const codeReferenceFiles = new Set<string>();
   const docReferenceFiles = new Set<string>();
   for (const { relativeFile, source } of files) {
-    if (relativeFile === "src/plugins/compat/registry.ts") {
+    // This directory only declares compat records; it never reads the deprecated surfaces it
+    // describes. Without this, a record's own declaration (and its test fixture) always matches
+    // its own tokens, so a fully-migrated record could never reach zero readers.
+    if (relativeFile.startsWith("src/plugins/compat/")) {
       continue;
     }
     if (!tokens.some((token) => source.includes(token))) {
@@ -406,10 +403,8 @@ export function isPluginCompatEligibleForRemoval(
 }
 
 /**
- * Final removal authorization for a deprecated compat record. Fails closed: a record whose
- * surfaces yielded no searchable token was never actually measured for readers, so it must never
- * be treated as eligible no matter how its date compares — reporting "0 readers" for a record
- * this report can't search for is how a live public contract almost got deleted.
+ * Fails closed: a record with no searchable token was never actually measured for readers, so
+ * it is never eligible regardless of date.
  */
 export function resolveCompatRemovalEligibility(
   tokens: readonly string[],
@@ -422,7 +417,7 @@ export function resolveCompatRemovalEligibility(
   return eligibleByDate && codeReferenceFiles.length === 0;
 }
 
-function collectCompatDebt(
+export function collectCompatDebt(
   records: readonly PluginCompatRecord[],
   files: readonly WorkspaceTextFile[],
   today = new Date(),
@@ -594,15 +589,16 @@ function buildReport(options: Partial<Pick<CliOptions, "owner" | "summary">> = {
   const files = options.summary
     ? collectSummaryWorkspaceTextFileSources()
     : collectWorkspaceTextFileSources(records);
-  // The CI `--summary` fast path's file set is pre-filtered to files mentioning a
-  // `openclaw/plugin-sdk/...` subpath, so it can't see readers of a TypeName.member surface in
-  // an unrelated file. Eligibility still needs real readers in that exact mode (it's what
-  // `--fail-on-eligible-compat` runs), so scope one extra targeted grep to just the deprecated
-  // records' own tokens instead of reusing the broad full-repo scan.
+  // `files` is pre-filtered to an `openclaw/plugin-sdk/...` subpath, which can miss a
+  // TypeName.member surface's real readers. Run one targeted grep per status group instead.
   const deprecatedRecords = records.filter((record) => record.status === "deprecated");
+  const removalPendingRecords = records.filter((record) => record.status === "removal-pending");
   const compatFiles = options.summary ? collectWorkspaceTextFileSources(deprecatedRecords) : files;
+  const removalPendingFiles = options.summary
+    ? collectWorkspaceTextFileSources(removalPendingRecords)
+    : files;
   const compatRecords = collectCompatDebt(records, compatFiles, new Date());
-  const removalPending = collectRemovalPendingDebt(records, files);
+  const removalPending = collectRemovalPendingDebt(records, removalPendingFiles);
   return {
     generatedAt: new Date().toISOString(),
     compat: {
