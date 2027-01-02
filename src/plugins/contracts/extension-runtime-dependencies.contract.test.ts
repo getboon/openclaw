@@ -261,7 +261,8 @@ function stripComments(text: string): string {
     if (token === kinds.TemplateHead) {
       templateBraceDepths.push(0);
     } else if (token === kinds.OpenBraceToken && templateBraceDepths.length > 0) {
-      templateBraceDepths[templateBraceDepths.length - 1] += 1;
+      const lastDepthIndex = templateBraceDepths.length - 1;
+      templateBraceDepths[lastDepthIndex] = templateBraceDepths[lastDepthIndex]! + 1;
     } else if (token === kinds.CloseBraceToken && templateBraceDepths.length > 0) {
       const index = templateBraceDepths.length - 1;
       if (templateBraceDepths[index]! > 0) {
