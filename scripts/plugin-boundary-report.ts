@@ -311,7 +311,15 @@ function renderHelp(): string {
   ].join("\n");
 }
 
-function extractCompatTokensFromValues(values: readonly (string | undefined)[]): string[] {
+/**
+ * Extracts searchable identifier tokens from compat-record prose. Readers authorize deleting a
+ * public contract, so this errs toward over-matching: a token that is not a plain lowercase
+ * English word (it has a dot, an underscore, or an internal capital) is assumed to be code, not
+ * prose, even outside backticks or an `openclaw/...` subpath — e.g. `TypeName.member` surfaces,
+ * written as the type for documentation but read in production as `value.member`. Under-matching
+ * here would let a genuinely live contract report zero readers and look safe to remove.
+ */
+export function extractCompatTokensFromValues(values: readonly (string | undefined)[]): string[] {
   const tokens = new Set<string>();
   for (const value of values) {
     if (value === undefined) {
@@ -329,11 +337,22 @@ function extractCompatTokensFromValues(values: readonly (string | undefined)[]):
     for (const match of value.matchAll(/\bOPENCLAW_[A-Z0-9_]+\b/g)) {
       tokens.add(match[0]);
     }
-    for (const match of value.matchAll(/\b[a-z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+\b/g)) {
-      tokens.add(match[0]);
-    }
-    for (const match of value.matchAll(/\b[a-z][a-zA-Z0-9_]*_[a-zA-Z0-9_]+\b/g)) {
-      tokens.add(match[0]);
+    for (const match of value.matchAll(/\b[A-Za-z_][A-Za-z0-9_.]*\b/g)) {
+      const token = match[0];
+      const isCodeShaped =
+        token.includes(".") || token.includes("_") || /[A-Z]/.test(token.slice(1));
+      if (!isCodeShaped) {
+        continue;
+      }
+      tokens.add(token);
+      if (token.includes(".")) {
+        // Production reads `value.member`, never the documented `TypeName.member`: the
+        // trailing segment is the token that actually finds real readers.
+        const member = token.split(".").pop();
+        if (member) {
+          tokens.add(member);
+        }
+      }
     }
   }
   return [...tokens].toSorted();
@@ -386,21 +405,38 @@ export function isPluginCompatEligibleForRemoval(
   return firstRemovalInstant <= today;
 }
 
+/**
+ * Final removal authorization for a deprecated compat record. Fails closed: a record whose
+ * surfaces yielded no searchable token was never actually measured for readers, so it must never
+ * be treated as eligible no matter how its date compares — reporting "0 readers" for a record
+ * this report can't search for is how a live public contract almost got deleted.
+ */
+export function resolveCompatRemovalEligibility(
+  tokens: readonly string[],
+  codeReferenceFiles: readonly string[],
+  eligibleByDate: boolean,
+): boolean {
+  if (tokens.length === 0) {
+    return false;
+  }
+  return eligibleByDate && codeReferenceFiles.length === 0;
+}
+
 function collectCompatDebt(
   records: readonly PluginCompatRecord[],
   files: readonly WorkspaceTextFile[],
   today = new Date(),
-  options: { includeReferenceFiles?: boolean } = {},
 ): CompatDebtRecord[] {
   return records
     .filter((record) => record.status === "deprecated")
     .map((record) => {
       const tokens = extractCompatTokens(record);
-      const references =
-        options.includeReferenceFiles === false
-          ? { codeReferenceFiles: [], docReferenceFiles: [] }
-          : collectReferenceFiles(files, tokens);
-      const eligibleForRemoval = isPluginCompatEligibleForRemoval(record.removeAfter, today);
+      const references = collectReferenceFiles(files, tokens);
+      const eligibleForRemoval = resolveCompatRemovalEligibility(
+        tokens,
+        references.codeReferenceFiles,
+        isPluginCompatEligibleForRemoval(record.removeAfter, today),
+      );
       return {
         code: record.code,
         owner: record.owner,
@@ -558,9 +594,14 @@ function buildReport(options: Partial<Pick<CliOptions, "owner" | "summary">> = {
   const files = options.summary
     ? collectSummaryWorkspaceTextFileSources()
     : collectWorkspaceTextFileSources(records);
-  const compatRecords = collectCompatDebt(records, files, new Date(), {
-    includeReferenceFiles: !options.summary,
-  });
+  // The CI `--summary` fast path's file set is pre-filtered to files mentioning a
+  // `openclaw/plugin-sdk/...` subpath, so it can't see readers of a TypeName.member surface in
+  // an unrelated file. Eligibility still needs real readers in that exact mode (it's what
+  // `--fail-on-eligible-compat` runs), so scope one extra targeted grep to just the deprecated
+  // records' own tokens instead of reusing the broad full-repo scan.
+  const deprecatedRecords = records.filter((record) => record.status === "deprecated");
+  const compatFiles = options.summary ? collectWorkspaceTextFileSources(deprecatedRecords) : files;
+  const compatRecords = collectCompatDebt(records, compatFiles, new Date());
   const removalPending = collectRemovalPendingDebt(records, files);
   return {
     generatedAt: new Date().toISOString(),

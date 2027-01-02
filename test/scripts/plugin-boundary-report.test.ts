@@ -2,7 +2,9 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   createPluginBoundaryReport,
+  extractCompatTokensFromValues,
   isPluginCompatEligibleForRemoval,
+  resolveCompatRemovalEligibility,
   type PluginBoundaryReportResult,
 } from "../../scripts/plugin-boundary-report.js";
 
@@ -142,5 +144,81 @@ describe("plugin-boundary-report", () => {
       "next-plugin-sdk-major plugin-sdk-inbound-reply-dispatch-subpath",
     );
     expect(textResult.stdout).not.toContain("no-date plugin-sdk-inbound-reply-dispatch-subpath");
+  });
+
+  it("never reports eligibleForRemoval for deprecated records, even under the CI --summary fast path", () => {
+    // deprecated-session-store-beta5-api and plugin-sdk-session-agent-resolution-aliases both
+    // have hundreds of live readers; this guards against the tokenizer regressing back to
+    // missing TypeName.member surfaces and silently authorizing their removal again.
+    const summary = JSON.parse(createPluginBoundaryReport(["--summary", "--json"]).stdout) as {
+      compat?: { eligibleForRemovalCount?: unknown };
+    };
+    expect(summary.compat?.eligibleForRemovalCount).toBe(0);
+  });
+
+  it("no longer reports zero readers for removal-pending records with TypeName.member surfaces", () => {
+    const result = createPluginBoundaryReport(["--summary"]);
+    for (const code of [
+      "agent-harness-terminal-result-aliases",
+      "plugin-provider-manifest-compat-aliases",
+      "plugin-sdk-channel-setup-input-fields",
+    ]) {
+      expect(result.stdout).not.toMatch(
+        new RegExp(`${code} due=\\w+ blocker=.* readerRefs=0 readers=none`, "u"),
+      );
+    }
+  });
+});
+
+describe("extractCompatTokensFromValues", () => {
+  it.each([
+    [
+      "a TypeName.member surface",
+      "AgentHarnessAttemptResult.aborted",
+      ["AgentHarnessAttemptResult.aborted", "aborted"],
+    ],
+    [
+      "a TypeName.member surface with a longer member name",
+      "AgentHarnessDeliveryDefaults.sourceVisibleReplies",
+      ["AgentHarnessDeliveryDefaults.sourceVisibleReplies", "sourceVisibleReplies"],
+    ],
+    [
+      "a backticked call surface",
+      "`getSessionEntry(...)`",
+      ["getSessionEntry", "getSessionEntry(...)"],
+    ],
+    [
+      "an openclaw subpath followed by its exported symbol",
+      "openclaw/plugin-sdk/session-store-runtime loadSessionStore",
+      ["loadSessionStore", "openclaw/plugin-sdk/session-store-runtime"],
+    ],
+    ["an OPENCLAW_ env var", "OPENCLAW_A2UI_BUNDLE_HASH_FILE", ["OPENCLAW_A2UI_BUNDLE_HASH_FILE"]],
+    [
+      "a bare uppercase snake-case constant without the OPENCLAW_ prefix",
+      "GOOGLE_THINKING_STREAM_HOOKS",
+      ["GOOGLE_THINKING_STREAM_HOOKS"],
+    ],
+    [
+      "a bare camelCase identifier with no dot or underscore",
+      "isOpenAICompatibleThinkingEnabled",
+      ["isOpenAICompatibleThinkingEnabled"],
+    ],
+    ["plain lowercase prose", "plugin boundary report compatibility inventory", []],
+  ])("tokenizes %s", (_label, input, expected) => {
+    expect(extractCompatTokensFromValues([input])).toEqual(expected);
+  });
+});
+
+describe("resolveCompatRemovalEligibility", () => {
+  it("never authorizes removal when no token could be extracted for the record", () => {
+    // A record this report cannot search for at all must never be treated as safe to delete,
+    // regardless of its date or how many files happen to match an empty token set.
+    expect(resolveCompatRemovalEligibility([], [], true)).toBe(false);
+  });
+
+  it("authorizes removal only once the record is date-eligible and has zero measured readers", () => {
+    expect(resolveCompatRemovalEligibility(["token"], [], true)).toBe(true);
+    expect(resolveCompatRemovalEligibility(["token"], ["some/file.ts"], true)).toBe(false);
+    expect(resolveCompatRemovalEligibility(["token"], [], false)).toBe(false);
   });
 });
