@@ -3570,7 +3570,9 @@ NODE
       "CodeQL macOS Xcode selection",
     );
 
-    expect(codeqlJob["runs-on"]).toBe("blacksmith-12vcpu-macos-26");
+    expect(codeqlJob["runs-on"]).toBe(
+      "${{ github.repository == 'openclaw/openclaw' && 'blacksmith-12vcpu-macos-26' || 'macos-26' }}",
+    );
     expect(codeqlSelect.run).toContain(
       "for xcode_app in /Applications/Xcode_26.6.app /Applications/Xcode-26.6.0.app; do",
     );
