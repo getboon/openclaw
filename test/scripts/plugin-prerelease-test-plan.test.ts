@@ -927,6 +927,23 @@ describe("scripts/lib/plugin-prerelease-test-plan.mts", () => {
     expect(inspector["runs-on"]).toBe("ubuntu-24.04");
     expect(inspector["timeout-minutes"]).toBe(30);
     expect(
+      inspector.steps.find((step: WorkflowStep) => step.name === "Checkout trusted action graph")
+        .with,
+    ).toEqual({
+      "fetch-depth": 1,
+      "fetch-tags": false,
+      path: ".artifacts/plugin-prerelease-tooling",
+      "persist-credentials": false,
+      ref: "${{ github.workflow_sha }}",
+      "sparse-checkout": ".github/actions/setup-node-env\n.github/actions/setup-pnpm-store-cache\n",
+      "sparse-checkout-cone-mode": false,
+      submodules: false,
+    });
+    expect(
+      inspector.steps.find((step: WorkflowStep) => step.name === "Stage trusted setup action graph")
+        .run,
+    ).toBe(stageTrustedPrereleaseSetup);
+    expect(
       inspector.steps.find((step: WorkflowStep) => step.name === "Setup Node environment").with,
     ).toEqual({
       "cache-mode": "off",
