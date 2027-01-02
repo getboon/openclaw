@@ -154,9 +154,8 @@ function runCompactionRemovedFallbackAttempt(ownedState: OpenClawTestState) {
 
 async function expectDeepseekFallbackError(promise: Promise<unknown>) {
   await expect(promise).rejects.toBeInstanceOf(MockedFailoverError);
-  // The user-facing copy is composed by the real (unmocked) renderer; the
-  // current-attempt provider/model appearing in it is the attribution proof.
-  await expect(promise).rejects.toThrow("deepseek (deepseek-chat) returned a billing error");
+  // Billing copy intentionally omits provider/model; the classifier assertion below verifies current-attempt attribution.
+  await expect(promise).rejects.toThrow("out of Boon Agent tokens");
   expect(mockedIsRateLimitAssistantError).toHaveBeenCalledTimes(1);
   const rateLimitCalls = mockedIsRateLimitAssistantError.mock.calls as unknown[][];
   expectDeepseekAssistant(rateLimitCalls.at(-1)?.[0]);
