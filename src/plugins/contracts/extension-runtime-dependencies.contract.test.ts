@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import { builtinModules } from "node:module";
 import path from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { expectNoReaddirSyncDuring } from "../../test-utils/fs-scan-assertions.js";
 import {
@@ -234,12 +235,48 @@ function isTypeOnlyClause(clause: string | undefined): boolean {
   return true;
 }
 
+function stripComments(text: string): string {
+  // A blind /\/\*[\s\S]*?\*\// strip is fooled by a "/*"-shaped substring inside a string or
+  // template literal (e.g. a glob example like "/tmp/**"), which silently swallows real code up
+  // to the next unrelated "*/". Use the real lexer instead: it tokenizes string/template
+  // literals atomically, so their contents can never be mistaken for a comment delimiter.
+  const scanner = ts.createScanner(
+    ts.ScriptTarget.Latest,
+    false,
+    ts.LanguageVariant.Standard,
+    text,
+  );
+  const kinds = ts.SyntaxKind;
+  const templateBraceDepths: number[] = [];
+  let result = "";
+  let lastEnd = 0;
+  for (let token = scanner.scan(); token !== kinds.EndOfFileToken; token = scanner.scan()) {
+    if (token === kinds.SingleLineCommentTrivia || token === kinds.MultiLineCommentTrivia) {
+      result += text.slice(lastEnd, scanner.getTokenPos());
+      lastEnd = scanner.getTextPos();
+      continue;
+    }
+    // Resume after each nested interpolation; otherwise a template's tail is scanned as if it
+    // followed the opening backtick, which can misread a "}" inside it.
+    if (token === kinds.TemplateHead) {
+      templateBraceDepths.push(0);
+    } else if (token === kinds.OpenBraceToken && templateBraceDepths.length > 0) {
+      templateBraceDepths[templateBraceDepths.length - 1] += 1;
+    } else if (token === kinds.CloseBraceToken && templateBraceDepths.length > 0) {
+      const index = templateBraceDepths.length - 1;
+      if (templateBraceDepths[index]! > 0) {
+        templateBraceDepths[index] = templateBraceDepths[index]! - 1;
+      } else if (scanner.reScanTemplateToken(false) === kinds.TemplateTail) {
+        templateBraceDepths.pop();
+      }
+    }
+  }
+  result += text.slice(lastEnd);
+  return result;
+}
+
 function collectRuntimeImports(filePath: string): string[] {
-  // Strip block comments first: a generated bundle can retain a dependency's own JSDoc examples
-  // verbatim, and an import-shaped line inside one is not a real import.
-  const source = fs
-    .readFileSync(path.resolve(REPO_ROOT, filePath), "utf8")
-    .replace(/\/\*[\s\S]*?\*\//g, "");
+  const source = stripComments(fs.readFileSync(path.resolve(REPO_ROOT, filePath), "utf8"));
   const imports = new Set<string>();
   const importRegex =
     /(import|export)\s+([^'";]*?\s+from\s+)?["']([^"']+)["']|import\s*\(\s*["']([^"']+)["']\s*\)|require\s*\(\s*["']([^"']+)["']\s*\)/g;
@@ -282,6 +319,23 @@ function isDiscordPackageDependency(dependencyName: string): boolean {
     dependencyName.startsWith("@snazzah/")
   );
 }
+
+describe("stripComments", () => {
+  it("does not treat a glob-like string inside a comment as a block-comment opener", () => {
+    const source = [
+      "// Example config:",
+      '//   "allowReadPaths": ["/tmp/**"],',
+      "",
+      'import { minimatch } from "minimatch";',
+      "",
+      "/** A real doc comment further down, whose closing token a naive",
+      " * /\\*...\\*\\/ strip would wrongly pair with the glob string above. */",
+      "function check() {}",
+    ].join("\n");
+
+    expect(stripComments(source)).toContain('from "minimatch"');
+  });
+});
 
 describe("Discord dependency ownership", () => {
   it("keeps Discord packages out of the root manifest", () => {
