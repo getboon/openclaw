@@ -3241,7 +3241,9 @@ printf 'core_failed=%s\n' "$failed"
     expect(workflow).toContain(
       "package_source_sha: ${{ steps.resolve.outputs.package_source_sha }}",
     );
-    expect(packageTelegram.with?.harness_ref).toBe("${{ inputs.workflow_ref }}");
+    expect(packageTelegram.with?.harness_ref).toBe(
+      "${{ needs.resolve_package.outputs.workflow_sha }}",
+    );
     expect(packageTelegram.with?.package_source_sha).toBe(
       "${{ needs.resolve_package.outputs.package_source_sha }}",
     );
